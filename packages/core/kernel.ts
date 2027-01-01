@@ -21,6 +21,7 @@ import {
   type HostCall,
   type HostedExecutor,
   type HostWriteFailure,
+  type LeaseCheck,
   type LeaseFailure,
   ProofFailed,
   type Rejected,
@@ -297,7 +298,7 @@ type Charge = { readonly role: string; readonly unit: Unit; readonly units: numb
 
 type Charging = { readonly chargeOf: (operation: string) => Charge; readonly spend: (charge: Charge) => Effect.Effect<void>; readonly performed: Map<string, number> };
 
-type Hold = { readonly account: string; readonly over: Effect.Effect<void, AccountMarked | RecipeWithdrawn | CoolingDown>; readonly heard: (reply: SessionReply) => Effect.Effect<void>; readonly cooledDown: (failure: Failure) => Effect.Effect<void> };
+type Hold = { readonly account: string; readonly over: Effect.Effect<void, AccountMarked | RecipeWithdrawn | CoolingDown>; readonly unpaused: LeaseCheck["unpaused"]; readonly heard: (reply: SessionReply) => Effect.Effect<void>; readonly cooledDown: (failure: Failure) => Effect.Effect<void> };
 
 type Sending = {
   phase: "waiting" | "open" | "closed" | "ended";
@@ -312,13 +313,12 @@ type Sending = {
 
 type Gate = { readonly running: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, SessionExecutor>>; readonly inside: GatedExecutor; readonly sending: Sending; readonly name: HostedExecutor["name"] };
 
-const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileOpen: WhileOpen, { account, over, heard, cooledDown }: Hold): Gate => {
+const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileOpen: WhileOpen, { account, over, unpaused: state, heard, cooledDown }: Hold): Gate => {
   const sending: Sending = { phase: "waiting", notAfter: 0, left: undefined, refused: false, expired: false };
   const spent = new Map<string, number>();
   const totals = { request: 0, call: 0 };
   const ceilingOf = { request: "requests", call: "calls" } as const;
   const seen = new WeakSet<object>();
-  const state = Effect.andThen(whileOpen(Effect.void), over);
   const aside = (within: boolean) => !within && (sending.phase === "waiting" || sending.phase === "closed");
   const noted = (failure: ExecutorFailure | CallRefused, mutation: boolean) => {
     if (sending.phase !== "open") return;
@@ -558,12 +558,16 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
 
     const coolDown = (binding: Operation, cooldown: Cooldown) => Effect.orDie(journal.coolDown(session.account, binding.origin, cooldown));
 
-    const holdOf = (binding: Operation): Hold => ({
-      account: session.account,
-      over: Effect.andThen(unmarked, Effect.catchTag(journal.cooled(session.account, binding.origin), "SqlError", Effect.die)),
-      heard: (reply) => (asksToWait(reply) ? Effect.flatMap(cooldownUntil(reply), (cooldown) => coolDown(binding, cooldown)) : Effect.void),
-      cooledDown: (failure) => cooledDown(binding, failure),
-    });
+    const holdOf = (binding: Operation): Hold => {
+      const over = Effect.andThen(unmarked, Effect.catchTag(journal.cooled(session.account, binding.origin), "SqlError", Effect.die));
+      return {
+        account: session.account,
+        over,
+        unpaused: Effect.andThen(whileOpen(Effect.void), over),
+        heard: (reply) => (asksToWait(reply) ? Effect.flatMap(cooldownUntil(reply), (cooldown) => coolDown(binding, cooldown)) : Effect.void),
+        cooledDown: (failure) => cooledDown(binding, failure),
+      };
+    };
 
     const cooledDown = (binding: Operation, failure: Failure) => {
       const cooldown = cooldownOf(failure);
@@ -592,17 +596,18 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         );
       });
 
-    const released = (claim: string, failure: LeaseFailure | ConnectionReplaced | AccountMarked | RecipeWithdrawn) =>
+    const released = (claim: string, failure: LeaseFailure) =>
       Effect.andThen(Effect.ignore(journal.release(claim, historyOf(failure), "as_is")), Effect.fail(toolErrorOf(failure, networkUnavailable)));
 
     const leased = <A, E, R>(binding: Operation, claim: string, use: (gate: Gate, spent: () => SpentClasses | undefined) => Effect.Effect<A, E, R>) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const acquired = yield* Effect.result(whileOpen(Effect.andThen(unmarked, Effect.catch(lease.acquire(binding.origin), (failure) => Effect.andThen(unmarked, Effect.fail(failure))))).pipe(Effect.onInterrupt(() => Effect.ignore(journal.release(claim, "sessionLost", "as_is")))));
+          const hold = holdOf(binding);
+          const acquired = yield* Effect.result(whileOpen(Effect.andThen(unmarked, Effect.catch(lease.acquire(binding.origin, { unpaused: hold.unpaused }), (failure) => Effect.andThen(unmarked, Effect.fail(failure))))).pipe(Effect.onInterrupt(() => Effect.ignore(journal.release(claim, "sessionLost", "as_is")))));
           if (Result.isFailure(acquired)) return yield* released(claim, acquired.failure);
           const performed = new Map<string, number>();
           const charging: Charging = { chargeOf: chargesOf(binding), spend: ({ role, units }) => Effect.orDie(journal.spend(claim, role, units)), performed };
-          return yield* use(gated(acquired.success, binding.bounds, charging, whileOpen, holdOf(binding)), () => binding.spent?.(performed));
+          return yield* use(gated(acquired.success, binding.bounds, charging, whileOpen, hold), () => binding.spent?.(performed));
         }),
       );
 

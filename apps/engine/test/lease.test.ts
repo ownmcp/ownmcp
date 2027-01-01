@@ -88,7 +88,7 @@ describe("the sign-in window of an account without a usable Chrome", () => {
           Effect.gen(function* () {
             const lease = Context.get(yield* Layer.build(chromeEnrolment(data, sourceWith([enrolled("a")])).enrolment), AccountLease);
             const window = yield* Effect.flip(lease.window("a", "http://127.0.0.1:8787"));
-            const call = yield* Effect.flip(lease.leaseOf("a").acquire("http://127.0.0.1:8787"));
+            const call = yield* Effect.flip(lease.leaseOf("a").acquire("http://127.0.0.1:8787", { unpaused: Effect.void }));
             return { window: { ...window }, call: call._tag, files: readdirSync(data) };
           }),
         ).pipe(Effect.provideService(InstalledChromes, Effect.succeed(chromes))),
@@ -170,7 +170,7 @@ test("a recipe whose probe cannot be built leaves the class of the failure in th
     Effect.scoped(
       Effect.gen(function* () {
         const context = yield* Layer.build(chromeEnrolment(scratch("lease-unbuilt"), sourceWith([enrolled("a")]), undefined, new Map([[integration, unbuilt]])).enrolment);
-        yield* Context.get(context, AccountLease).leaseOf("a").acquire(origin);
+        yield* Context.get(context, AccountLease).leaseOf("a").acquire(origin, { unpaused: Effect.void });
       }),
     ),
   );
