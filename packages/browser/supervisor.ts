@@ -7,6 +7,7 @@ import { frameBudget, nulFrame, nulFrames, type Skipped, type SkippedEvent } fro
 import { launch, type Launched, type Place } from "./launch.ts";
 import { clearLeftovers, fileTimeOf, type Layout, profileReleased, removeRecord, writeRecord } from "./profile.ts";
 import { processTable, type Row } from "./processes.ts";
+import { withSettings } from "./settings.ts";
 
 export type { Place };
 
@@ -201,6 +202,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       () => removeIfFree(directory),
     );
     yield* skipBlankPasswordSignIn(layout);
+    yield* withSettings(layout);
     const keepsSignIn = options.keepsSignIn ?? false;
     if (keepsSignIn) yield* removeSessions(layout);
     const launched = yield* launch(options.executable, layout, chromeArguments(layout, keepsSignIn), { BREAKPAD_DUMP_LOCATION: crashDumps }, options.place ?? "userDesktop");

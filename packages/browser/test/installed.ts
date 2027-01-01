@@ -126,9 +126,8 @@ const scanUntilEmpty = async (layout: Layout, since: number) => {
 
 const preferencesWritten = (layout: Layout) =>
   Effect.gen(function* () {
-    const preferences = path.join(layout.profile, "Default", "Preferences");
     const deadline = Date.now() + 20_000;
-    while (!existsSync(preferences) && Date.now() < deadline) yield* Effect.sleep(Duration.millis(200));
+    while (exitState(layout.profile).exitType === undefined && Date.now() < deadline) yield* Effect.sleep(Duration.millis(200));
   });
 
 const tenStops = async (beforeStop: (layout: Layout) => Effect.Effect<void> = () => Effect.void) => {
