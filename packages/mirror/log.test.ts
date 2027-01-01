@@ -4,7 +4,7 @@ import path from "node:path";
 import { Deferred, Effect, Fiber, Option } from "effect";
 import { SqlClient } from "effect/sql";
 import { openWithThread, readOpened, type StoreOptions } from "./store.ts";
-import { copiedPages, mostLoggedPages, waitedPages } from "./store-settings.ts";
+import { copiedPages, mostLoggedPages, provingPages, waitedPages } from "./store-settings.ts";
 import { idleFor, makeStoreThread, storeWorker } from "./store-thread.ts";
 import type { Job, Reply, Request } from "./store-worker.ts";
 import { memoryHolds } from "./test/memory.ts";
@@ -201,6 +201,31 @@ describe("the log of a store", () => {
       expect(Math.max(...lengths)).toBeLessThan(waitedPages + 20 * pagesOfOne);
     });
   });
+
+  test("is copied by nobody during a proof, however long it takes, and a write above the limit for that time waits for the proof", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "a.db");
+      const { worker, release } = holding("Prove");
+      const outcome = await withStore(
+        fresh(file),
+        Effect.gen(function* () {
+          const { sql, thread } = yield* openWithThread(optionsOf(file, { worker, within: { waitedFor: 60_000, answersWithin: 20 } }));
+          const write = (turn: number) => Effect.provideService(writtenLarge(turn), SqlClient.SqlClient, sql);
+          const order: Array<string> = [];
+          const proof = thread.proven("a").then(() => void order.push("proof"));
+          const count = yield* filledAbove(file, provingPages, write);
+          const last = yield* Effect.forkChild(Effect.tap(write(count), () => Effect.sync(() => void order.push("write"))));
+          yield* someTurns;
+          const [log] = yield* sql<{ readonly checkpointed: number }>`PRAGMA wal_checkpoint(NOOP)`;
+          release();
+          yield* Effect.promise(() => proof);
+          yield* Fiber.join(last);
+          return { order, copied: log?.checkpointed };
+        }),
+      );
+      expect(outcome).toEqual({ order: ["proof", "write"], copied: 0 });
+    });
+  }, 120_000);
 
   test("waits for its copy however long that takes, where the caller asks for it, ends with the caller, and goes on without a thread", async () => {
     await scratch(async (directory) => {
