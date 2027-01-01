@@ -1,4 +1,3 @@
-import fs from "node:fs/promises";
 import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import type { Binding, RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 import { type Cooldown, SessionUnavailable } from "@ownmcp.dev/core/executor";
@@ -6,6 +5,7 @@ import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Result
 import { FolderKept } from "../dispatch.ts";
 import { leaveWithin } from "../running-calls.ts";
 import { isAdmitted } from "./admitted.ts";
+import { removedOnceFree } from "./generation.ts";
 import { limits as standard } from "./limits.ts";
 import type { BridgeCalls, BridgeNews, Health } from "./remote.ts";
 import type { SessionKeeper } from "./session.ts";
@@ -259,7 +259,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
             if (plan === undefined) return yield* unavailable(account);
             const { directory } = plan.folders;
             yield* retire(account);
-            yield* left(account, true, undefined, Effect.tryPromise({ try: () => fs.rm(directory, { recursive: true, force: true, maxRetries: 10 }), catch: () => new FolderKept({ account }) }));
+            yield* left(account, true, undefined, Effect.mapError(removedOnceFree(directory), () => new FolderKept({ account })));
           }),
         ),
     };

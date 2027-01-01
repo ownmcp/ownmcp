@@ -52,10 +52,12 @@ export const onDisk = <A>(work: () => Promise<A>): Effect.Effect<A, DiskFailed> 
 
 const heldCodes: ReadonlySet<unknown> = new Set(["EACCES", "EBUSY", "EPERM"]);
 
-const renamed = (from: string, to: string) =>
-  onDisk(() => fs.rename(from, to)).pipe(
-    Effect.retry({ while: ({ cause }) => system === "win32" && heldCodes.has(codeOf(cause)), schedule: Schedule.spaced(Duration.millis(100)), times: 100 }),
-  );
+const onceFree = (times: number, work: () => Promise<void>) =>
+  onDisk(work).pipe(Effect.retry({ while: ({ cause }) => system === "win32" && heldCodes.has(codeOf(cause)), schedule: Schedule.spaced(Duration.millis(100)), times }));
+
+const renamed = (from: string, to: string) => onceFree(100, () => fs.rename(from, to));
+
+export const removedOnceFree = (folder: string) => onceFree(10, () => fs.rm(folder, { recursive: true, force: true }));
 
 const listed = async (folder: string) => {
   try {

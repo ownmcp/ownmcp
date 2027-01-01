@@ -4,6 +4,7 @@ import path from "node:path";
 import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import type { Binding } from "@ownmcp.dev/bridge-sdk/identity";
 import { Data, Deferred, Duration, Effect, Exit, Queue, Result, Scope } from "effect";
+import { codeOf, onDisk, removedOnceFree } from "./generation.ts";
 import { limits as standard, type WorkerLimits } from "./limits.ts";
 import { type BridgeOptions, type Incompatible, type Library, loadLibrary } from "./loader.ts";
 import { placementsOf } from "./lock.ts";
@@ -39,20 +40,22 @@ const ownProgram = () => ({ executable: process.execPath, args: existsSync(sourc
 
 const failed = (reason: WorkerEnd) => new WorkerFailed({ reason });
 
-const ownFolders = `${process.pid}-`;
+const inUse = new Set<string>();
+
+const cleared = (folder: string) => Effect.catch(removedOnceFree(folder), ({ cause }) => Effect.logWarning(`the working folder of an ended bridge worker stays: ${codeOf(cause)}`));
 
 const emptyFolder = (parent: string) =>
   Effect.acquireRelease(
-    Effect.tryPromise({
-      try: async () => {
-        await fs.mkdir(parent, { recursive: true, mode: 0o700 });
-        const left = (await fs.readdir(parent)).filter((name) => !name.startsWith(ownFolders));
-        await Promise.allSettled(left.map((name) => fs.rm(path.join(parent, name), { recursive: true, force: true })));
-        return fs.mkdtemp(path.join(parent, ownFolders));
-      },
-      catch: () => failed("not started"),
-    }),
-    (folder) => Effect.ignore(Effect.tryPromise(() => fs.rm(folder, { recursive: true, force: true, maxRetries: 10 }))),
+    Effect.gen(function* () {
+      yield* onDisk(() => fs.mkdir(parent, { recursive: true, mode: 0o700 }));
+      const found = (yield* onDisk(() => fs.readdir(parent))).map((name) => path.join(parent, name));
+      yield* Effect.forEach(found.filter((folder) => !inUse.has(folder)), cleared, { concurrency: "unbounded", discard: true });
+      const folder = path.join(parent, `${process.pid}-${crypto.randomUUID().slice(0, 8)}`);
+      inUse.add(folder);
+      yield* Effect.onError(onDisk(() => fs.mkdir(folder, { mode: 0o700 })), () => Effect.sync(() => inUse.delete(folder)));
+      return folder;
+    }).pipe(Effect.mapError(() => failed("not started"))),
+    (folder) => Effect.andThen(cleared(folder), Effect.sync(() => inUse.delete(folder))),
   );
 
 const startFrames = function* ({ library: { lock, target }, id, binding, folders, site, development }: WorkerOptions, { root, wasm }: Library, { lockMillis }: WorkerLimits) {
