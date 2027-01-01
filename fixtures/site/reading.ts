@@ -228,9 +228,11 @@ for (const button of document.querySelectorAll(".more")) button.addEventListener
 </script>`;
 
 const numbersOf = (current: number, pages: number, bar: string) => {
-  const near = Array.from({ length: pages }, (_, index) => index + 1).filter((number) => bar === "" || Math.abs(number - current) < 3 || number === 1 || (bar === "short" && number === pages));
+  const from = Math.max(1, Math.min(current - 2, pages - 4));
+  const near = Array.from({ length: pages }, (_, index) => index + 1).filter((number) => bar === "slide" ? number >= from && number < from + 5 : bar === "" || Math.abs(number - current) < 3 || number === 1 || (bar === "short" && number === pages));
   const gap = `<span>\u2026</span>`;
   const numbers = near.map((number, index) => `${number - (near[index - 1] ?? 0) > 1 ? gap : ""}<button type="button" data-name="page-${number}"${number === current ? " aria-current" : ""}>${number}</button>`);
+  if (bar === "slide") return `${numbers.join("")}<button type="button" data-name="next" aria-label="Next page"${current === pages ? " disabled" : ""}>\u203A</button>`;
   return `${numbers.join("")}${near.at(-1) === pages ? "" : gap}`;
 };
 
@@ -243,7 +245,7 @@ bar?.addEventListener("click", async ({ target }) => {
   const button = target.closest("button");
   if (button === null) return;
   counted(button.dataset.name);
-  const wanted = current = Number(button.textContent);
+  const wanted = current = button.dataset.name === "next" ? current + 1 : Number(button.textContent);
   bar.innerHTML = numbersOf(wanted, Number(pages), kind);
   const next = await cards((wanted - 1) * Number(size));
   if (wanted === current) list.querySelector(".cards").innerHTML = next;

@@ -184,7 +184,7 @@ test("a list with page numbers has one number for each page up to its end", asyn
 
 test("a bar of page numbers leaves out the ones far from the first page, and its last one too if the address says so", async () => {
   const bar = async (query: string) => /<nav aria-label="Pages">(.*?)<\/nav>/u.exec(await (await fetch(`${fixture.site.origin}/reading/list?by=numbers&size=3&end=27${query}`)).text())?.[1]?.replace(/<[^>]*>/gu, " ").trim().split(/\s+/u);
-  expect(await Promise.all([bar("&bar=short"), bar("&bar=open"), bar("&bar=none")])).toEqual([["1", "2", "3", "\u2026", "9"], ["1", "2", "3", "\u2026"], undefined]);
+  expect(await Promise.all([bar("&bar=short"), bar("&bar=open"), bar("&bar=slide"), bar("&bar=none")])).toEqual([["1", "2", "3", "\u2026", "9"], ["1", "2", "3", "\u2026"], ["1", "2", "3", "4", "5", "\u203A"], undefined]);
 });
 
 test("one card fails where the address says so, and a late body comes after its headers", async () => {
