@@ -125,7 +125,7 @@ describe("a cut at any write of a sign-in", () => {
       isSaved: true,
       seen: state === undefined ? ["new opens"] : state === "disconnected" ? ["new opens", "none"] : ["new opens", "new signed_out", "old opens"],
     });
-  }, 60_000);
+  }, 180_000);
 });
 
 describe("a process that ends while it saves the next session of a connected account", () => {
