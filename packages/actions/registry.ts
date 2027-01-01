@@ -485,7 +485,7 @@ export const captureDelete = action("capture delete", {
 
 export const integrationList = action("integration list", {
   description:
-    "Lists the sites of this version of ownmcp, sorted by name, each with its integration id, its name, its one-colour SVG logo and how a person signs in. With auth browserSession, account connect opens a window for the sign-in. With auth anonymous, the site needs no sign-in, and account connect refuses it. A site is in the list with and without an account. A site whose recipe ownmcp refuses is left out, and a version without sites returns an empty list.",
+    "Lists the sites of this version of ownmcp, sorted by name, each with its integration id, its name, its one-colour SVG logo and how a person signs in. With auth browserSession, account connect opens a window for the sign-in. With auth steps, the sign-in runs in steps, such as a code to scan. With auth anonymous, the site needs no sign-in, and account connect refuses it. A site is in the list with and without an account. A site whose recipe ownmcp refuses is left out, and a version without sites returns an empty list.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
@@ -535,6 +535,17 @@ export const attemptList = action("attempt list", {
   mcp: "client",
   payload: Schema.Struct({ tool: Schema.String, account: Schema.String, limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))) }),
   success: Schema.Struct({ attempts: Schema.Array(Schema.Struct({ attemptId: AttemptId, state: WriteState })), ...JournalStart.fields }),
+  error: CatalogError,
+});
+
+export const attemptCheck = action("attempt check", {
+  description:
+    "Checks once whether an earlier write with the state maybe_committed reached the site, by its tool, account and intent id, or by its attempt id. It reads from the site and never sends the write again. If the site has the message, the state becomes committed, and value holds the id, the chat and the time of the message. If the site has none or does not answer the lookup, or the integration cannot look up a write, the state stays maybe_committed, which does not prove that the write was not sent. An error is about the check alone and says nothing about the write, so do not send the write again because of one. If the state is still maybe_committed after a second check, stop and ask the user to look on the site. A write with any other state is returned as it is, without a request to the site. The caller needs its current write grant for the tool and account of that write.",
+  effect: "read",
+  audience: "client",
+  mcp: "client",
+  payload: AttemptRequest,
+  success: AttemptState,
   error: CatalogError,
 });
 
@@ -754,7 +765,7 @@ export const tailscaleRoute = action("tailscale route", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientRemove, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, accountFiles, accountOpenFolder, accountDelete, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew, tailscaleShow, tailscaleRoute);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientRemove, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, accountFiles, accountOpenFolder, accountDelete, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, attemptCheck, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew, tailscaleShow, tailscaleRoute);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 
@@ -769,7 +780,7 @@ export const nouns = {
   account: "Lists the accounts on this device.",
   capture: "Lists and deletes recordings of sites.",
   integration: "Lists the sites of this version and what each one can do.",
-  attempt: "Shows what happened to an earlier write.",
+  attempt: "Shows and checks what happened to an earlier write.",
   tool: "Runs a tool on one of the accounts.",
   catalog: "Lists and runs the tools the app can use.",
   schedule: "Shows and sets the active times of an account.",

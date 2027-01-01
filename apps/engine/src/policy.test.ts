@@ -666,6 +666,7 @@ const validInputs: { readonly [tool: string]: Schema.Json } = {
   ownmcp_account_disconnect: { account: session.account },
   ownmcp_account_connect: { account: session.account },
   ownmcp_attempt_show: { attemptId: "h1" },
+  ownmcp_attempt_check: { attemptId: "h1" },
   ownmcp_attempt_list: { tool: send.name, account: session.account },
   ownmcp_schedule_show: { account: session.account },
   ownmcp_schedule_set: { account: session.account, rules: [], on: false, expectedRevision: "r" },
@@ -680,7 +681,7 @@ describe("a desktop bound as the principal of an engine tool", () => {
   test("P13: is GrantDenied by every action tool and by a platform tool for a valid input, and reaches no handler and no platform dispatch", async () => {
     const bound: Caller = desktop;
     const dispatched: Array<string> = [];
-    const recording = { call: (_: unknown, caller: Caller) => Effect.sync(() => (dispatched.push(caller._tag), { value: {} })), definitionOf: () => Effect.succeedNone, refusalOf: () => Effect.succeed({ _tag: "GrantDenied" as const }) };
+    const recording = { call: (_: unknown, caller: Caller) => Effect.sync(() => (dispatched.push(caller._tag), { value: {} })), definitionOf: () => Effect.succeedNone, refusalOf: () => Effect.succeed({ _tag: "GrantDenied" as const }), check: (_: unknown, caller: Caller) => Effect.sync(() => void dispatched.push(caller._tag)) };
     const outcomes = await Effect.runPromise(
       Effect.gen(function* () {
         const tools = [...(yield* actionTools), yield* platformToolOf(read)];
