@@ -43,7 +43,7 @@ type Leaving = { readonly over: Latch.Latch; readonly slot: Slot | undefined; is
 
 type SigningIn = { readonly mayRun: () => boolean; readonly over: Latch.Latch; readonly turn: Semaphore.Semaphore; readonly scope: Scope.Closeable };
 
-type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Leaving | undefined; signIn: SigningIn | undefined; retirements: number; isForgotten: boolean; restart: Fiber.Fiber<void> | undefined };
+type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Leaving | undefined; signIn: SigningIn | undefined; retirements: number; deletions: number; restart: Fiber.Fiber<void> | undefined };
 
 type Verdict = "restart" | Health["state"];
 
@@ -70,7 +70,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     let isStopping = false;
 
     const heldOf = (account: string): Held => {
-      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), slot: undefined, leaving: undefined, signIn: undefined, retirements: 0, isForgotten: false, restart: undefined };
+      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), slot: undefined, leaving: undefined, signIn: undefined, retirements: 0, deletions: 0, restart: undefined };
       accounts.set(account, held);
       return held;
     };
@@ -263,7 +263,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
       Effect.gen(function* () {
         const held = heldOf(account);
         const { retirements } = held;
-        const mayRun = () => !isStopping && !held.isForgotten && held.retirements === retirements && isOffered(id, development) && !isStopped(id);
+        const mayRun = () => !isStopping && held.deletions === 0 && held.retirements === retirements && isOffered(id, development) && !isStopped(id);
         const { turn, scope } = yield* signInOf(account, mayRun);
         const starting = Effect.suspend((): Effect.Effect<RunningSignIn, SessionUnavailable, Scope.Scope> => {
           if (!mayRun()) return Effect.fail(unavailable(account));
@@ -322,8 +322,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
             if (plan === undefined) return yield* unavailable(account);
             const { directory } = plan.folders;
             const held = heldOf(account);
-            held.isForgotten = true;
-            yield* Effect.addFinalizer(() => Effect.sync(() => void (held.isForgotten = false)));
+            yield* counted(() => void (held.deletions += 1), () => void (held.deletions -= 1));
             yield* retire(account);
             yield* left(account, true, undefined, Effect.tryPromise({ try: () => fs.rm(directory, { recursive: true, force: true, maxRetries: 10 }), catch: () => new FolderKept({ account }) }));
           }).pipe(Effect.scoped),
