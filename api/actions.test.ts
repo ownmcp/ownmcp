@@ -8,7 +8,7 @@ import { action, group } from "../packages/actions/registry.ts";
 import { CatalogError } from "../packages/contracts/errors.ts";
 import { resolve } from "../packages/format/inclusion.ts";
 import type { Json } from "../packages/format/source.ts";
-import { type Action, type Actions, at, currentActions, decodeSnapshot, isObject, lossesOf, render, snapshotFile, snapshotPath, verdict } from "../scripts/action-schema.ts";
+import { type Action, type Actions, at, currentActions, decodeSnapshot, isObject, lossesOf, render, review, snapshotFile, snapshotPath, verdict } from "../scripts/action-schema.ts";
 
 const committed = decodeSnapshot(await Bun.file(snapshotFile).text());
 
@@ -70,6 +70,46 @@ const hidesAForm = ({ output }: Action) => {
 const labels = ["properties", "profiles", "items", "properties"];
 
 const patterned = { type: "string", pattern: "^[a-z]+$" };
+
+const gone = (name: string) => `"${name}" breaks: the action is gone.`;
+
+const unaccepted = (name: string, release: string) =>
+  `::error file=api/actions.json::${gone(name)} No file accepts this break. api/breaks/${release}/<number of the pull request>.txt is missing, and bun scripts/action-schema.ts --accept <number> writes it.`;
+
+const throwaway = async (
+  use: (repository: { readonly root: string; readonly commit: (...removed: ReadonlyArray<string>) => Promise<void>; readonly tag: (name: string) => Promise<unknown>; readonly compare: () => Promise<{ readonly exitCode: number; readonly marks: ReadonlyArray<string> }>; readonly accept: (number: string) => Promise<string>; readonly files: () => Promise<{ readonly [file: string]: string }> }) => Promise<void>,
+) => {
+  const root = await mkdtemp(join(tmpdir(), "action-schema-"));
+  try {
+    const statusShow = base["status show"];
+    if (statusShow === undefined) throw new Error('The snapshot has no action "status show".');
+    const git = (...args: ReadonlyArray<string>) => $`git ${args}`.cwd(root).quiet();
+    const schema = (...args: ReadonlyArray<string>) => $`${process.execPath} ${join(import.meta.dir, "../scripts/action-schema.ts")} ${args}`.cwd(root).quiet();
+    await git("init", "-q", "-b", "main");
+    for (const [key, value] of [["user.name", "test"], ["user.email", "test@example.com"], ["commit.gpgsign", "false"], ["tag.gpgsign", "false"], ["core.autocrlf", "false"], ["uploadpack.allowAnySHA1InWant", "true"]] as const) await git("config", key, value);
+    await git("remote", "add", "origin", root);
+    await use({
+      root,
+      commit: async (...removed) => {
+        await Bun.write(join(root, snapshotPath), render({ actions: { ...base, ...Object.fromEntries(removed.map((name) => [name, statusShow])) } }));
+        await git("add", snapshotPath);
+        await git("commit", "-q", "-m", "snapshot");
+      },
+      tag: (name) => git("tag", name),
+      compare: async () => {
+        const { exitCode, stdout } = await schema("--compare").nothrow();
+        return { exitCode, marks: stdout.toString().split("\n").filter((line) => line.startsWith("::")) };
+      },
+      accept: (number) => schema("--accept", number).text(),
+      files: async () => {
+        const listed = (await Array.fromAsync(new Bun.Glob("*/*.txt").scan(join(root, "api/breaks")))).map((file) => file.replaceAll("\\", "/")).sort();
+        return Object.fromEntries(await Promise.all(listed.map(async (file) => [file, await Bun.file(join(root, "api/breaks", file)).text()] as const)));
+      },
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
 
 describe("the action schema snapshot", () => {
   test("api/actions.json holds the output of its generator", async () => {
@@ -195,38 +235,82 @@ describe("the action schema snapshot", () => {
     }).toEqual({ optionalInput: [], patternedInput: [], outputField: [], unionField: [], removedAlternative: [], annotatedUnion: [], widenedEnum: [], newAction: [], reads: [], unrecorded: [] });
   });
 
-  test("a break against the newest release fails the comparison, and before the first release a break against the first parent is a notice", async () => {
-    const root = await mkdtemp(join(tmpdir(), "action-schema-"));
-    try {
-      const statusShow = base["status show"];
-      if (statusShow === undefined) throw new Error('The snapshot has no action "status show".');
-      const git = (...args: ReadonlyArray<string>) => $`git ${args}`.cwd(root).quiet();
-      await git("init", "-q", "-b", "main");
-      for (const [key, value] of [["user.name", "test"], ["user.email", "test@example.com"], ["commit.gpgsign", "false"], ["tag.gpgsign", "false"], ["core.autocrlf", "false"], ["uploadpack.allowAnySHA1InWant", "true"]] as const) await git("config", key, value);
-      await git("remote", "add", "origin", root);
-      const commit = async (removed: string) => {
-        await Bun.write(join(root, snapshotPath), render({ actions: { ...base, [removed]: statusShow } }));
-        await git("add", snapshotPath);
-        await git("commit", "-q", "-m", removed);
-      };
-      const compare = async () => {
-        const { exitCode, stdout } = await $`${process.execPath} ${join(import.meta.dir, "../scripts/action-schema.ts")} --compare`.cwd(root).nothrow().quiet();
-        return { exitCode, breaks: stdout.toString().split("\n").filter((line) => line.startsWith("::")) };
-      };
+  test("a break against the newest release fails the comparison, and before the first release a break against the first parent is a notice", () =>
+    throwaway(async ({ commit, tag, compare }) => {
       await commit("only parent");
       await commit("head");
       const unreleased = await compare();
       for (const [version, removed] of [["v0.10.0-rc.1", "candidate"], ["v0.10.0", "newest"], ["v0.9.0", "older"]] as const) {
         await commit(removed);
-        await git("tag", version);
+        await tag(version);
       }
       expect({ unreleased, released: await compare() }).toEqual({
-        unreleased: { exitCode: 0, breaks: ['::notice file=api/actions.json::"only parent" breaks: the action is gone.'] },
-        released: { exitCode: 1, breaks: ['::error file=api/actions.json::"newest" breaks: the action is gone.'] },
+        unreleased: { exitCode: 0, marks: ['::notice file=api/actions.json::"only parent" breaks: the action is gone.'] },
+        released: { exitCode: 1, marks: [unaccepted("newest", "v0.10.0")] },
       });
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    }));
+
+  test("the accept command writes the missing lines, removes stale ones, and the files hold until the next release", () =>
+    throwaway(async ({ root, commit, tag, compare, accept, files }) => {
+      const place = (file: string, ...names: ReadonlyArray<string>) => Bun.write(join(root, "api/breaks", file), names.map((name) => `${gone(name)}\n`).join(""));
+      await commit("first", "second");
+      for (const version of ["v0.1.0", "v0.2.0"]) await tag(version);
+      await Promise.all([place("v0.1.0/5.txt", "stale"), place("v0.2.0/6.txt", "stale"), place("v0.2.0/7.txt", "first", "stale")]);
+      const red = await compare();
+      const said = await accept("8");
+      const accepted = { said: said.split("\n"), files: await files(), ...(await compare()) };
+      await place("v0.2.0/9.txt", "stale");
+      const needless = await compare();
+      await commit("first");
+      await tag("v0.3.0");
+      const stale = (file: string) => `::error file=api/breaks/${file}::No action has this break since v0.2.0: ${gone("stale")}`;
+      expect({ red, accepted, needless, later: await compare() }).toEqual({
+        red: { exitCode: 1, marks: [unaccepted("second", "v0.2.0"), stale("v0.2.0/6.txt"), stale("v0.2.0/7.txt")] },
+        accepted: {
+          said: [
+            "Removed from api/breaks/v0.2.0/6.txt, because no action has these breaks now:",
+            gone("stale"),
+            "Removed from api/breaks/v0.2.0/7.txt, because no action has these breaks now:",
+            gone("stale"),
+            "api/breaks/v0.2.0/8.txt accepts:",
+            gone("second"),
+            "",
+          ],
+          files: { "v0.1.0/5.txt": `${gone("stale")}\n`, "v0.2.0/7.txt": `${gone("first")}\n`, "v0.2.0/8.txt": `${gone("second")}\n` },
+          exitCode: 0,
+          marks: [],
+        },
+        needless: { exitCode: 1, marks: [stale("v0.2.0/9.txt")] },
+        later: { exitCode: 1, marks: [unaccepted("first", "v0.3.0")] },
+      });
+    }));
+
+  test("a file accepts the exact break it names, in any order with other files, and a line without a break is wrong", () => {
+    const optionalId = changed("client list", "output", ["properties", "profiles", "items", "required"], set(["desktopControl"]));
+    const [first = "", second = "", ...others] = verdict(base, changed("client list", "output", labels, omitted("label"), optionalId));
+    const releases = ["v0.2.0", "v0.1.0"];
+    const judged = (...files: ReadonlyArray<readonly [name: string, text: string]>) => review([first, second], new Map(files.map(([name, text]) => [`api/breaks/${name}`, text])), releases);
+    expect({
+      actions: [first, second, ...others].map((line) => line.split(" breaks: ")[0]),
+      both: judged(["v0.2.0/7.txt", first], ["v0.2.0/8.txt", second]),
+      turned: judged(["v0.2.0/8.txt", second], ["v0.2.0/7.txt", first]),
+      sameAction: judged(["v0.2.0/7.txt", first]),
+      unused: judged(["v0.2.0/7.txt", `${first}\n${second}\n${gone("client list")}\n`]).wrong,
+      empty: judged(["v0.2.0/7.txt", "\n"]).wrong,
+      older: judged(["v0.1.0/7.txt", `${first}\n${second}\n`]),
+      unknown: judged(["v0.3.0/7.txt", first]),
+      unnumbered: judged(["v0.2.0/labels.txt", first]),
+    }).toEqual({
+      actions: ['"client list"', '"client list"'],
+      both: { missing: [], wrong: [] },
+      turned: { missing: [], wrong: [] },
+      sameAction: { missing: [second], wrong: [] },
+      unused: [{ file: "api/breaks/v0.2.0/7.txt", reason: `No action has this break since v0.2.0: ${gone("client list")}` }],
+      empty: [{ file: "api/breaks/v0.2.0/7.txt", reason: "The file accepts no break. Delete it." }],
+      older: { missing: [first, second], wrong: [] },
+      unknown: { missing: [first, second], wrong: [{ file: "api/breaks/v0.3.0/7.txt", reason: "v0.3.0 is no release. The newest one is v0.2.0." }] },
+      unnumbered: { missing: [first, second], wrong: [{ file: "api/breaks/v0.2.0/labels.txt", reason: "The name has another form than api/breaks/v0.2.0/<number of the pull request>.txt." }] },
+    });
   });
 
   test("a check that JSON Schema loses refuses the snapshot and names the field and the exact form", () => {
