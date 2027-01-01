@@ -22,8 +22,8 @@ const isTrue = Schema.is(Schema.Struct({ result: Schema.Struct({ value: Schema.L
 
 const made = new Set<string>();
 
-const blank = (browser: Generation) =>
-  browser.call("Target.createTarget", { url: "about:blank", ...place }).pipe(
+const blank = (browser: Generation, where: object = place) =>
+  browser.call("Target.createTarget", { url: "about:blank", ...where }).pipe(
     Effect.retry({ while: ({ _tag }) => _tag === "Refused", schedule: Schedule.spaced(Duration.millis(25)), times: 200 }),
     Effect.flatMap((created) => Effect.orDie(Schema.decodeUnknownEffect(Created)(created))),
     Effect.map(({ targetId }) => targetId),
@@ -77,7 +77,7 @@ describe("a page that leaves its site", () => {
     Effect.gen(function* () {
       const { targetInfos } = yield* browserOf(browser)("Target.getTargets", { filter: [{}] });
       const targetId = yield* blank(browser);
-      for (const { targetId: before, type } of targetInfos) if (type === "page" || made.has(before)) yield* browser.call("Target.closeTarget", { targetId: before });
+      for (const { targetId: before, type } of targetInfos) if (type === "page" || made.has(before)) yield* Effect.catchTag(browser.call("Target.closeTarget", { targetId: before }), "Refused", () => Effect.void);
       const session = yield* attach(browser, targetId);
       yield* prepared(browser)(session.id);
       yield* session.send("Page.navigate", { url, transitionType: "auto_toplevel" });
@@ -249,6 +249,11 @@ describe("a page that is read", () => {
     expect(seen.found).toEqual({ kind, landing: `${seen.site.origin}/` });
   }, 30_000);
 
+  test("that leads to the address for nothing there is absent", async () => {
+    const seen = await read({ "/": () => sentTo("/nothing"), "/nothing": "<main>Nothing</main>" }, { ...whole, absent: [{ landing: "/nothing" }] });
+    expect(seen.found).toEqual({ kind: "absent", landing: `${seen.site.origin}/nothing` });
+  }, 30_000);
+
   test("gives the text of each region without the parts left out, its one-line fields, and says where it was cut", async () => {
     const seen = await read(
       { "/": `<main><h1>Ada\n  Lovelace</h1><p>Mathematician</p><aside>Advertisement</aside></main><footer>0123456789</footer>` },
@@ -317,6 +322,12 @@ describe("a page that is read", () => {
   ] as const)("%s", async (_, extra, label, presses) => {
     const seen = await read({ "/": buttons(extra), "/pressed": () => json({}), "/wrong": () => json({}) }, { ...whole, entries: { select: "li", within: "main", button: ".more", perLoad: 2, most: 6 } }, { limit: 100 });
     expect([seen.label, seen.site.paths.filter((at) => at === "/pressed").length, seen.site.paths.includes("/wrong")]).toEqual([label, presses, false]);
+  }, 30_000);
+
+  test("presses the button for more only as often as the most entries need", async () => {
+    const slow = `<main><ul><li>1</li></ul><button class="more" onclick="fetch('/pressed').then(() => document.querySelector('ul').append(document.createElement('li')))">More</button></main>`;
+    const seen = await read({ "/": slow, "/pressed": () => json({}) }, { ...whole, entries: { select: "li", within: "main", button: ".more", perLoad: 2, most: 6 } });
+    expect([seen.label, entriesOf(seen), seen.site.paths.filter((at) => at === "/pressed").length]).toEqual(["read", 4, 3]);
   }, 30_000);
 
   test("presses nothing when another button lies under the mouse once it arrives", async () => {
@@ -423,7 +434,10 @@ describe("a page that is read", () => {
         Effect.gen(function* () {
           const site = yield* servedBy(pages);
           const reader = yield* readerAt(browser, site.origin);
-          return [textIn(yield* reader.visit(visitTo(`${site.origin}/`))), textIn(yield* reader.visit(visitTo(`${site.origin}/next`)))];
+          const before = textIn(yield* reader.visit(visitTo(`${site.origin}/`)));
+          const session = yield* attach(browser, reader.targetId);
+          yield* browser.call("Runtime.evaluate", { expression: "0", userGesture: true }, session.id);
+          return [before, textIn(yield* reader.visit(visitTo(`${site.origin}/next`)))];
         }),
       ),
     );
@@ -599,14 +613,14 @@ describe("a page that is read", () => {
     expect(seen).toEqual(Array.from({ length: 12 }, () => true));
   }, 90_000);
 
-  test("lets the first tab load while its own tab takes long to close", async () => {
+  test("lets a hidden first tab load while its own tab takes long to close", async () => {
     const closing = Deferred.makeUnsafe<void>();
     const slow: Generation = { ...browser, call: (method, ...rest) => (method === "Target.closeTarget" ? Effect.andThen(Deferred.succeed(closing, undefined), Effect.delay(browser.call(method, ...rest), Duration.seconds(4))) : browser.call(method, ...rest)) };
     const seen = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const site = yield* servedBy({ "/": "<main>Ada</main>", "/first": "<main>First</main>" });
-          const first = yield* attach(browser, yield* blank(browser));
+          const first = yield* attach(browser, yield* blank(browser, { background: true, hidden: true }));
           const reading = yield* Effect.forkScoped(Effect.scoped(Effect.flatMap(readerAt(slow, site.origin), (reader) => reader.visit(visitTo(`${site.origin}/`)))));
           yield* Deferred.await(closing);
           const moved = yield* Effect.exit(first.send("Page.navigate", { url: `${site.origin}/first`, transitionType: "auto_toplevel" }, Duration.seconds(2)));
@@ -618,6 +632,48 @@ describe("a page that is read", () => {
     );
     expect(seen).toEqual([true, true]);
   }, 30_000);
+
+  const opening = (generation: Generation) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const other = yield* servedBy({});
+          const site = yield* servedBy({ "/": "<main>Ada</main>" });
+          const before = yield* openTabs(browser);
+          const during = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const reader = yield* readerAt(generation, site.origin);
+              const session = yield* attach(browser, reader.targetId);
+              const reading = yield* Effect.forkScoped(Effect.exit(reader.visit(visitTo(`${site.origin}/`, { ...whole, quiet: { forMs: 4_000, withinMs: 12_000 } }))));
+              yield* waitFor("the page", Effect.option(browser.call("Runtime.evaluate", { expression: `location.origin === "${site.origin}" && document.readyState === "complete"`, returnByValue: true }, session.id)), Option.exists(isTrue));
+              yield* browser.call("Runtime.evaluate", { expression: `open("${other.origin}/next", "_blank", "noopener"); 0`, userGesture: true }, session.id);
+              yield* Effect.sleep(Duration.seconds(2));
+              const tabs = (yield* openTabs(browser)) - before;
+              return { tabs, stillReading: reading.pollUnsafe() === undefined, label: labelled(yield* Fiber.join(reading)) };
+            }),
+          );
+          return { ...during, after: (yield* openTabs(browser)) - before, other: other.paths };
+        }),
+      ),
+    );
+
+  test("closes a new tab while it is still read", async () => {
+    expect(await opening(browser)).toEqual({ tabs: 1, stillReading: true, label: "read", after: 0, other: [] });
+  }, 40_000);
+
+  test.skipIf(process.platform === "darwin")("sends nothing to another origin from a new tab that Chrome closes only when asked twice, and that tab is gone after the read", async () => {
+    const asked = new Set<unknown>();
+    const late: Generation = {
+      ...browser,
+      call: (method, params, ...rest) => {
+        const targetId = method === "Target.closeTarget" ? Reflect.get(params, "targetId") : undefined;
+        if (targetId === undefined || asked.has(targetId)) return browser.call(method, params, ...rest);
+        asked.add(targetId);
+        return Effect.succeed({ success: true });
+      },
+    };
+    expect(await opening(late)).toEqual({ tabs: 2, stillReading: true, label: "read", after: 0, other: [] });
+  }, 40_000);
 
   test("loads nothing ahead of a click, neither on its site nor elsewhere", async () => {
     const seen = await Effect.runPromise(
