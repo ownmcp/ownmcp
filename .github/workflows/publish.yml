@@ -476,6 +476,7 @@ jobs:
       version: ${{ needs.admit.outputs.version }}
       project: OwnMCP
       changelog: apps/desktop/CHANGELOG.md
+      skip-authors: stickerdaniel
 
   mark:
     name: mark
