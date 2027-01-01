@@ -4,7 +4,7 @@ import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { StoreRetired } from "@ownmcp.dev/mirror/lifetime";
 import { Context, Effect, Layer, Option, Redacted, Scope, Stream } from "effect";
-import { AccountSource, type Recipes } from "../accounts.ts";
+import { AccountSource, type Enrolled, type Recipes } from "../accounts.ts";
 import { Mirror } from "../daemon.ts";
 import { AccountLease } from "../dispatch.ts";
 import { DeviceJournal } from "../platform.ts";
@@ -48,6 +48,20 @@ const borrowFrom =
 
 const undeclared = { deliveries: [], operations: [] };
 
+const signInsIn = (rows: ReadonlyArray<Enrolled>) => new Map(rows.filter(({ paused }) => !paused).map(({ account, connection }) => [account, connection]));
+
+const standingWith = ({ stand }: BridgePool, { changes }: AccountSource["Service"], scope: Scope.Scope) =>
+  Effect.gen(function* () {
+    let before: ReadonlyMap<string, number> | undefined;
+    yield* Stream.runForEach(changes, (rows) => {
+      const now = signInsIn(rows);
+      const known = before;
+      before = now;
+      if (known === undefined) return Effect.forkIn(Effect.forEach(now.keys(), stand, { discard: true }), scope);
+      return Effect.forEach([...now].filter(([account, connection]) => known.get(account) !== connection), ([account]) => Effect.forkIn(stand(account), scope, { startImmediately: true }), { discard: true });
+    });
+  });
+
 const withoutFormat: SessionKeeper = { ...memoryKeeper().keeper, opened: Effect.fail(new SessionClosed({ health: { state: "incompatible", symptom: "undeclared_session_format" } })) };
 
 export const layerBridgeList = (installation: string) =>
@@ -64,7 +78,8 @@ export const withBridges = <R>(installation: string, enrolment: Layer.Layer<Acco
       const { lock, target, declared, ...options } = yield* OwnBridges;
       const isDevelopment = yield* Development;
       const given = yield* SignInSources;
-      const borrow = borrowFrom(yield* Mirror);
+      const mirror = yield* Mirror;
+      const borrow = borrowFrom(mirror);
       const device = yield* DeviceJournal;
       const journal: IntakeOptions["journal"] = { fenceOf: (account, entity) => device.use(({ fenceOf }) => fenceOf(account, entity)) };
       const stops = yield* Bridges;
@@ -94,17 +109,19 @@ export const withBridges = <R>(installation: string, enrolment: Layer.Layer<Acco
         Effect.gen(function* () {
           const known = (yield* source.current).find((held) => held.account === account);
           if (known?.folder === undefined) return undefined;
-          const { integration: bridge, folder } = known;
+          const { integration: bridge, folder, paused } = known;
           if (!locked.has(bridge) && !folderBridges.has(bridge)) return undefined;
           const found = yield* declaredOf(bridge);
           const intake = savedIntake({ borrow, journal, account: { platform: found?.descriptor.platform ?? bridge, id: account, capabilities: found ?? undeclared } });
-          return { ...placeOf(bridge, folder), intake, keeper: found === undefined ? withoutFormat : savedKeeper({ borrow, account, folder, formats: found.state }) };
+          const isStanding = !paused && (found?.deliveries.length ?? 0) > 0;
+          return { ...placeOf(bridge, folder), intake, isStanding, keeper: found === undefined ? withoutFormat : savedKeeper({ borrow, account, folder, formats: found.state }) };
         });
 
       const pool = yield* Scope.provide(
         makePool({ ...options, library: { generations: makeGenerations(installation), lock, target }, workingFolders: path.join(installation, "bridge-working"), accountOf, isStopped: stops.isStopped, isDevelopment }),
         yield* Scope.fork(ends, "sequential"),
       );
+      yield* Effect.forkIn(Effect.andThen(mirror.opened, standingWith(pool, source, scope)), scope);
       const signInOf = (bridge: string, { accounts, signIn }: Declared): SignInSource => ({
         accounts,
         places: signIn,
