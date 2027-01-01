@@ -1,11 +1,13 @@
 import { type Controls, splitControls } from "@ownmcp.dev/contracts/controls";
 import { catalog, CatalogError, type Detail, invalidInputFor, pointerOf, reasonsOf } from "@ownmcp.dev/contracts/errors";
 import { Console, Context, Effect, FileSystem, Option, Result, Runtime, Schema, Stdio, Stream } from "effect";
-import { Command, Flag } from "effect/cli";
+import { CliError, Command, Flag } from "effect/cli";
 import { OpenRpc, type RpcGroup } from "effect/rpc";
-import { CommandPath, type Declared, entriesOf, exitsOf, isEnvelope, isJournaledAction, reportOf, revisionReadOf } from "./registry.ts";
+import { CommandPath, type Declared, entriesOf, exitsOf, isEnvelope, isJournaledAction, reportOf, revisionReadOf, takesSecretStdin } from "./registry.ts";
 
-export type Call<E, R> = (name: string, input: unknown, controls: Controls) => Effect.Effect<unknown, CatalogError | E, R>;
+export type FromCommand = { readonly secretStdin: boolean };
+
+export type Call<E, R> = (name: string, input: unknown, controls: Controls, command: FromCommand) => Effect.Effect<unknown, CatalogError | E, R>;
 
 export class ActionFailed extends Schema.TaggedError<ActionFailed>()("ActionFailed", { error: CatalogError }) {
   override readonly [Runtime.errorReported] = false;
@@ -23,7 +25,13 @@ class ActionExit extends Schema.TaggedError<ActionExit>()("ActionExit", { code: 
 
 const isCatalogError = Schema.is(CatalogError);
 
-const Properties = Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ type: Schema.optionalKey(Schema.Json), enum: Schema.optionalKey(Schema.Array(Schema.Json)), description: Schema.optionalKey(Schema.String) })));
+const Property = Schema.Struct({ $ref: Schema.optionalKey(Schema.String), type: Schema.optionalKey(Schema.Json), enum: Schema.optionalKey(Schema.Array(Schema.Json)), description: Schema.optionalKey(Schema.String) });
+
+const Properties = Schema.optionalKey(Schema.Record(Schema.String, Property));
+
+const Definitions = Schema.Record(Schema.String, Property);
+
+const referred = "#/$defs/";
 
 const Fields = Schema.Struct({ properties: Properties, anyOf: Schema.optionalKey(Schema.Array(Schema.Struct({ properties: Properties }))) });
 
@@ -39,10 +47,12 @@ const scalarOf = (type: Schema.Json | undefined): Scalar | undefined => {
 };
 
 const scalarFields = (rpc: Declared): ReadonlyArray<Field> => {
-  const { schema } = Schema.toJsonSchemaDocument(Schema.toCodecJson(rpc.payloadSchema));
+  const { schema, definitions } = Schema.toJsonSchemaDocument(Schema.toCodecJson(rpc.payloadSchema));
+  const named = Schema.decodeUnknownSync(Definitions)(definitions);
   const { properties = {}, anyOf = [] } = Schema.decodeUnknownSync(Fields)(schema);
   const candidates = [properties, ...anyOf.map((member) => member.properties ?? {})].flatMap((held) =>
-    Object.entries(held).flatMap(([name, property]) => {
+    Object.entries(held).flatMap(([name, given]) => {
+      const property = given.$ref?.startsWith(referred) === true ? (named[given.$ref.slice(referred.length)] ?? given) : given;
       const scalar = scalarOf(property.type);
       return scalar === undefined ? [] : [{ name, scalar, choices: scalar === "string" ? (property.enum ?? []).map(String) : [], description: property.description }];
     }),
@@ -124,6 +134,7 @@ type Given = {
   readonly json: boolean;
   readonly input: Option.Option<string>;
   readonly intentId: Option.Option<string>;
+  readonly switches: { readonly [name: string]: boolean };
   readonly fields: { readonly [name: string]: Option.Option<string> };
 };
 
@@ -134,6 +145,10 @@ const fromFlags = (flagged: Flagged) =>
     Effect.forEach(flagged, ([field, text]) => Effect.map(valueOf(field, text), (decoded) => [field.name, decoded] as const)),
     (entries): Schema.JsonObject => Object.fromEntries(entries),
   );
+
+const secretWord = "secret-stdin";
+
+const besideInput = "--secret-stdin reads the value of the step, so give the input with field flags and without --input.";
 
 const optionalField = (name: string, value: Option.Option<Schema.Json>) => Option.match(value, { onNone: () => ({}), onSome: (held) => ({ [name]: held }) });
 
@@ -151,6 +166,8 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
   );
   const intentFlag = Flag.String("intent-id").pipe(Flag.withDescription("Names the intent of this write: a retry with the same id and input sends only if no earlier attempt since the start of the journal could have reached the site."));
   const fieldFlags = Object.fromEntries(fields.map((field) => [field.name, flagOf(field)]));
+  const secretFlag = Flag.Boolean(secretWord).pipe(Flag.withDefault(false), Flag.withDescription("Reads the value of a secret step from standard input to its end, for a script with a password manager."));
+  const switches: { readonly [name: string]: Flag.Flag<boolean> } = takesSecretStdin(rpc) ? { [secretWord]: secretFlag } : {};
   const payloadOf = (input: Option.Option<string>, intentId: Option.Option<string>, flagged: Flagged) =>
     Effect.gen(function* () {
       const read = Option.isSome(input) ? Option.some(yield* inputFrom(input.value)) : Option.none<Schema.Json>();
@@ -158,13 +175,13 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
       if (Option.isSome(read) && flagged.length > 0) return yield* invalid("Give the input either with --input or with field flags.");
       return Option.isSome(read) ? read.value : yield* fromFlags(flagged);
     });
-  const run = ({ json, input, intentId, fields: given }: Given) =>
+  const ran = ({ json, input, intentId, switches: switched, fields: given }: Given) =>
     Effect.gen(function* () {
       const flagged = fields.flatMap((field) => Option.match(given[field.name] ?? Option.none(), { onNone: () => [], onSome: (text) => [[field, text] as const] }));
       const value = yield* payloadOf(input, intentId, flagged);
       const controls = enveloped ? {} : yield* controlsOf(intentId);
       const decoded = yield* decodeInput(value).pipe(Effect.mapError((issue) => new ActionFailed({ error: invalidInputFor(revisionReadOf(rpc))(issue) })));
-      const result = yield* call(rpc._tag, decoded, controls).pipe(Effect.mapError((error) => (isCatalogError(error) ? new ActionFailed({ error }) : error)));
+      const result = yield* call(rpc._tag, decoded, controls, { secretStdin: switched[secretWord] === true }).pipe(Effect.mapError((error) => (isCatalogError(error) ? new ActionFailed({ error }) : error)));
       const encoded = yield* encodeOutput(result).pipe(Effect.mapError(() => new ActionFailed({ error: { _tag: "OutcomeUnknown" } })));
       const report = reported(result, decoded);
       yield* Console.log(json || report === undefined ? shown(encoded, json) : report);
@@ -177,11 +194,13 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
       Effect.mapError((failure) => (exits !== undefined && failure instanceof ActionFailed ? new ActionExit({ code: exits.failure }) : failure)),
       Effect.flatMap((code) => (code === 0 ? Effect.void : Effect.fail(new ActionExit({ code })))),
     );
+  const run = (given: Given) => Effect.andThen(given.switches[secretWord] === true && Option.isSome(given.input) ? Effect.fail(new CliError.UserError({ cause: besideInput, userMessage: besideInput })) : Effect.void, ran(given));
   const journaled = isJournaledAction(rpc);
+  const flags = { json: jsonFlag, input: inputFlag, switches, fields: fieldFlags };
   const command =
     journaled || enveloped
-      ? Command.make(word, { json: jsonFlag, input: inputFlag, intentId: journaled ? intentFlag.pipe(Flag.map(Option.some)) : intentFlag.pipe(Flag.optional), fields: fieldFlags }, run)
-      : Command.make(word, { json: jsonFlag, input: inputFlag, fields: fieldFlags }, (given) => run({ ...given, intentId: Option.none() }));
+      ? Command.make(word, { ...flags, intentId: journaled ? intentFlag.pipe(Flag.map(Option.some)) : intentFlag.pipe(Flag.optional) }, run)
+      : Command.make(word, flags, (given) => run({ ...given, intentId: Option.none() }));
   return command.pipe(Command.withDescription(Option.getOrElse(Context.getOption(rpc.annotations, OpenRpc.Description), () => pathOf(rpc).join(" "))));
 };
 
