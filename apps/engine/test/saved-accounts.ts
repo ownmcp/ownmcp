@@ -7,7 +7,7 @@ import { accountLayout, type ProcessTable } from "@ownmcp.dev/browser/profile";
 import type { CaptureOwner, Fence, Person } from "@ownmcp.dev/mirror/fence";
 import type { StoreState } from "@ownmcp.dev/mirror/credential";
 import { Context, Duration, Effect, Exit, Layer, Logger, Redacted, Result, Scope } from "effect";
-import { AccountData, HeldRetry, layerAccountData } from "../src/account-data.ts";
+import { AccountData, layerAccountData } from "../src/account-data.ts";
 import { EraserTable } from "../src/account-erasers.ts";
 import { layerAccountTurns } from "../src/account-lifecycle.ts";
 import { layerAccountRegistry, layerRegistered } from "../src/account-registry.ts";
@@ -20,7 +20,7 @@ import { mirrorLayout } from "../src/mirror-layout.ts";
 import { DeviceJournal, DeviceStores, FenceStore } from "../src/platform.ts";
 import { Bridges, type BridgeStops, bridgeStops } from "../src/bridge/stops.ts";
 import { privateFolder } from "../src/bridge/private-folder.ts";
-import { layerSavedAccounts, type Prepared, SavedAccounts, type Session, type SignedIn } from "../src/saved-accounts.ts";
+import { HeldRetry, layerSavedAccounts, type Prepared, SavedAccounts, type Session, type SignedIn } from "../src/saved-accounts.ts";
 import { fileCredentials, keyFile, loaded, marker, markerBody, markerId, nativeCarrier } from "./mirror-start.ts";
 import { type FixtureOptions, integration, platformAt, scriptedLease } from "./platform-engine.ts";
 

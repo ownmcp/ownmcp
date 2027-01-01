@@ -4,14 +4,14 @@ import type { OwnerSummary } from "@ownmcp.dev/mirror/capture";
 import type { ClassHeld } from "@ownmcp.dev/mirror/erase";
 import type { CaptureOwner } from "@ownmcp.dev/mirror/fence";
 import type { Step } from "@ownmcp.dev/core/account";
-import { Context, Duration, Effect, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
 import type { ShownFiles } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Connects } from "./connect.ts";
 import { EventAuthority } from "./events/authority.ts";
 import { DeviceStores, FenceStore } from "./platform.ts";
 import { isConnected, isDisconnected } from "./publication-rule.ts";
-import { SavedAccounts } from "./saved-accounts.ts";
+import { HeldRetry, SavedAccounts } from "./saved-accounts.ts";
 
 type Answer = ({ readonly _tag: "Done" } & Omit<DataDeletion, "account">) | Extract<Step, { readonly _tag: "Refused" }> | { readonly _tag: "Absent" | "Kept" };
 
@@ -23,8 +23,6 @@ export type AccountData = {
 };
 
 export const AccountData = Context.Reference<AccountData>("ownmcp/engine/AccountData", { defaultValue: () => ({ erase: () => Effect.fail({ _tag: "StoreRefused" }), filesOf: () => Effect.fail({ _tag: "StoreRefused" }), captureOwners: Effect.fail({ _tag: "StoreRefused" }), eraseCaptures: () => Effect.fail({ _tag: "StoreRefused" }) }) });
-
-export const HeldRetry = Context.Reference<Duration.Duration>("ownmcp/engine/HeldRetry", { defaultValue: () => Duration.seconds(30) });
 
 export const layerAccountData = Layer.effect(AccountData)(
   Effect.gen(function* () {
