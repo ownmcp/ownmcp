@@ -49,7 +49,7 @@ type Held = { generation: number; starts: ReadonlyArray<number>; health: Health;
 
 type Reason = Pick<Health, "state" | "symptom">;
 
-type Verdict = "restart" | Health["state"] | Reason;
+type Verdict = "restart" | "paused" | Health["state"] | Reason;
 
 const verdictOf = (end: WorkerEnd): Verdict => {
   if (end === "signed out") return "signed_out";
@@ -94,7 +94,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         if (isStopping || held.leaving !== undefined) return undefined;
         const count = recent(held, now).length;
         const wait = verdict === "restart" && count < standard.startsAtOnce ? restartMillis * 2 ** Math.max(0, count - 1) : undefined;
-        held.health = stateOf(verdict === "restart" ? "disconnected" : verdict, wait === undefined ? undefined : now + wait);
+        held.health = stateOf(verdict === "restart" || verdict === "paused" ? "disconnected" : verdict, wait === undefined ? undefined : now + wait);
         return wait;
       });
 
@@ -103,6 +103,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         const wait = yield* waitAfter(held, verdict);
         if (held.leaving !== undefined) return;
         held.slot = undefined;
+        if (verdict === "paused") yield* standsAgain(account);
         if (isLocked(verdict)) yield* standsOnceUnlocked(account, held);
         if (wait === undefined) return;
         held.restart = yield* Effect.forkIn(
@@ -136,7 +137,8 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     const running = (account: string, held: Held, slot: Slot): Effect.Effect<Verdict> =>
       Effect.gen(function* () {
         const plan = yield* accountOf(account);
-        if (plan === undefined || plan.isPaused === true) return "disconnected";
+        if (plan === undefined) return "disconnected";
+        if (plan.isPaused === true) return "paused";
         const { bridge: id, folders, keeper, intake, site, development } = plan;
         slot.bridge = id;
         if (!isOffered(id, development)) return "incompatible";
