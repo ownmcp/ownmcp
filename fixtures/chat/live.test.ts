@@ -251,6 +251,7 @@ describe("a warning", () => {
     const network = {
       fetch: (_: unknown, init?: RequestInit) => {
         seen.fetched += 1;
+        if (init?.signal?.aborted === true) return Promise.reject(new Error("aborted"));
         return new Promise<Response>((_, fails) => void init?.signal?.addEventListener("abort", () => ((seen.aborted += 1), fails(new Error("aborted")))));
       },
       webSocket: () => {
@@ -292,6 +293,23 @@ describe("a warning", () => {
     expect([seen, Option.getOrUndefined(Exit.findErrorOption(end))]).toEqual([{ fetched: 2, aborted: 2, opened: 1, closed: 1 }, new Stopped({ why: "warned" })]);
     expect(told.filter((line) => line.includes("warning"))).toEqual(["  A warning: one. The network of this run is closed, and nothing more goes out."]);
     expect([questions.length, told.join("\n").includes("Three"), saved.map((text) => Object.keys(JSON.parse(text).cases))]).toEqual([3, false, [[ended]]]);
+  });
+
+  test("is not needed for a request that its caller ends", async () => {
+    const { seen, network } = outside();
+    await ran(
+      ({ gate }) =>
+        Effect.promise(async () => {
+          const { fetch } = gate.guarded(network as never);
+          const callers = [new AbortController(), new AbortController()] as const;
+          const asked = Promise.allSettled([fetch("https://one.example", { signal: callers[0].signal }), fetch(new Request("https://one.example", { signal: callers[1].signal }))]);
+          for (const caller of callers) caller.abort();
+          await Promise.race([asked, Bun.sleep(1_000)]);
+          expect(seen).toMatchObject({ fetched: 2, aborted: 2 });
+          expect(gate.isClosed()).toBe(false);
+        }),
+      [],
+    );
   });
 
   test("ends the run while it waits for an answer, and a later answer starts nothing", async () => {
@@ -585,7 +603,7 @@ describe.skipIf(process.platform === "win32")("the program", () => {
     const ends = await Promise.all([
       started("a case", ["OK\r", "\r", "OK\r", "SAVE\r"], {}, { "RUNS two": ({ write }) => write("\u0003") }),
       started("a case", ["OK\r", "\u0003", "SAVE\r"]),
-      started("a case", ["OK\r", "\r", "SAVE\r"], {}, { "\ntwo": ({ write }) => void setTimeout(() => write("\u0003"), 30) }),
+      started("a case", ["OK\r", "\r", "SAVE\r"], {}, { "\ntwo": ({ write }) => write("\u0003") }),
       started("a case", ["OK\r", "\r", "\r", "\u0003"], {}, { "without the recording.": ({ write }) => write("SAVE\r") }),
       started("a case", ["OK\r", "\u0003", "\u0003"]),
     ]);

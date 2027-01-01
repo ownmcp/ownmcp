@@ -29,7 +29,7 @@ const program = (terminal: Terminal) =>
             if (kind === "a crash") setTimeout(() => {
               throw new Error("a marked line of the library");
             });
-            yield* Effect.sleep("200 millis");
+            yield* Effect.sleep(kind === "a case" && name === "two" ? "20 seconds" : "200 millis");
             if (kind === "a stall") {
               terminal.tell("STALLS");
               yield* Effect.promise(async () => {
