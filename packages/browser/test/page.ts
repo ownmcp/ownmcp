@@ -704,22 +704,32 @@ describe("a page that is read", () => {
     expect(await ended((targetId) => browser.call("Target.closeTarget", { targetId }))).toBe("SessionUnavailable");
   }, 30_000);
 
-  test("in a tab that draws its first picture after 2 s is read", async () => {
+  const drawnAfter = (milliseconds: number, more: () => Partial<PageVisit> = () => ({})) => {
     const late: Generation = {
       ...browser,
       call: (method, params, sessionId, within) =>
-        browser.call(method, method === "Runtime.evaluate" && params !== undefined && "expression" in params ? { ...params, expression: String(params.expression).replace("requestAnimationFrame(", "((draw) => setTimeout(() => requestAnimationFrame(draw), 2_000))(") } : params, sessionId, within),
+        browser.call(method, method === "Runtime.evaluate" && params !== undefined && "expression" in params ? { ...params, expression: String(params.expression).replace("requestAnimationFrame(", `((draw) => setTimeout(() => requestAnimationFrame(draw), ${milliseconds}))(`) } : params, sessionId, within),
     };
-    const text = await Effect.runPromise(
+    return Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const site = yield* servedBy({ "/": "<main>Ada</main>" });
           const reader = yield* readerAt(late, site.origin);
-          return textIn(yield* reader.visit(visitTo(`${site.origin}/`)));
+          const begun = Date.now();
+          const exit = yield* Effect.exit(reader.visit(visitTo(`${site.origin}/`, undefined, more())));
+          return { found: Exit.isSuccess(exit) ? textIn(exit.value) : labelled(exit), took: Date.now() - begun };
         }),
       ),
     );
-    expect(text).toBe("Ada");
+  };
+
+  test("in a tab that draws its first picture after 2 s is read", async () => {
+    expect((await drawnAfter(2_000)).found).toBe("Ada");
+  }, 30_000);
+
+  test("waits for the first picture no longer than the call may take", async () => {
+    const { found, took } = await drawnAfter(60_000, () => ({ notAfter: Date.now() + 2_500 }));
+    expect([found, took < 4_500]).toEqual(["PageNotDrawn", true]);
   }, 30_000);
 
   test.skipIf(process.platform === "darwin")("in a tab that draws nothing ends with PageNotDrawn", async () => {
