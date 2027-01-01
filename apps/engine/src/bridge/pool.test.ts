@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
+import { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
+import { RouteId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
-import { DateTime, Duration, Effect, Fiber, type Schema } from "effect";
+import { DateTime, Duration, Effect, Exit, Fiber, type Schema, Scope } from "effect";
 import { pooled } from "../../test/bridge/pooled.ts";
 import { bridge, registryOf } from "../../test/bridge/library.ts";
 import { isAlive, settled } from "../../test/bridge/worker.ts";
@@ -605,5 +606,79 @@ describe("the end of the worker of an account", () => {
     const from = performance.now();
     await close();
     expect({ alive: pids().filter(isAlive), ended: notes().filter((note) => note === "end Success").length, isSoon: performance.now() - from < 6_000 }).toEqual({ alive: [], ended: 5, isSoon: true });
+  }, 60_000);
+});
+
+describe("the sign-in of an account that has a worker", () => {
+  const signing = async (options: Partial<PoolOptions> = {}) => {
+    const place = await pooled(options, undefined, { bridge: "signing" });
+    const start = (script: string, account = "a") => place.pool.signIn(account, LoginAttemptId.make(script), { bridge, route: RouteId.make("r"), folders: { directory: place.directoryOf(account), assets: scratch("assets") }, keeper: place.keeperOf(account) });
+    const alive = () => place.pids().filter(isAlive).length;
+    return { ...place, start, alive };
+  };
+
+  test("starts after that worker is gone, and the next worker starts after the sign-in is gone", async () => {
+    const { use, start, plant, pids, alive, beside, notes } = await signing();
+    plant("a", "slow-end");
+    const before = await Effect.runPromise(use("a", read("echo")));
+    const during = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const { next } = yield* start("shows");
+      const { _tag } = yield* next();
+      return { _tag, alive: alive(), call: yield* Effect.promise(() => failureOf(use("a", read("echo")))), started: pids().length };
+    })));
+    const after = { alive: alive(), answer: await Effect.runPromise(use("a", read("echo", 2))) };
+    expect({ before, during, after, beside: beside(), notes: notes() }).toEqual({
+      before: 1,
+      during: { _tag: "Offer", alive: 1, call: "SessionUnavailable", started: 2 },
+      after: { alive: 0, answer: 2 },
+      beside: [],
+      notes: ["start a", "end Success", "signs in shows", "start a"],
+    });
+  }, 60_000);
+
+  test("keeps the account closed after its end until the one who started it lets go", async () => {
+    const { use, start, pids } = await signing();
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const { next } = yield* start("unauthenticated");
+      const { _tag } = yield* next();
+      return { _tag, call: yield* Effect.promise(() => failureOf(use("a", read("echo")))), started: pids().length };
+    })));
+    expect({ ...seen, next: await Effect.runPromise(use("a", read("echo", 3))) }).toEqual({ _tag: "Unproven", call: "SessionUnavailable", started: 1, next: 3 });
+  }, 60_000);
+
+  test("waits for an earlier sign-in of the same account, and leaves another account alone", async () => {
+    const { use, start, beside } = await signing();
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const first = yield* Scope.fork(yield* Effect.scope);
+      yield* Effect.flatMap(Scope.provide(start("shows"), first), ({ next }) => next());
+      const second = yield* Effect.forkScoped(Effect.flatMap(start("shows"), ({ next }) => next()));
+      yield* Effect.sleep("500 millis");
+      const waits = second.pollUnsafe() === undefined;
+      const between = beside().length;
+      yield* Scope.close(first, Exit.void);
+      return { waits, between, second: (yield* Fiber.join(second))._tag, other: yield* use("b", read("echo", 4)) };
+    })));
+    expect(seen).toEqual({ waits: true, between: 0, second: "Offer", other: 4 });
+  }, 60_000);
+
+  test("holds no disconnect back", async () => {
+    const { pool, start } = await signing();
+    const retired = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const { next } = yield* start("shows");
+      yield* next();
+      return yield* Effect.timeoutOption(pool.retire("a"), "5 seconds");
+    })));
+    expect(retired._tag).toBe("Some");
+  }, 60_000);
+
+  test("is refused for a bridge that is not admitted or is stopped, without a process", async () => {
+    const outcomes = await Promise.all([{ admits: () => false }, { isStopped: () => true }].map(async (options) => {
+      const { pool, start, pids } = await signing(options);
+      const signIn = await failureOf(Effect.scoped(start("shows")));
+      const check = await failureOf(Effect.scoped(pool.checkSites({ bridge, assets: scratch("assets") })));
+      return { signIn, check, started: pids().length };
+    }));
+    const refused = { signIn: "SessionUnavailable", check: "WorkerFailed", started: 0 };
+    expect(outcomes).toEqual([refused, refused]);
   }, 60_000);
 });

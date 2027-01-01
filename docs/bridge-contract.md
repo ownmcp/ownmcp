@@ -55,7 +55,7 @@ A person can turn off an operation for an assistant. The saved data behind it is
 ## Sign-in
 
 - The bridge offers one step at a time with `offer`. A new offer replaces the one before it, and that one ends with `replaced`. Each offer gets its own id from the engine, a renewed code too.
-- `Display` has no answer. It ends with `WaitEnded` alone, such as `replaced` by the next offer. The bridge learns from the provider that the person has scanned the code.
+- `Display` has no answer. It ends with `WaitEnded` alone, such as `replaced` by the next offer. The bridge learns from the provider that the person has scanned the code. It then interrupts that offer, so `expiresAt` of the code no longer ends the sign-in.
 - `Display` has a code to scan or a text to type. The engine draws the code from `qr`. `text` beside it is a second way for a person who cannot scan.
 - `expiresAt` is the end that the provider gives. A bridge leaves it out if the provider gives none. `cutoff` is the end that the engine sets.
 - `Input` asks for something new. `Unlock` asks for the secret of a session that is already there. The bridge stores neither a password nor a PIN.

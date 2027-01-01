@@ -56,5 +56,5 @@ export const pooled = async (options: Partial<PoolOptions> = {}, change: (accoun
     const { state, until } = await Effect.runPromise(pool.health(account));
     return { state, isDue: until !== undefined };
   };
-  return { place, logs, pool, use, close, plant, directoryOf, healthOf, sessionOf: (account: string) => keeperOf(account).held(), starts: (account: string) => linesOf(mark).filter((line) => line === `start ${account}`).length, pids, notes: () => linesOf(mark) };
+  return { place, logs, pool, use, close, plant, directoryOf, healthOf, sessionOf: (account: string) => keeperOf(account).held(), starts: (account: string) => linesOf(mark).filter((line) => line === `start ${account}`).length, pids, beside: () => linesOf(`${starts}-beside`), keeperOf: (account: string) => keeperOf(account).keeper, notes: () => linesOf(mark) };
 };
