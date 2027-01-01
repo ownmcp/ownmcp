@@ -347,7 +347,7 @@ describe("the dispatcher over the proof exchange", () => {
     const redirected: ToolResultError = { _tag: "Redirected" };
     expect({ redirect: { first: redirect.first, claims: redirect.claims, mutations: redirect.mutations }, cooldown: { ...cooldown, attempts: cooldown.attempts.length, later: cooldown.later.length }, declared: { first: declared.first, claims: declared.claims, mutations: declared.mutations } }).toEqual({
       redirect: { first: redirected, claims: [["settled", "rejected"]], mutations: 0 },
-      cooldown: { first: until, again: until, sentAgain: 0, claims: [["settled", "rejected"]], attempts: 1, later: 0, history: ["cooldown"], mutations: 0 },
+      cooldown: { first: until, again: until, sentAgain: 0, claims: [["settled", "rejected"]], attempts: 1, browsers: ["desktop"], later: 0, history: ["cooldown"], mutations: 0 },
       declared: { first: fallback, claims: [["settled", "rejected"]], mutations: 0 },
     });
   });
@@ -381,7 +381,7 @@ describe("the dispatcher over the proof exchange", () => {
     const alone = await written(signedInA, probeAt(origin), false, beforeWrite.length + 1);
     const resumed = await written(signedInA, probeAt(origin), false, beforeWrite.length + 1, { intents: ["intent-1", "intent-1"], answers: [...beforeWrite, signedInA, reply(201, {})] });
     expect({ alone, resumed: { first: resumed.first, later: resumed.later, claims: resumed.claims, mutations: resumed.mutations } }).toEqual({
-      alone: { first: refused, again: undefined, sentAgain: 0, later: [], claims: [["settled", "rejected"]], attempts: [{ state: "rejected", retry: "as_is" }], history: ["sessionLost"], mutations: 0 },
+      alone: { first: refused, again: undefined, sentAgain: 0, later: [], claims: [["settled", "rejected"]], attempts: [{ state: "rejected", retry: "as_is" }], browsers: ["desktop"], history: ["sessionLost"], mutations: 0 },
       resumed: { first: refused, later: [{ status: 201 }, { duplicateOf: expect.any(String), outcome: "committed" }], claims: [["settled", "rejected"], ["settled", "committed"]], mutations: 1 },
     });
   });
@@ -410,7 +410,7 @@ describe("the dispatcher over the proof exchange", () => {
       const resumed = await written(lost, proof, false, Number.POSITIVE_INFINITY, { intents: ["intent-1", "intent-1"], answers: wholeSend });
       const away: ToolResultError = { _tag: "NetworkUnavailable" };
       expect({ alone, resumed: { first: resumed.first, later: resumed.later, claims: resumed.claims, mutations: resumed.mutations } }).toEqual({
-        alone: { first: away, again: undefined, sentAgain: 0, later: [], claims: [["settled", "rejected"]], attempts: [{ state: "rejected", retry: "as_is" }], history: ["outcomeUnknown"], mutations: 0 },
+        alone: { first: away, again: undefined, sentAgain: 0, later: [], claims: [["settled", "rejected"]], attempts: [{ state: "rejected", retry: "as_is" }], browsers: ["desktop"], history: ["outcomeUnknown"], mutations: 0 },
         resumed: { first: away, later: [{ status: 201 }, { duplicateOf: expect.any(String), outcome: "committed" }], claims: [["settled", "rejected"], ["settled", "committed"]], mutations: 1 },
       });
     },
@@ -420,6 +420,11 @@ describe("the dispatcher over the proof exchange", () => {
     const { first, later, claims, attempts, mutations } = await written(signedInA, probeAt(origin), false, Number.POSITIVE_INFINITY, { intents: ["intent-1", "intent-1"], answers: [lost] });
     const unknown: ToolResultError = { _tag: "OutcomeUnknown" };
     expect({ first, later, claims, attempts, mutations }).toEqual({ first: unknown, later: [unknown, unknown], claims: [["dispatched", "maybe_committed"]], attempts: [{ state: "maybe_committed", retry: "check_first" }], mutations: 1 });
+  });
+
+  test.each(routes)("%s Chrome: a write is recorded with the browser that sent it", async (route) => {
+    const sent = await dispatchedOver([...beforeWrite, signedInA, reply(201, {})], sending, probeAt(origin), false, Number.POSITIVE_INFINITY, [], 1, { bound: (double, proof) => executorOver(route, double, proof) });
+    expect({ first: sent.first, browsers: sent.browsers }).toEqual({ first: { status: 201 }, browsers: [route === "own" ? "desktop" : "companion"] });
   });
 
   test("a proof that outlasts the time ceiling inside the write leaves the outcome unknown with no mutation", async () => {

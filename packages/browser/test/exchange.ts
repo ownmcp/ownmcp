@@ -266,9 +266,10 @@ export const dispatchedOver = (answers: ReadonlyArray<Answer>, called: Called, p
           const entries = yield* Effect.orDie(journal.claims);
           const claims = entries.map(({ state, outcome }) => [state, outcome]);
           const attempts = yield* Effect.forEach(entries, ({ id }) => Effect.map(Effect.orDie(journal.attemptOf(id)), Option.getOrUndefined));
+          const browsers = yield* Effect.forEach(entries, ({ id, scope }) => Effect.map(Effect.orDie(journal.attemptInScope(scope, id)), (found) => Option.getOrUndefined(found)?.executor));
           const history = (yield* Effect.orDie(journal.extract(session.account))).map(({ result }) => result);
           const mutations = double.sent.filter((sent) => sent.url.endsWith("/messages") && sent.send).length;
-          return { first, again, sentAgain, later, claims, attempts, history, mutations };
+          return { first, again, sentAgain, later, claims, attempts, browsers, history, mutations };
         }),
       { generation: "fresh" },
     );
