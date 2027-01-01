@@ -262,6 +262,21 @@ for (const width of [1120, 390]) {
       await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
     });
 
+    test("allowing writes marks the actions it adds New until the change is saved", async ({ page }) => {
+      await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan-consulting");
+      const fresh = page.locator("[data-action]").filter({ has: page.getByText("New", { exact: true }) });
+      const named = () => fresh.evaluateAll((rows) => rows.map((each) => each.getAttribute("data-action")).sort());
+      await expect(row(page, "save_job")).toBeVisible();
+      await expect(fresh).toHaveCount(0);
+      await section(page, "write").locator("[data-slot=select-trigger]").press("Enter");
+      await page.getByRole("option", { name: "Allowed", exact: true }).click();
+      await expect.poll(named).toEqual(["follow_company", "save_job"]);
+      await page.getByRole("button", { name: "Save" }).click();
+      await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+      await expect(row(page, "save_job").getByRole("checkbox")).toBeChecked();
+      await expect(fresh).toHaveCount(0);
+    });
+
     test("Save sends one client grant with the read revision and the accepted action per checked account", async ({ page }) => {
       await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan", { newTools: "off", known: unknownOne });
       await chip(page, "All").click();
