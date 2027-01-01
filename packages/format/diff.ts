@@ -6,6 +6,7 @@ import { continuationOf, runCase } from "./replay.ts";
 import { sameJson } from "./request.ts";
 import type { Json } from "./source.ts";
 import { summarizeTool, type ToolSummary } from "./summary.ts";
+import { toolSchemasOf } from "./tool-schema.ts";
 
 type JsonObject = { readonly [name: string]: Json };
 
@@ -147,8 +148,12 @@ const resultOf = (task: Task, operations: ReadonlyMap<string, CompiledOperation>
       const detail = output(task.detail);
       return detail && { schema: { type: "object", properties: { items: { type: "array", items: detail.schema, maxItems: task.cap } }, required: ["items"], additionalProperties: false }, definitions: detail.definitions };
     }
+    default:
+      return undefined;
   }
 };
+
+const visitKinds: ReadonlySet<Task["kind"]> = new Set(["page", "sections", "write", "press"]);
 
 const operationsOf = (recipe: CompiledRecipe, task: Task) =>
   rolesOf(task).flatMap(([, id]) => {
@@ -158,7 +163,14 @@ const operationsOf = (recipe: CompiledRecipe, task: Task) =>
 
 const contractsOf = (recipe: CompiledRecipe): ReadonlyMap<string, Contract> =>
   new Map(
-    Object.entries(recipe.document.tools).flatMap(([name, { description, task }]) => {
+    Object.entries(recipe.document.tools).flatMap(([name, tool]): ReadonlyArray<readonly [string, Contract]> => {
+      const { description, task } = tool;
+      if (visitKinds.has(task.kind) || tool.given !== undefined) {
+        const schemas = toolSchemasOf(recipe, name, { description, task, ...(tool.given === undefined ? {} : { given: tool.given }) });
+        if (Result.isFailure(schemas)) return [];
+        const input = relocated(schemas.success.input.document, "");
+        return [[name, { input, parts: [input], unsupported: [], result: relocated(schemas.success.output.document, ""), description }]];
+      }
       const result = resultOf(task, recipe.operations);
       return result === undefined ? [] : [[name, { ...inputOf(operationsOf(recipe, task)), result, description }] as const];
     }),
