@@ -57,10 +57,10 @@ test.describe("the list", () => {
       "LinkedInalex-morgan-consultingThis devicePaused",
       "WhatsApp+1 415 555 0132This deviceSigned out",
       "LinkedInsam-leeThis deviceDisconnected",
-      "LinkedInsam-lee-studioThis deviceDeleting",
+      "LinkedInsam-lee-studioThis deviceNot deleted yet",
     ]);
     await expect(rows.getByRole("button", { name: /^Resume/ })).toHaveAccessibleName("Resume alex-morgan-consulting");
-    expect(await Promise.all((await rows.all()).map(dotColour))).toEqual(["grey", "green", "grey", "red", "grey", "grey"]);
+    expect(await Promise.all((await rows.all()).map(dotColour))).toEqual(["grey", "green", "grey", "red", "grey", "red"]);
   });
 
   test("a site that cannot be read costs its own rows the name and the logo and leaves the others complete", async ({ page }) => {
@@ -75,7 +75,7 @@ test.describe("the list", () => {
       "LinkedInalex-morgan-consultingThis devicePaused",
       "+1 415 555 0132This deviceSigned out",
       "LinkedInsam-leeThis deviceDisconnected",
-      "LinkedInsam-lee-studioThis deviceDeleting",
+      "LinkedInsam-lee-studioThis deviceNot deleted yet",
     ]);
     expect(await Promise.all((await rows.all()).map((row) => row.locator("[data-slot=integration-logo]").count()))).toEqual([0, 1, 1, 0, 1, 1]);
     await expect(failure).toHaveCount(0);
