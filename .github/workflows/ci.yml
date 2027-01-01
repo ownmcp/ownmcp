@@ -235,6 +235,17 @@ jobs:
           else
             bun run e2e:runner
           fi
+      - &test-the-page-reader-against-the
+        name: Test the page reader against the fixture site
+        if: env.LEFT_THE_SUITES != 'true'
+        timeout-minutes: 15
+        run: |
+          bash .github/chrome-stable.sh
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash .github/with-openbox.sh bun run e2e:reader
+          else
+            bun run e2e:reader
+          fi
       - &compare-the-chrome-build
         name: Compare the Chrome build with the one at the job start
         if: ${{ !cancelled() && runner.os == 'macOS' && env.LEFT_THE_TEST != 'true' }}
@@ -657,6 +668,7 @@ jobs:
       - *save-keyring-debs
       - *test-the-chrome-executor-against-the
       - *test-the-browser-runner-against-the
+      - *test-the-page-reader-against-the
       - *test-one-chrome-per-account-against
       - *record
 
@@ -850,6 +862,8 @@ jobs:
       - *test-the-chrome-executor-against-the
       - *compare-the-chrome-build
       - *test-the-browser-runner-against-the
+      - *compare-the-chrome-build
+      - *test-the-page-reader-against-the
       - *compare-the-chrome-build
       - *test-one-chrome-per-account-against
       - *save-bun
