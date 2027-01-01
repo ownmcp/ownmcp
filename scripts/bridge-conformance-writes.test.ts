@@ -9,6 +9,7 @@ import { MessageId, PersonId, ThreadId } from "../packages/bridge-sdk/identity.t
 import type { Bridge } from "../packages/bridge-sdk/index.ts";
 import type { DeleteRequest, EditRequest, Posted, PostRequest } from "../packages/bridge-sdk/post.ts";
 import { fileProbes } from "./bridge-conformance-files.ts";
+import { lookupProbes } from "./bridge-conformance-lookup.ts";
 import { writeProbes } from "./bridge-conformance-posts.ts";
 import { sessionProbes } from "./bridge-conformance-session.ts";
 import { casesFolder, generalCases, operationProblems, probeReport, readSuites, runCase, sampleOf } from "./bridge-conformance.ts";
@@ -260,6 +261,55 @@ describe.concurrent("an own post whose id comes without a time", () => {
     const timed: Candidate = { ...defaultCandidate, without: ["posts without a time", "edit times", "edits without a time"] };
     const undeclared = await Promise.all(["own-post-without-a-time", "own-edit", "own-edit-without-a-time"].map((id) => alone(Effect.map(runCase(timed, general(id), "linked", briefly), (verdict) => verdict.undeclared))));
     expect(undeclared.map((missing) => missing.length)).toEqual([1, 1, 1]);
+  });
+});
+
+const telling = (change: (connection: Connection, tell: (event: BridgeEvent) => Effect.Effect<unknown>) => Partial<Connection>) =>
+  connectedAs((connection) => {
+    const more = Effect.runSync(Queue.unbounded<BridgeEvent>());
+    return { ...change(connection, (event) => Queue.offer(more, event)), events: Stream.merge(connection.events, Stream.fromQueue(more)) };
+  });
+
+describe.concurrent("what the bridge tells after an own write without an answer", () => {
+  const played = (candidate: Candidate, probes: typeof fileProbes, name: string) => alone(Effect.map(probeReport(candidate, "linked", { longest: briefly, sample }, probes.filter((probe) => probe.name === name)), ({ lines }) => lines));
+
+  test("fails if the bridge calls an edit unknown that the ended session refused, and tells of it", async () => {
+    const unsure = telling(({ edit }, tell) =>
+      edit === undefined
+        ? {}
+        : {
+            edit: (request) =>
+              Effect.flatMap(edit(request), (outcome) =>
+                outcome._tag === "Rejected" ? Effect.as(tell(live({ _tag: "MessageEdited", thread: request.thread, messageId: request.messageId, content: { text: request.content.text, mentions: [] } })), { _tag: "Unknown", request: request.id } as const) : Effect.succeed(outcome),
+              ),
+          },
+    );
+    expect(await played(unsure, sessionProbes, "refused-session-and-edit")).toEqual(["FAIL Every platform, route linked, probe refused-session-and-edit: edit write-2: the service did not take it, and the bridge told of it"]);
+  });
+
+  test("fails if the bridge names a message once the same post comes again", async () => {
+    const asked = new Set<string>();
+    const hopeful = telling(({ post }, tell) =>
+      post === undefined
+        ? {}
+        : {
+            post: (request) =>
+              Effect.suspend(() => {
+                const isAgain = asked.has(request.id);
+                asked.add(request.id);
+                return Effect.tap(post(request), () => (isAgain ? tell(linkedByTheClock(request, "message-9", sample.self)) : Effect.void));
+              }),
+          },
+    );
+    expect(await played(hopeful, fileProbes, "upload-with-the-status-502")).toEqual(["FAIL Every platform, route linked, probe upload-with-the-status-502: post write-1: the service did not take it, and the bridge told of it"]);
+  });
+
+  test("an own post that expires names the end that the service gives, and the report names both", async () => {
+    const posted = { id: MessageId.make(sample.mine.id), timestamp: DateTime.makeUnsafe(sample.mine.at), authorId: PersonId.make(sample.self), contentState: "expiring", expiresAt: DateTime.makeUnsafe("2001-01-01T00:00:00.000Z") } as const;
+    const early = telling(({ post }, tell) =>
+      post === undefined ? {} : { post: (request) => Effect.tap(post(request), ({ _tag }) => (_tag === "Unknown" ? tell({ _tag: "PostLinked", request: request.id, posted: { ...posted, thread: request.thread } }) : Effect.void)) },
+    );
+    expect(await played(early, lookupProbes, "lookup-of-an-expiring-post")).toEqual([`FAIL Every platform, route linked, probe lookup-of-an-expiring-post: post write-1: the bridge told the end 2001-01-01T00:00:00.000Z, and only ${sample.later.at} is right`]);
   });
 });
 

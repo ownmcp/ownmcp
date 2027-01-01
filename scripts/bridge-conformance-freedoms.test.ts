@@ -7,7 +7,7 @@ const sample = sampleOf(readSuites(casesFolder).filter(({ platform }) => platfor
 
 const oneIn = 3;
 
-const places = ["probe upload-during-another-one", "probe two-posts-at-once", "probe events-in-two-chats", "case own-edit"];
+const places = ["probe upload-during-another-one", "probe two-posts-at-once", "probe events-in-two-chats", "case own-edit", "case own-post-without-a-time"];
 
 test("the check passes each bridge that uses what the contract leaves open", async () => {
   const cells = rightCells(sample);

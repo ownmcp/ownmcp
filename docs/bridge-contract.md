@@ -140,7 +140,7 @@ Mentions count in UTF-16 units of the text as it arrived. `validMentions` leaves
 - Without a time from the provider, the bridge reports a `live` `SyncGap` for the chat in place of `PostLinked`, and `findPost` fails.
 - `contentState` of `Posted` is `expiring` for a message that goes away by itself, with `expiresAt` if the provider gives the time.
 - OwnMCP saves a message sent with `post` itself. If an operation of the bridge itself sends a message, the bridge reports its `MessageCreated`.
-- If the provider does not report an own edit or deletion back, the bridge reports `MessageEdited` or `MessageDeleted` before `Submitted`. An own edit has no `timestamp` if the provider gives none. The same holds for an own deletion. An own edit has the text and the mentions of its request, and `attachments` missing or empty.
+- If the provider does not report an own edit or deletion back, the bridge reports `MessageEdited` or `MessageDeleted` before `Submitted`. An own edit has no `timestamp` if the provider gives none. The same holds for an own deletion. An own edit has the text and the mentions of its request. It leaves `attachments` out, or names the files that the message still has, because an empty list takes the saved files away.
 - After an `Unknown` the bridge reports the events of the write once it learns that the provider took it, still without a second send.
 - A write ends with its connection. One that has not left answers `Rejected` with `Transport` and `retry: "retry"`, and one that may have left answers `Unknown`.
 - A bridge links a message to a write by an id, never by equal text, author or time.
