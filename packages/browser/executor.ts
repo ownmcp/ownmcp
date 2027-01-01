@@ -5,6 +5,8 @@ import {
   type ExecutorFailure,
   type Identity,
   OriginDenied,
+  type PageVisit,
+  type PageVisited,
   type ProbeRole,
   type Proof,
   ProofFailed,
@@ -19,10 +21,11 @@ import {
   type Sign,
   UpstreamChanged,
 } from "@ownmcp.dev/core/executor";
-import { Duration, Effect, Fiber, Option, PubSub, Schema, Semaphore } from "effect";
+import { Clock, Duration, Effect, Fiber, Option, PubSub, Schema, type Scope, Semaphore } from "effect";
 import { attach, browserOf, type Session } from "./cdp.ts";
 import type { BrowserFailure } from "./errors.ts";
 import { expressionOf, markerOf, type PageOutcome, type PageRequest } from "./page.ts";
+import type { PageReader } from "./page/reader.ts";
 import { proofIn, qualified, returned, sameRequest, wrapped } from "./proof.ts";
 import type { Event, Generation } from "./supervisor.ts";
 
@@ -41,6 +44,7 @@ export type Binding = {
   readonly timeLimit?: number;
   readonly moved?: Effect.Effect<void>;
   readonly witness?: Witness;
+  readonly reader?: Effect.Effect<PageReader, SessionUnavailable, Scope.Scope>;
 };
 
 export type AppChromeExecutor = {
@@ -48,7 +52,10 @@ export type AppChromeExecutor = {
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;
   readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
   readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
+  readonly visit: (visit: PageVisit) => Effect.Effect<PageVisited, ExecutorFailure>;
 };
+
+const visitWithin = 45_000;
 
 export type Watched = Pick<SessionRequest, "unpaused" | "heard">;
 
@@ -280,6 +287,44 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
         }
       });
 
+    const sentTo = (landing: string): SessionReply => ({ status: 302, headers: {}, body: "", redirect: landing });
+
+    const landed = (reply: SessionReply, seen: (sign: Sign) => Effect.Effect<void>) =>
+      Effect.catch(Effect.asVoid(binding.proof.decode(reply, undefined)), (failure) =>
+        failure._tag === "Rejected" && failure.sign !== undefined ? Effect.andThen(seen(failure.sign), Effect.fail(wrapped(failure))) : Effect.void,
+      );
+
+    const { reader } = binding;
+
+    const visit = (identity: Identity, { operation, url, page, limit, pager, ...request }: PageVisit): Effect.Effect<PageVisited, ExecutorFailure> =>
+      Effect.gen(function* () {
+        if (reader === undefined || identity._tag === "Anonymous") return yield* new UpstreamChanged({ operation });
+        if (request.account !== account) return yield* changed;
+        const { unpaused = Effect.void, heard = () => Effect.void } = request;
+        const signedIn = Effect.flatMap(authority(operation, identity), (context) => proved(context, identity, request));
+        yield* signedIn;
+        yield* unpaused;
+        const seen = yield* witness;
+        const found = yield* Effect.gen(function* () {
+          const open = yield* reader;
+          const notAfter = (yield* Clock.currentTimeMillis) + visitWithin;
+          return yield* open.visit({ operation, url, page, notAfter, ...(limit === undefined ? {} : { limit }), ...(pager === undefined ? {} : { pager }) });
+        }).pipe(Effect.scoped, Effect.catchTag("PageNotDrawn", () => Effect.fail(unavailable)));
+        const landedAt = (landing: string) => landed(sentTo(landing), seen);
+        if (found.kind === "status") {
+          const reply = { status: found.status, headers: found.headers, body: "" };
+          yield* landedAt(found.landing);
+          yield* heard(reply);
+          return { kind: "reply", reply };
+        }
+        if (found.kind === "elsewhere") {
+          yield* landedAt(found.landing);
+          return { kind: "reply", reply: sentTo(found.landing) };
+        }
+        yield* signedIn;
+        return found.kind === "read" ? found : found.kind === "absent" ? { kind: "absent" } : { kind: "changed" };
+      });
+
     const replied = (identity: Identity, request: SessionRequest, effect: "read" | "write") =>
       Effect.flatMap(run(identity, request, true, effect), (reply) => (reply === undefined ? Effect.fail(new ReplyLost({ operation: request.operation })) : Effect.succeed(reply)));
 
@@ -290,6 +335,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
         prepare: (request) => Effect.asVoid(run(identity, request, false, "write")),
         read: (request) => replied(identity, request, "read"),
         write: (request) => replied(identity, request, "write"),
+        visit: (request) => visit(identity, request),
       }),
     } satisfies AppChromeTab;
   });
