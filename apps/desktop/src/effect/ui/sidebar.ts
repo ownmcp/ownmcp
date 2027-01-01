@@ -437,7 +437,7 @@ export const SidebarEdge = <Msg>(
   h.div
     .class(
       cn(
-        "absolute inset-y-0 -end-1 z-30 w-2 cursor-col-resize touch-none outline-hidden after:absolute after:inset-y-0 after:start-[3px] after:w-0.5 hover:after:bg-sidebar-border focus-visible:after:bg-sidebar-ring data-resizing:after:bg-sidebar-border",
+        "absolute inset-y-0 -end-1 z-30 w-2 cursor-col-resize touch-none outline-hidden after:absolute after:pointer-events-none after:inset-y-2 after:start-0.5 after:w-4 after:rounded-s-2xl after:border-s-2 after:border-transparent hover:after:border-sidebar-border focus-visible:after:border-sidebar-ring data-resizing:after:border-sidebar-border",
         options.class
       )
     )
