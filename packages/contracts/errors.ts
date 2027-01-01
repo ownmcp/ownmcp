@@ -1,4 +1,5 @@
 import { DateTime, Option, Record, Schema, SchemaIssue } from "effect";
+import { Gap, LogGeneration, Position } from "./feed.ts";
 import { ClosedProfile } from "./profile.ts";
 
 const roundTrips = (text: string) => Option.exists(DateTime.make(text), (at) => DateTime.formatIso(at) === text);
@@ -52,11 +53,19 @@ export const NextAction = Schema.Union([
 
 export type NextAction = typeof NextAction.Type;
 
+const HistoryRestart = { restartFrom: Position };
+
+const SourceGap = { reason: Schema.Literal("source_gap"), gap: Gap };
+
+const LogRetired = { reason: Schema.Literal("log_retired"), logGeneration: LogGeneration };
+
 export const CatalogError = Schema.Union([
   Schema.TaggedStruct("RateLimited", Deadline),
   Schema.TaggedStruct("RateLimited", { reason: Schema.Literals(["shareExpired", "requestAllowance"]) }),
   Schema.TaggedStruct("OutsideSchedule", { opensAt: Schema.Struct(Deadline) }),
   Schema.TaggedStruct("OutsideSchedule", { reason: Schema.Literals(["noRule", "noJointOpening"]) }),
+  Schema.TaggedStruct("EventRangeUnavailable", SourceGap),
+  Schema.TaggedStruct("EventRangeUnavailable", LogRetired),
   Schema.TaggedUnion({
     SignedOut: { account: Schema.optionalKey(Schema.String) },
     InputInvalid: { details: Schema.NonEmptyArray(Detail), paths: Schema.optionalKey(Schema.Array(JsonPointer)), profile: Schema.optionalKey(ClosedProfile), alsoEnds: Schema.optionalKey(Schema.Array(Schema.String)), read: Schema.optionalKey(SettingsRead), reason: Schema.optionalKey(InputInvalidReason) },
@@ -78,6 +87,7 @@ export const CatalogError = Schema.Union([
     DesktopAppNotRunning: {},
     InstallationUnavailable: {},
     AssistantDisconnected: {},
+    AssistantOutdated: {},
     AccountPaused: {},
     AccountDisconnected: { accounts: Schema.NonEmptyArray(Schema.String) },
     AccountRequired: { choices: Schema.optionalKey(Schema.Array(Schema.String)) },
@@ -111,6 +121,7 @@ export const CatalogError = Schema.Union([
     AccountLimitReached: {},
     BrowserMissing: { reason: Schema.Literals(["absent", "version", "channel"]) },
     ReceiptUnavailable: {},
+    EventHistoryExpired: HistoryRestart,
   }),
 ]);
 
@@ -266,6 +277,7 @@ export const catalog = {
     summary: "The user disconnected this assistant from OwnMCP on purpose. This is no fault, so do not try again. Only the user can connect it again, in the OwnMCP app under Assistants.",
     next: askTheUser,
   },
+  AssistantOutdated: { code: "assistant_outdated", summary: "This assistant's connection to OwnMCP is not up to date, so it gets no stored data. Nothing was changed. Quit the assistant and open it again.", next: askTheUser },
   AccountPaused: { code: "account_paused", summary: "The account is paused.", next: askTheUser },
   AccountDisconnected: {
     code: "account_disconnected",
@@ -337,6 +349,16 @@ export const catalog = {
   AccountLimitReached: { code: "account_limit_reached", summary: "This version connects one account per site, and one is connected.", next: askTheUser },
   BrowserMissing: { code: "browser_missing", summary: "No usable Google Chrome is on this device.", details: (error) => engineText(browserReasons[error.reason]), next: askTheUser },
   ReceiptUnavailable: { code: "receipt_unavailable", summary: "No sign-in of this id is running, and its result is no longer kept.", next: askTheUser },
+  EventHistoryExpired: {
+    code: "event_history_expired",
+    summary: "This position no longer works, because what you may read here changed or the kept history does not reach it. Take a new snapshot of this account, then read the events from the position of that snapshot.",
+    next: correctInput,
+  },
+  EventRangeUnavailable: {
+    code: "event_range_unavailable",
+    summary: "OwnMCP does not hold the events right after this position. Take a new snapshot of this account, then read the events from the position of that snapshot.",
+    next: correctInput,
+  },
 } as const satisfies Entries;
 
 const entries: Entries = catalog;
@@ -406,9 +428,18 @@ export const isToolResultError = (error: CatalogError): error is ToolResultError
 
 const metaFields = <C extends ToolResultClass>(errorClass: C) => ({ class: Schema.Literal(errorClass), code: Schema.Literal(catalog[errorClass].code), nextAction: NextAction });
 
+const recoveryClasses = ["EventHistoryExpired", "EventRangeUnavailable"] as const;
+
+type DetailedClass = "InputInvalid" | (typeof recoveryClasses)[number];
+
+const isPlain = (errorClass: ToolResultClass): errorClass is Exclude<ToolResultClass, DetailedClass> => errorClass !== "InputInvalid" && !recoveryClasses.some((recovery) => recovery === errorClass);
+
 export const ErrorMeta = Schema.Union([
   Schema.Struct({ ...metaFields("InputInvalid"), details: Schema.Struct({ paths: Schema.Array(JsonPointer), read: Schema.optionalKey(SettingsRead), reason: Schema.optionalKey(InputInvalidReason) }) }),
-  ...toolResultClasses.filter((errorClass): errorClass is Exclude<ToolResultClass, "InputInvalid"> => errorClass !== "InputInvalid").map((errorClass) => Schema.Struct(metaFields(errorClass))),
+  Schema.Struct({ ...metaFields("EventHistoryExpired"), details: Schema.Struct(HistoryRestart) }),
+  Schema.Struct({ ...metaFields("EventRangeUnavailable"), details: Schema.Struct(SourceGap) }),
+  Schema.Struct({ ...metaFields("EventRangeUnavailable"), details: Schema.Struct(LogRetired) }),
+  ...toolResultClasses.filter(isPlain).map((errorClass) => Schema.Struct(metaFields(errorClass))),
 ]);
 
 export const errorMeta = "ownmcp/error";
@@ -421,14 +452,32 @@ export type ToolResult = {
 
 const encodeErrorMeta = Schema.encodeSync(ErrorMeta);
 
+const metaOf = (error: ToolResultError, nextAction: NextAction): typeof ErrorMeta.Type => {
+  switch (error._tag) {
+    case "InputInvalid":
+      return { class: error._tag, code: catalog.InputInvalid.code, nextAction, details: { paths: error.paths ?? [], ...(error.read === undefined ? {} : { read: error.read }), ...(error.reason === undefined ? {} : { reason: error.reason }) } };
+    case "EventHistoryExpired":
+      return { class: error._tag, code: catalog[error._tag].code, nextAction, details: { restartFrom: error.restartFrom } };
+    case "EventRangeUnavailable": {
+      const named = { class: error._tag, code: catalog[error._tag].code, nextAction };
+      return error.reason === "source_gap" ? { ...named, details: { reason: error.reason, gap: error.gap } } : { ...named, details: { reason: error.reason, logGeneration: error.logGeneration } };
+    }
+    default:
+      return { class: error._tag, code: catalog[error._tag].code, nextAction };
+  }
+};
+
+const detailLine = ({ origin, text }: Detail) => `${detailLabels[origin]}: ${quoted(text)}`;
+
 export const toToolResult = (error: ToolResultError): ToolResult => {
   const { summary, details, nextAction } = explain(error);
-  const code = catalog[error._tag].code;
-  const lines = [`${error._tag} (${code}): ${summary}`, ...details.map(({ origin, text }) => `${detailLabels[origin]}: ${quoted(text)}`), `Engine advice: ${instructionOf(nextAction)}`];
+  const meta = encodeErrorMeta(metaOf(error, nextAction));
+  const recovery = "details" in meta && meta.class !== "InputInvalid" ? engineText(`Recovery: ${JSON.stringify(meta.details)}`) : [];
+  const lines = [`${error._tag} (${meta.code}): ${summary}`, ...[...details, ...recovery].map(detailLine), `Engine advice: ${instructionOf(nextAction)}`];
   return {
     isError: true,
     content: [{ type: "text", text: lines.join("\n") }],
-    _meta: { [errorMeta]: encodeErrorMeta(error._tag === "InputInvalid" ? { class: error._tag, code: catalog.InputInvalid.code, nextAction, details: { paths: error.paths ?? [], ...(error.read === undefined ? {} : { read: error.read }), ...(error.reason === undefined ? {} : { reason: error.reason }) } } : { class: error._tag, code, nextAction }) },
+    _meta: { [errorMeta]: meta },
   };
 };
 

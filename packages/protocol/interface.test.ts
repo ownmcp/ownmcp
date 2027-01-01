@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Result } from "effect";
-import { maxPrefaceBytes, preface, readPreface, type Route } from "./interface.ts";
+import { fencePreface, maxPrefaceBytes, newFenceToken, preface, readPreface, type Route } from "./interface.ts";
 
 const encoder = new TextEncoder();
 
@@ -15,8 +15,8 @@ const chunked = (chunks: readonly Uint8Array[]) =>
 const routed = async (chunks: readonly Uint8Array[]) => {
   const outcome = await Effect.runPromise(Effect.result(readPreface(chunked(chunks))));
   if (Result.isFailure(outcome)) return { refused: outcome.failure.reason };
-  const { route, profile, installation } = outcome.success;
-  return { route, profile, ...(installation === undefined ? {} : { installation }), rest: await new Response(outcome.success.readable).text() };
+  const { route, profile, installation, fence } = outcome.success;
+  return { route, profile, ...(installation === undefined ? {} : { installation }), ...(fence === undefined ? {} : { fence }), rest: await new Response(outcome.success.readable).text() };
 };
 
 const frame = encoder.encode('{"jsonrpc":"2.0","id":1,"method":"server/discover"}\n');
@@ -36,6 +36,13 @@ describe("the route preface", () => {
     expect(await routed([preface("mcp", profile), frame])).toEqual({ route: "mcp", profile, rest: new TextDecoder().decode(frame) });
   });
 
+  test("binds the longest profile, the installation and the fence token of an MCP preface", async () => {
+    const profile = `w${"0".repeat(30)}k`;
+    const installation = "abcdefghijklmnopqrstuvwxyz";
+    const fence = newFenceToken();
+    expect(await routed([preface("mcp", profile, installation, fence), frame])).toEqual({ route: "mcp", profile, installation, fence, rest: new TextDecoder().decode(frame) });
+  });
+
   test("binds the longest profile and the installation of an MCP preface", async () => {
     const profile = `w${"0".repeat(30)}k`;
     const installation = "abcdefghijklmnopqrstuvwxyz";
@@ -46,9 +53,26 @@ describe("the route preface", () => {
     expect(await routed([preface("mcp", undefined, "a2345a2345a2345a2345a2345a"), frame])).toEqual({ route: "mcp", profile: undefined, installation: "a2345a2345a2345a2345a2345a", rest: new TextDecoder().decode(frame) });
   });
 
+  test("binds a fence token without a profile and an installation", async () => {
+    const fence = newFenceToken();
+    expect(await routed([preface("mcp", undefined, undefined, fence), frame])).toEqual({ route: "mcp", profile: undefined, fence, rest: new TextDecoder().decode(frame) });
+  });
+
+  test("names the fence route with its token and keeps the first frame for it", async () => {
+    const fence = newFenceToken();
+    expect(await routed([new Uint8Array([...fencePreface(fence), ...frame])])).toEqual({ route: "fence", profile: undefined, fence, rest: new TextDecoder().decode(frame) });
+  });
+
+  test("gives a new token of 128 bits at each call", () => {
+    const tokens = Array.from({ length: 100 }, newFenceToken);
+    expect({ different: new Set(tokens).size, hexadecimal: tokens.every((token) => /^[0-9a-f]{32}$/u.test(token)) }).toEqual({ different: 100, hexadecimal: true });
+  });
+
   const installation = "a".repeat(26);
 
-  type Named = { readonly route: Route; readonly profile: string | undefined; readonly installation?: string };
+  const fence = "0123456789abcdef".repeat(2);
+
+  type Named = { readonly route: Route; readonly profile: string | undefined; readonly installation?: string; readonly fence?: string };
 
   test.each<readonly [string, string, Named]>([
     ["alone", "mcp later=1", { route: "mcp", profile: undefined }],
@@ -56,15 +80,26 @@ describe("the route preface", () => {
     ["after the profile", "mcp work later=1", { route: "mcp", profile: "work" }],
     ["before the installation", `mcp work later=1 installation=${installation}`, { route: "mcp", profile: "work", installation }],
     ["after the installation", `mcp work installation=${installation} later=1`, { route: "mcp", profile: "work", installation }],
+    ["before the fence token", `mcp work later=1 fence=${fence}`, { route: "mcp", profile: "work", fence }],
+    ["between the fence token and the installation", `mcp work fence=${fence} later=1 installation=${installation}`, { route: "mcp", profile: "work", installation, fence }],
     ["with a hyphen in its name and signs in its value", "mcp much-later=~!=/+", { route: "mcp", profile: undefined }],
     ["twice", "rpc later=1 later=2", { route: "rpc", profile: undefined }],
     ["whose name begins like a known one", "mcp installation-source=1", { route: "mcp", profile: undefined }],
+    ["whose name begins like the fence", "mcp fence-kind=1", { route: "mcp", profile: undefined }],
     ["that fills the longest line", `rpc later=${"a".repeat(maxPrefaceBytes - "ownmcp rpc later=\n".length)}`, { route: "rpc", profile: undefined }],
   ])("passes over a named word of a later version %s", async (_, words, named) => {
     expect(await routed([encoder.encode(`ownmcp ${words}\n`), frame])).toEqual({ ...named, rest: new TextDecoder().decode(frame) });
   });
 
   test.each([
+    ["a fence route without a token", [encoder.encode("ownmcp fence\n")], "the preface names no route"],
+    ["a fence route with a token of 31 digits", [encoder.encode(`ownmcp fence ${"a".repeat(31)}\n`)], "the preface names no route"],
+    ["a fence route with a second word", [encoder.encode(`ownmcp fence ${"a".repeat(32)} work\n`)], "the preface names no route"],
+    ["a fence token with a capital", [encoder.encode(`ownmcp mcp fence=${"A".repeat(32)}\n`)], "the preface names no route"],
+    ["a fence token on the RPC route", [encoder.encode(`ownmcp rpc fence=${"a".repeat(32)}\n`)], "the preface names no route"],
+    ["a fence token of 31 digits before a later word", [encoder.encode(`ownmcp mcp fence=${"a".repeat(31)} later=1\n`)], "the preface names no route"],
+    ["an empty fence token", [encoder.encode("ownmcp mcp fence=\n")], "the preface names no route"],
+    ["two fence tokens", [encoder.encode(`ownmcp mcp fence=${"a".repeat(32)} fence=${"a".repeat(32)}\n`)], "the preface names no route"],
     ["an installation on the RPC route", [encoder.encode(`ownmcp rpc installation=${"a".repeat(26)}\n`)], "the preface names no route"],
     ["an installation of 25 letters", [encoder.encode(`ownmcp mcp work installation=${"a".repeat(25)}\n`)], "the preface names no route"],
     ["an installation with a digit outside base32", [encoder.encode(`ownmcp mcp work installation=${"a".repeat(25)}1\n`)], "the preface names no route"],

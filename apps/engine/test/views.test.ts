@@ -122,6 +122,11 @@ const addressIn = async (client: Client) => {
   return address;
 };
 
+const urisIn = (listing: unknown) => {
+  const listed = at(listing, "result", "resources");
+  return Array.isArray(listed) ? listed.map((resource) => String(at(resource, "uri"))).toSorted() : [];
+};
+
 const resourceNotices = (client: Client) => client.notices().filter((method) => method === "notifications/resources/list_changed").length;
 
 const viewArriving = async (recipe: CompiledRecipe, profile: string, address: string) => {
@@ -153,7 +158,7 @@ describe("the views of a recipe through the engine", () => {
     expect({ writes: marks(true), reads: marks(false), provider: names.includes("send_message"), registry: names.includes("ownmcp_settings_set") }).toEqual({ writes: ['["model"]'], reads: ["null"], provider: true, registry: true });
   });
 
-  test("a client without the tools of a view sees what it sees on a recipe without a view, also when the view arrives, and a client with them gets the view and one notice", async () => {
+  test("a client without the tools of a view sees what it sees on a recipe without a view, also when the view arrives, and a client with them gets the view and one notice beside the address of the account and its own", async () => {
     const address = await addressIn(await (await engineWith(titled)).connected("default"));
     const hidden = await viewArriving(titled, "local", address);
     expect(hidden).toEqual(await viewArriving(viewless, "local", address));
@@ -161,9 +166,9 @@ describe("the views of a recipe through the engine", () => {
     expect({
       before: shown.before,
       discoveries: [shown.after.discovery, shown.later.discovery],
-      after: { listed: at(shown.after.resources, "result", "resources", "0", "uri"), read: at(shown.after.read, "result", "contents", "0", "uri") },
+      after: { listed: urisIn(shown.after.resources), read: at(shown.after.read, "result", "contents", "0", "uri") },
       notices: shown.notices.filter((method) => method === "notifications/resources/list_changed").length,
-    }).toEqual({ before: hidden.before, discoveries: [hidden.after.discovery, hidden.later.discovery], after: { listed: address, read: address }, notices: 1 });
+    }).toEqual({ before: hidden.before, discoveries: [hidden.after.discovery, hidden.later.discovery], after: { listed: [address, "ownmcp://events/site/a"].toSorted(), read: address }, notices: 2 });
   });
 
   test("a grant that loses the tools of a view ends its reads on the open connection with one notice", async () => {

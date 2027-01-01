@@ -1,4 +1,5 @@
-import { mcpPath, withoutStore } from "@ownmcp.dev/front/server";
+import type { ListenRefusal } from "@ownmcp.dev/front/leaving";
+import { mcpPath, refusedRequest, withoutStore } from "@ownmcp.dev/front/server";
 import { classOf } from "@ownmcp.dev/core/log";
 import { ByteSize, Cause, Duration, Effect, Option } from "effect";
 import { HttpIncomingMessage, HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -24,6 +25,8 @@ const refused = (status: number, message: string, data?: { readonly limit: numbe
 export const maxBodyBytes = 1_048_576;
 
 const tooLarge = refused(413, `The request body exceeds ${maxBodyBytes} bytes`, { limit: maxBodyBytes });
+
+export const refusedListen = (request: string, { status, ...refusal }: ListenRefusal) => HttpServerResponse.jsonUnsafe(refusedRequest(request, refusal), { status });
 
 const exceeds = ({ reason }: HttpServerError.HttpServerError) => reason._tag === "RequestParseError" && reason.reason === "BodyTooLarge";
 

@@ -11,7 +11,7 @@ OwnMCP cannot open one of these two files in its data folder. The file is missin
 - accounts.sqlite, directly in the data folder
 - fence.db, in the folder fence inside the data folder
 
-If you moved the file or have a backup, you keep your data. Quit OwnMCP, put the file back in its place, then open OwnMCP again. Part 3 says where the data folder is.
+If you moved the file or have a backup, you keep your data. Quit OwnMCP, put the file back in its place, then open OwnMCP again. Part 3 says where the data folder is. If an older copy of a file came back, an assistant that follows an account can keep things that OwnMCP no longer has, and can miss changes that came after. A new snapshot repairs both.
 
 If OwnMCP says that the key is missing, a backup of the file does not help. Restore a backup of your keychain, your keyring or Credential Manager, then open OwnMCP again.
 
