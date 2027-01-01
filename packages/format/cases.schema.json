@@ -351,320 +351,738 @@
                   "additionalProperties": false
                 }
               },
+              "unique": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
               "exchanges": {
                 "type": "array",
                 "items": {
-                  "type": "object",
-                  "properties": {
-                    "request": {
+                  "anyOf": [
+                    {
                       "type": "object",
                       "properties": {
-                        "method": {
-                          "type": "string",
-                          "enum": [
-                            "GET",
-                            "POST",
-                            "PUT",
-                            "PATCH",
-                            "DELETE"
-                          ]
-                        },
-                        "url": {
-                          "type": "string"
-                        },
-                        "headers": {
+                        "request": {
                           "type": "object",
-                          "additionalProperties": {
-                            "type": "string"
-                          }
+                          "properties": {
+                            "method": {
+                              "type": "string",
+                              "enum": [
+                                "GET",
+                                "POST",
+                                "PUT",
+                                "PATCH",
+                                "DELETE"
+                              ]
+                            },
+                            "url": {
+                              "type": "string"
+                            },
+                            "headers": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "body": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "json"
+                                      ]
+                                    },
+                                    "value": {}
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "value"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "form"
+                                      ]
+                                    },
+                                    "fields": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "name": {
+                                            "type": "string"
+                                          },
+                                          "value": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "name",
+                                          "value"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "fields"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "url"
+                          ],
+                          "additionalProperties": false
                         },
-                        "body": {
+                        "reply": {
                           "anyOf": [
                             {
                               "type": "object",
                               "properties": {
-                                "kind": {
-                                  "type": "string",
-                                  "enum": [
-                                    "json"
+                                "status": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 100,
+                                      "maximum": 599
+                                    },
+                                    {
+                                      "type": "number",
+                                      "enum": [
+                                        999
+                                      ]
+                                    }
                                   ]
                                 },
-                                "value": {}
+                                "headers": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "redirect": {
+                                  "type": "string"
+                                },
+                                "json": {}
                               },
                               "required": [
-                                "kind",
-                                "value"
+                                "status",
+                                "json"
                               ],
                               "additionalProperties": false
                             },
                             {
                               "type": "object",
                               "properties": {
-                                "kind": {
-                                  "type": "string",
-                                  "enum": [
-                                    "form"
+                                "status": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 100,
+                                      "maximum": 599
+                                    },
+                                    {
+                                      "type": "number",
+                                      "enum": [
+                                        999
+                                      ]
+                                    }
                                   ]
                                 },
-                                "fields": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "name": {
-                                        "type": "string"
-                                      },
-                                      "value": {
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "name",
-                                      "value"
-                                    ],
-                                    "additionalProperties": false
+                                "headers": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "string"
                                   }
+                                },
+                                "redirect": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
-                                "kind",
-                                "fields"
+                                "status",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 100,
+                                      "maximum": 599
+                                    },
+                                    {
+                                      "type": "number",
+                                      "enum": [
+                                        999
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "headers": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "redirect": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "status"
                               ],
                               "additionalProperties": false
                             }
                           ]
+                        },
+                        "repeat": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 100,
+                                      "maximum": 599
+                                    },
+                                    {
+                                      "type": "number",
+                                      "enum": [
+                                        999
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "headers": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "redirect": {
+                                  "type": "string"
+                                },
+                                "json": {}
+                              },
+                              "required": [
+                                "status",
+                                "json"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 100,
+                                      "maximum": 599
+                                    },
+                                    {
+                                      "type": "number",
+                                      "enum": [
+                                        999
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "headers": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "redirect": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "status",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 100,
+                                      "maximum": 599
+                                    },
+                                    {
+                                      "type": "number",
+                                      "enum": [
+                                        999
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "headers": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "redirect": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "status"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ],
+                          "description": "The reply of the site to the same write sent a second time after the site applied it. Chrome sends a write again when it loses the connection before the reply. A repeat that counts as committed must give the same result as the reply. Include the id that the site assigns, such as the id of a message, in the output of the operation: without it, the test cannot see a second message."
                         }
                       },
                       "required": [
-                        "method",
-                        "url"
+                        "request"
                       ],
                       "additionalProperties": false
                     },
-                    "reply": {
-                      "anyOf": [
-                        {
+                    {
+                      "type": "object",
+                      "properties": {
+                        "page": {
                           "type": "object",
                           "properties": {
-                            "status": {
-                              "anyOf": [
-                                {
-                                  "type": "integer",
-                                  "minimum": 100,
-                                  "maximum": 599
-                                },
-                                {
-                                  "type": "number",
-                                  "enum": [
-                                    999
-                                  ]
-                                }
-                              ]
-                            },
-                            "headers": {
-                              "type": "object",
-                              "additionalProperties": {
-                                "type": "string"
-                              }
-                            },
-                            "redirect": {
+                            "url": {
                               "type": "string"
                             },
-                            "json": {}
-                          },
-                          "required": [
-                            "status",
-                            "json"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "status": {
-                              "anyOf": [
-                                {
-                                  "type": "integer",
-                                  "minimum": 100,
-                                  "maximum": 599
-                                },
-                                {
-                                  "type": "number",
-                                  "enum": [
-                                    999
-                                  ]
-                                }
-                              ]
-                            },
-                            "headers": {
-                              "type": "object",
-                              "additionalProperties": {
-                                "type": "string"
-                              }
-                            },
-                            "redirect": {
-                              "type": "string"
-                            },
-                            "text": {
-                              "type": "string"
+                            "number": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
                             }
                           },
                           "required": [
-                            "status",
-                            "text"
+                            "url"
                           ],
                           "additionalProperties": false
                         },
-                        {
+                        "read": {
                           "type": "object",
                           "properties": {
-                            "status": {
-                              "anyOf": [
-                                {
-                                  "type": "integer",
-                                  "minimum": 100,
-                                  "maximum": 599
-                                },
-                                {
-                                  "type": "number",
-                                  "enum": [
-                                    999
-                                  ]
-                                }
-                              ]
+                            "landing": {
+                              "type": "string"
                             },
-                            "headers": {
+                            "fields": {
                               "type": "object",
                               "additionalProperties": {
                                 "type": "string"
                               }
                             },
-                            "redirect": {
-                              "type": "string"
+                            "regions": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "text": {
+                                    "type": "string"
+                                  },
+                                  "links": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string"
+                                        },
+                                        "name": {
+                                          "type": "string"
+                                        },
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "url": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "name"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "cut": {
+                                    "type": "boolean",
+                                    "enum": [
+                                      true
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "text",
+                                  "links"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "entries": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "kept": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "unsettled": {
+                              "type": "boolean",
+                              "enum": [
+                                true
+                              ]
                             }
                           },
                           "required": [
-                            "status"
+                            "landing",
+                            "fields",
+                            "regions",
+                            "entries"
                           ],
                           "additionalProperties": false
                         }
-                      ]
-                    },
-                    "repeat": {
-                      "anyOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "status": {
-                              "anyOf": [
-                                {
-                                  "type": "integer",
-                                  "minimum": 100,
-                                  "maximum": 599
-                                },
-                                {
-                                  "type": "number",
-                                  "enum": [
-                                    999
-                                  ]
-                                }
-                              ]
-                            },
-                            "headers": {
-                              "type": "object",
-                              "additionalProperties": {
-                                "type": "string"
-                              }
-                            },
-                            "redirect": {
-                              "type": "string"
-                            },
-                            "json": {}
-                          },
-                          "required": [
-                            "status",
-                            "json"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "status": {
-                              "anyOf": [
-                                {
-                                  "type": "integer",
-                                  "minimum": 100,
-                                  "maximum": 599
-                                },
-                                {
-                                  "type": "number",
-                                  "enum": [
-                                    999
-                                  ]
-                                }
-                              ]
-                            },
-                            "headers": {
-                              "type": "object",
-                              "additionalProperties": {
-                                "type": "string"
-                              }
-                            },
-                            "redirect": {
-                              "type": "string"
-                            },
-                            "text": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "status",
-                            "text"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "status": {
-                              "anyOf": [
-                                {
-                                  "type": "integer",
-                                  "minimum": 100,
-                                  "maximum": 599
-                                },
-                                {
-                                  "type": "number",
-                                  "enum": [
-                                    999
-                                  ]
-                                }
-                              ]
-                            },
-                            "headers": {
-                              "type": "object",
-                              "additionalProperties": {
-                                "type": "string"
-                              }
-                            },
-                            "redirect": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "status"
-                          ],
-                          "additionalProperties": false
-                        }
+                      },
+                      "required": [
+                        "page",
+                        "read"
                       ],
-                      "description": "The reply of the site to the same write sent a second time after the site applied it. Chrome sends a write again when it loses the connection before the reply. A repeat that counts as committed must give the same result as the reply. Include the id that the site assigns, such as the id of a message, in the output of the operation: without it, the test cannot see a second message."
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "page": {
+                          "type": "object",
+                          "properties": {
+                            "url": {
+                              "type": "string"
+                            },
+                            "number": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "url"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "absent": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        }
+                      },
+                      "required": [
+                        "page",
+                        "absent"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "page": {
+                          "type": "object",
+                          "properties": {
+                            "url": {
+                              "type": "string"
+                            },
+                            "number": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "url"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "failed": {
+                          "type": "string",
+                          "enum": [
+                            "SignedOut",
+                            "InputInvalid",
+                            "RateLimited",
+                            "OutsideSchedule",
+                            "Cooldown",
+                            "DeviceBusy",
+                            "OriginDenied",
+                            "UpstreamChanged",
+                            "OutcomeUnknown",
+                            "AnswerUnreadable",
+                            "EngineStopped",
+                            "AttemptRejected",
+                            "AttemptOpen",
+                            "Redirected",
+                            "GrantDenied",
+                            "RecipeRemoved",
+                            "IntegrationUnavailable",
+                            "ResultTooLarge",
+                            "RequestTooLarge",
+                            "DesktopAppNotRunning",
+                            "InstallationUnavailable",
+                            "AssistantDisconnected",
+                            "AccountPaused",
+                            "AccountDisconnected",
+                            "AccountRequired",
+                            "CursorExpired",
+                            "SettingRefused",
+                            "StorageFull",
+                            "StoreLocked",
+                            "StoreMissing",
+                            "NetworkUnavailable",
+                            "SettingsConflict",
+                            "SettingHistoryUnavailable",
+                            "SessionChanged",
+                            "SessionUnavailable",
+                            "UnicodeUnavailable",
+                            "CarrierUnavailable",
+                            "StoreRefused",
+                            "AccountCheckpoint",
+                            "RequestDenied",
+                            "NameInUse",
+                            "InvalidConfig",
+                            "ConfigUnreadable",
+                            "ReadOnly",
+                            "NotSaved",
+                            "InstalledCommandMissing",
+                            "InstalledCommandFailed",
+                            "ClientRegistrationChanged",
+                            "ClientRegistrationBusy",
+                            "ConnectionEnded",
+                            "AccountIdentityMismatch",
+                            "AccountIdentityUnverified",
+                            "AccountLimitReached",
+                            "BrowserMissing",
+                            "ReceiptUnavailable"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "page",
+                        "failed"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "press": {
+                          "type": "object",
+                          "properties": {
+                            "url": {
+                              "type": "string"
+                            },
+                            "number": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "url"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "did": {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                            },
+                            "fields": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "text",
+                                      "number",
+                                      "choice",
+                                      "choices",
+                                      "suggestion",
+                                      "checkbox"
+                                    ]
+                                  },
+                                  "required": {
+                                    "type": "boolean"
+                                  },
+                                  "value": {
+                                    "type": "string"
+                                  },
+                                  "options": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "problem": {
+                                    "type": "string",
+                                    "enum": [
+                                      "missing",
+                                      "not_named",
+                                      "unknown_field",
+                                      "unknown_option"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "label",
+                                  "kind",
+                                  "required"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "state"
+                          ],
+                          "additionalProperties": false,
+                          "description": "What the page showed after the press. Without it, the answer was lost after the press."
+                        }
+                      },
+                      "required": [
+                        "press"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "press": {
+                          "type": "object",
+                          "properties": {
+                            "url": {
+                              "type": "string"
+                            },
+                            "number": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "url"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "failed": {
+                          "type": "string",
+                          "enum": [
+                            "SignedOut",
+                            "InputInvalid",
+                            "RateLimited",
+                            "OutsideSchedule",
+                            "Cooldown",
+                            "DeviceBusy",
+                            "OriginDenied",
+                            "UpstreamChanged",
+                            "OutcomeUnknown",
+                            "AnswerUnreadable",
+                            "EngineStopped",
+                            "AttemptRejected",
+                            "AttemptOpen",
+                            "Redirected",
+                            "GrantDenied",
+                            "RecipeRemoved",
+                            "IntegrationUnavailable",
+                            "ResultTooLarge",
+                            "RequestTooLarge",
+                            "DesktopAppNotRunning",
+                            "InstallationUnavailable",
+                            "AssistantDisconnected",
+                            "AccountPaused",
+                            "AccountDisconnected",
+                            "AccountRequired",
+                            "CursorExpired",
+                            "SettingRefused",
+                            "StorageFull",
+                            "StoreLocked",
+                            "StoreMissing",
+                            "NetworkUnavailable",
+                            "SettingsConflict",
+                            "SettingHistoryUnavailable",
+                            "SessionChanged",
+                            "SessionUnavailable",
+                            "UnicodeUnavailable",
+                            "CarrierUnavailable",
+                            "StoreRefused",
+                            "AccountCheckpoint",
+                            "RequestDenied",
+                            "NameInUse",
+                            "InvalidConfig",
+                            "ConfigUnreadable",
+                            "ReadOnly",
+                            "NotSaved",
+                            "InstalledCommandMissing",
+                            "InstalledCommandFailed",
+                            "ClientRegistrationChanged",
+                            "ClientRegistrationBusy",
+                            "ConnectionEnded",
+                            "AccountIdentityMismatch",
+                            "AccountIdentityUnverified",
+                            "AccountLimitReached",
+                            "BrowserMissing",
+                            "ReceiptUnavailable"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "press",
+                        "failed"
+                      ],
+                      "additionalProperties": false
                     }
-                  },
-                  "required": [
-                    "request"
-                  ],
-                  "additionalProperties": false
+                  ]
                 }
               }
             },

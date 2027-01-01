@@ -887,8 +887,8 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
       return Effect.mapError(Effect.provideContext(Effect.andThen(verified(tool, effect), isWrite(binding) ? running : Effect.andThen(unpaused, running)), context), named);
     };
 
-    const dispatcherOf = (operationFor: (tool: string) => Effect.Effect<Operation, ToolResultError>): Dispatcher => ({
-      dispatch: ({ tool, input }) => Effect.flatMap(operationFor(tool), (binding) => answeredBy(tool, binding, input)),
+    const dispatcherOf = (operationFor: (tool: string, input: Schema.Json) => Effect.Effect<Operation, ToolResultError>): Dispatcher => ({
+      dispatch: ({ tool, input }) => Effect.flatMap(operationFor(tool, input), (binding) => answeredBy(tool, binding, input)),
     });
     return dispatcherOf;
   });

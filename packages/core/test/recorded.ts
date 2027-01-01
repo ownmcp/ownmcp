@@ -33,7 +33,7 @@ export const recorded = (replayCase: ReplayCase) => {
       const exchange = replayCase.exchanges[next];
       next += 1;
       const concrete = method === undefined ? undefined : { method, url: request.url, headers: { ...request.headers, ...cookies }, body: bodyOf(request.body) };
-      if (exchange === undefined || concrete === undefined || !matches(exchange.request, concrete)) {
+      if (exchange === undefined || !("request" in exchange) || concrete === undefined || !matches(exchange.request, concrete)) {
         strays.push(JSON.stringify(concrete));
         return Effect.fail(new UpstreamChanged({ operation: request.operation }));
       }

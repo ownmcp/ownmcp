@@ -2,6 +2,7 @@ import { pointerOf, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import type { Attribution, RowAttribution } from "@ownmcp.dev/contracts/result";
 import { authorshipOf, type CompiledOperation, type CompiledRecipe, type Entity, type Operand, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, signInMayHaveChanged, statusErrorOf, type Tool, translateInput } from "@ownmcp.dev/format/document";
 import { pageOf } from "@ownmcp.dev/format/evidence";
+import { chosenTask } from "@ownmcp.dev/format/input";
 import { canonicalJson } from "@ownmcp.dev/format/json";
 import type { AuthorSchema } from "@ownmcp.dev/format/profile";
 import { answerDigest } from "@ownmcp.dev/format/registry";
@@ -9,8 +10,11 @@ import { pageCodec } from "@ownmcp.dev/format/replay";
 import { buildRequest } from "@ownmcp.dev/format/request";
 import { type Body, bodyOf, compileSelector, evaluate, readBody, select } from "@ownmcp.dev/format/selector";
 import type { Json } from "@ownmcp.dev/format/source";
+import { matchedOutcomes } from "@ownmcp.dev/format/outcome";
+import { type Part, partsOf } from "@ownmcp.dev/format/parts";
 import { toolSchemasOf } from "@ownmcp.dev/format/tool-schema";
-import { type SummaryFailure, summarizeTool, type ToolSummary } from "@ownmcp.dev/format/summary";
+import { operandValueOf, slotValueOf } from "@ownmcp.dev/format/values";
+import { type SummaryFailure, summarizeTask, type ToolSummary } from "@ownmcp.dev/format/summary";
 import { Effect, Option, Result, Schema } from "effect";
 import { type Binding, cooldownUntil, type Limits, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
 import type { MirrorRule } from "./mirror-answers.ts";
@@ -47,6 +51,7 @@ export type CompileFailure =
   | { readonly _tag: "OriginsMixed"; readonly tool: string; readonly origins: ReadonlyArray<string> }
   | { readonly _tag: "RoleUnthreaded"; readonly tool: string; readonly role: RoleName; readonly from: RoleName }
   | { readonly _tag: "ConditionMissing"; readonly pointers: readonly [string, ...Array<string>] }
+  | { readonly _tag: "PartMissing"; readonly parts: readonly [Part, ...Array<Part>] }
   | { readonly _tag: "ProbeUnbuilt"; readonly origin: string; readonly operation: string }
   | { readonly _tag: "ShapeRefused"; readonly tool: string; readonly refusals: Refusals };
 
@@ -91,8 +96,12 @@ const objectRooted = (schema: AuthorSchema): schema is AuthorSchema & { readonly
 const refusalOf = (refused: Refused): ToolResultError =>
   refused === "InputInvalid" ? { _tag: "InputInvalid", details: [{ origin: "core", text: "The input does not fit the recipe's request for this tool." }] } : { _tag: refused };
 
+const builtParts: ReadonlySet<Part["name"]> = new Set([]);
+
 export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, policy: unknown = {}): Result.Result<CompiledTools, CompileFailure> => {
   const { document } = recipe;
+  const [missing, ...furtherMissing] = partsOf(document).filter(({ name }) => !builtParts.has(name));
+  if (missing !== undefined) return Result.fail({ _tag: "PartMissing", parts: [missing, ...furtherMissing] });
 
   const operationOf = (id: string): CompiledOperation => {
     const operation = recipe.operations.get(id);
@@ -126,7 +135,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       if (slot === undefined) return declaration.paging?.kind === "cursor" && declaration.paging.slot === name ? cursor : undefined;
       switch (slot.from) {
         case "input":
-          return own(input, slot.field);
+          return slotValueOf(slot, input);
         case "binding":
           return subject;
         case "role": {
@@ -134,6 +143,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           return isObject(output) ? own(output, slot.field) : undefined;
         }
         case "auth":
+        case "unique":
           return undefined;
       }
     };
@@ -151,7 +161,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       ...(sent === undefined ? {} : { body: sent }),
       ...(Object.keys(built.success.headers).length === 0 ? {} : { headers: built.success.headers }),
       ...(Object.keys(cookieHeaders).length === 0 ? {} : { cookieHeaders }),
-      ...(declaration.condition === undefined ? {} : { subject: { provider: declaration.condition.provider, mismatch: declaration.condition.mismatch } }),
+      ...(declaration.condition === undefined || declaration.condition === "exclusive_session" ? {} : { subject: { provider: declaration.condition.provider, mismatch: declaration.condition.mismatch } }),
       ...(replied === undefined ? {} : { subject: { reply: replied.path } }),
     });
   };
@@ -222,13 +232,15 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
   const operandOf = (operand: Operand, input: JsonObject, roles: ReadonlyMap<RoleName, Json>): Json | undefined => {
     switch (operand.from) {
       case "input":
-        return own(input, operand.field);
+        return operandValueOf(operand, input);
       case "role": {
         const output = roles.get(operand.role);
         return isObject(output) ? own(output, operand.field) : undefined;
       }
       case "binding":
         return context.subject;
+      case "unique":
+        return undefined;
       case "const":
         return operand.value;
     }
@@ -236,17 +248,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
 
   const decodeWrite = (operation: CompiledOperation) => (reply: SessionReply, input: JsonObject, roles: ReadonlyMap<RoleName, Json>) =>
     Effect.gen(function* () {
-      const body = readBody(reply.body);
-      const matched = (operation.declaration.outcomes ?? []).filter(({ status, equal = {} }) => {
-        const statuses = typeof status === "number" ? [status] : status;
-        return (
-          statuses.includes(reply.status) &&
-          Object.entries(equal).every(([pointer, operand]) => {
-            const [observed, expected] = [selected(body, pointer), operandOf(operand, input, roles)];
-            return observed !== undefined && expected !== undefined && sameJson(observed, expected);
-          })
-        );
-      });
+      const matched = matchedOutcomes(operation.declaration.outcomes ?? [], { status: reply.status, text: reply.body }, (operand) => operandOf(operand, input, roles));
       const outcomes = new Set(matched.map(({ outcome }) => outcome));
       const [only] = outcomes;
       if (signInMayHaveChanged(operation.declaration, reply.status) || outcomes.size !== 1 || only === undefined || only === "unknown") {
@@ -337,8 +339,18 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
   const withRows = (rows: ((output: Json) => ReadonlyArray<RowAttribution>) | undefined, outputOf: (value: Json) => ReadonlyArray<Json>) =>
     rows === undefined ? {} : { rows: (value: Json) => outputOf(value).flatMap(rows) };
 
-  const compileTool = (name: string, tool: Tool): Result.Result<Binding, CompileFailure> => {
-    const summarized = summarizeTool(recipe, name, policy);
+  const compileTool = (name: string, { given, ...tool }: Tool): Result.Result<Binding, CompileFailure> => {
+    const first = compileTask(name, tool, { ...tool, ...(given === undefined ? {} : { given }) });
+    if (given === undefined) return first;
+    return Result.flatMap(Result.all({ first, second: compileTask(name, { ...tool, task: given.task }, { ...tool, given }) }), ({ first: always, second }): Result.Result<Binding, CompileFailure> => {
+      if (always.origin !== second.origin) return Result.fail({ _tag: "OriginsMixed", tool: name, origins: [always.origin, second.origin] });
+      if (always.task.kind === "tokenThenWrite" || second.task.kind === "tokenThenWrite") throw new Error(`The tool ${name} with two tasks holds a write.`);
+      return Result.succeed({ ...(always as ReadBinding), given: { sets: (raw) => Result.match(translateInput(tool, raw), { onFailure: () => false, onSuccess: (input) => isObject(input) && Object.hasOwn(input, given.field) }), binding: second as ReadBinding } });
+    });
+  };
+
+  const compileTask = (name: string, tool: Tool, whole: Tool): Result.Result<Binding, CompileFailure> => {
+    const summarized = summarizeTask(recipe, name, tool, policy);
     if (Result.isFailure(summarized)) return Result.fail(summarized.failure);
     const summary: ToolSummary = summarized.success;
     const roles = rolesOf(tool.task).map(([role, id]) => [role, operationOf(id)] as const);
@@ -359,7 +371,8 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       const stray = used.find((from) => !(threaded.get(role) ?? []).includes(from));
       if (stray !== undefined) return Result.fail({ _tag: "RoleUnthreaded", tool: name, role, from: stray });
     }
-    const inputFor = (raw: Json) => inputOf(tool, operations, raw);
+    const chosenFor = (raw: Json) => Result.flatMap(Result.filterOrFail(translateInput(whole, raw), isObject, () => "InputInvalid" as const), (input) => chosenTask(recipe, whole, input));
+    const inputFor = (raw: Json) => (whole.given === undefined ? inputOf(tool, operations, raw) : Result.flatMap(chosenFor(raw), () => inputOf(tool, operations, raw)));
     const signedOut = document.auth.kind !== "anonymous" && context.subject === undefined;
     const screening = context.subject ?? "subject";
     const allowance = { invocation: summary.maxHandoffs, roles: Object.fromEntries(summary.roles.map(({ operation }) => [operation, summary.roles.filter((role) => role.operation === operation).reduce((total, role) => total + role.maxHandoffs, 0)])) };
@@ -488,6 +501,11 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         };
         return Result.succeed(binding);
       }
+      case "page":
+      case "sections":
+      case "write":
+      case "press":
+        return Result.fail({ _tag: "PartMissing", parts: [{ name: task.kind, pointer: pointerOf(["tools", name, "task"]) }] });
     }
   };
 
