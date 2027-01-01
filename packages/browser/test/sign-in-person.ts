@@ -26,7 +26,14 @@ const menuCommand = ({ letter, title }: (typeof menuEntries)[keyof typeof menuEn
 
 const white = 0xffffff;
 
-const accepting = { once: ["Tab", "space"], always: ["shift+Tab", "space", "Tab", "Tab", "space"] } as const;
+const reachesOpen = { once: ["Tab"], always: ["shift+Tab", "space", "Tab", "Tab"] } as const;
+
+const betweenPressesMs = 1_000;
+
+const keys = async (...pressed: ReadonlyArray<string>) => {
+  const child = Bun.spawn(["xdotool", "key", "--delay", "300", ...pressed], { stdin: "ignore", stdout: "ignore", stderr: "inherit", timeout: 20_000 });
+  if ((await child.exited) !== 0) throw new Error(`the keys ${pressed.join(", ")} were not pressed`);
+};
 
 export const personAt = (chrome: Generation) => {
   const call = (method: string, params: object = {}, sessionId?: string) => Effect.runPromise(chrome.call(method, params, sessionId)).catch((error: unknown) => Promise.reject(new Error(`${method}: ${String(error)}`)));
@@ -67,17 +74,23 @@ export const personAt = (chrome: Generation) => {
           return false;
         },
         sends: () => evaluate(`document.getElementById("form").submit()`),
-        opensTheProgram: async (address: string, how: keyof typeof accepting) => {
+        opensTheProgram: async (address: string, how: keyof typeof reachesOpen) => {
           const { left = 0, top = 0, width = 0, height = 0 } = (await browserWindow()).bounds;
           const { colourAt } = await import("./user-windows-linux.ts");
-          const isEmpty = async (expected: boolean) => {
-            for (const deadline = Date.now() + 30_000; (colourAt(left + Math.round(width / 2), top + height - 100) === white) !== expected; await Bun.sleep(50)) if (Date.now() > deadline) throw new Error(expected ? "the page was never drawn" : "Chrome never asked about the program");
+          const asks = () => colourAt(left + Math.round(width / 2), top + height - 100) !== white;
+          const within = async (ms: number, expected: boolean) => {
+            for (const deadline = Date.now() + ms; asks() !== expected; await Bun.sleep(50)) if (Date.now() > deadline) return false;
+            return true;
           };
-          await isEmpty(true);
+          if (!(await within(30_000, false))) throw new Error("the page was never drawn");
           await evaluate(`location.href = ${JSON.stringify(address)}`);
-          await isEmpty(false);
-          const child = Bun.spawn(["xdotool", "key", "--delay", "300", ...accepting[how]], { stdin: "ignore", stdout: "ignore", stderr: "inherit", timeout: 20_000 });
-          if ((await child.exited) !== 0) throw new Error("Chrome's question was not answered");
+          if (!(await within(30_000, true))) throw new Error("Chrome never asked about the program");
+          await keys(...reachesOpen[how]);
+          const deadline = Date.now() + 30_000;
+          do {
+            if (Date.now() > deadline) throw new Error("Chrome never took the answer about the program");
+            await keys("space");
+          } while (!(await within(betweenPressesMs, false)));
         },
         chooses: async (entry: keyof typeof menuEntries) => {
           await call("Page.bringToFront", {}, sessionId);
