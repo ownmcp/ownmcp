@@ -493,6 +493,7 @@ export const Setup = Schema.Struct({
     Schema.Array(Schema.Struct({ account: Schema.String, session: Schema.Literals(["signed_in", "signed_out", "unknown"]), store: AccountStore })),
   ),
   relay: Schema.Literal("not_configured"),
+  deletedTextLeft: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 });
 
 export type Setup = typeof Setup.Type;

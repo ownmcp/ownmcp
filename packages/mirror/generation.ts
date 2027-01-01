@@ -388,6 +388,7 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       }
       if (!proof.isSound) {
         yield* failed(slot);
+        yield* Effect.logWarning("The rebuilt search index of a store did not pass its check, so the store leaves it unused.");
         return "failed" as const;
       }
       yield* Effect.ensuring(
@@ -415,7 +416,8 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
         for (;;) {
           const all = yield* rows;
           const current = all.find(isCurrent);
-          if (current === undefined || (yield* sql`SELECT scope FROM entity_leaving LIMIT 1`).length > 0) return "waiting" as const;
+          if (current === undefined) return "stuck" as const;
+          if ((yield* sql`SELECT scope FROM entity_leaving LIMIT 1`).length > 0) return "waiting" as const;
           const other = current.slot === "a" ? "b" : "a";
           const beside = all.find(({ slot }) => slot === other);
           const isHalfEmpty = yield* isEmptying(sql, other);
@@ -431,6 +433,8 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
         }
       }),
     );
+
+  const hasRest = Effect.map(Effect.forEach(slots, (slot) => isMarked(sql, slot)), (marked) => marked.includes(true));
 
   const configuredAtFirst = Effect.gen(function* () {
     for (const slot of slots) {
@@ -462,5 +466,5 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
 
   const reindexed = (slot: Slot) => Effect.map(oneAtATime(rebuilt(slot, true, unchanged)), (outcome) => outcome === "rebuilt");
 
-  return { active, indexed, opened, checked, reindexed, cleaned, configuredAtFirst };
+  return { active, indexed, opened, checked, reindexed, cleaned, hasRest, configuredAtFirst };
 };
