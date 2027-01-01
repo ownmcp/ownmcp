@@ -5,11 +5,12 @@ import { Effect, Schema, Stream } from "effect";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import { runWorker, type WorkerBridge } from "../../src/bridge/worker.ts";
 import { bridge } from "./library.ts";
+import { personBridge } from "./person-bridge.ts";
 import { probeBridge } from "./probe-bridge.ts";
 import { signingBridge } from "./signing-bridge.ts";
 import { isAlive, linesOf } from "./worker.ts";
 
-const Options = Schema.fromJsonString(Schema.Struct({ starts: Schema.optionalKey(Schema.String), bridge: Schema.optionalKey(Schema.Literals(["chat", "probe", "signing"])), service: Schema.optionalKey(Schema.String), mark: Schema.optionalKey(Schema.String) }));
+const Options = Schema.fromJsonString(Schema.Struct({ starts: Schema.optionalKey(Schema.String), bridge: Schema.optionalKey(Schema.Literals(["chat", "person", "probe", "signing"])), service: Schema.optionalKey(Schema.String), mark: Schema.optionalKey(Schema.String) }));
 const { starts, bridge: chosen, service, mark } = Schema.decodeUnknownSync(Options)(process.argv[3] ?? "{}");
 if (starts !== undefined) {
   for (const pid of linesOf(starts).map(Number).filter(isAlive)) appendFileSync(`${starts}-beside`, `${pid}\n`);
@@ -35,6 +36,6 @@ const reported: WorkerBridge = ({ root, folders, wasm }) =>
       }),
   });
 
-const implementations = { chat: () => Effect.succeed(chatBridge), probe: () => Effect.succeed(probeBridge(mark ?? "")), signing: () => Effect.succeed(signingBridge(mark ?? "")) } satisfies Record<string, WorkerBridge>;
+const implementations = { chat: () => Effect.succeed(chatBridge), person: () => Effect.succeed(personBridge(mark ?? "")), probe: () => Effect.succeed(probeBridge(mark ?? "")), signing: () => Effect.succeed(signingBridge(mark ?? "")) } satisfies Record<string, WorkerBridge>;
 
 await runWorker({ [bridge]: chosen === undefined ? reported : implementations[chosen] }, ({ protocol, pathname, search, href }) => (service === undefined ? href : `${protocol === "wss:" ? "ws" : "http"}://${service}${pathname}${search}`));

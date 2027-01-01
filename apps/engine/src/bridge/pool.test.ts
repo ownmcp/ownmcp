@@ -5,7 +5,7 @@ import { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
 import { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { RouteId, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
-import { Clock, DateTime, Duration, Effect, Exit, Fiber, References, Schema, Scope } from "effect";
+import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, References, Schema, Scope } from "effect";
 import { pooled } from "../../test/bridge/pooled.ts";
 import { bridge, registryOf } from "../../test/bridge/library.ts";
 import { isAlive, settled } from "../../test/bridge/worker.ts";
@@ -14,6 +14,7 @@ import { fileFence } from "../fence-file.ts";
 import { bridges } from "./bridges.ts";
 import { isAdmitted } from "./admitted.ts";
 import { fetchLibrary } from "./intake.ts";
+import { limits as standard } from "./limits.ts";
 import type { BridgeAccount, PoolOptions } from "./pool.ts";
 import type { BridgeCalls, Health } from "./remote.ts";
 import { bridgeStops } from "./stops.ts";
@@ -607,6 +608,74 @@ describe("the end of the worker of an account", () => {
     const from = performance.now();
     await close();
     expect({ alive: pids().filter(isAlive), ended: notes().filter((note) => note === "end Success").length, isSoon: performance.now() - from < 6_000 }).toEqual({ alive: [], ended: 5, isSoon: true });
+  }, 60_000);
+});
+
+describe("the work on an account while its worker is away", () => {
+  const working = async (waitMillis = standard.readyMillis) => {
+    const limits = { readyMillis: waitMillis };
+    const place = await pooled({ limits });
+    limits.readyMillis = standard.readyMillis;
+    await Effect.runPromise(place.use("a", read("echo")));
+    const gate = Deferred.makeUnsafe<void>();
+    const began = Deferred.makeUnsafe<number>();
+    const work = Effect.andThen(Effect.suspend(() => Deferred.succeed(began, place.pids().filter(isAlive).length)), Deferred.await(gate));
+    return { ...place, gate, began, work };
+  };
+
+  test("starts once the worker is gone, and a call waits for it and gets the next worker", async () => {
+    const { pool, use, plant, pids, gate, began, work } = await working();
+    plant("a", "slow-end");
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const away = yield* Effect.forkScoped(pool.away("a", Effect.as(work, "done")), { startImmediately: true });
+      const call = yield* Effect.forkScoped(use("a", read("echo", 2)), { startImmediately: true });
+      const alive = yield* Deferred.await(began);
+      yield* Effect.sleep("200 millis");
+      const during = { alive, isWaiting: call.pollUnsafe() === undefined, started: pids().length };
+      yield* Deferred.succeed(gate, undefined);
+      return { during, answers: [yield* Fiber.join(away), yield* Fiber.join(call)], started: pids().length };
+    })));
+    expect(seen).toEqual({ during: { alive: 0, isWaiting: true, started: 1 }, answers: ["done", 2], started: 2 });
+  }, 60_000);
+
+  test("keeps a call no longer than a worker has for its start", async () => {
+    const { pool, use, gate, began, work } = await working(500);
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const away = yield* Effect.forkScoped(pool.away("a", work), { startImmediately: true });
+      yield* Deferred.await(began);
+      const call = yield* Effect.promise(() => failureOf(use("a", read("echo", 2))));
+      const isOver = away.pollUnsafe() !== undefined;
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.join(away);
+      return { call, isOver, next: yield* use("a", read("echo", 3)) };
+    })));
+    expect(seen).toEqual({ call: "SessionUnavailable", isOver: false, next: 3 });
+  }, 60_000);
+
+  test.each([
+    ["fails", Effect.fail("refused")],
+    ["dies", Effect.die("refused")],
+    ["is interrupted", Effect.interrupt],
+  ] as const)("frees the account when it %s", async (_, work) => {
+    const { pool, use } = await working();
+    const ended = await Effect.runPromise(Effect.exit(pool.away("a", work)));
+    expect({ isFailure: Exit.isFailure(ended), next: await Effect.runPromise(use("a", read("echo", 3))) }).toEqual({ isFailure: true, next: 3 });
+  }, 60_000);
+
+  test.each(["retire", "forget"] as const)("gives a waiting call no worker after a %s in the meantime", async (how) => {
+    const { pool, use, pids, gate, began, work } = await working();
+    const seen = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const away = yield* Effect.forkScoped(pool.away("a", work), { startImmediately: true });
+      yield* Deferred.await(began);
+      const call = yield* Effect.forkScoped(Effect.promise(() => failureOf(use("a", read("echo", 2)))), { startImmediately: true });
+      const ending = yield* Effect.forkScoped(pool[how]("a"), { startImmediately: true });
+      yield* Effect.sleep("100 millis");
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.join(away);
+      yield* Fiber.join(ending);
+      return { call: yield* Fiber.join(call), started: pids().length };
+    })));
+    expect(seen).toEqual({ call: "SessionUnavailable", started: 1 });
   }, 60_000);
 });
 

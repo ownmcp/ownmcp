@@ -339,6 +339,20 @@ describe("the attempt of an assistant", () => {
       { assistant: true, named: ["account", "attempt", "state"], person: true },
     ]);
   });
+
+  test("that brings a disconnected account back gets neither its name nor a right to it", async () => {
+    const { account, engine, allows, attemptOf, opens, signsIn, closes, ends, outcome, stateOf } = await withAnn("back");
+    await allows({}, [account]);
+    const access = () => callAction(engine.target, "client access", { principal: { entry: "stdio", profile: "default" } });
+    await callAction(engine.target, "account disconnect", { account });
+    const before = { access: await access(), call: await outcome("whoami", { account }) };
+    const attempt = await attemptOf({ integration });
+    await opens(attempt);
+    signsIn("ann");
+    closes();
+    const end = await ends(attempt);
+    expect({ end, state: await stateOf(account), access: await access(), call: await outcome("whoami", { account }) }).toEqual({ end: { state: "connected", attempt }, state: "active", ...before });
+  });
 });
 
 describe("a sign-in of an assistant that ends on a full disk, at an account that the assistant may not see", () => {
