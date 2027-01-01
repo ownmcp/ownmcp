@@ -561,7 +561,7 @@ export const App = Html.component({
               h.header.class("flex h-12 shrink-0 items-center gap-2 pr-6 pl-[18px]").attrs({ "data-tauri-drag-region": mac ? "" : undefined }).children(
                 mac
                   ? h.div
-                      .class(cn("shrink-0 self-stretch transition-[width,margin] duration-(--sidebar-duration) ease-(--sidebar-ease)", docked ? "-mr-2 w-0" : "w-[62px]"))
+                      .class(cn("w-[62px] shrink-0 self-stretch ease-(--sidebar-ease) md:transition-[width,margin] md:duration-(--sidebar-duration)", docked && "md:-mr-2 md:w-0"))
                       .attrs({ "data-slot": "sidebar-window-controls", "data-tauri-drag-region": "", "aria-hidden": "true" })
                   : null,
                 SidebarTrigger(h, sidebar, {
