@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -27,6 +27,7 @@ export const withData = async <A>(use: (data: string, layout: Layout) => Promise
 export const standInExecutable = (directory: string, mode: string) => {
   const file = path.join(directory, `chrome-${mode}`);
   if (process.platform === "win32") {
+    if (existsSync(`${file}.exe`)) return `${file}.exe`;
     const built = Bun.spawnSync([process.execPath, "build", "--compile", standIn, "--outfile", file], { stdout: "ignore", stderr: "pipe" });
     if (built.exitCode !== 0) throw new Error(`the stand-in did not compile: ${built.stderr.toString()}`);
     return `${file}.exe`;
