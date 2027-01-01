@@ -39,7 +39,7 @@ export const fenceMigrations = {
     yield* sql`CREATE TABLE file (id TEXT PRIMARY KEY, account TEXT NOT NULL, generation TEXT NOT NULL, source TEXT NOT NULL, version TEXT, class TEXT NOT NULL CHECK (class IN ('retained', 'cache')), type TEXT NOT NULL, size INTEGER NOT NULL, committed INTEGER NOT NULL CHECK (committed BETWEEN 0 AND size), sha256 TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('incomplete', 'publishing', 'ready')), path TEXT NOT NULL, inode TEXT, modified TEXT, progressed INTEGER NOT NULL, CHECK ((state = 'incomplete') = (inode IS NULL)), CHECK ((inode IS NULL) = (modified IS NULL)))`;
     yield* sql`CREATE UNIQUE INDEX file_unfinished ON file (account, source) WHERE state <> 'ready'`;
   }),
-  "0013_sign_in_starts": Effect.gen(function* () {
+  "0007_sign_in_starts": Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`CREATE TABLE sign_in_start (attempt TEXT PRIMARY KEY, caller TEXT NOT NULL, arguments TEXT NOT NULL, integration TEXT NOT NULL, account TEXT, number INTEGER, issued INTEGER NOT NULL, publishing INTEGER NOT NULL DEFAULT 0 CHECK (publishing = 0 OR (publishing = 1 AND number IS NOT NULL)), ended INTEGER, result TEXT, CHECK (number IS NULL OR account IS NOT NULL), CHECK ((ended IS NULL) = (result IS NULL)))`;
     yield* sql`CREATE INDEX sign_in_start_ended ON sign_in_start (ended)`;
