@@ -211,7 +211,7 @@ const deedOf = (attempt: ListedAttempt, names: Names): Deed => {
   }
 };
 
-const endedUnstarted = (attempt: ListedAttempt) => attempt.action === "account connect" && !("attempt" in attempt.target) && attempt.outcome.kind === "returned" && attempt.outcome.state === "cancelled";
+const endedUnstarted = (attempt: ListedAttempt) => attempt.action === "account connect" && !("attempt" in attempt.target) && attempt.outcome.kind === "returned" && ["cancelled", "expired", "refused"].includes(attempt.outcome.state);
 
 const endOf = (attempt: ListedAttempt): string | null => {
   const { action, outcome } = attempt;
