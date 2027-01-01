@@ -17,22 +17,11 @@ export const StepId = Words.check(Schema.isMaxCodePoints(64)).annotate({ identif
 
 export type StepId = typeof StepId.Type;
 
-export const PlaceWord = Schema.Union([Schema.Struct({ text: Words }), Schema.Struct({ name: Words })]).annotate({ identifier: "PlaceWord" });
-
-export type PlaceWord = typeof PlaceWord.Type;
-
-const PlaceWords = Schema.NonEmptyArray(PlaceWord);
-
-export const PlaceStep = Schema.Union([Schema.Struct({ any: PlaceWords }), Schema.Struct({ android: PlaceWords, iphone: PlaceWords })]).annotate({ identifier: "PlaceStep" });
-
-export type PlaceStep = typeof PlaceStep.Type;
-
 export const StepPlace = Schema.Struct({
   device: Schema.Literals(["this_device", "other_device"]),
   destination: Schema.String,
   action: Schema.String,
   outcome: Schema.String,
-  steps: Schema.optionalKey(Schema.NonEmptyArray(PlaceStep)),
 }).annotate({ identifier: "StepPlace" });
 
 export type StepPlace = typeof StepPlace.Type;
