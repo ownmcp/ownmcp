@@ -24,7 +24,9 @@ export const answerPartsOf: (input: CompiledRecipe, input2: CompiledOperation) =
         };
     };
     projection: string | ListProjection | {
-        readonly [x: string]: string | ListProjection;
+        readonly [x: string]: string | ListProjection | {
+            readonly join: readonly [string, ...string[]];
+        };
     };
     origin: string;
     method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -38,12 +40,20 @@ export const answerPartsOf: (input: CompiledRecipe, input2: CompiledOperation) =
         readonly [x: string]: {
             readonly from: "input";
             readonly field: string;
+            readonly map?: {
+                readonly [x: string]: string;
+            };
+            readonly as?: "list" | "commas";
+            readonly otherwise?: string;
+        } | {
+            readonly from: "unique";
+            readonly as: "uuid" | "bytes";
         } | {
             readonly from: "auth";
             readonly value: string;
         } | {
             readonly from: "role";
-            readonly role: "read" | "operation" | "write" | "lookup" | "list" | "detail" | "live" | "token";
+            readonly role: "read" | "operation" | "list" | "lookup" | "write" | "live" | "detail" | "token";
             readonly field: string;
         } | {
             readonly from: "binding";
@@ -76,6 +86,9 @@ export interface Authorship {
 export const authorshipOf: (entity: Entity, row: Json, subject: string | undefined) => Authorship;
 
 // @public (undocumented)
+export const changes: (input: RecipeDocument, task: Task) => boolean;
+
+// @public (undocumented)
 export type CheckpointMarker = typeof CheckpointMarker_2.Type;
 
 // @public (undocumented)
@@ -95,6 +108,30 @@ export interface CompiledOperation {
 }
 
 // @public (undocumented)
+export interface CompiledPage {
+    // (undocumented)
+    readonly declaration: PageOperation;
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly input: AuthorSchema;
+    // (undocumented)
+    readonly origin: string;
+}
+
+// @public (undocumented)
+export interface CompiledPress {
+    // (undocumented)
+    readonly declaration: Press;
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly input: AuthorSchema;
+    // (undocumented)
+    readonly origin: string;
+}
+
+// @public (undocumented)
 export interface CompiledRecipe {
     // (undocumented)
     readonly document: RecipeDocument;
@@ -104,6 +141,10 @@ export interface CompiledRecipe {
     readonly operations: ReadonlyMap<string, CompiledOperation>;
     // (undocumented)
     readonly origins: ReadonlyMap<string, AuthOrigin>;
+    // (undocumented)
+    readonly pages: ReadonlyMap<string, CompiledPage>;
+    // (undocumented)
+    readonly presses: ReadonlyMap<string, CompiledPress>;
 }
 
 // @public (undocumented)
@@ -146,6 +187,8 @@ export const normalizeOrigin: (origin: string) => string | undefined;
 export const Operand: Schema.toTaggedUnion<"from", readonly [Schema.Struct<{
     readonly from: Schema.Literal<"input">;
     readonly field: Schema.String;
+    readonly map: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Codec<Schema.Json, Schema.Json, never, never>>>;
+    readonly otherwise: Schema.optionalKey<Schema.Codec<Schema.Json, Schema.Json, never, never>>;
 }>, Schema.Struct<{
     readonly from: Schema.Literal<"role">;
     readonly role: Schema.Literals<readonly ["operation", "lookup", "read", "list", "detail", "live", "token", "write"]>;
@@ -153,6 +196,9 @@ export const Operand: Schema.toTaggedUnion<"from", readonly [Schema.Struct<{
 }>, Schema.Struct<{
     readonly from: Schema.Literal<"binding">;
     readonly value: Schema.Literal<"subject">;
+}>, Schema.Struct<{
+    readonly from: Schema.Literal<"unique">;
+    readonly slot: Schema.String;
 }>, Schema.Struct<{
     readonly from: Schema.Literal<"const">;
     readonly value: Schema.Codec<Schema.Json, Schema.Json, never, never>;
@@ -173,7 +219,7 @@ export const Operation: Schema.Struct<{
             readonly value: Schema.String;
         }>, Schema.Struct<{
             readonly name: Schema.NonEmptyString;
-            readonly tuple: Schema.$Record<Schema.String, Schema.String>;
+            readonly tuple: Schema.$Record<Schema.String, Schema.Codec<TupleValue, TupleValue, never, never>>;
         }>]>>>;
         readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
         readonly body: Schema.optionalKey<Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
@@ -186,6 +232,12 @@ export const Operation: Schema.Struct<{
         readonly slots: Schema.optionalKey<Schema.$Record<Schema.String, Schema.toTaggedUnion<"from", readonly [Schema.Struct<{
             readonly from: Schema.Literal<"input">;
             readonly field: Schema.String;
+            readonly map: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+            readonly as: Schema.optionalKey<Schema.Literals<readonly ["list", "commas"]>>;
+            readonly otherwise: Schema.optionalKey<Schema.String>;
+        }>, Schema.Struct<{
+            readonly from: Schema.Literal<"unique">;
+            readonly as: Schema.Literals<readonly ["uuid", "bytes"]>;
         }>, Schema.Struct<{
             readonly from: Schema.Literal<"auth">;
             readonly value: Schema.String;
@@ -216,13 +268,16 @@ export const Operation: Schema.Struct<{
         readonly next: Schema.String;
         readonly values: Schema.NonEmptyArray<Schema.NonEmptyString>;
     }>]>>;
-    readonly projection: Schema.Union<readonly [Schema.String, Schema.Codec<ListProjection, ListProjection, never, never>, Schema.$Record<Schema.String, Schema.Union<readonly [Schema.String, Schema.Codec<ListProjection, ListProjection, never, never>]>>]>;
+    readonly projection: Schema.Union<readonly [Schema.String, Schema.Codec<ListProjection, ListProjection, never, never>, Schema.$Record<Schema.String, Schema.Union<readonly [Schema.String, Schema.Struct<{
+        readonly join: Schema.NonEmptyArray<Schema.String>;
+    }>, Schema.Codec<ListProjection, ListProjection, never, never>]>>]>;
     readonly output: Schema.Struct<{
         readonly schema: Schema.Codec<Schema.Json, Schema.Json, never, never>;
         readonly entity: Schema.optionalKey<Schema.String>;
     }>;
     readonly effect: Schema.Literals<readonly ["read", "write"]>;
     readonly class: Schema.String;
+    readonly furtherClasses: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
     readonly weight: Schema.Int;
     readonly route: Schema.String;
     readonly batchElement: Schema.optionalKey<Schema.Boolean>;
@@ -239,6 +294,8 @@ export const Operation: Schema.Struct<{
         readonly equal: Schema.optionalKey<Schema.$Record<Schema.String, Schema.toTaggedUnion<"from", readonly [Schema.Struct<{
             readonly from: Schema.Literal<"input">;
             readonly field: Schema.String;
+            readonly map: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Codec<Schema.Json, Schema.Json, never, never>>>;
+            readonly otherwise: Schema.optionalKey<Schema.Codec<Schema.Json, Schema.Json, never, never>>;
         }>, Schema.Struct<{
             readonly from: Schema.Literal<"role">;
             readonly role: Schema.Literals<readonly ["operation", "lookup", "read", "list", "detail", "live", "token", "write"]>;
@@ -247,15 +304,21 @@ export const Operation: Schema.Struct<{
             readonly from: Schema.Literal<"binding">;
             readonly value: Schema.Literal<"subject">;
         }>, Schema.Struct<{
+            readonly from: Schema.Literal<"unique">;
+            readonly slot: Schema.String;
+        }>, Schema.Struct<{
             readonly from: Schema.Literal<"const">;
             readonly value: Schema.Codec<Schema.Json, Schema.Json, never, never>;
         }>]>>>;
-        readonly outcome: Schema.Literals<readonly ["committed", "unknown", "zeroEffect"]>;
+        readonly among: Schema.optionalKey<Schema.String>;
+        readonly empty: Schema.optionalKey<Schema.Literal<true>>;
+        readonly outcome: Schema.Literals<readonly ["committed", "unknown", "zeroEffect", "refused"]>;
     }>>>;
-    readonly condition: Schema.optionalKey<Schema.Struct<{
+    readonly condition: Schema.optionalKey<Schema.Union<readonly [Schema.Struct<{
         readonly provider: Schema.NonEmptyString;
         readonly mismatch: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
-    }>>;
+    }>, Schema.Literal<"exclusive_session">]>>;
+    readonly repeatable: Schema.optionalKey<Schema.Literal<true>>;
     readonly evidence: Schema.optionalKey<Schema.Struct<{
         readonly scope: Schema.Literals<readonly ["account", "thread"]>;
         readonly filter: Schema.$Array<Schema.String>;
@@ -273,6 +336,9 @@ export const Operation: Schema.Struct<{
 
 // @public (undocumented)
 export type Operation = typeof Operation.Type;
+
+// @public (undocumented)
+export const pagesOfTask: (task: Task) => ReadonlyArray<string>;
 
 // @public (undocumented)
 export const Paging: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
@@ -321,12 +387,20 @@ export const probePartsOf: (input: CompiledRecipe, origin: string) => {
         readonly [x: string]: {
             readonly from: "input";
             readonly field: string;
+            readonly map?: {
+                readonly [x: string]: string;
+            };
+            readonly as?: "list" | "commas";
+            readonly otherwise?: string;
+        } | {
+            readonly from: "unique";
+            readonly as: "uuid" | "bytes";
         } | {
             readonly from: "auth";
             readonly value: string;
         } | {
             readonly from: "role";
-            readonly role: "read" | "operation" | "write" | "lookup" | "list" | "detail" | "live" | "token";
+            readonly role: "read" | "operation" | "list" | "lookup" | "write" | "live" | "detail" | "token";
             readonly field: string;
         } | {
             readonly from: "binding";
@@ -354,7 +428,7 @@ export const RecipeDocument: Schema.Struct<{
                 readonly value: Schema.String;
             }>, Schema.Struct<{
                 readonly name: Schema.NonEmptyString;
-                readonly tuple: Schema.$Record<Schema.String, Schema.String>;
+                readonly tuple: Schema.$Record<Schema.String, Schema.Codec<TupleValue, TupleValue, never, never>>;
             }>]>>>;
             readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
             readonly body: Schema.optionalKey<Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
@@ -367,6 +441,12 @@ export const RecipeDocument: Schema.Struct<{
             readonly slots: Schema.optionalKey<Schema.$Record<Schema.String, Schema.toTaggedUnion<"from", readonly [Schema.Struct<{
                 readonly from: Schema.Literal<"input">;
                 readonly field: Schema.String;
+                readonly map: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+                readonly as: Schema.optionalKey<Schema.Literals<readonly ["list", "commas"]>>;
+                readonly otherwise: Schema.optionalKey<Schema.String>;
+            }>, Schema.Struct<{
+                readonly from: Schema.Literal<"unique">;
+                readonly as: Schema.Literals<readonly ["uuid", "bytes"]>;
             }>, Schema.Struct<{
                 readonly from: Schema.Literal<"auth">;
                 readonly value: Schema.String;
@@ -397,13 +477,16 @@ export const RecipeDocument: Schema.Struct<{
             readonly next: Schema.String;
             readonly values: Schema.NonEmptyArray<Schema.NonEmptyString>;
         }>]>>;
-        readonly projection: Schema.Union<readonly [Schema.String, Schema.Codec<ListProjection, ListProjection, never, never>, Schema.$Record<Schema.String, Schema.Union<readonly [Schema.String, Schema.Codec<ListProjection, ListProjection, never, never>]>>]>;
+        readonly projection: Schema.Union<readonly [Schema.String, Schema.Codec<ListProjection, ListProjection, never, never>, Schema.$Record<Schema.String, Schema.Union<readonly [Schema.String, Schema.Struct<{
+            readonly join: Schema.NonEmptyArray<Schema.String>;
+        }>, Schema.Codec<ListProjection, ListProjection, never, never>]>>]>;
         readonly output: Schema.Struct<{
             readonly schema: Schema.Codec<Schema.Json, Schema.Json, never, never>;
             readonly entity: Schema.optionalKey<Schema.String>;
         }>;
         readonly effect: Schema.Literals<readonly ["read", "write"]>;
         readonly class: Schema.String;
+        readonly furtherClasses: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
         readonly weight: Schema.Int;
         readonly route: Schema.String;
         readonly batchElement: Schema.optionalKey<Schema.Boolean>;
@@ -420,6 +503,8 @@ export const RecipeDocument: Schema.Struct<{
             readonly equal: Schema.optionalKey<Schema.$Record<Schema.String, Schema.toTaggedUnion<"from", readonly [Schema.Struct<{
                 readonly from: Schema.Literal<"input">;
                 readonly field: Schema.String;
+                readonly map: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Codec<Schema.Json, Schema.Json, never, never>>>;
+                readonly otherwise: Schema.optionalKey<Schema.Codec<Schema.Json, Schema.Json, never, never>>;
             }>, Schema.Struct<{
                 readonly from: Schema.Literal<"role">;
                 readonly role: Schema.Literals<readonly ["operation", "lookup", "read", "list", "detail", "live", "token", "write"]>;
@@ -428,15 +513,21 @@ export const RecipeDocument: Schema.Struct<{
                 readonly from: Schema.Literal<"binding">;
                 readonly value: Schema.Literal<"subject">;
             }>, Schema.Struct<{
+                readonly from: Schema.Literal<"unique">;
+                readonly slot: Schema.String;
+            }>, Schema.Struct<{
                 readonly from: Schema.Literal<"const">;
                 readonly value: Schema.Codec<Schema.Json, Schema.Json, never, never>;
             }>]>>>;
-            readonly outcome: Schema.Literals<readonly ["committed", "unknown", "zeroEffect"]>;
+            readonly among: Schema.optionalKey<Schema.String>;
+            readonly empty: Schema.optionalKey<Schema.Literal<true>>;
+            readonly outcome: Schema.Literals<readonly ["committed", "unknown", "zeroEffect", "refused"]>;
         }>>>;
-        readonly condition: Schema.optionalKey<Schema.Struct<{
+        readonly condition: Schema.optionalKey<Schema.Union<readonly [Schema.Struct<{
             readonly provider: Schema.NonEmptyString;
             readonly mismatch: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
-        }>>;
+        }>, Schema.Literal<"exclusive_session">]>>;
+        readonly repeatable: Schema.optionalKey<Schema.Literal<true>>;
         readonly evidence: Schema.optionalKey<Schema.Struct<{
             readonly scope: Schema.Literals<readonly ["account", "thread"]>;
             readonly filter: Schema.$Array<Schema.String>;
@@ -451,6 +542,208 @@ export const RecipeDocument: Schema.Struct<{
             readonly entity: Schema.String;
         }>>>;
     }>>;
+    readonly pages: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+        readonly cache: Schema.optionalKey<Schema.Struct<{
+            readonly maxAge: Schema.Int;
+            readonly entity: Schema.String;
+            readonly key: Schema.String;
+        }>>;
+        readonly class: Schema.String;
+        readonly furtherClasses: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
+        readonly weight: Schema.Int;
+        readonly route: Schema.String;
+        readonly page: Schema.Struct<{
+            readonly press: Schema.optionalKey<Schema.NonEmptyString>;
+            readonly regions: Schema.$Record<Schema.String, Schema.Struct<{
+                readonly select: Schema.NonEmptyString;
+                readonly omit: Schema.optionalKey<Schema.NonEmptyArray<Schema.NonEmptyString>>;
+                readonly characters: Schema.Int;
+            }>>;
+            readonly fields: Schema.optionalKey<Schema.$Record<Schema.String, Schema.NonEmptyString>>;
+            readonly links: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                readonly kind: Schema.String;
+                readonly select: Schema.optionalKey<Schema.NonEmptyString>;
+                readonly path: Schema.String;
+                readonly query: Schema.optionalKey<Schema.NonEmptyString>;
+            }>, Schema.Struct<{
+                readonly kind: Schema.String;
+                readonly select: Schema.NonEmptyString;
+                readonly outside: Schema.Struct<{
+                    readonly unwrap: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+                        readonly path: Schema.String;
+                        readonly query: Schema.NonEmptyString;
+                    }>>>;
+                }>;
+            }>, Schema.Struct<{
+                readonly kind: Schema.String;
+                readonly replies: Schema.NonEmptyArray<Schema.String>;
+            }>, Schema.Struct<{
+                readonly kind: Schema.String;
+                readonly select: Schema.NonEmptyString;
+                readonly attributes: Schema.NonEmptyArray<Schema.Struct<{
+                    readonly name: Schema.String;
+                    readonly after: Schema.optionalKey<Schema.NonEmptyString>;
+                }>>;
+            }>]>>>;
+            readonly landing: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
+            readonly absent: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                readonly select: Schema.NonEmptyString;
+            }>, Schema.Struct<{
+                readonly landing: Schema.String;
+            }>]>>>;
+            readonly entries: Schema.optionalKey<Schema.Struct<{
+                readonly select: Schema.NonEmptyString;
+                readonly within: Schema.optionalKey<Schema.NonEmptyString>;
+                readonly button: Schema.optionalKey<Schema.NonEmptyString>;
+                readonly perLoad: Schema.Int;
+                readonly limit: Schema.optionalKey<Schema.String>;
+                readonly most: Schema.Int;
+            }>>;
+            readonly kept: Schema.optionalKey<Schema.NonEmptyArray<Schema.NonEmptyString>>;
+            readonly quiet: Schema.optionalKey<Schema.Struct<{
+                readonly forMs: Schema.Int;
+                readonly withinMs: Schema.Int;
+            }>>;
+        }>;
+        readonly paging: Schema.optionalKey<Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"pageNumber">;
+            readonly page: Schema.String;
+            readonly first: Schema.Literals<readonly [0, 1]>;
+            readonly step: Schema.optionalKey<Schema.Int>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"pager">;
+            readonly within: Schema.NonEmptyString;
+        }>]>>;
+        readonly origin: Schema.String;
+        readonly path: Schema.String;
+        readonly input: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+        readonly request: Schema.optionalKey<Schema.Struct<{
+            readonly query: Schema.optionalKey<Schema.$Array<Schema.Union<readonly [Schema.Struct<{
+                readonly name: Schema.NonEmptyString;
+                readonly value: Schema.String;
+            }>, Schema.Struct<{
+                readonly name: Schema.NonEmptyString;
+                readonly tuple: Schema.$Record<Schema.String, Schema.Codec<TupleValue, TupleValue, never, never>>;
+            }>]>>>;
+            readonly slots: Schema.optionalKey<Schema.$Record<Schema.String, Schema.toTaggedUnion<"from", readonly [Schema.Struct<{
+                readonly from: Schema.Literal<"input">;
+                readonly field: Schema.String;
+                readonly map: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+                readonly as: Schema.optionalKey<Schema.Literals<readonly ["list", "commas"]>>;
+                readonly otherwise: Schema.optionalKey<Schema.String>;
+            }>, Schema.Struct<{
+                readonly from: Schema.Literal<"lookup">;
+                readonly field: Schema.String;
+                readonly without: Schema.optionalKey<Schema.NonEmptyString>;
+                readonly as: Schema.optionalKey<Schema.Literals<readonly ["list", "commas"]>>;
+            }>]>>>;
+        }>>;
+    }>>>;
+    readonly presses: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+        readonly class: Schema.String;
+        readonly furtherClasses: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
+        readonly weight: Schema.Int;
+        readonly route: Schema.String;
+        readonly language: Schema.String;
+        readonly effect: Schema.Literals<readonly ["read", "write"]>;
+        readonly repeatable: Schema.optionalKey<Schema.Literal<true>>;
+        readonly row: Schema.optionalKey<Schema.Struct<{
+            readonly select: Schema.NonEmptyString;
+            readonly link: Schema.String;
+        }>>;
+        readonly compare: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly select: Schema.NonEmptyString;
+            readonly input: Schema.String;
+        }>>>;
+        readonly ends: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly state: Schema.String;
+            readonly select: Schema.NonEmptyString;
+            readonly text: Schema.optionalKey<Schema.NonEmptyArray<Schema.NonEmptyString>>;
+        }>>>;
+        readonly open: Schema.NonEmptyArray<Schema.Struct<{
+            readonly select: Schema.NonEmptyString;
+            readonly text: Schema.optionalKey<Schema.NonEmptyArray<Schema.NonEmptyString>>;
+        }>>;
+        readonly form: Schema.optionalKey<Schema.Struct<{
+            readonly answers: Schema.optionalKey<Schema.String>;
+            readonly dialogs: Schema.NonEmptyArray<Schema.Struct<{
+                readonly shadow: Schema.optionalKey<Schema.NonEmptyString>;
+                readonly form: Schema.NonEmptyString;
+                readonly question: Schema.NonEmptyString;
+                readonly label: Schema.optionalKey<Schema.NonEmptyArray<Schema.NonEmptyString>>;
+                readonly suggestion: Schema.NonEmptyString;
+                readonly next: Schema.Struct<{
+                    readonly select: Schema.NonEmptyString;
+                    readonly text: Schema.optionalKey<Schema.NonEmptyArray<Schema.NonEmptyString>>;
+                }>;
+                readonly submit: Schema.Struct<{
+                    readonly select: Schema.NonEmptyString;
+                    readonly text: Schema.optionalKey<Schema.NonEmptyArray<Schema.NonEmptyString>>;
+                }>;
+                readonly discard: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly select: Schema.NonEmptyString;
+                    readonly text: Schema.optionalKey<Schema.NonEmptyArray<Schema.NonEmptyString>>;
+                }>, Schema.Struct<{
+                    readonly key: Schema.Literal<"Escape">;
+                }>]>>;
+                readonly uncheck: Schema.optionalKey<Schema.Struct<{
+                    readonly select: Schema.NonEmptyString;
+                    readonly unless: Schema.String;
+                }>>;
+            }>>;
+        }>>;
+        readonly submit: Schema.optionalKey<Schema.Struct<{
+            readonly select: Schema.NonEmptyString;
+            readonly text: Schema.optionalKey<Schema.NonEmptyArray<Schema.NonEmptyString>>;
+        }>>;
+        readonly invalidates: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+            readonly entity: Schema.String;
+            readonly key: Schema.String;
+        }>>>;
+        readonly proof: Schema.optionalKey<Schema.Struct<{
+            readonly path: Schema.String;
+            readonly query: Schema.optionalKey<Schema.$Array<Schema.Union<readonly [Schema.Struct<{
+                readonly name: Schema.NonEmptyString;
+                readonly value: Schema.String;
+            }>, Schema.Struct<{
+                readonly name: Schema.NonEmptyString;
+                readonly tuple: Schema.$Record<Schema.String, Schema.Codec<TupleValue, TupleValue, never, never>>;
+            }>]>>>;
+            readonly shows: Schema.Union<readonly [Schema.Struct<{
+                readonly select: Schema.NonEmptyString;
+                readonly text: Schema.optionalKey<Schema.NonEmptyArray<Schema.NonEmptyString>>;
+            }>, Schema.Struct<{
+                readonly row: Schema.Struct<{
+                    readonly select: Schema.NonEmptyString;
+                    readonly link: Schema.String;
+                }>;
+            }>]>;
+        }>>;
+        readonly origin: Schema.String;
+        readonly path: Schema.String;
+        readonly input: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+        readonly request: Schema.optionalKey<Schema.Struct<{
+            readonly query: Schema.optionalKey<Schema.$Array<Schema.Union<readonly [Schema.Struct<{
+                readonly name: Schema.NonEmptyString;
+                readonly value: Schema.String;
+            }>, Schema.Struct<{
+                readonly name: Schema.NonEmptyString;
+                readonly tuple: Schema.$Record<Schema.String, Schema.Codec<TupleValue, TupleValue, never, never>>;
+            }>]>>>;
+            readonly slots: Schema.optionalKey<Schema.$Record<Schema.String, Schema.toTaggedUnion<"from", readonly [Schema.Struct<{
+                readonly from: Schema.Literal<"input">;
+                readonly field: Schema.String;
+                readonly map: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+                readonly as: Schema.optionalKey<Schema.Literals<readonly ["list", "commas"]>>;
+                readonly otherwise: Schema.optionalKey<Schema.String>;
+            }>, Schema.Struct<{
+                readonly from: Schema.Literal<"lookup">;
+                readonly field: Schema.String;
+                readonly without: Schema.optionalKey<Schema.NonEmptyString>;
+                readonly as: Schema.optionalKey<Schema.Literals<readonly ["list", "commas"]>>;
+            }>]>>>;
+        }>>;
+    }>>>;
     readonly tools: Schema.$Record<Schema.String, Schema.Struct<{
         readonly description: Schema.NonEmptyString;
         readonly group: Schema.optionalKey<Schema.NonEmptyString>;
@@ -474,9 +767,176 @@ export const RecipeDocument: Schema.Struct<{
             readonly live: Schema.String;
             readonly token: Schema.String;
             readonly write: Schema.String;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"page">;
+            readonly page: Schema.String;
+            readonly region: Schema.optionalKey<Schema.String>;
+            readonly lookup: Schema.optionalKey<Schema.Struct<{
+                readonly operation: Schema.String;
+                readonly when: Schema.String;
+            }>>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"sections">;
+            readonly head: Schema.Union<readonly [Schema.Struct<{
+                readonly as: Schema.String;
+                readonly input: Schema.String;
+                readonly name: Schema.optionalKey<Schema.String>;
+            }>, Schema.Struct<{
+                readonly as: Schema.String;
+                readonly input: Schema.String;
+                readonly operation: Schema.String;
+                readonly id: Schema.String;
+            }>]>;
+            readonly sections: Schema.$Record<Schema.String, Schema.Struct<{
+                readonly description: Schema.NonEmptyString;
+                readonly page: Schema.String;
+                readonly region: Schema.optionalKey<Schema.String>;
+            }>>;
+            readonly default: Schema.$Array<Schema.String>;
+            readonly class: Schema.optionalKey<Schema.String>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"write">;
+            readonly live: Schema.optionalKey<Schema.Struct<{
+                readonly operation: Schema.String;
+                readonly row: Schema.optionalKey<Schema.Struct<{
+                    readonly field: Schema.String;
+                    readonly input: Schema.String;
+                    readonly none: Schema.String;
+                }>>;
+                readonly others: Schema.optionalKey<Schema.Struct<{
+                    readonly list: Schema.String;
+                    readonly id: Schema.String;
+                    readonly name: Schema.String;
+                }>>;
+                readonly targets: Schema.NonEmptyArray<Schema.Struct<{
+                    readonly compare: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly field: Schema.String;
+                        readonly input: Schema.String;
+                    }>, Schema.Struct<{
+                        readonly field: Schema.String;
+                        readonly equal: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+                    }>]>>;
+                    readonly to: Schema.optionalKey<Schema.String>;
+                }>>;
+                readonly ends: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly field: Schema.String;
+                    readonly equal: Schema.NonEmptyArray<Schema.Codec<Schema.Json, Schema.Json, never, never>>;
+                    readonly state: Schema.String;
+                }>, Schema.Struct<{
+                    readonly field: Schema.String;
+                    readonly present: Schema.Literal<true>;
+                    readonly state: Schema.String;
+                }>]>>>;
+            }>>;
+            readonly write: Schema.String;
+            readonly message: Schema.optionalKey<Schema.Struct<{
+                readonly text: Schema.String;
+                readonly read: Schema.String;
+            }>>;
+            readonly undo: Schema.optionalKey<Schema.NonEmptyString>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"press">;
+            readonly press: Schema.String;
+            readonly undo: Schema.optionalKey<Schema.NonEmptyString>;
         }>]>;
+        readonly given: Schema.optionalKey<Schema.Struct<{
+            readonly field: Schema.String;
+            readonly task: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
+                readonly kind: Schema.Literal<"single">;
+                readonly operation: Schema.String;
+            }>, Schema.Struct<{
+                readonly kind: Schema.Literal<"lookupThenRead">;
+                readonly lookup: Schema.String;
+                readonly read: Schema.String;
+            }>, Schema.Struct<{
+                readonly kind: Schema.Literal<"listPaged">;
+                readonly list: Schema.String;
+            }>, Schema.Struct<{
+                readonly kind: Schema.Literal<"listThenDetail">;
+                readonly list: Schema.String;
+                readonly detail: Schema.String;
+                readonly cap: Schema.Int;
+            }>, Schema.Struct<{
+                readonly kind: Schema.Literal<"tokenThenWrite">;
+                readonly live: Schema.String;
+                readonly token: Schema.String;
+                readonly write: Schema.String;
+            }>, Schema.Struct<{
+                readonly kind: Schema.Literal<"page">;
+                readonly page: Schema.String;
+                readonly region: Schema.optionalKey<Schema.String>;
+                readonly lookup: Schema.optionalKey<Schema.Struct<{
+                    readonly operation: Schema.String;
+                    readonly when: Schema.String;
+                }>>;
+            }>, Schema.Struct<{
+                readonly kind: Schema.Literal<"sections">;
+                readonly head: Schema.Union<readonly [Schema.Struct<{
+                    readonly as: Schema.String;
+                    readonly input: Schema.String;
+                    readonly name: Schema.optionalKey<Schema.String>;
+                }>, Schema.Struct<{
+                    readonly as: Schema.String;
+                    readonly input: Schema.String;
+                    readonly operation: Schema.String;
+                    readonly id: Schema.String;
+                }>]>;
+                readonly sections: Schema.$Record<Schema.String, Schema.Struct<{
+                    readonly description: Schema.NonEmptyString;
+                    readonly page: Schema.String;
+                    readonly region: Schema.optionalKey<Schema.String>;
+                }>>;
+                readonly default: Schema.$Array<Schema.String>;
+                readonly class: Schema.optionalKey<Schema.String>;
+            }>, Schema.Struct<{
+                readonly kind: Schema.Literal<"write">;
+                readonly live: Schema.optionalKey<Schema.Struct<{
+                    readonly operation: Schema.String;
+                    readonly row: Schema.optionalKey<Schema.Struct<{
+                        readonly field: Schema.String;
+                        readonly input: Schema.String;
+                        readonly none: Schema.String;
+                    }>>;
+                    readonly others: Schema.optionalKey<Schema.Struct<{
+                        readonly list: Schema.String;
+                        readonly id: Schema.String;
+                        readonly name: Schema.String;
+                    }>>;
+                    readonly targets: Schema.NonEmptyArray<Schema.Struct<{
+                        readonly compare: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                            readonly field: Schema.String;
+                            readonly input: Schema.String;
+                        }>, Schema.Struct<{
+                            readonly field: Schema.String;
+                            readonly equal: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+                        }>]>>;
+                        readonly to: Schema.optionalKey<Schema.String>;
+                    }>>;
+                    readonly ends: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly field: Schema.String;
+                        readonly equal: Schema.NonEmptyArray<Schema.Codec<Schema.Json, Schema.Json, never, never>>;
+                        readonly state: Schema.String;
+                    }>, Schema.Struct<{
+                        readonly field: Schema.String;
+                        readonly present: Schema.Literal<true>;
+                        readonly state: Schema.String;
+                    }>]>>>;
+                }>>;
+                readonly write: Schema.String;
+                readonly message: Schema.optionalKey<Schema.Struct<{
+                    readonly text: Schema.String;
+                    readonly read: Schema.String;
+                }>>;
+                readonly undo: Schema.optionalKey<Schema.NonEmptyString>;
+            }>, Schema.Struct<{
+                readonly kind: Schema.Literal<"press">;
+                readonly press: Schema.String;
+                readonly undo: Schema.optionalKey<Schema.NonEmptyString>;
+            }>]>;
+        }>>;
         readonly inputDependent: Schema.optionalKey<Schema.$Array<Schema.NonEmptyString>>;
         readonly aliases: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+        readonly addresses: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
     }>>;
     readonly entities: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
         readonly label: Schema.optionalKey<Schema.NonEmptyString>;
@@ -549,12 +1009,16 @@ export const RecipeDocument: Schema.Struct<{
         }>]>>>;
         readonly kind: Schema.Literal<"anonymous">;
     }>]>;
+    readonly notFound: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+        readonly location: Schema.String;
+    }>>>;
     readonly limits: Schema.Struct<{
         readonly classes: Schema.$Record<Schema.String, Schema.Struct<{
             readonly label: Schema.optionalKey<Schema.NonEmptyString>;
             readonly window: Schema.Literals<readonly ["utcDay", "utcWeek"]>;
             readonly recommended: Schema.Int;
             readonly maximum: Schema.Int;
+            readonly apartSeconds: Schema.optionalKey<Schema.Int>;
         }>>;
         readonly routes: Schema.$Record<Schema.String, Schema.Struct<{
             readonly label: Schema.optionalKey<Schema.NonEmptyString>;
@@ -592,7 +1056,7 @@ export const reservedInputNames: ReadonlyArray<string>;
 export const resultOperationOf: (task: Task) => string | undefined;
 
 // @public (undocumented)
-export const RoleName: Schema.Literals<readonly ["operation", "lookup", "read", "list", "detail", "live", "token", "write"]>;
+export const RoleName: Schema.Literals<readonly ["operation", "lookup", "read", "list", "detail", "live", "token", "write", "page", "press"]>;
 
 // @public (undocumented)
 export type RoleName = typeof RoleName.Type;
@@ -634,10 +1098,87 @@ export const Task: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
     readonly live: Schema.String;
     readonly token: Schema.String;
     readonly write: Schema.String;
+}>, Schema.Struct<{
+    readonly kind: Schema.Literal<"page">;
+    readonly page: Schema.String;
+    readonly region: Schema.optionalKey<Schema.String>;
+    readonly lookup: Schema.optionalKey<Schema.Struct<{
+        readonly operation: Schema.String;
+        readonly when: Schema.String;
+    }>>;
+}>, Schema.Struct<{
+    readonly kind: Schema.Literal<"sections">;
+    readonly head: Schema.Union<readonly [Schema.Struct<{
+        readonly as: Schema.String;
+        readonly input: Schema.String;
+        readonly name: Schema.optionalKey<Schema.String>;
+    }>, Schema.Struct<{
+        readonly as: Schema.String;
+        readonly input: Schema.String;
+        readonly operation: Schema.String;
+        readonly id: Schema.String;
+    }>]>;
+    readonly sections: Schema.$Record<Schema.String, Schema.Struct<{
+        readonly description: Schema.NonEmptyString;
+        readonly page: Schema.String;
+        readonly region: Schema.optionalKey<Schema.String>;
+    }>>;
+    readonly default: Schema.$Array<Schema.String>;
+    readonly class: Schema.optionalKey<Schema.String>;
+}>, Schema.Struct<{
+    readonly kind: Schema.Literal<"write">;
+    readonly live: Schema.optionalKey<Schema.Struct<{
+        readonly operation: Schema.String;
+        readonly row: Schema.optionalKey<Schema.Struct<{
+            readonly field: Schema.String;
+            readonly input: Schema.String;
+            readonly none: Schema.String;
+        }>>;
+        readonly others: Schema.optionalKey<Schema.Struct<{
+            readonly list: Schema.String;
+            readonly id: Schema.String;
+            readonly name: Schema.String;
+        }>>;
+        readonly targets: Schema.NonEmptyArray<Schema.Struct<{
+            readonly compare: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                readonly field: Schema.String;
+                readonly input: Schema.String;
+            }>, Schema.Struct<{
+                readonly field: Schema.String;
+                readonly equal: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+            }>]>>;
+            readonly to: Schema.optionalKey<Schema.String>;
+        }>>;
+        readonly ends: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+            readonly field: Schema.String;
+            readonly equal: Schema.NonEmptyArray<Schema.Codec<Schema.Json, Schema.Json, never, never>>;
+            readonly state: Schema.String;
+        }>, Schema.Struct<{
+            readonly field: Schema.String;
+            readonly present: Schema.Literal<true>;
+            readonly state: Schema.String;
+        }>]>>>;
+    }>>;
+    readonly write: Schema.String;
+    readonly message: Schema.optionalKey<Schema.Struct<{
+        readonly text: Schema.String;
+        readonly read: Schema.String;
+    }>>;
+    readonly undo: Schema.optionalKey<Schema.NonEmptyString>;
+}>, Schema.Struct<{
+    readonly kind: Schema.Literal<"press">;
+    readonly press: Schema.String;
+    readonly undo: Schema.optionalKey<Schema.NonEmptyString>;
 }>]>;
 
 // @public (undocumented)
 export type Task = typeof Task.Type;
+
+// @public (undocumented)
+export const taskFor: (input2: Pick<Tool, "task" | "given">, input: Json) => Task;
+
+// @public (undocumented)
+export const tasksOf: (input: Pick<Tool, "task" | "given">) => ReadonlyArray<Task>;
 
 // @public (undocumented)
 export type Tool = typeof Tool_2.Type;
@@ -649,7 +1190,7 @@ export const translateInput: (tool: Tool, input: Json) => Result.Result<Json, "I
 export const validateRecipe: (bytes: Uint8Array) => Result.Result<CompiledRecipe, Refusals>;
 
 // @public (undocumented)
-export const WriteOutcome: Schema.Literals<readonly ["committed", "unknown", "zeroEffect"]>;
+export const WriteOutcome: Schema.Literals<readonly ["committed", "unknown", "zeroEffect", "refused"]>;
 
 // @public (undocumented)
 export type WriteOutcome = typeof WriteOutcome.Type;

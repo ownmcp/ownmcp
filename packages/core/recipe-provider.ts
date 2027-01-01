@@ -36,7 +36,7 @@ type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | 
   readonly signedOut?: boolean;
 };
 
-export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule; readonly rows?: (value: Json) => ReadonlyArray<RowAttribution> };
+export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule; readonly rows?: (value: Json) => ReadonlyArray<RowAttribution>; readonly given?: { readonly sets: (input: Json) => boolean; readonly binding: ReadBinding } };
 
 export type WriteBinding = Bound<WriteTask> & {
   readonly invalidates?: ReadonlyArray<EntityRef>;
