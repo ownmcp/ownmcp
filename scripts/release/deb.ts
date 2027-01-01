@@ -22,6 +22,7 @@ export const expectedFiles = [
   "usr/lib/ownmcp/guides/leave-client.txt",
   "usr/lib/ownmcp/guides/start-fresh.txt",
   "usr/lib/ownmcp/guides/signed-out.txt",
+  "usr/lib/ownmcp/guides/events.txt",
   "usr/share/applications/ownmcp.desktop",
   "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png",
   "usr/share/icons/hicolor/48x48/apps/ownmcp-desktop.png",

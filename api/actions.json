@@ -355,6 +355,9 @@
                 "answeredAt": {
                   "type": "string"
                 },
+                "connectionEndedAt": {
+                  "type": "string"
+                },
                 "desktopControl": {
                   "type": "boolean"
                 },
@@ -484,6 +487,9 @@
                 "type": "string"
               },
               "answeredAt": {
+                "type": "string"
+              },
+              "connectionEndedAt": {
                 "type": "string"
               },
               "desktopControl": {
@@ -1447,6 +1453,152 @@
           },
           "revision": {
             "type": "string"
+          },
+          "unconfirmed": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            ],
+            "minItems": 1,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "stdio"
+                      ]
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "profile"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "desktop"
+                      ]
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "tailscale"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{22}$"
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "issuer",
+                    "clientId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
           }
         },
         "required": [
@@ -1510,6 +1662,152 @@
             "enum": [
               true
             ]
+          },
+          "unconfirmed": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            ],
+            "minItems": 1,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "stdio"
+                      ]
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "profile"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "desktop"
+                      ]
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "tailscale"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{22}$"
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "issuer",
+                    "clientId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
           }
         },
         "required": [
@@ -2028,6 +2326,152 @@
               },
               "build": {
                 "type": "string"
+              },
+              "unconfirmed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "stdio"
+                            ]
+                          },
+                          "profile": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "profile"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "desktop"
+                            ]
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "tailscale"
+                            ]
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{22}$"
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "issuer",
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -2195,6 +2639,152 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "unconfirmed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "stdio"
+                            ]
+                          },
+                          "profile": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "profile"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "desktop"
+                            ]
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "tailscale"
+                            ]
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{22}$"
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "issuer",
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -2308,6 +2898,152 @@
               "maybeByHand": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "unconfirmed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "stdio"
+                            ]
+                          },
+                          "profile": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "profile"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "desktop"
+                            ]
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "tailscale"
+                            ]
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{22}$"
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "issuer",
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -2379,6 +3115,152 @@
               "maybeByHand": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "unconfirmed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "stdio"
+                            ]
+                          },
+                          "profile": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "profile"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "desktop"
+                            ]
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "tailscale"
+                            ]
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{22}$"
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "issuer",
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -2580,6 +3462,152 @@
               "maybeByHand": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "unconfirmed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "stdio"
+                            ]
+                          },
+                          "profile": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "profile"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "desktop"
+                            ]
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "tailscale"
+                            ]
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{22}$"
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "issuer",
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -2781,6 +3809,152 @@
               "maybeByHand": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "unconfirmed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "stdio"
+                            ]
+                          },
+                          "profile": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "profile"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "desktop"
+                            ]
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "tailscale"
+                            ]
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{22}$"
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "issuer",
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -2857,6 +4031,152 @@
               "maybeByHand": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "unconfirmed": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "stdio"
+                            ]
+                          },
+                          "profile": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "profile"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "desktop"
+                            ]
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "enum": [
+                              "tailscale"
+                            ]
+                          },
+                          "issuer": {
+                            "type": "string",
+                            "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{22}$"
+                          },
+                          "profile": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "issuer",
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -3031,6 +4351,152 @@
               "deleting",
               "unsupported"
             ]
+          },
+          "unconfirmed": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            ],
+            "minItems": 1,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "stdio"
+                      ]
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "profile"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "desktop"
+                      ]
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "tailscale"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{22}$"
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "issuer",
+                    "clientId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
           }
         },
         "required": [
@@ -3117,6 +4583,152 @@
               "deleting",
               "unsupported"
             ]
+          },
+          "unconfirmed": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            ],
+            "minItems": 1,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "stdio"
+                      ]
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "profile"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "desktop"
+                      ]
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "tailscale"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{22}$"
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "issuer",
+                    "clientId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
           }
         },
         "required": [
@@ -3579,6 +5191,152 @@
                 }
               ]
             }
+          },
+          "unconfirmed": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            ],
+            "minItems": 1,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "stdio"
+                      ]
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "profile"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "desktop"
+                      ]
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "tailscale"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{22}$"
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "issuer",
+                    "clientId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
           }
         },
         "required": [
@@ -3898,6 +5656,152 @@
                     "name",
                     "result",
                     "cause"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "unconfirmed": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            ],
+            "minItems": 1,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "stdio"
+                      ]
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "profile"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "desktop"
+                      ]
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "enum": [
+                        "tailscale"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{22}$"
+                    },
+                    "profile": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "issuer",
+                    "clientId"
                   ],
                   "additionalProperties": false
                 }
@@ -14313,6 +16217,637 @@
           "on",
           "state",
           "captive"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "event read": {
+      "effect": "read",
+      "mcp": "client",
+      "audience": "client",
+      "input": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "after"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "_tag": {
+                      "type": "string",
+                      "enum": [
+                        "event"
+                      ]
+                    },
+                    "position": {
+                      "type": "string"
+                    },
+                    "sequence": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "logGeneration": {
+                      "type": "integer",
+                      "maximum": 9007199254740991,
+                      "exclusiveMinimum": 0
+                    },
+                    "projection": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "applied",
+                            "kept"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "description": "A name that a newer version of OwnMCP added"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "removed": {
+                      "type": "boolean"
+                    },
+                    "skipped": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "ResultTooLarge"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "description": "A name that a newer version of OwnMCP added"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_tag",
+                    "position",
+                    "sequence",
+                    "logGeneration",
+                    "projection",
+                    "kind",
+                    "id",
+                    "removed",
+                    "skipped"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "_tag": {
+                      "type": "string",
+                      "enum": [
+                        "event"
+                      ]
+                    },
+                    "position": {
+                      "type": "string"
+                    },
+                    "sequence": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "logGeneration": {
+                      "type": "integer",
+                      "maximum": 9007199254740991,
+                      "exclusiveMinimum": 0
+                    },
+                    "projection": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "applied",
+                            "kept"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "description": "A name that a newer version of OwnMCP added"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "removed": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "body": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "_tag",
+                    "position",
+                    "sequence",
+                    "logGeneration",
+                    "projection",
+                    "kind",
+                    "id",
+                    "removed",
+                    "body"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "_tag": {
+                      "type": "string",
+                      "enum": [
+                        "event"
+                      ]
+                    },
+                    "position": {
+                      "type": "string"
+                    },
+                    "sequence": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "logGeneration": {
+                      "type": "integer",
+                      "maximum": 9007199254740991,
+                      "exclusiveMinimum": 0
+                    },
+                    "projection": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "applied",
+                            "kept"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "description": "A name that a newer version of OwnMCP added"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "removed": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_tag",
+                    "position",
+                    "sequence",
+                    "logGeneration",
+                    "projection",
+                    "kind",
+                    "id",
+                    "removed"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "_tag": {
+                      "type": "string",
+                      "enum": [
+                        "updated"
+                      ]
+                    },
+                    "position": {
+                      "type": "string"
+                    },
+                    "sequence": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "logGeneration": {
+                      "type": "integer",
+                      "maximum": 9007199254740991,
+                      "exclusiveMinimum": 0
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "removed": {
+                      "type": "boolean"
+                    },
+                    "skipped": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "ResultTooLarge"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "description": "A name that a newer version of OwnMCP added"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_tag",
+                    "position",
+                    "sequence",
+                    "logGeneration",
+                    "kind",
+                    "id",
+                    "removed",
+                    "skipped"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "_tag": {
+                      "type": "string",
+                      "enum": [
+                        "updated"
+                      ]
+                    },
+                    "position": {
+                      "type": "string"
+                    },
+                    "sequence": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "logGeneration": {
+                      "type": "integer",
+                      "maximum": 9007199254740991,
+                      "exclusiveMinimum": 0
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "removed": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "body": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "_tag",
+                    "position",
+                    "sequence",
+                    "logGeneration",
+                    "kind",
+                    "id",
+                    "removed",
+                    "body"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "_tag": {
+                      "type": "string",
+                      "enum": [
+                        "updated"
+                      ]
+                    },
+                    "position": {
+                      "type": "string"
+                    },
+                    "sequence": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "logGeneration": {
+                      "type": "integer",
+                      "maximum": 9007199254740991,
+                      "exclusiveMinimum": 0
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "removed": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_tag",
+                    "position",
+                    "sequence",
+                    "logGeneration",
+                    "kind",
+                    "id",
+                    "removed"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "position": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "logGeneration": {
+            "type": "integer",
+            "maximum": 9007199254740991,
+            "exclusiveMinimum": 0
+          },
+          "notSearched": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "gap": {
+            "type": "object",
+            "properties": {
+              "after": {
+                "type": "string"
+              },
+              "resumeAfterGap": {
+                "type": "string"
+              },
+              "sourceExtent": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "unknown"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "description": "A name that a newer version of OwnMCP added"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "through": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "through"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": [
+              "after",
+              "sourceExtent"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "items",
+          "position",
+          "sequence",
+          "logGeneration",
+          "notSearched"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "feed snapshot": {
+      "effect": "read",
+      "mcp": "client",
+      "audience": "client",
+      "input": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "continuation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "account"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "logGeneration": {
+            "type": "integer",
+            "maximum": 9007199254740991,
+            "exclusiveMinimum": 0
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "sequence": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "removed": {
+                      "type": "boolean"
+                    },
+                    "skipped": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "ResultTooLarge"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "description": "A name that a newer version of OwnMCP added"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "sequence",
+                    "kind",
+                    "id",
+                    "removed",
+                    "skipped"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "sequence": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "removed": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "body": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "sequence",
+                    "kind",
+                    "id",
+                    "removed",
+                    "body"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "sequence": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "removed": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "sequence",
+                    "kind",
+                    "id",
+                    "removed"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "notSearched": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "continuation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "position",
+          "sequence",
+          "logGeneration",
+          "entities",
+          "notSearched",
+          "continuation"
         ],
         "additionalProperties": false
       }

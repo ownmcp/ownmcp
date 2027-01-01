@@ -584,6 +584,41 @@ describe("the view of a tool", () => {
   });
 });
 
+describe("what a caller adds to a connection", () => {
+  const addedUri = "fixture://added/one";
+  const read = { contents: [{ uri: addedUri, mimeType: "application/json", text: "{}" }] };
+
+  const adding = async (visible: (target: string) => boolean) => {
+    const asked: Array<readonly [string, string]> = [];
+    const added: Front["added"] = {
+      register: McpServer.registerResource({ uri: addedUri, name: "added", mimeType: "application/json", content: Effect.succeed(read) }),
+      visible: (method, target) =>
+        Effect.sync(() => {
+          asked.push([method, target]);
+          return visible(target);
+        }),
+    };
+    const catalog = await Effect.runPromise(makeCatalog({ tools: fixtureTools }));
+    return { asked, connected: await peerOf({ identity, catalog, dispatcher: fixtureDispatcher().dispatcher, added }) };
+  };
+
+  test("is listed and read beside the views, and its own rule decides about it alone", async () => {
+    const { asked, connected } = await adding((target) => target === addedUri);
+    const uris = async () => (await connected.client.listResources()).resources.map(({ uri }) => uri).sort();
+    expect({ listed: await uris(), added: (await connected.readResource(addedUri)).contents, view: (await connected.readResource(viewUri)).contents.length }).toEqual({ listed: [addedUri, viewUri], added: read.contents, view: 1 });
+    expect(asked.filter(([, target]) => target === viewUri)).toEqual([]);
+  });
+
+  test("is refused as if nothing had the address while its rule hides it", async () => {
+    let open = true;
+    const { connected } = await adding((target) => open && target === addedUri);
+    const refusal = (uri: string) => connected.client.readResource({ uri }).then(() => "answered", (error: { readonly code?: number; readonly message: string }) => `${error.code} ${error.message.replaceAll(uri, "<uri>")}`);
+    const before = (await connected.readResource(addedUri)).contents.length;
+    open = false;
+    expect({ before, hidden: await refusal(addedUri), listed: (await connected.client.listResources()).resources.map(({ uri }) => uri) }).toEqual({ before: 1, hidden: await refusal("fixture://added/absent"), listed: [viewUri] });
+  });
+});
+
 test("holds the catalog's snapshot before it reads the peer's first request, also when the snapshot arrives late", async () => {
   const fixture = await host();
   const late = Promise.withResolvers<void>();

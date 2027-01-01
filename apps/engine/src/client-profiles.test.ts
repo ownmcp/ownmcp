@@ -12,20 +12,22 @@ import { actions, clientList, type ClientProfile } from "@ownmcp.dev/actions/reg
 import { BunServices } from "@effect/platform-bun";
 import { Command } from "effect/cli";
 import type { Executor } from "@ownmcp.dev/core/executor";
-import { preface } from "@ownmcp.dev/protocol/interface";
+import { fencePreface, newFenceToken, preface } from "@ownmcp.dev/protocol/interface";
 import { Cause, Console, DateTime, Effect, Exit, Result, Schema, SubscriptionRef } from "effect";
 import { type Environment, isolatedEnvironment, requestLines, run, scratch } from "../test/harness.ts";
 import { lines, readyEndpoint } from "../test/engine-lines.ts";
 import { forget, hear, heard, heardSoFar, within } from "../test/process-errors.ts";
 import { installationAt, stdioIn } from "../test/stdio-arguments.ts";
-import { actionOver, callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureSite, integration, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, testEngine } from "../test/platform-engine.ts";
+import { actionOver, callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureSite, installationServedAt, integration, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, testEngine } from "../test/platform-engine.ts";
 import type { Enrolled } from "./accounts.ts";
+import { controlFrames, controlTags } from "./control-link.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
 import { type System, system } from "./system.ts";
 import { connect, dial, Transport } from "./transport.ts";
 import { callerOver } from "./rpc.ts";
 import { noEdit } from "../test/grants.ts";
 import { freshGrant, stdio } from "./profiles.ts";
+import { endMarker } from "./session.ts";
 import { currentUserSid } from "./windows/pipe.ts";
 
 const profilesIn = Schema.decodeUnknownSync(Schema.toType(clientList.successSchema));
@@ -156,9 +158,9 @@ const eventually = async <A>(read: () => Promise<A>, wanted: A) => {
 
 const idsOf = (output: unknown) => (output as { readonly profiles: readonly ClientProfile[] }).profiles.map(({ id }) => id);
 
-const everyProfile = ["ownmcp_attempt_list", "ownmcp_attempt_show"];
+const everyProfile = ["ownmcp_attempt_list", "ownmcp_attempt_show", "ownmcp_event_read", "ownmcp_feed_snapshot"];
 
-const listedWithDesktopControl = ["ownmcp_account_connect", "ownmcp_account_disconnect", "ownmcp_account_list", "ownmcp_account_pause", "ownmcp_account_resume", "ownmcp_activity_list", ...everyProfile, "ownmcp_client_list", "ownmcp_integration_list", "ownmcp_limit_set", "ownmcp_limit_show", "ownmcp_schedule_off", "ownmcp_schedule_set", "ownmcp_schedule_show", "ownmcp_schema", "ownmcp_settings_set", "ownmcp_settings_show", "ownmcp_status_show", "ownmcp_storage_reclaim", "ownmcp_storage_show"];
+const listedWithDesktopControl = ["ownmcp_account_connect", "ownmcp_account_disconnect", "ownmcp_account_list", "ownmcp_account_pause", "ownmcp_account_resume", "ownmcp_activity_list", "ownmcp_attempt_list", "ownmcp_attempt_show", "ownmcp_client_list", "ownmcp_event_read", "ownmcp_feed_snapshot", "ownmcp_integration_list", "ownmcp_limit_set", "ownmcp_limit_show", "ownmcp_schedule_off", "ownmcp_schedule_set", "ownmcp_schedule_show", "ownmcp_schema", "ownmcp_settings_set", "ownmcp_settings_show", "ownmcp_status_show", "ownmcp_storage_reclaim", "ownmcp_storage_show"];
 
 describe("client profiles", () => {
   test("a profile with desktop control off lists no desktop-control tool, refuses a call of one, keeps the command line working and keeps the switch across a restart", async () => {
@@ -662,6 +664,46 @@ describe("the platform tools of a client profile", () => {
       other: "success",
       mutations: 2,
     });
+  });
+
+  test("a client undo names the last byte of the data link on the control link, and leaves that link to the shim", async () => {
+    const root = scratch("undo-marker");
+    await seedAccounts(root);
+    fs.writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "claude-code", desktopControl: true }], grants: [freshGrant(stdio("claude-code"))] }));
+    const target = testEndpoint(scratch("undo-marker-endpoint"));
+    const engine = runDaemon(platformAt(root).place, target);
+    closers.push(async () => void (await engine.stop()));
+    await engine.announced;
+    const token = newFenceToken();
+    const linked = async (first: Uint8Array) => {
+      const duplex = await within(Effect.runPromise(dial(target).pipe(Effect.provide(Transport.layer))));
+      closers.unshift(async () => duplex.destroy());
+      await duplex.write(first);
+      return duplex;
+    };
+    const control = await linked(fencePreface(token));
+    const data = await linked(preface("mcp", "claude-code", installationServedAt(target), token));
+    await data.write(new TextEncoder().encode(requestLines(["server/discover"], ["tools/list"])));
+    let received = 0;
+    const answered = Promise.withResolvers<void>();
+    const ended = (async () => {
+      for await (const chunk of data.readable) {
+        const end = chunk.indexOf(endMarker);
+        received += end === -1 ? chunk.length : end;
+        answered.resolve();
+        if (end !== -1) return;
+      }
+    })().catch(() => undefined);
+    await within(answered.promise);
+    const frames = controlFrames(control.readable);
+    expect((await within(frames.next())).value).toEqual({ tag: controlTags.paired, byte: 0 });
+    const marker = frames.next();
+    const undoing = callAction(target, "client undo", { client: "claude-code" });
+    await within(ended);
+    const seen = await within(marker);
+    const closed = await Promise.race([frames.next().then(() => "closed"), Bun.sleep(200).then(() => "open")]);
+    control.destroy();
+    expect({ marker: seen.value, closed, undone: await within(undoing) }).toEqual({ marker: { tag: controlTags.marker, byte: received }, closed: "open", undone: expect.not.objectContaining({ unconfirmed: expect.anything() }) });
   });
 
   test("no device action of an assistant starts after the answer of its undo, however many wait", async () => {

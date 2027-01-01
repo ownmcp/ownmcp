@@ -4,14 +4,17 @@ export const invalidParameter = 87;
 
 const noInstances = 0;
 
-export const failNextPipes = () => {
+export const failNextPipes = (spared = 0) => {
   const api = win32();
   const { CreateNamedPipeW } = api;
+  let left = spared;
   Object.assign(api, {
     CreateNamedPipeW: (...given: Parameters<typeof CreateNamedPipeW>) => {
       const [, openMode] = given;
       const first = (Number(openMode) & flags.fileFlagFirstPipeInstance) !== 0;
-      return CreateNamedPipeW(...(first ? given : given.with(3, noInstances)));
+      if (first) return CreateNamedPipeW(...given);
+      left -= 1;
+      return CreateNamedPipeW(...(left >= 0 ? given : given.with(3, noInstances)));
     },
   });
 };

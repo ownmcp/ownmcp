@@ -2,14 +2,16 @@ import { describe, expect, test } from "bun:test";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { firstConnection, type Step } from "@ownmcp.dev/core/account";
 import { AccountPaused, ConnectionReplaced } from "@ownmcp.dev/core/executor";
-import { Context, Deferred, Duration, Effect, Fiber, Layer, Result, type Scope } from "effect";
+import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Result, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { scriptedLease } from "../test/platform-engine.ts";
 import { layerAccountTurns } from "./account-lifecycle.ts";
 import { AccountTurns } from "./account-turns.ts";
 import { AccountRegistry, unreadRegistry } from "./accounts.ts";
 import { AccountLease } from "./dispatch.ts";
+import { confirmed, EventAuthority, makeAuthority } from "./events/authority.ts";
 import { DeviceStores } from "./platform.ts";
+import { stdio } from "./profiles.ts";
 
 type Apply = AccountRegistry["apply"];
 
@@ -21,14 +23,17 @@ const disconnected: Step = { _tag: "Refused", reason: "disconnected" };
 
 const lost: CatalogError = { _tag: "StoreRefused" };
 
+const exitOf = (answer: ReturnType<Apply>) => Effect.runSyncExit(answer);
+
 type Ending = (account: string) => Effect.Effect<void>;
 
 const nothing: Ending = () => Effect.void;
 
-const turnsOver = (apply: Apply, { rest = nothing, chrome = nothing, store = nothing }: { readonly rest?: Ending; readonly chrome?: Ending; readonly store?: Ending } = {}) => {
+const turnsOver = (apply: Apply, { rest = nothing, chrome = nothing, store = nothing, authority = makeAuthority(() => true) }: { readonly rest?: Ending; readonly chrome?: Ending; readonly store?: Ending; readonly authority?: EventAuthority } = {}) => {
   const { lease } = scriptedLease(() => Effect.die(new Error("No browser starts here.")));
   const services = Layer.mergeAll(
     Layer.succeed(AccountRegistry)({ ...unreadRegistry, apply }),
+    Layer.succeed(EventAuthority)(authority),
     Layer.succeed(AccountLease)({ ...lease, rest, retire: chrome }),
     Layer.succeed(DeviceStores)({ ensure: Effect.void, openRegister: Effect.void, resume: Effect.void, create: () => Effect.void, admit: () => Effect.void, connect: () => Effect.void, remove: () => Effect.void, retire: store, erase: () => Effect.die(new Error("No data goes here.")), filesOf: () => Effect.die(new Error("No file goes here.")), finish: () => Effect.succeed(true), look: Effect.succeed([]), captureOwners: Effect.succeed([]), eraseCaptures: () => Effect.die(new Error("No recording goes here.")), finishCaptures: Effect.succeed(true), unfinishedCaptures: Effect.never, renew: () => Effect.void }),
   );
@@ -84,6 +89,28 @@ describe("the turn of an account", () => {
       }),
     );
     expect(seen).toEqual({ open: { answer: wanted, then: "sent" }, closed: { pause: wanted, resume: wanted, then: "AccountPaused" } });
+  });
+
+  test.each([
+    ["stored", Effect.succeed(moved), true],
+    ["perhaps stored", Effect.fail({ _tag: "OutcomeUnknown" as const }), true],
+    ["not stored", Effect.fail(lost), false],
+    ["refused", Effect.succeed(disconnected), false],
+  ] as const)("a pause that is %s waits for a stored answer on its way to an assistant only when the account may be closed", async (_, answer, waits) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const authority = makeAuthority(() => true);
+        const turns = yield* turnsOver(() => answer, { authority });
+        const entry = authority.register({ principal: stdio("codex"), lost: Deferred.makeUnsafe<void>(), taken: () => undefined, fence: () => Effect.void, cut: Effect.void }, { account: "a", integration: "shop", kinds: new Set(["feed"]) });
+        const pausing = yield* Effect.forkChild(confirmed(turns.pause("a")));
+        yield* TestClock.adjust(Duration.seconds(1));
+        const waiting = pausing.pollUnsafe() === undefined;
+        entry.end();
+        const exit = yield* Fiber.await(pausing);
+        return { waiting, exit };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(seen).toEqual({ waiting: waits, exit: Exit.map(exitOf(answer), (step) => ({ answer: step, unconfirmed: [] })) });
   });
 
   test("a pause answers when the last request at the platform has ended, and after 60 seconds at the latest", async () => {
@@ -234,6 +261,47 @@ describe("the turn of an account", () => {
       }),
     );
     expect(seen).toEqual({ paused: "AccountPaused", gone: "AccountPaused", back: "sent" });
+  });
+
+  const leavesWhileStored = (change: Effect.Effect<unknown, unknown>, storing: Effect.Success<typeof held>) =>
+    Effect.gen(function* () {
+      const caller = yield* Effect.forkChild(change);
+      yield* storing.reached;
+      const leaving = yield* Effect.forkChild(Fiber.interrupt(caller));
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* storing.open;
+      yield* Fiber.join(leaving);
+      yield* TestClock.adjust(Duration.seconds(1));
+    });
+
+  test("a pause whose caller leaves while it is stored still ends the browser", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const ended: Array<string> = [];
+        const storing = yield* held;
+        const turns = yield* turnsOver(() => Effect.as(storing.work, moved), { rest: (account) => Effect.sync(() => void ended.push(account)) });
+        yield* leavesWhileStored(turns.pause("a"), storing);
+        return { ended, then: yield* asked(turns, "a") };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(seen).toEqual({ ended: ["a"], then: "AccountPaused" });
+  });
+
+  test("a resume whose caller leaves while it is stored still ends the wait of the pause before it", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const [storing, running] = [yield* held, yield* held];
+        const turns = yield* turnsOver((_, { _tag }) => Effect.as(_tag === "Resume" ? storing.work : Effect.void, moved));
+        yield* Effect.forkChild(turns.whileOpen("a", active)(running.work));
+        yield* running.reached;
+        const pausing = yield* Effect.forkChild(turns.pause("a"));
+        yield* TestClock.adjust(Duration.seconds(1));
+        const waits = pausing.pollUnsafe() === undefined;
+        yield* leavesWhileStored(turns.resume("a"), storing);
+        return { waits, answered: pausing.pollUnsafe() !== undefined, then: yield* asked(turns, "a") };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(seen).toEqual({ waits: true, answered: true, then: "sent" });
   });
 
   test("a pause ends the browser once the last request has ended, and leaves it when a resume came first", async () => {

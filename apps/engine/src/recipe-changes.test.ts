@@ -190,6 +190,7 @@ describe("a recipe that is withdrawn", () => {
     await until(async () => !(await engine.listed()).includes("send_message"));
     const seen = [await shown(), await engine.byAssistant("send_message", message("hello"), "i-1"), await shown()];
     await engine.replace(repaired);
+    await until(async () => (await engine.listed()).includes("send_message"));
     const later = await engine.byAssistant("send_message", message("hello"), "i-1");
     const unclear = expect.objectContaining({ state: "maybe_committed" });
     expect({ answer, seen, later, last: await shown(), arrived }).toEqual({ answer: "OutcomeUnknown", seen: [unclear, unknownTool, unclear], later: "OutcomeUnknown", last: unclear, arrived: 1 });
