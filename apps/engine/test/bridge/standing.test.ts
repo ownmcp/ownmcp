@@ -5,12 +5,15 @@ import { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
 import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 import { type Credentials, ready, unavailable } from "@ownmcp.dev/mirror/credential";
 import { Duration, Effect, Latch } from "effect";
+import type { BridgeAccount } from "../../src/bridge/pool.ts";
+import { memoryKeeper } from "../../src/bridge/session.ts";
 import { scratch } from "../harness.ts";
 import { fileCredentials } from "../mirror-start.ts";
 import { callAction } from "../platform-engine.ts";
 import { inFenceFile } from "../saved-accounts.ts";
 import { withdrawal } from "../stand-in-registry.ts";
 import { type BridgedOptions, bridgedEngine, forgettingDeclared, reportingDeclared } from "./bridged-engine.ts";
+import { intakeWith } from "./intakes.ts";
 import { bridge } from "./library.ts";
 import { type PersonEngine, personEngine } from "./person-engine.ts";
 import { pooled } from "./pooled.ts";
@@ -256,5 +259,24 @@ describe("a start that nobody asks for", () => {
     await Effect.runPromise(pool.stand("a"));
     const during = await Effect.runPromise(pool.away("a", Effect.andThen(pool.stand("a"), Effect.sync(() => starts("a")))));
     expect({ during, after: await settled(() => starts("a") === 2, 30_000) }).toEqual({ during: 1, after: true });
+  }, 60_000);
+
+  test("comes by itself for an account that is resumed while an earlier start still sees the pause", async () => {
+    const open = Latch.makeUnsafe();
+    const account: BridgeAccount = { bridge, route: RouteId.make("linked"), folders: { directory: scratch("private"), assets: scratch("assets") }, keeper: memoryKeeper().keeper, intake: intakeWith(), isStanding: true };
+    let reads = 0;
+    const accountOf = () =>
+      Effect.suspend(() => {
+        reads += 1;
+        return reads === 1 ? Effect.as(open.await, { ...account, isPaused: true }) : Effect.succeed(account);
+      });
+    const { pool, starts } = await pooled({ accountOf }, undefined, { bridge: "signing" });
+    const earlier = Effect.runPromise(Effect.scoped(Effect.exit(pool.connection("a"))));
+    await settled(() => reads === 1);
+    await Effect.runPromise(pool.stand("a"));
+    const during = starts("a");
+    open.openUnsafe();
+    await earlier;
+    expect({ during, after: await settled(() => starts("a") === 1, 30_000) }).toEqual({ during: 0, after: true });
   }, 60_000);
 });
