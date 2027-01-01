@@ -44,10 +44,11 @@ const bare = async () => {
   let isConfirmed = false;
   let cut = () => {};
   const pull = async (controller: ReadableStreamDirectController) => {
-    cut = () => void controller.close(new Error("The answer ended."));
+    const ended = Promise.withResolvers<never>();
+    cut = () => ended.reject();
     await controller.write(answer());
     isConfirmed = true;
-    await new Promise(() => undefined);
+    await ended.promise;
   };
   const client = await unread(() => new ReadableStream<Uint8Array>({ type: "direct", pull }));
   await until(() => isConfirmed);
