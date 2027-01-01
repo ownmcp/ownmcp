@@ -24,8 +24,9 @@ const isBreak = (character: string) => character === "\r" || character === "\n";
 type Typing = { text: string[]; sequence: "none" | "started" | "open"; startedAt: number };
 
 const typed = (typing: Typing, character: string): "more" | "line" | "interrupted" | "ended" => {
+  if (/\p{Cc}/u.test(character)) typing.sequence = "none";
   if (typing.sequence === "started") {
-    const belongs = !/\p{Cc}/u.test(character) && performance.now() - typing.startedAt < sequenceWithin;
+    const belongs = performance.now() - typing.startedAt < sequenceWithin;
     typing.sequence = belongs && (character === "[" || character === "O") ? "open" : "none";
     if (belongs) return "more";
   }
@@ -39,8 +40,7 @@ const typed = (typing: Typing, character: string): "more" | "line" | "interrupte
   if (character === escape) {
     typing.sequence = "started";
     typing.startedAt = performance.now();
-  }
-  else if (character === backspace || character === deletion) typing.text.pop();
+  } else if (character === backspace || character === deletion) typing.text.pop();
   else if (character === clearLine) typing.text.length = 0;
   else if (!/\p{Cc}/u.test(character)) typing.text.push(character);
   return "more";
