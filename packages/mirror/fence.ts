@@ -41,7 +41,9 @@ export const fenceMigrations = {
   }),
   "0013_sign_in_starts": Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* sql`CREATE TABLE sign_in_start (attempt TEXT PRIMARY KEY, caller TEXT NOT NULL, arguments TEXT NOT NULL, integration TEXT NOT NULL, account TEXT, number INTEGER, issued INTEGER NOT NULL, ended INTEGER, result TEXT, CHECK (number IS NULL OR account IS NOT NULL), CHECK ((ended IS NULL) = (result IS NULL)))`;
+    yield* sql`CREATE TABLE sign_in_start (attempt TEXT PRIMARY KEY, caller TEXT NOT NULL, arguments TEXT NOT NULL, integration TEXT NOT NULL, account TEXT, number INTEGER, issued INTEGER NOT NULL, publishing INTEGER NOT NULL DEFAULT 0 CHECK (publishing = 0 OR (publishing = 1 AND number IS NOT NULL)), ended INTEGER, result TEXT, CHECK (number IS NULL OR account IS NOT NULL), CHECK ((ended IS NULL) = (result IS NULL)))`;
+    yield* sql`CREATE INDEX sign_in_start_ended ON sign_in_start (ended)`;
+    yield* sql`CREATE TABLE sign_in_start_left (id INTEGER PRIMARY KEY CHECK (id = 0), issued INTEGER NOT NULL)`;
   }),
 } satisfies Migrations;
 
@@ -162,11 +164,12 @@ const StartRow = Schema.Struct({
   account: Schema.NullOr(Schema.String),
   number: Schema.NullOr(Schema.Number),
   issued: Schema.Number,
+  publishing: Schema.Number,
   ended: Schema.NullOr(Schema.Number),
   result: Schema.NullOr(Schema.fromJsonString(Schema.toCodecJson(StartResult))),
 });
 export type StartRow = typeof StartRow.Type;
-export type AcceptedStart = Omit<StartRow, "ended" | "result">;
+export type AcceptedStart = Omit<StartRow, "publishing" | "ended" | "result">;
 const decodeStart = Schema.decodeUnknownSync(StartRow);
 const encodeStart = Schema.encodeSync(StartRow);
 
@@ -337,12 +340,35 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const startsOpen = Effect.map(sql<object>`SELECT * FROM sign_in_start WHERE ended IS NULL ORDER BY attempt`, (rows) => rows.map((row) => decodeStart(row)));
 
-  const startAccepted = (row: AcceptedStart) => Effect.asVoid(sql`INSERT INTO sign_in_start ${sql.insert(encodeStart({ ...row, ended: null, result: null }))}`);
+  const acceptedIn = ({ attempt, caller, arguments: given, integration, account, number, issued }: AcceptedStart) => ({ attempt, caller, arguments: given, integration, account, number, issued, publishing: 0 });
+
+  const startAccepted = (row: AcceptedStart) => Effect.asVoid(sql`INSERT INTO sign_in_start ${sql.insert(encodeStart({ ...acceptedIn(row), ended: null, result: null }))}`);
+
+  const startDropped = (attempt: string) => Effect.asVoid(sql`DELETE FROM sign_in_start WHERE attempt = ${attempt} AND ended IS NULL`);
+
+  const startPublishing = (attempt: string, publishing: boolean) => Effect.asVoid(sql`UPDATE sign_in_start SET publishing = ${publishing ? 1 : 0} WHERE attempt = ${attempt} AND ended IS NULL`);
 
   const startEnded = (row: AcceptedStart, result: StartResult, ended: number) =>
-    Effect.asVoid(sql`INSERT INTO sign_in_start ${sql.insert(encodeStart({ ...row, ended, result }))} ON CONFLICT (attempt) DO UPDATE SET ended = excluded.ended, result = excluded.result WHERE sign_in_start.ended IS NULL`);
+    Effect.gen(function* () {
+      const given = { ...acceptedIn(row), ended, result };
+      yield* sql`INSERT INTO sign_in_start ${sql.insert(encodeStart(given))} ON CONFLICT (attempt) DO UPDATE SET ended = excluded.ended, result = excluded.result WHERE sign_in_start.ended IS NULL`;
+      const kept = yield* start(row.attempt);
+      return kept?.result == null || kept.ended === null ? given : { ...kept, result: kept.result, ended: kept.ended };
+    });
 
-  const startsLeft = (before: number) => Effect.asVoid(sql`DELETE FROM sign_in_start WHERE ended < ${before} AND issued < ${before}`);
+  const newestStartLeft = Effect.map(sql<{ readonly issued: number }>`SELECT issued FROM sign_in_start_left`, ([row]) => row?.issued);
+
+  const startsLeft = (before: number) =>
+    Effect.gen(function* () {
+      const [{ issued } = { issued: null }] = yield* sql<{ readonly issued: number | null }>`SELECT max(issued) AS issued FROM sign_in_start WHERE ended < ${before} AND issued < ${before}`;
+      if (issued === null) return;
+      yield* sql.withTransaction(
+        Effect.andThen(
+          sql`INSERT INTO sign_in_start_left (id, issued) VALUES (0, ${issued}) ON CONFLICT (id) DO UPDATE SET issued = max(issued, excluded.issued)`,
+          sql`DELETE FROM sign_in_start WHERE ended < ${before} AND issued < ${before}`,
+        ),
+      );
+    });
 
   const startConnected = (attempt: string, account: string) =>
     Effect.gen(function* () {
@@ -441,7 +467,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const removed = ({ folder }: Unnamed) => Effect.asVoid(sql`DELETE FROM removal WHERE folder = ${folder}`);
 
-  return { captures, capturesOf, captureProposed, captureOpened, capturesDeleting, capturesAbandoned, captureGone, files, fileAdded, fileSaved, fileGone, identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, start, startsOpen, startAccepted, startEnded, startsLeft, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, requestsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
+  return { captures, capturesOf, captureProposed, captureOpened, capturesDeleting, capturesAbandoned, captureGone, files, fileAdded, fileSaved, fileGone, identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, start, startsOpen, startAccepted, startDropped, startPublishing, startEnded, startsLeft, newestStartLeft, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, requestsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
 };
 
 export type Fence = ReturnType<typeof makeFence>;
