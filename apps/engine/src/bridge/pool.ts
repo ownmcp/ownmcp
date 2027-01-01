@@ -3,6 +3,7 @@ import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import type { Binding, RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 import { type Cooldown, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Option, Result, Scope, Semaphore } from "effect";
+import { HeldRetry } from "../account-data.ts";
 import { FolderKept } from "../dispatch.ts";
 import { leaveWithin } from "../running-calls.ts";
 import type { RunningSignIn } from "../sign-in-steps.ts";
@@ -43,7 +44,7 @@ type Leaving = { readonly over: Latch.Latch; readonly slot: Slot | undefined; is
 
 type Visit = { readonly mayRun: () => boolean; readonly over: Latch.Latch; readonly turn: Semaphore.Semaphore; readonly scope: Scope.Closeable };
 
-type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Leaving | undefined; signIn: Visit | undefined; retirements: number; deletions: number; restart: Fiber.Fiber<void> | undefined };
+type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Leaving | undefined; signIn: Visit | undefined; retirements: number; deletions: number; restart: Fiber.Fiber<void> | undefined; looksAgain: boolean };
 
 type Reason = Pick<Health, "state" | "symptom">;
 
@@ -54,6 +55,8 @@ const verdictOf = (end: WorkerEnd): Verdict => {
   if (end === "session format") return { state: "incompatible", symptom: "session_format_change_failed" };
   return end === "unknown bridge" || end === "other library" ? "incompatible" : "restart";
 };
+
+const isLocked = (verdict: Verdict) => typeof verdict === "object" && verdict.state === "locked";
 
 const stateOf = (found: Health["state"] | Reason, until?: number): Health => ({ _tag: "Health", ...(typeof found === "string" ? { state: found } : found), ...(until === undefined ? {} : { until: DateTime.makeUnsafe(until) }) });
 
@@ -70,12 +73,13 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     const allFinished: Effect.Effect<void> = Effect.suspend(() => (underWay.size === 0 ? Effect.void : Effect.andThen(Fiber.awaitAll([...underWay]), allFinished)));
     yield* Effect.addFinalizer(() => allFinished);
     const lifetime = yield* Scope.fork(yield* Effect.scope, "parallel");
+    const lookAgain = yield* HeldRetry;
     const siteChecks = new Set<Visit>();
     const leftWithin = Duration.millis(options.limits?.readyMillis ?? standard.readyMillis);
     let isStopping = false;
 
     const heldOf = (account: string): Held => {
-      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), slot: undefined, leaving: undefined, signIn: undefined, retirements: 0, deletions: 0, restart: undefined };
+      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), slot: undefined, leaving: undefined, signIn: undefined, retirements: 0, deletions: 0, restart: undefined, looksAgain: false };
       accounts.set(account, held);
       return held;
     };
@@ -98,6 +102,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         const wait = yield* waitAfter(held, verdict);
         if (held.leaving !== undefined) return;
         held.slot = undefined;
+        if (isLocked(verdict)) yield* standsOnceUnlocked(account, held);
         if (wait === undefined) return;
         held.restart = yield* Effect.forkIn(
           Effect.andThen(
@@ -110,6 +115,17 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
           ),
           lifetime,
         );
+      });
+
+    const standsOnceUnlocked = (account: string, held: Held): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        if (held.looksAgain) return Effect.void;
+        held.looksAgain = true;
+        const again = Effect.suspend(() => {
+          held.looksAgain = false;
+          return stand(account);
+        });
+        return Effect.asVoid(Effect.forkIn(Effect.andThen(Effect.sleep(lookAgain), again), lifetime));
       });
 
     const isOffered = (bridge: string, development?: string) => (development === undefined ? admits(bridge) : isDevelopment);
