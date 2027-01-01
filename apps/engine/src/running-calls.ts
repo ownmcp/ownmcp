@@ -34,15 +34,15 @@ export const runningCalls = () => {
         }),
         (call) => (call === undefined ? Effect.void : changing(() => calls.delete(call))),
       ),
-    lent: (call: Call, { prepare, read, write }: Executor, refused: SessionUnavailable): Executor => ({
+    lent: <E extends Executor>(call: Call, executor: E, refused: SessionUnavailable): E => ({
+      ...executor,
       prepare: (request) =>
         Effect.suspend(() => {
           if (late && !call.sends) return Effect.fail(refused);
           call.sends = true;
-          return prepare(request);
+          return executor.prepare(request);
         }),
-      read,
-      write: (request) => Effect.ensuring(write(request), changing(() => (call.sends = false))),
+      write: (request) => Effect.ensuring(executor.write(request), changing(() => (call.sends = false))),
     }),
     over: changing(() => (over = true)),
     left: (within: Duration.Duration) =>

@@ -1,3 +1,4 @@
+import type { AttemptExecutor } from "@ownmcp.dev/contracts/attempt";
 import { Origin, SessionUnavailableReason } from "@ownmcp.dev/contracts/errors";
 import { Context, Effect, Schema, type Scope } from "effect";
 import type { Mark } from "./account.ts";
@@ -70,6 +71,7 @@ export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPause
 export class CallRefused extends Schema.TaggedError<CallRefused>()("CallRefused", { operation: Schema.String }) {}
 
 export interface Executor<Refused = never> {
+  readonly name?: AttemptExecutor;
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure | Refused>;
   readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure | Refused>;
   readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure | Refused, Admitted>;
