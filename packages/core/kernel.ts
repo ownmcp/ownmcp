@@ -23,6 +23,8 @@ import {
   type HostWriteFailure,
   type LeaseCheck,
   type LeaseFailure,
+  type PageVisit,
+  type PageVisited,
   ProofFailed,
   type Rejected,
   type RecipeWithdrawn,
@@ -274,7 +276,7 @@ export const asksToWait = ({ status }: SessionReply) => status === 429 || status
 
 const withinBody = <A>({ operation }: Pick<HostCall, "operation">, text: string, value: A) => (bytesOf(text) > ceilings.bodyBytes ? Effect.fail(new CeilingReached({ operation, ceiling: "body" })) : Effect.succeed(value));
 
-const screened = (request: SessionRequest, reply: SessionReply, mutation: boolean) =>
+const screened = (request: Pick<SessionRequest, "operation">, reply: SessionReply, mutation: boolean) =>
   Effect.gen(function* () {
     if (reply.status === 429 && mutation) return reply;
     if (reply.status === 429) return yield* new Throttled({ operation: request.operation, ...(yield* cooldownUntil(reply)), zeroEffect: false });
@@ -366,6 +368,13 @@ const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileO
   const asked = <E extends ExecutorFailure | HostWriteFailure, R>(call: HostCall, answering: Effect.Effect<Json, E, R>) => Effect.flatMap(Effect.tapError(timed(call, answering), cooledDown), (value) => withinBody(call, JSON.stringify(value), value));
   const read = passing("request", false, requested(inner.read, false));
   const write = passing("request", true, requested(inner.write, true));
+  const { visit: open } = inner;
+  const visit =
+    open === undefined
+      ? undefined
+      : passing("request", false, (asked: PageVisit, unpaused): Effect.Effect<PageVisited, ExecutorFailure> =>
+          Effect.flatMap(timed(asked, Effect.suspend(() => open({ ...asked, unpaused, heard }))), (seen): Effect.Effect<PageVisited, ExecutorFailure> => (seen.kind === "reply" ? Effect.as(screened(asked, seen.reply, false), seen) : Effect.succeed(seen))),
+        );
   const { host } = inner;
   const hosted = host === undefined ? undefined : {
     read: passing("call", false, (call: HostCall, unpaused) => asked(call, host.read({ ...call, account, unpaused }))),
@@ -383,6 +392,7 @@ const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileO
       prepare: (request) => opened(prepare(request)),
       read: (request) => opened(read(within)(request)),
       write: (request) => Effect.andThen(noting(true)(over), write(within)(request)),
+      ...(visit === undefined ? {} : { visit: (asked) => opened(visit(within)(asked)) }),
       ...(hosted === undefined ? {} : {
         host: {
           read: (call) => opened(hosted.read(within)(call)),

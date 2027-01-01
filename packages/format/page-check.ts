@@ -38,6 +38,8 @@ export const chargeIssuesOf = ({ limits }: Pick<RecipeDocument, "limits">, charg
 
 const isPath = (text: string) => /^\/(?!\/)[^\\?#\s]*$/u.test(text);
 
+const takesWholeSegments = (path: string) => path.split("/").every((segment) => segment === "*" || !segment.includes("*"));
+
 const engineInputs = ["sections", "continuation", "intentId", "repeatOf", "fresh"];
 
 export const checkPages = (document: RecipeDocument, { refuse, authorSchema }: Context) => {
@@ -90,16 +92,23 @@ export const checkPages = (document: RecipeDocument, { refuse, authorSchema }: C
       if ("outside" in link) (link.outside.unwrap ?? []).forEach(({ path }, position) => void (isPath(path) || refuse(at("links", index, "outside", "unwrap", position, "path"), "a link path starts with exactly one / and holds no backslash, ? or #")));
     });
     const landings = [...(page.landing ?? []).map((path, index) => [at("landing", index), path] as const), ...(page.absent ?? []).flatMap((sign, index) => ("landing" in sign ? [[at("absent", index, "landing"), sign.landing] as const] : []))];
-    for (const [place, path] of landings) if (!isPath(path) || placeholders(path).length > 0) refuse(place, "a landing path starts with exactly one /, holds no backslash, ? or #, and writes * for a segment of any text");
+    for (const [place, path] of landings) if (!isPath(path) || placeholders(path).length > 0 || !takesWholeSegments(path)) refuse(place, "a landing path starts with exactly one /, holds no backslash, ? or #, and writes * for one whole segment of any text");
     (page.absent ?? []).forEach((sign, index) => void ("select" in sign && css(at("absent", index, "select"), sign.select)));
+    (page.needed ?? []).forEach((path, index) => void ((isPath(path) && placeholders(path).length === 0 && takesWholeSegments(path)) || refuse(at("needed", index), "the path of a request starts with exactly one /, holds no placeholder, backslash, ? or #, and writes * for one whole segment of any text")));
+    const scrolls = (path: Path, select: string) => {
+      css(path, select);
+      if (select.trim().toLowerCase() === "body") refuse(path, "the element that scrolls is never body: write html for a page that scrolls in the window, or the element inside that scrolls");
+    };
+    if (page.scroll !== undefined) scrolls(at("scroll"), page.scroll);
     const { entries, quiet } = page;
+    if (entries !== undefined && page.scroll !== undefined) refuse(at("scroll"), "a page with entries is scrolled as far as its list needs");
     if (entries !== undefined) {
       const preset = entries.limit === undefined ? undefined : fieldOf(input, entries.limit)?.["default"];
       if (preset !== undefined && !(typeof preset === "number" && Number.isSafeInteger(preset) && preset > 0)) refuse(at("entries", "limit"), `the default of ${entries.limit} is a positive integer`);
       css(at("entries", "select"), entries.select);
-      if (entries.within !== undefined) css(at("entries", "within"), entries.within);
+      if (entries.within !== undefined) scrolls(at("entries", "within"), entries.within);
       if (entries.button !== undefined) css(at("entries", "button"), entries.button);
-      if (entries.button !== undefined && entries.within === undefined) refuse(at("entries", "within"), "a list with a button names the element that holds the list and the button");
+      if (entries.button !== undefined && entries.within === undefined) refuse(at("entries", "within"), "a list with a button names the element that scrolls and holds the list and the button");
       if (entries.limit !== undefined && fieldOf(input, entries.limit)?.["type"] !== "integer") refuse(at("entries", "limit"), `the input declares no integer field ${entries.limit}`);
       if (entries.perLoad > entries.most) refuse(at("entries", "perLoad"), "one load brings at most as many entries as the whole list");
     }

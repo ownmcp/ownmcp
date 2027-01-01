@@ -26,6 +26,7 @@ const viewSentences: Sentences = {
   AccountCheckpoint: () => "The site wants a security check for your account. Sign in again in OwnMCP, because a sign-in in your own browser does not help.",
   DeviceBusy: (_, { again }) => `OwnMCP is still busy with earlier requests for your account. ${again}`,
   InputInvalid: assistantKnows,
+  NotFound: assistantKnows,
   CursorExpired: assistantKnows,
   AccountRequired: assistantKnows,
   RecipeRemoved: assistantKnows,
