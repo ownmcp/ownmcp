@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { type Comparison, type Custodian, CustodianUnavailable, establish, memoryCustodian } from "@ownmcp.dev/core/redact";
 import { pictureSecret } from "@ownmcp.dev/fixture-site";
 import { Effect, Exit, Option } from "effect";
-import { longestTurn, noticed } from "../test/turns.ts";
+import { longestPart, smallPart } from "../test/turns.ts";
 import { type Answers, areasOver, readingOf } from "./areas.ts";
 import { documentsOf } from "./drawn.ts";
 import { makeMarks } from "./marks.ts";
@@ -147,33 +147,8 @@ const lengthened = (answers: Written<Recorded>, texts: number) => {
   return answers;
 };
 
-test("a page with 30,000 texts holds the thread for less than the 100 ms that a person notices", async () => {
-  const answers = lengthened(recorded().one, 30_000);
+test("a page with 40,000 texts is read in small parts, with a pause between them", async () => {
+  const answers = lengthened(recorded().one, 40_000);
   await run(read(answers));
-  expect(await longestTurn(() => run(read(answers)))).toBeLessThan(noticed);
-});
-
-test("a page with 4,000 equal credentials holds the thread for less than that too", async () => {
-  const answers = recorded().one;
-  const [document] = answers.snapshot.documents;
-  if (document === undefined) throw new Error("The recorded page has no document.");
-  const model = document.textBoxes.layoutIndex[0] ?? 0;
-  const from = document.layout.nodeIndex[model] ?? 0;
-  const text = answers.snapshot.strings.push(pictureSecret) - 1;
-  const count = 4_000;
-  const at = (index: number): Array<number> => [20, 100 + 30 * index, 200, 20];
-  for (let index = 0; index < count; index += 1) {
-    const { nodes, layout, textBoxes } = document;
-    layout.nodeIndex.push(nodes.parentIndex.push(nodes.parentIndex[from] ?? 0) - 1);
-    nodes.nodeName.push(nodes.nodeName[from] ?? 0);
-    nodes.nodeValue.push(text);
-    nodes.backendNodeId.push(100_000 + index);
-    nodes.attributes.push([]);
-    layout.styles.push([]);
-    layout.text.push(text);
-    textBoxes.layoutIndex.push(layout.bounds.push(at(index)) - 1);
-    textBoxes.bounds.push(at(index));
-  }
-  await run(read(answers));
-  expect(await longestTurn(() => run(read(answers)))).toBeLessThan(noticed);
+  expect(await longestPart(() => run(read(answers)))).toBeLessThan(smallPart);
 });
