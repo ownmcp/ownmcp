@@ -616,8 +616,8 @@ describe.concurrent("the occurrence of an event", () => {
   });
 
   test.each([
-    ["one for two events", () => "always the same", "reaction-taken-back-and-repeated"],
-    ["a new one for each arrival", (_: string, index: number) => `arrival ${index}`, "reaction-delivered-twice"],
+    ["one for two events", () => "3A0000000000000081 3A0000000000000082 3A0000000000000083", "reaction-taken-back-and-repeated"],
+    ["a new one for each arrival", (event: string, index: number) => `arrival ${index} of ${event}`, "reaction-delivered-twice"],
     ["one without the id of the service", (event: string) => `event ${event.at(-1)}`, "reaction-delivered-twice"],
     ["none", () => undefined, "reaction-delivered-twice"],
   ] as const)("fails as %s", async (_, occurrenceOf, id) => {
