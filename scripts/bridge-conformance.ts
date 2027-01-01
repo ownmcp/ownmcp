@@ -239,7 +239,7 @@ const withNamedOccurrence = (step: CaseStep, arrived: Arrived | undefined, names
   if (!("change" in step) || !isObject(step.change) || arrived === undefined || !("change" in arrived)) return arrived;
   const { occurrence: name } = step.change;
   const { occurrence } = arrived.change;
-  if (name === undefined || occurrence === undefined) return arrived;
+  if (name === undefined || occurrence === undefined || !String(occurrence).includes(String(name))) return arrived;
   if (!names.has(occurrence) && ![...names.values()].includes(name)) names.set(occurrence, name);
   return { ...arrived, change: { ...arrived.change, occurrence: names.get(occurrence) ?? occurrence } };
 };

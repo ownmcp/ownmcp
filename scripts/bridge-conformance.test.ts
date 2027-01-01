@@ -611,13 +611,14 @@ describe.concurrent("the occurrence of an event", () => {
 
   const played = async (occurrenceOf: Parameters<typeof naming>[0], id: string) => (await Effect.runPromise(runCase(naming(occurrenceOf), caseOf("WhatsApp", id), "linked", briefly))).problems;
 
-  test("may have any form that holds one event apart from another", async () => {
+  test("may have any form that holds the id of the service", async () => {
     expect(await Promise.all(["reaction-taken-back-and-repeated", "reaction-delivered-twice"].map((id) => played((event) => `in a chat ${event}`, id)))).toEqual([[], []]);
   });
 
   test.each([
     ["one for two events", () => "always the same", "reaction-taken-back-and-repeated"],
     ["a new one for each arrival", (_: string, index: number) => `arrival ${index}`, "reaction-delivered-twice"],
+    ["one without the id of the service", (event: string) => `event ${event.at(-1)}`, "reaction-delivered-twice"],
     ["none", () => undefined, "reaction-delivered-twice"],
   ] as const)("fails as %s", async (_, occurrenceOf, id) => {
     expect((await played(occurrenceOf, id)).join("\n")).toMatch(/^step \d+: arrived\.change\.occurrence: expected/u);
