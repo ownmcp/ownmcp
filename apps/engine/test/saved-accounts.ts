@@ -6,7 +6,7 @@ import type { Journal } from "@ownmcp.dev/core/journal";
 import { accountLayout, type ProcessTable } from "@ownmcp.dev/browser/profile";
 import type { CaptureOwner, Fence, Person } from "@ownmcp.dev/mirror/fence";
 import type { StoreState } from "@ownmcp.dev/mirror/credential";
-import { Context, Duration, Effect, Exit, Layer, Logger, Result, Scope } from "effect";
+import { Context, Duration, Effect, Exit, Layer, Logger, Redacted, Result, Scope } from "effect";
 import { AccountData, HeldRetry, layerAccountData } from "../src/account-data.ts";
 import { EraserTable } from "../src/account-erasers.ts";
 import { layerAccountTurns } from "../src/account-lifecycle.ts";
@@ -19,7 +19,8 @@ import { AccountLease } from "../src/dispatch.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { DeviceJournal, DeviceStores, FenceStore } from "../src/platform.ts";
 import { Bridges, type BridgeStops, bridgeStops } from "../src/bridge/stops.ts";
-import { layerSavedAccounts, type Prepared, SavedAccounts } from "../src/saved-accounts.ts";
+import { privateFolder } from "../src/bridge/private-folder.ts";
+import { layerSavedAccounts, type Prepared, SavedAccounts, type Session, type SignedIn } from "../src/saved-accounts.ts";
 import { fileCredentials, keyFile, loaded, marker, markerBody, markerId, nativeCarrier } from "./mirror-start.ts";
 import { type FixtureOptions, integration, platformAt, scriptedLease } from "./platform-engine.ts";
 
@@ -148,6 +149,19 @@ export const prepareFor = async (root: string, engine: Engine, subject: string) 
   return prepared;
 };
 
+export const sessionOf = (folder: string, token: string): Session => Redacted.make({ format: 2, site: undefined, folder, held: new Map([["token", new TextEncoder().encode(token)]]) });
+
+const besideAccount = (session: Session, repairs?: SignedIn["repairs"]): SignedIn => ({ session, isFree: () => true, freed: () => Effect.void, away: (_, work) => work, ...(repairs === undefined ? {} : { repairs }) });
+
+export const ownFileIn = (root: string, folder: string) => path.join(privateFolder(root, folder), "own");
+
+export const publishWith = async (root: string, engine: Engine, subject: string, token: string, repairs?: SignedIn["repairs"]) => {
+  const prepared = await prepareFor(root, engine, subject);
+  mkdirSync(privateFolder(root, prepared.folder), { recursive: true });
+  writeFileSync(ownFileIn(root, prepared.folder), token);
+  return engine.run(engine.saved.publish(prepared, personOf(subject), "several", undefined, besideAccount(sessionOf(prepared.folder, token), repairs)));
+};
+
 export const connect = async (root: string, engine: Engine, subject: string) => {
   const prepared = await prepareFor(root, engine, subject);
   const published = await engine.publish(prepared, subject);
@@ -254,6 +268,7 @@ export const cutting = (root: string, plan: ReadonlyMap<number, Cut>) => {
       ...held,
       create: (...given) => at("the new store", held.create(...given), Effect.fail(storeLocked)),
       connect: (...given) => at("the opened store", held.connect(...given), Effect.fail(storeLocked)),
+      saveSession: (...given) => at("the session", held.saveSession(...given), Effect.fail(storeLocked)),
       remove: (row) => at("the store files", held.remove(row), Effect.fail(storeLocked)),
     }),
     table: at("the browser folder", noProcesses, Effect.die(new Error("The folder is held."))),
@@ -262,15 +277,22 @@ export const cutting = (root: string, plan: ReadonlyMap<number, Cut>) => {
 };
 
 if (import.meta.main) {
-  const [root, halt] = Bun.argv.slice(2);
+  const [root, halt, token] = Bun.argv.slice(2);
   if (root === undefined || (halt !== "before" && halt !== "after")) process.exit(2);
+  let isArmed = token === undefined;
   const kill = Effect.sync(() => {
     writeSync(1, `killed ${halt} the registry\n`);
     process.kill(process.pid, "SIGKILL");
   });
+  const halted = <A, E>(work: Effect.Effect<A, E>) => Effect.suspend(() => (!isArmed ? work : halt === "before" ? Effect.andThen(kill, work) : Effect.tap(work, () => kill)));
   const engine = await engineAt(root, {
-    registry: (held) => ({ ...held, enrol: (...given) => (halt === "before" ? Effect.andThen(kill, held.enrol(...given)) : Effect.tap(held.enrol(...given), () => kill)) }),
+    registry: (held) => ({ ...held, enrol: (...given) => halted(held.enrol(...given)), connect: (...given) => halted(held.connect(...given)) }),
   });
-  await engine.publish(await prepareFor(root, engine, "bob"), "bob");
+  if (token === undefined) await engine.publish(await prepareFor(root, engine, "bob"), "bob");
+  else {
+    await publishWith(root, engine, "bob", "one");
+    isArmed = true;
+    await publishWith(root, engine, "bob", token);
+  }
   await engine.close();
 }

@@ -14,21 +14,21 @@ import type { SqlClient } from "effect/sql";
 import type { JournalServices } from "../daemon.ts";
 import type { mirrorLayout } from "../mirror-layout.ts";
 import { limits } from "./limits.ts";
-import { SessionClosed, type SessionKeeper } from "./session.ts";
+import { SessionClosed, type SessionKeeper, type SignedSession } from "./session.ts";
 
-export type SavedSession = { readonly borrow: Handles["borrow"]; readonly account: string; readonly site?: SiteAddress; readonly formats: StateFormats };
+export type SavedSession = { readonly borrow: Handles["borrow"]; readonly account: string; readonly folder: string; readonly site?: SiteAddress; readonly formats: StateFormats };
 
 type Sql = SqlClient.SqlClient;
 
-type Head = { readonly format: number | null; readonly site: string | null; readonly keys: number; readonly bytes: number };
+type Head = { readonly format: number | null; readonly site: string | null; readonly folder: string | null; readonly keys: number; readonly bytes: number };
 
 const headOf = (sql: Sql) =>
   Effect.map(
-    sql<Head>`SELECT max(CASE kind WHEN 'format' THEN value END) AS format, max(CASE kind WHEN 'site' THEN value END) AS site, count(CASE kind WHEN 'key' THEN 1 END) AS keys, coalesce(sum(CASE kind WHEN 'key' THEN length(CAST(name AS BLOB)) + length(value) END), 0) AS bytes FROM bridge_session`,
-    ([head]): Head => head ?? { format: null, site: null, keys: 0, bytes: 0 },
+    sql<Head>`SELECT max(CASE kind WHEN 'format' THEN value END) AS format, max(CASE kind WHEN 'site' THEN value END) AS site, max(CASE kind WHEN 'folder' THEN value END) AS folder, count(CASE kind WHEN 'key' THEN 1 END) AS keys, coalesce(sum(CASE kind WHEN 'key' THEN length(CAST(name AS BLOB)) + length(value) END), 0) AS bytes FROM bridge_session`,
+    ([head]): Head => head ?? { format: null, site: null, folder: null, keys: 0, bytes: 0 },
   );
 
-const put = (sql: Sql, kind: "format" | "site" | "key", name: string, value: number | string | Uint8Array) =>
+const put = (sql: Sql, kind: "format" | "site" | "folder" | "key", name: string, value: number | string | Uint8Array) =>
   sql`INSERT INTO bridge_session (kind, name, value) VALUES (${kind}, ${name}, ${value}) ON CONFLICT (kind, name) DO UPDATE SET value = excluded.value`;
 
 const closedBy = (cause: Cause.Cause<unknown>) => {
@@ -38,7 +38,22 @@ const closedBy = (cause: Cause.Cause<unknown>) => {
 
 const unsaved = Effect.die(new Error("The saved session of the account could not be used."));
 
-export const savedKeeper = ({ borrow, account, site = "", formats }: SavedSession): SessionKeeper => {
+const placed = (sql: Sql, format: StateVersion, site: string, folder: string) => Effect.andThen(Effect.andThen(put(sql, "format", "", format), put(sql, "site", "", site)), put(sql, "folder", "", folder));
+
+const stored = (sql: Sql, values: HeldState) => Effect.forEach(values, ([name, value]) => put(sql, "key", name, value), { discard: true });
+
+export const sessionWritten = (borrow: SavedSession["borrow"], account: string, { format, site = "", folder, held }: SignedSession) =>
+  borrow(account, ({ sql }) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql`DELETE FROM bridge_session`;
+        yield* placed(sql, format, site, folder);
+        yield* stored(sql, held);
+      }),
+    ),
+  );
+
+export const savedKeeper = ({ borrow, account, folder, site = "", formats }: SavedSession): SessionKeeper => {
   const inStore = <A, E>(use: (sql: Sql) => Effect.Effect<A, E>) => borrow(account, ({ sql }) => use(sql));
 
   const used = <A, E>(use: (sql: Sql) => Effect.Effect<A, E>) =>
@@ -56,24 +71,22 @@ export const savedKeeper = ({ borrow, account, site = "", formats }: SavedSessio
       sql.withTransaction(
         Effect.gen(function* () {
           yield* change(sql, yield* headOf(sql));
-          yield* put(sql, "format", "", format);
-          yield* put(sql, "site", "", site);
+          yield* placed(sql, format, site, folder);
           if ((yield* headOf(sql)).bytes > limits.sessionBytes) return yield* unsaved;
           if (!isCurrent()) return yield* new WriterRetired();
         }),
       ),
     );
 
-  const stored = (sql: Sql, values: HeldState) => Effect.forEach(values, ([name, value]) => put(sql, "key", name, value), { discard: true });
-
   return {
     opened: Effect.gen(function* () {
       yield* heldOpen;
-      const { format, site: savedAt, keys } = yield* Effect.catchCause(inStore(headOf), (cause) => Effect.fail(closedBy(cause)));
+      const { format, site: savedAt, folder: savedBeside, keys } = yield* Effect.catchCause(inStore(headOf), (cause) => Effect.fail(closedBy(cause)));
       if (keys === 0) return [];
       const steps = migrationPath(formats, format ?? 0);
       if (Result.isFailure(steps)) return yield* new SessionClosed({ health: { state: "incompatible", symptom: `unknown_session_format: found ${format ?? "none"}, supported ${formats.reads.join(", ")}` } });
       if (savedAt !== site) return yield* new SessionClosed({ health: { state: "signed_out", symptom: "session_of_another_site" } });
+      if (savedBeside !== folder) return yield* new SessionClosed({ health: { state: "signed_out", symptom: "session_of_another_folder" } });
       return steps.success;
     }),
     read: (keys) =>
@@ -90,9 +103,9 @@ export const savedKeeper = ({ borrow, account, site = "", formats }: SavedSessio
         ),
       ),
     save: ({ set, remove }, isCurrent) =>
-      committed(formats.writes, isCurrent, (sql, { format, site: savedAt, keys }) =>
+      committed(formats.writes, isCurrent, (sql, { format, site: savedAt, folder: savedBeside, keys }) =>
         Effect.gen(function* () {
-          if (keys > 0 && (format !== formats.writes || savedAt !== site)) return yield* new WriterRetired();
+          if (keys > 0 && (format !== formats.writes || savedAt !== site || savedBeside !== folder)) return yield* new WriterRetired();
           yield* sql`DELETE FROM bridge_session WHERE kind = 'key' AND name IN (SELECT value FROM json_each(${JSON.stringify(remove)}))`;
           yield* stored(sql, set);
         }),
@@ -100,9 +113,9 @@ export const savedKeeper = ({ borrow, account, site = "", formats }: SavedSessio
     replace: (steps, next, isCurrent) => {
       const [first, last] = [steps[0], steps.at(-1)];
       if (first === undefined || last === undefined || next.size === 0) return unsaved;
-      return committed(last.to, isCurrent, (sql, { format, site: savedAt }) =>
+      return committed(last.to, isCurrent, (sql, { format, site: savedAt, folder: savedBeside }) =>
         Effect.gen(function* () {
-          if (format !== first.from || savedAt !== site) return yield* new WriterRetired();
+          if (format !== first.from || savedAt !== site || savedBeside !== folder) return yield* new WriterRetired();
           yield* sql`DELETE FROM bridge_session WHERE kind = 'key'`;
           yield* stored(sql, next);
         }),
