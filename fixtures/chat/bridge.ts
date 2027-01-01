@@ -486,17 +486,17 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
 
     const withFiles = new Map<WriteRequestId, WriteOutcome>();
 
-    const sendWithFiles = ({ id, thread, content: { text } }: PostRequest, files: ReadonlyArray<OutgoingFile>): Effect.Effect<WriteOutcome> =>
+    const sendWithFiles = ({ id, thread, content: { text, mentions = [] } }: PostRequest, files: ReadonlyArray<OutgoingFile>): Effect.Effect<WriteOutcome> =>
       whileOpen(notSent, Effect.forEach(files, (file, index) => Effect.as(uploaded(`${id}-${index}`, file), { upload: `${id}-${index}`, name: file.name, contentType: file.contentType }))).pipe(
         Effect.catchTag("FileStopped", () => Effect.fail(notSent())),
-        Effect.flatMap((named) => write("/send", id, thread, { text, files: named }, linkOf(id, thread))),
+        Effect.flatMap((named) => write("/send", id, thread, { text, mentions, files: named }, linkOf(id, thread))),
         Effect.catch((reason) => Effect.succeed({ _tag: "Rejected", request: id, reason } as const)),
       );
 
     const post = (request: PostRequest): Effect.Effect<WriteOutcome> =>
       Effect.suspend(() => {
-        const { id, thread, content: { text, files = [] } } = request;
-        if (files.length === 0) return write("/send", id, thread, { text }, linkOf(id, thread));
+        const { id, thread, content: { text, mentions = [], files = [] } } = request;
+        if (files.length === 0) return write("/send", id, thread, { text, mentions }, linkOf(id, thread));
         const earlier = withFiles.get(id);
         if (earlier !== undefined) return Effect.succeed(earlier);
         withFiles.set(id, { _tag: "Unknown", request: id });
@@ -531,7 +531,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
       events: Stream.unwrap(Effect.as(Deferred.succeed(begun, undefined), Stream.fromQueue(events))),
       history,
       post,
-      edit: ({ id, thread, messageId, content: { text } }) => write("/edit", id, thread, { id: messageId, text }, (accepted) => live({ _tag: "MessageEdited", ...occurred(accepted), thread, messageId, authorId: PersonId.make(person), content: { text, mentions: [] } })),
+      edit: ({ id, thread, messageId, content: { text, mentions = [] } }) => write("/edit", id, thread, { id: messageId, text, mentions }, (accepted) => live({ _tag: "MessageEdited", ...occurred(accepted), thread, messageId, authorId: PersonId.make(person), content: { text, mentions } })),
       delete: ({ id, thread, messageId, authorId, scope }) => write("/delete", id, thread, { id: messageId, scope }, (accepted) => live({ _tag: "MessageDeleted", ...occurred(accepted), thread, messageId, ...(authorId === null ? {} : { authorId }) })),
       fetchMessage: (_, messageId) => Effect.map(read("fetchMessage", Sent, `/message?id=${encodeURIComponent(messageId)}`), (sent) => messageOf(known, sent)),
       download,
