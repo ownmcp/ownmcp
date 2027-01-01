@@ -199,7 +199,7 @@ export const startSignIn = (options: SignInOptions): Effect.Effect<RunningSignIn
     const limits = limitsOf(options);
     const offers = makeOffers();
     let proof: SourceEnd | undefined;
-    const work = { keeper: options.keeper, name: `sign-in worker of account ${options.binding.account}`, purpose: { _tag: "SignIn" as const, ...serves(options, limits), attempt: options.attempt }, settlesWithin: limits.readyMillis };
+    const work = { keeper: options.keeper, name: `sign-in worker of account ${options.binding.account}`, purpose: { _tag: "SignIn" as const, ...serves(options, limits), attempt: options.attempt }, settlesWithin: limits.readyMillis + standard.cleanEndMillis };
     const { end, isOver, remote, talk } = yield* inOwnScope(
       started(options, limits, work, ({ post }) => ({
         post,

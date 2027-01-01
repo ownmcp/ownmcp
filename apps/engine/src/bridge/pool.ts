@@ -2,7 +2,7 @@ import type { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
 import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import type { Binding, RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 import { type Cooldown, SessionUnavailable } from "@ownmcp.dev/core/executor";
-import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Result, Scope } from "effect";
+import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Result, Scope, Semaphore } from "effect";
 import { FolderKept } from "../dispatch.ts";
 import { leaveWithin } from "../running-calls.ts";
 import type { RunningSignIn } from "../sign-in-steps.ts";
@@ -41,9 +41,9 @@ type Slot = {
 
 type Leaving = { readonly over: Latch.Latch; readonly slot: Slot | undefined; isFinal: boolean };
 
-type SigningIn = { readonly over: Latch.Latch; readonly scope: Scope.Closeable };
+type SigningIn = { readonly mayRun: () => boolean; readonly over: Latch.Latch; readonly turn: Semaphore.Semaphore; readonly scope: Scope.Closeable };
 
-type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Leaving | undefined; signIn: SigningIn | undefined; retirements: number; restart: Fiber.Fiber<void> | undefined };
+type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Leaving | undefined; signIn: SigningIn | undefined; retirements: number; isForgotten: boolean; restart: Fiber.Fiber<void> | undefined };
 
 type Verdict = "restart" | Health["state"];
 
@@ -70,7 +70,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     let isStopping = false;
 
     const heldOf = (account: string): Held => {
-      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), slot: undefined, leaving: undefined, signIn: undefined, retirements: 0, restart: undefined };
+      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), slot: undefined, leaving: undefined, signIn: undefined, retirements: 0, isForgotten: false, restart: undefined };
       accounts.set(account, held);
       return held;
     };
@@ -226,45 +226,52 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     const retire = (account: string): Effect.Effect<void> =>
       Effect.suspend(() => {
         const held = heldOf(account);
-        const { leaving, signIn } = held;
+        const { leaving, signIn: signingIn } = held;
         held.retirements += 1;
-        const signedOut = signIn === undefined ? Effect.void : Scope.close(signIn.scope, Exit.void);
-        if (leaving === undefined) return retired(held.slot).pipe(Effect.andThen(signedOut), Effect.andThen(left(account, true)));
+        const noSignIn = signingIn === undefined ? Effect.void : signedOut(signingIn);
+        if (leaving === undefined) return retired(held.slot).pipe(Effect.andThen(noSignIn), Effect.andThen(left(account, true)));
         leaving.isFinal = true;
-        return retired(leaving.slot).pipe(Effect.andThen(signedOut), Effect.andThen(leaving.over.await));
+        return retired(leaving.slot).pipe(Effect.andThen(noSignIn), Effect.andThen(leaving.over.await));
       });
 
     const renewed = (account: string, within: Duration.Duration): Effect.Effect<void> => Effect.suspend(() => heldOf(account).leaving?.over.await ?? left(account, false, within));
 
-    const signInOf = (account: string): Effect.Effect<Scope.Scope, SessionUnavailable, Scope.Scope> =>
+    const signedOut = ({ turn, scope }: SigningIn) => turn.withPermit(Scope.close(scope, Exit.void));
+
+    const signInOf = (account: string, mayRun: () => boolean): Effect.Effect<SigningIn, SessionUnavailable, Scope.Scope> =>
       Effect.suspend(() => {
         const held = heldOf(account);
-        const { signIn, retirements } = held;
-        if (signIn !== undefined) return Effect.flatMap(signIn.over.await, () => (held.retirements === retirements ? signInOf(account) : Effect.fail(unavailable(account))));
+        if (!mayRun()) return Effect.fail(unavailable(account));
+        if (held.signIn !== undefined) return Effect.andThen(held.signIn.over.await, signInOf(account, mayRun));
         const taken = Effect.map(Effect.scope, (scope) => {
-          const mine: SigningIn = { over: Latch.makeUnsafe(), scope: Scope.forkUnsafe(scope) };
+          const mine: SigningIn = { mayRun, over: Latch.makeUnsafe(), turn: Semaphore.makeUnsafe(1), scope: Scope.forkUnsafe(scope) };
           held.signIn = mine;
           return mine;
         });
-        const released = ({ over, scope }: SigningIn) =>
+        const released = (mine: SigningIn) =>
           Effect.andThen(
-            Scope.close(scope, Exit.void),
+            signedOut(mine),
             Effect.sync(() => {
               held.signIn = undefined;
-              over.openUnsafe();
+              mine.over.openUnsafe();
             }),
           );
-        return Effect.flatMap(Effect.acquireRelease(taken, released), ({ scope }) => Effect.flatMap(left(account, false), () => (held.retirements === retirements ? Effect.succeed(scope) : Effect.fail(unavailable(account)))));
+        return Effect.tap(Effect.acquireRelease(taken, released), () => left(account, false));
       });
 
     const signIn = (account: string, attempt: LoginAttemptId, { bridge: id, route, folders, keeper, site, development }: BridgeAccount): Effect.Effect<RunningSignIn, SessionUnavailable, Scope.Scope> =>
       Effect.gen(function* () {
-        if (isStopping || !isOffered(id, development) || isStopped(id)) return yield* unavailable(account);
-        const scope = yield* signInOf(account);
         const held = heldOf(account);
-        held.generation += 1;
-        const binding: Binding = { account, route, generation: held.generation };
-        return yield* Scope.provide(startSignIn({ ...options, id, attempt, binding, folders, keeper, ...(site === undefined ? {} : { site }), ...(development === undefined ? {} : { development }) }), scope);
+        const { retirements } = held;
+        const mayRun = () => !isStopping && !held.isForgotten && held.retirements === retirements && isOffered(id, development) && !isStopped(id);
+        const { turn, scope } = yield* signInOf(account, mayRun);
+        const starting = Effect.suspend((): Effect.Effect<RunningSignIn, SessionUnavailable, Scope.Scope> => {
+          if (!mayRun()) return Effect.fail(unavailable(account));
+          held.generation += 1;
+          const binding: Binding = { account, route, generation: held.generation };
+          return startSignIn({ ...options, id, attempt, binding, folders, keeper, ...(site === undefined ? {} : { site }), ...(development === undefined ? {} : { development }) });
+        });
+        return yield* turn.withPermit(Scope.provide(starting, scope));
       });
 
     const checkSites = ({ bridge: id, assets, development }: { readonly bridge: string; readonly assets: string; readonly development?: string }): Effect.Effect<RunningSiteCheck, WorkerFailed, Scope.Scope> =>
@@ -274,7 +281,14 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         return Effect.catchTag(startSiteCheck({ ...options, id, assets, ...(development === undefined ? {} : { development }) }), "Incompatible", () => Effect.fail(notStarted()));
       });
 
-    yield* Effect.addFinalizer(() => Effect.sync(() => (isStopping = true)));
+    const signInsEnded = Effect.suspend(() => Effect.forEach([...accounts.values()].flatMap(({ signIn: one }) => (one === undefined || one.mayRun() ? [] : [one])), signedOut, { concurrency: "unbounded", discard: true }));
+
+    yield* Effect.addFinalizer(() =>
+      Effect.suspend(() => {
+        isStopping = true;
+        return signInsEnded;
+      }),
+    );
 
     return {
       connection: entered,
@@ -298,7 +312,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         Effect.uninterruptible(
           Effect.suspend(() => {
             change();
-            return Effect.forEach(accountsToRenew, (account) => renewed(account, within), { concurrency: "unbounded", discard: true });
+            return Effect.all([signInsEnded, Effect.forEach(accountsToRenew, (account) => renewed(account, within), { discard: true, concurrency: "unbounded" })], { concurrency: "unbounded", discard: true });
           }),
         ),
       forget: (account: string) =>
@@ -307,9 +321,12 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
             const plan = yield* accountOf(account);
             if (plan === undefined) return yield* unavailable(account);
             const { directory } = plan.folders;
+            const held = heldOf(account);
+            held.isForgotten = true;
+            yield* Effect.addFinalizer(() => Effect.sync(() => void (held.isForgotten = false)));
             yield* retire(account);
             yield* left(account, true, undefined, Effect.mapError(removedOnceFree(directory), () => new FolderKept({ account })));
-          }),
+          }).pipe(Effect.scoped),
         ),
     };
   });
