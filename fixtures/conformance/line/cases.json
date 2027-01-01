@@ -2,7 +2,7 @@
   "format": "ownmcp.bridge-cases",
   "version": 1,
   "platform": "LINE",
-  "sources": { "@evex-dev/linejs": "3.6.15", "evex-dev/linejs": "630c82fa63071134e1ac6c447a7285ae4c8baa97", "LINE Help Center": "read on 2026-12-31", "LINE Developers": "read on 2026-12-30", "beeper-line": "8391c3b9485200676f18091bc370bac4eaf01185" },
+  "sources": { "@evex-dev/linejs": "3.6.15", "evex-dev/linejs": "630c82fa63071134e1ac6c447a7285ae4c8baa97", "LINE Help Center": "read on 2027-01-01", "LINE Developers": "read on 2026-12-30", "beeper-line": "8391c3b9485200676f18091bc370bac4eaf01185" },
   "sample": {
     "self": "u00000000000000000000000000000001",
     "person": "u00000000000000000000000000000002",
@@ -37,6 +37,14 @@
       "id": "second-session-replaces",
       "rule": "The provider has ended the session.",
       "differs": "A second desktop session can end this one.",
+      "self": "u00000000000000000000000000000001",
+      "starts": "linked",
+      "changeKinds": [],
+      "steps": [{ "service": { "_tag": "SessionEnded", "why": "signed_out" } }, { "event": { "_tag": "Health", "state": "signed_out" } }]
+    },
+    {
+      "id": "device-removed-on-the-phone",
+      "rule": "If a session needs a new sign-in or a PIN, the bridge reports `signed_out` or `locked`, and the engine asks the person.",
       "self": "u00000000000000000000000000000001",
       "starts": "linked",
       "changeKinds": [],

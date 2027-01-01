@@ -113,20 +113,20 @@ describe.concurrent("the control with the invented bridge", () => {
   ])("fails each case of a wrapper of the invented bridge with %s", async (_, wrapper) => {
     const { lines, failures } = await reportOf(wrapper);
     expect(lines).toContain("     the invented bridge passes this case too, so it proves nothing about LINE");
-    expect(lines).toContain("LINE, route linked: 0 of 7 cases pass, 0 with current evidence");
+    expect(lines).toContain("LINE, route linked: 0 of 8 cases pass, 0 with current evidence");
     expect(lines).toContain("Every platform, route linked: 0 of 17 cases pass");
-    expect(lines.at(-1)).toBe("Behind the bridge: local server. 0 of 24 cases pass, 0 recorded, 0 not declared, 0 whose control ended before its first step.");
-    expect(failures).toBe(24);
+    expect(lines.at(-1)).toBe("Behind the bridge: local server. 0 of 25 cases pass, 0 recorded, 0 not declared, 0 whose control ended before its first step.");
+    expect(failures).toBe(25);
   });
 
   test("leaves a bridge with a protocol of its own green, and names each control that proves nothing", async () => {
     const { lines, failures } = await reportOf({ ...ofItsOwn, without: ["pushed history"] });
     expect({ failed: lines.filter((line) => line.startsWith("FAIL")), failures }).toEqual({ failed: [], failures: 0 });
     const controls = controlsIn(lines);
-    expect(controls).toHaveLength(7);
+    expect(controls).toHaveLength(8);
     expect(controls.filter((line) => line.includes("case code-then-pin: the invented bridge ended by the time limit: step 2: the bridge did not take CodeShown"))).toHaveLength(1);
-    expect(controls.filter((line) => line.includes("ended before its first step, which proves nothing: before the first step: "))).toHaveLength(6);
-    expect(lines.at(-1)).toBe("Behind the bridge: local server. 23 of 24 cases pass, 0 recorded, 1 not declared, 22 whose control ended before its first step.");
+    expect(controls.filter((line) => line.includes("ended before its first step, which proves nothing: before the first step: "))).toHaveLength(7);
+    expect(lines.at(-1)).toBe("Behind the bridge: local server. 24 of 25 cases pass, 0 recorded, 1 not declared, 23 whose control ended before its first step.");
   });
 
   test("names a control that a check of the case ends", async () => {
@@ -144,7 +144,7 @@ describe.concurrent("the control with the invented bridge", () => {
 
   test("is not played for the invented bridge itself", async () => {
     const { lines, failures } = await reportOf(defaultCandidate);
-    expect({ controls: lines.filter((line) => line.startsWith("control: ")), last: lines.at(-1), failures }).toEqual({ controls: [], last: "Behind the bridge: invented service. 24 of 24 cases pass, 0 recorded, 0 not declared.", failures: 0 });
+    expect({ controls: lines.filter((line) => line.startsWith("control: ")), last: lines.at(-1), failures }).toEqual({ controls: [], last: "Behind the bridge: invented service. 25 of 25 cases pass, 0 recorded, 0 not declared.", failures: 0 });
   });
 });
 
@@ -176,13 +176,13 @@ describe.concurrent("an observation of the real service", () => {
 
   test("is counted in the last line, beside the cases that are not declared", async () => {
     const { lines } = await reportOf({ ...defaultCandidate, without: ["pushed history"] }, [observed]);
-    expect(lines.at(-1)).toBe("Behind the bridge: invented service. 23 of 24 cases pass, 1 recorded, 1 not declared.");
+    expect(lines.at(-1)).toBe("Behind the bridge: invented service. 24 of 25 cases pass, 1 recorded, 1 not declared.");
   });
 
   test("fails the run of a bridge whose repository lacks the recording", async () => {
     const { lines, failures } = await reportOf({ ...ofItsOwn, without: ["pushed history"], recordings: { folder: path.join(tmpdir(), "ownmcp-conformance-nowhere"), rules: {} } }, [observed]);
     expect({ failed: lines.filter((text) => text.startsWith("FAIL")), failures }).toEqual({ failed: ["FAIL LINE, case token-renewed, evidence line-token-renewed: the repository of the bridge has no recording line-1"], failures: 1 });
-    expect(lines.at(-1)).toContain("23 of 24 cases pass, 0 recorded, ");
+    expect(lines.at(-1)).toContain("24 of 25 cases pass, 0 recorded, ");
   });
 
   const rules: Rules = { MessageSent: { fields: {} } };
@@ -205,7 +205,7 @@ describe.concurrent("an observation of the real service", () => {
     const text = recorder.text();
     const { lines, failures } = await withFile(text, { ...observed, recordings: [{ name: "line-1", sha256: new Bun.CryptoHasher("sha256").update(text).digest("hex"), day: "2026-12-30", library }] });
     expect({ failed: lines.filter((held) => held.startsWith("FAIL")), failures }).toEqual({ failed: [], failures: 0 });
-    expect(lines.at(-1)).toContain("23 of 24 cases pass, 1 recorded, ");
+    expect(lines.at(-1)).toContain("24 of 25 cases pass, 1 recorded, ");
   });
 
   test("fails the run of a bridge whose folder holds a file that nobody listed", async () => {
