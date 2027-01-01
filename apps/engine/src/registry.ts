@@ -294,10 +294,9 @@ export const followRegistry: RecipeFollower = (changes) =>
       if (current === undefined) return Effect.void;
       const withdrawn = [...ran].flatMap(([recipe, entry]) => (isOff(entry) && !recipes.isWithdrawn(recipe) ? [recipe] : []));
       const stops = bridges.versions.filter(isOff).map(({ id }) => id);
-      const stopped = stops.filter((id) => !bridges.isStopped(id));
-      const isBack = bridges.versions.some(({ id }) => bridges.isStopped(id) && !stops.includes(id));
+      const changed = bridges.versions.flatMap(({ id }) => (bridges.isStopped(id) === stops.includes(id) ? [] : [id]));
       bridges.set(stops);
-      return Effect.andThen(stopped.length + withdrawn.length > 0 ? changes.withdraw(withdrawn, stopped) : Effect.void, isBack ? recipes.announced : Effect.void);
+      return changed.length + withdrawn.length > 0 ? changes.withdraw(withdrawn, changed) : Effect.void;
     });
 
     const settled = (integration: string) => {

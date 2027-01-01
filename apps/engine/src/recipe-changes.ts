@@ -61,10 +61,10 @@ export const layerRecipeChanges = (follow: RecipeFollower) =>
                   turn += 1;
                   for (const recipe of withdrawn) withdrawnAt.set(recipe, turn);
                   recipes.withdraw(withdrawn);
-                  return integrations;
+                  return [...integrations, ...bridges];
                 }),
               );
-              const accounts = accountsOf([...integrations, ...bridges]);
+              const accounts = accountsOf(integrations);
               yield* Effect.matchEffect(accounts, { onFailure: () => Effect.forkIn(Effect.flatMap(Effect.retry(accounts, readEvery), (read) => leases.renew(read)), scope), onSuccess: (read) => leases.renew(read) });
               yield* recipes.announced;
               yield* connects.removed;
