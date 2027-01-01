@@ -28,7 +28,7 @@ A bridge confirms no event to its provider before `connect` has returned, becaus
 
 After the end of a connection the bridge calls the provider no more, except for a renewal that is under way. A read or a download under way fails with a `BridgeFailure`.
 
-The names follow `effect/chat` where both mean the same. `Mention`, `ReplyTo`, `Attachment` and `ChatError` are the ones of `effect/chat`, and the package exports them.
+The names follow `effect/chat` where both mean the same. `Mention`, `ReplyTo`, `Attachment` and `ChatError` are the ones of `effect/chat`, and the package exports them. `BridgeAttachment` is an `Attachment` with a `locator`.
 
 The engine and the worker exchange JSON. Both sides use `Schema.toCodecJson` with the schemas of this package. `PostRequest`, `Download` and `OutgoingFile` are plain types: the bytes of a file go beside the JSON, not in it.
 
@@ -149,6 +149,16 @@ When the outcome of a post is unknown, the engine can ask the provider whether t
 ## Files
 
 The bytes of a file move as a stream in both directions, so neither side holds a whole file in memory. Only a post has files: an `EditRequest` with `files` is refused.
+
+The files of one message or row have different ids.
+
+### Locator
+
+- `locator` is a text of the bridge at an attachment, with 1 to 2,048 bytes in UTF-8. It holds what the bridge needs to fetch the file later, such as an address and the key that opens the file. A bridge leaves it out if the ids are enough.
+- OwnMCP saves the `locator` with the file and gives it back in the `attachment` of a `DownloadRequest`. It shows the text in no tool, search, log, error or recording, and `Attachment` has no field for it.
+- No `occurrence`, `id` or `name` holds the `locator` or a part of it.
+- A `MessageEdited` with `attachments` keeps the saved `locator` of each file whose id stays and that brings none. A file that is no longer in the list loses it.
+- A `Download` with a `locator` replaces the saved one.
 
 ### Download
 

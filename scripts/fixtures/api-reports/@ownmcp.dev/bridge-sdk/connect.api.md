@@ -47,6 +47,7 @@ export const BridgeEvent: Schema.TaggedUnion<{
                         readonly isSelf: Schema.optionalKey<Schema.Boolean>;
                     }>>;
                     readonly attachments: Schema.$Array<Schema.Struct<{
+                        readonly locator: Schema.optionalKey<Schema.RedactedFromValue<Schema.NonEmptyString>>;
                         readonly id: Schema.String;
                         readonly name: Schema.optionalKey<Schema.String>;
                         readonly contentType: Schema.optionalKey<Schema.String>;
@@ -101,6 +102,7 @@ export const BridgeEvent: Schema.TaggedUnion<{
                         readonly isSelf: Schema.Boolean;
                     }>>;
                     readonly attachments: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+                        readonly locator: Schema.optionalKey<Schema.RedactedFromValue<Schema.NonEmptyString>>;
                         readonly id: Schema.String;
                         readonly name: Schema.optionalKey<Schema.String>;
                         readonly contentType: Schema.optionalKey<Schema.String>;
@@ -203,6 +205,7 @@ export const BridgeEvent: Schema.TaggedUnion<{
                 key: Schema.NonEmptyString;
                 row: Schema.Codec<Schema.Json, Schema.Json, never, never>;
                 attachments: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+                    readonly locator: Schema.optionalKey<Schema.RedactedFromValue<Schema.NonEmptyString>>;
                     readonly id: Schema.String;
                     readonly name: Schema.optionalKey<Schema.String>;
                     readonly contentType: Schema.optionalKey<Schema.String>;
@@ -332,6 +335,7 @@ export const Change: Schema.TaggedUnion<{
                 readonly isSelf: Schema.optionalKey<Schema.Boolean>;
             }>>;
             readonly attachments: Schema.$Array<Schema.Struct<{
+                readonly locator: Schema.optionalKey<Schema.RedactedFromValue<Schema.NonEmptyString>>;
                 readonly id: Schema.String;
                 readonly name: Schema.optionalKey<Schema.String>;
                 readonly contentType: Schema.optionalKey<Schema.String>;
@@ -386,6 +390,7 @@ export const Change: Schema.TaggedUnion<{
                 readonly isSelf: Schema.Boolean;
             }>>;
             readonly attachments: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+                readonly locator: Schema.optionalKey<Schema.RedactedFromValue<Schema.NonEmptyString>>;
                 readonly id: Schema.String;
                 readonly name: Schema.optionalKey<Schema.String>;
                 readonly contentType: Schema.optionalKey<Schema.String>;
@@ -488,6 +493,7 @@ export const Change: Schema.TaggedUnion<{
         key: Schema.NonEmptyString;
         row: Schema.Codec<Schema.Json, Schema.Json, never, never>;
         attachments: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+            readonly locator: Schema.optionalKey<Schema.RedactedFromValue<Schema.NonEmptyString>>;
             readonly id: Schema.String;
             readonly name: Schema.optionalKey<Schema.String>;
             readonly contentType: Schema.optionalKey<Schema.String>;

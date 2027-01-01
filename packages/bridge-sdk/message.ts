@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { ChatMessage } from "effect/chat";
 import { MessageId, PersonId, ThreadAddress } from "./identity.ts";
-import { Attachment } from "./media.ts";
+import { BridgeAttachment } from "./media.ts";
 
 export const Mention = ChatMessage.Mention;
 
@@ -48,7 +48,7 @@ const hasValidMentions = Schema.makeFilter(({ text, mentions }: { readonly text:
   expected: "mentions that are whole, apart from each other and inside the text",
 });
 
-export const EditedContent = Schema.Struct({ text: Schema.String, mentions: Schema.Array(Mention), attachments: Schema.optionalKey(Schema.Array(Attachment)) })
+export const EditedContent = Schema.Struct({ text: Schema.String, mentions: Schema.Array(Mention), attachments: Schema.optionalKey(Schema.Array(BridgeAttachment)) })
   .check(hasValidMentions)
   .annotate({ identifier: "EditedContent" });
 
@@ -62,7 +62,7 @@ export const Message = Schema.Union([
     text: Schema.String,
     mentions: Schema.Array(Mention),
     replyTo: Schema.optionalKey(ReplyTo),
-    attachments: Schema.Array(Attachment),
+    attachments: Schema.Array(BridgeAttachment),
   }).check(hasValidMentions),
   Schema.Struct({ ...hidden, contentState: Schema.Literal("expiring"), expiresAt: Schema.optionalKey(Schema.DateTimeUtcFromString) }),
   Schema.Struct({ ...hidden, contentState: Schema.Literals(["view_once", "withheld"]) }),
