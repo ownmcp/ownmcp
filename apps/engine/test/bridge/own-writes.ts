@@ -6,6 +6,11 @@ import type { Mention } from "@ownmcp.dev/bridge-sdk/message";
 import { DateTime, Schema } from "effect";
 import type { Engine } from "./harness.ts";
 
+export interface SentFile {
+  readonly name: string;
+  readonly size: number;
+}
+
 export interface OwnWrite {
   readonly operation: "post" | "edit" | "delete";
   readonly request: string;
@@ -22,7 +27,7 @@ export interface OwnWrite {
   readonly author?: string | null;
   readonly text?: string;
   readonly mentions?: ReadonlyArray<Mention>;
-  readonly sizes?: ReadonlyArray<number>;
+  readonly files?: ReadonlyArray<SentFile>;
 }
 
 export interface Told {
@@ -107,7 +112,7 @@ const shownAs = (told: unknown): string => {
 };
 
 const factsOf = (reader: Reader, write: OwnWrite, { event, change }: Told, judging: Judging): Readonly<Record<string, Fact>> => {
-  const { operation, request, self, thread, message, at, expires, began = Infinity, author = self, text, mentions = [], sizes, isNamedByItsLink = message === undefined } = write;
+  const { operation, request, self, thread, message, at, expires, began = Infinity, author = self, text, mentions = [], files, isNamedByItsLink = message === undefined } = write;
   const isOne = (kind: Alias["kind"], part: string, right: string): Fact => ({ part, right, isRight: (told) => typeof told === "string" && isSame(reader, kind, right, told) });
   const exactly = (part: string, right: unknown): Fact => ({ part, right: shownAs(right), isRight: (told) => isDeepStrictEqual(told, right) });
   const marks: Fact = {
@@ -174,8 +179,11 @@ const factsOf = (reader: Reader, write: OwnWrite, { event, change }: Told, judgi
       "MessageCreated.message.replyTo": nothing("reply"),
       "MessageCreated.message.attachments": {
         part: "files",
-        right: sizes === undefined ? "anything" : `${sizes.length} files of the sizes ${JSON.stringify(sizes)}`,
-        isRight: (told) => sizes === undefined || ((told as ReadonlyArray<Attachment>).length === sizes.length && (told as ReadonlyArray<Attachment>).every(({ size }, index) => size === undefined || size === sizes[index])),
+        right: files === undefined ? "anything" : shownAs(files),
+        isRight: (told) => {
+          const held = told as ReadonlyArray<Attachment>;
+          return files === undefined || (held.length === files.length && held.every(({ name, size }, index) => (name === undefined || name === files[index]?.name) && (size === undefined || size === files[index]?.size)));
+        },
       },
     };
   }

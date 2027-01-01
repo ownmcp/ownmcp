@@ -65,7 +65,7 @@ const mentions = {
 const files = {
   wrong: (right) => {
     const held = right as ReadonlyArray<{ readonly size: number }>;
-    return held.length === 0 ? [[{ id: "file-9" }]] : [[], ...(held.length > 1 ? [held.slice(1)] : []), held.map((file) => ({ ...file, size: file.size + 1 }))];
+    return held.length === 0 ? [[{ id: "file-9" }]] : [[], ...(held.length > 1 ? [held.slice(1)] : []), held.map((file) => ({ ...file, size: file.size + 1 })), held.map((file) => ({ ...file, name: "another.txt" }))];
   },
 } satisfies Answer;
 
@@ -256,6 +256,11 @@ export const axes: Readonly<Record<string, Answer>> = {
   "one occurrence for two events": { cells: "gives two events one occurrence" },
   "the message of the second of two posts at once": { later: "the service names the first message alone" },
   "the same event twice": unruled,
+  "the gap of a post without a time": { cells: "tells no gap for a post without a time" },
+  "the states ready, disconnected, rate_limited and incompatible": ofTheConnection,
+  "a SyncGap that nothing caused": ofTheConnection,
+  "the request of a batch that tells of no write": ofTheConnection,
+  "the text, the time, the state and the files of a message of somebody else": ofTheService,
   "the moment of an event": { later: "the contract has no limit for it, and the check waits 3 seconds" },
   "an event in the next connection": { later: "the check looks up a post there, and sends none" },
   "a write under `operations`": { later: "the check runs no write under operations" },

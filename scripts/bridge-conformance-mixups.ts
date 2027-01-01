@@ -633,6 +633,7 @@ const withOneOccurrence = (sample: Sample) => eachOwn((batch) => ({ ...batch, ch
 const pairCells = (sample: Sample): ReadonlyArray<Cell> => {
   const pairs = [
     { bridge: "gives each of two writes the event of the other one", places: ["two-posts-at-once", "two-edits-at-once"], candidate: exchanged(sample) },
+    { bridge: "tells no gap for a post without a time", places: ["upload-without-a-time"], candidate: withRequests((event) => (event._tag === "SyncGap" ? [] : [event])) },
     { bridge: "gives two events one occurrence", places: ["two-edits-at-once", "upload-after-another-one"], candidate: withOneOccurrence(sample) },
     { bridge: "joins the message of the write with a foreign one in two steps", places: ["upload-in-three-chunks", "post-accepted"], candidate: linked((link) => [aliasOf("message", "between", link.posted.id), aliasOf("message", sample.one.id, "between"), link]) },
   ];

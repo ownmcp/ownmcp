@@ -1,6 +1,6 @@
 import { type Duration, Effect, Fiber, Schema } from "effect";
 import type { Answered, Engine } from "../apps/engine/test/bridge/harness.ts";
-import { hiddenWrites, isOfAWrite, type Judging, type OwnWrite, toldIn, writeProblems } from "../apps/engine/test/bridge/own-writes.ts";
+import { hiddenWrites, isOfAWrite, type Judging, type OwnWrite, type SentFile, toldIn, writeProblems } from "../apps/engine/test/bridge/own-writes.ts";
 import type { Sample, Stage } from "../fixtures/chat/case.ts";
 import { type Happening, isTaking } from "../fixtures/chat/happening.ts";
 import { turnsOf } from "../fixtures/chat/time.ts";
@@ -27,7 +27,7 @@ interface Asking {
   readonly thread: { readonly id: string };
   readonly messageId?: string;
   readonly authorId?: string | null;
-  readonly content?: { readonly text: string; readonly mentions?: ReadonlyArray<Mention>; readonly files?: ReadonlyArray<{ readonly size: number }> };
+  readonly content?: { readonly text: string; readonly mentions?: ReadonlyArray<Mention>; readonly files?: ReadonlyArray<SentFile> };
 }
 
 type NextWrite = Extract<Happening, { readonly _tag: "NextWrite" }>;
@@ -40,7 +40,7 @@ const outcomeOf = (answer: Answered): OwnWrite["outcome"] => (hasOutcome(answer)
 
 const saidOf = ({ id, at, hides, until }: NextWrite) => ({ message: id, ...(at === undefined ? {} : { at }), ...(hides === undefined ? {} : { expires: until === undefined ? {} : { until } }) });
 
-const contentOf = ({ content }: Asking) => (content === undefined ? {} : { text: content.text, mentions: content.mentions ?? [], sizes: (content.files ?? []).map(({ size }) => size) });
+const contentOf = ({ content }: Asking) => (content === undefined ? {} : { text: content.text, mentions: content.mentions ?? [], files: (content.files ?? []).map(({ name, size }) => ({ name, size })) });
 
 const refusesAll: ReadonlyArray<string> = ["kept", "lost", "held"];
 

@@ -1306,6 +1306,6 @@ if (import.meta.main) {
   const file = path.resolve(values.bridge);
   const { default: candidate }: { readonly default: Candidate } = await import(file);
   const { lines, failures } = await Effect.runPromise(conformance(candidate, readContract(readFileSync(contractFile, "utf8")), readSuites(casesFolder), { ...(values.platform === undefined ? {} : { only: values.platform }), now: Date.now(), folder: path.dirname(file) }));
-  for (const line of lines) console.log(line);
+  for (const line of [...unjudgedLines(), ...lines]) console.log(line);
   process.exit(failures === 0 ? 0 : 1);
 }

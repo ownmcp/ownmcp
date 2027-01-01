@@ -1220,8 +1220,10 @@ describe.concurrent("the command", () => {
   const run = (...options: ReadonlyArray<string>) => Bun.spawn([process.execPath, path.join(import.meta.dir, "bridge-conformance.ts"), ...options], { stdout: "pipe", stderr: "pipe" });
 
   test("exits with 0 if every case passes and with 1 for a platform that has no case or is unknown", async () => {
-    const seen = await Promise.all([run("--platform", "LINE"), run("--platform", "Elsewhere"), run("--platform", "Moodle")].map(async (child) => ({ exitCode: await child.exited, last: (await new Response(child.stdout).text()).trim().split("\n") })));
-    expect(seen).toEqual([
+    const seen = await Promise.all([run("--platform", "LINE"), run("--platform", "Elsewhere"), run("--platform", "Moodle")].map(async (child) => ({ exitCode: await child.exited, lines: (await new Response(child.stdout).text()).trim().split("\n") })));
+    const isOpen = (line: string) => line.startsWith("not judged: ");
+    expect(seen.map(({ lines }) => lines.some((line) => isOpen(line) && line.includes("PostUpdated.update.timestamp")))).toEqual([true, true, true]);
+    expect(seen.map(({ exitCode, lines }) => ({ exitCode, last: lines.filter((line) => !isOpen(line)) }))).toEqual([
       { exitCode: 0, last: ["LINE, route linked: 7 of 7 cases pass, 7 with current evidence", shared, moodle, behindAll(24)] },
       { exitCode: 1, last: ["REFUSED the contract names no platform Elsewhere", "No case ran."] },
       { exitCode: 1, last: ["REFUSED no platform with cases is chosen", "No case ran."] },
