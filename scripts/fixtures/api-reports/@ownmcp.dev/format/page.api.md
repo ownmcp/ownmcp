@@ -91,6 +91,8 @@ export const Page: Schema.Struct<{
         readonly forMs: Schema.Int;
         readonly withinMs: Schema.Int;
     }>>;
+    readonly scroll: Schema.optionalKey<Schema.Literal<true>>;
+    readonly loading: Schema.optionalKey<Schema.NonEmptyString>;
     readonly unneeded: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
 }>;
 
@@ -199,6 +201,8 @@ export const PageOperation: Schema.Struct<{
             readonly forMs: Schema.Int;
             readonly withinMs: Schema.Int;
         }>>;
+        readonly scroll: Schema.optionalKey<Schema.Literal<true>>;
+        readonly loading: Schema.optionalKey<Schema.NonEmptyString>;
         readonly unneeded: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
     }>;
     readonly paging: Schema.optionalKey<Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{

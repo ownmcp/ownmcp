@@ -26,6 +26,8 @@ describe("an integration that reads pages", () => {
     ["a landing path of another site", "/pages/skills/page/absent/0/landing", [[["pages", "skills", "page", "absent", 0, "landing"], "https://other.example/"]]],
     ["an unneeded request at another site", "/pages/skills/page/unneeded/0", [[["pages", "skills", "page", "unneeded"], ["//other.example/live"]]]],
     ["an unneeded request with a placeholder", "/pages/skills/page/unneeded/0", [[["pages", "skills", "page", "unneeded"], ["/live/{person}"]]]],
+    ["a page that is scrolled and has entries", "/pages/search/page/scroll", [[[...search, "page", "scroll"], true]]],
+    ["a placeholder that is no selector", "/pages/skills/page/loading", [[["pages", "skills", "page", "loading"], "div["]]],
     ["a list with a button and no element around both", "/pages/search/page/entries/within", [[[...search, "page", "entries", "within"], undefined]]],
     ["a limit that the input does not declare", "/pages/search/page/entries/limit", [[[...search, "page", "entries", "limit"], "count"]]],
     ["a load above the whole list", "/pages/search/page/entries/perLoad", [[[...search, "page", "entries", "perLoad"], 60]]],

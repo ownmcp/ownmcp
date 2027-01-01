@@ -34,11 +34,10 @@ export const hasNextPage = ({ page: { entries }, paging }: Pick<PageOperation, "
   paging?.kind === "pager" ? read.further === true : paging !== undefined && entries !== undefined && read.entries >= entries.perLoad;
 
 export const wantedEntries = ({ page: { entries }, input: schema, paging }: Pick<PageOperation, "page" | "input" | "paging">, input: JsonObject) => {
-  if (entries === undefined) return 0;
+  if (entries === undefined || paging !== undefined) return 0;
   if (entries.limit === undefined) return entries.most;
   const wanted = own(input, entries.limit) ?? fieldOf(schema, entries.limit)?.["default"];
-  const least = paging === undefined ? 1 : entries.perLoad;
-  return Math.min(typeof wanted === "number" && wanted > 0 ? Math.max(wanted, least) : entries.perLoad, entries.most);
+  return Math.min(typeof wanted === "number" && wanted > 0 ? wanted : entries.perLoad, entries.most);
 };
 
 export interface ReadSeen {

@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import type { Event } from "../supervisor.ts";
 
-const Sent = Schema.Struct({ requestId: Schema.String, loaderId: Schema.String, type: Schema.String, request: Schema.Struct({ url: Schema.String }) });
+const Sent = Schema.Struct({ requestId: Schema.String, loaderId: Schema.String, type: Schema.String, request: Schema.Struct({ url: Schema.String, method: Schema.String }) });
 const Answered = Schema.Struct({ requestId: Schema.String, loaderId: Schema.String, frameId: Schema.optionalKey(Schema.String), type: Schema.String, response: Schema.Struct({ url: Schema.String, status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String) }) });
 const Ended = Schema.Struct({ requestId: Schema.String, canceled: Schema.optionalKey(Schema.Boolean) });
 
@@ -28,7 +28,7 @@ export type Activity = {
   readonly replies: (loaderId: string) => ReadonlyArray<string>;
 };
 
-type Request = { readonly loaderId: string; readonly address: string };
+type Request = { readonly loaderId: string; readonly address: string; readonly isGet: boolean };
 
 const addressOf = (url: string) => url.replace(/#.*$/su, "");
 
@@ -38,12 +38,10 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
   const refusals = new Map<string, Answer>();
   const own = new Map<string, string>();
   const counted = new Map<string, Request>();
-  const errors = new Set<string>();
-  const failures = new Map<string, Set<string>>();
+  const failures = new Map<string, Request>();
   const delivered = new Set<string>();
   const sourceOf = ({ loaderId, address }: Request) => `${loaderId} ${URL.parse(address)?.origin}`;
   const finished = new Set<string>();
-  const failuresOf = (loaderId: string) => failures.get(loaderId) ?? failures.set(loaderId, new Set()).get(loaderId);
   const counts = (requests: Iterable<Request>, loaderId: string, unneeded: ReadonlyArray<string>) => [...requests].some((request) => request.loaderId === loaderId && !unneeded.includes(URL.parse(request.address)?.pathname ?? ""));
   return {
     hears: ({ method, params, sessionId: from }) => {
@@ -52,7 +50,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
         const { requestId, loaderId, type, request } = params;
         const card = cards.has(type) && sameOrigin(request.url, origin);
         if (card || type === "Script") {
-          const sent = { loaderId, address: addressOf(request.url) };
+          const sent = { loaderId, address: addressOf(request.url), isGet: request.method === "GET" };
           waiting.set(requestId, sent);
           counted.set(requestId, sent);
         }
@@ -64,34 +62,30 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
         if (type === "Document" && params.frameId === frameId) {
           documents.set(loaderId, response.url);
           own.set(requestId, loaderId);
-          counted.set(requestId, { loaderId, address: addressOf(response.url) });
+          counted.set(requestId, { loaderId, address: addressOf(response.url), isGet: true });
           if (answer.status < 200 || answer.status >= 300) refusals.set(loaderId, answer);
         }
         if (own.has(requestId) && throttling.has(response.status) && !refusals.has(loaderId)) refusals.set(loaderId, answer);
         const request = counted.get(requestId);
-        if (request !== undefined && response.status >= 400) {
-          errors.add(requestId);
-          failuresOf(loaderId)?.add(request.address);
-        }
+        if (request !== undefined && response.status >= 400) failures.set(requestId, request);
       }
       if ((method === "Network.loadingFinished" || method === "Network.loadingFailed") && isEnded(params)) {
         const { requestId, canceled } = params;
         const request = counted.get(requestId);
         waiting.delete(requestId);
         if (method === "Network.loadingFinished") finished.add(requestId);
-        if (request === undefined || errors.has(requestId)) return;
-        if (method === "Network.loadingFinished") {
-          failuresOf(request.loaderId)?.delete(request.address);
+        if (request === undefined) return;
+        if (method === "Network.loadingFailed") {
+          if (canceled !== true) failures.set(requestId, request);
+        } else if (!failures.has(requestId)) {
           delivered.add(sourceOf(request));
-        } else if (canceled !== true) failuresOf(request.loaderId)?.add(request.address);
+          for (const [id, { loaderId, address, isGet }] of failures) if (request.isGet && isGet && loaderId === request.loaderId && address === request.address) failures.delete(id);
+        }
       }
     },
     answered: (loaderId) => documents.has(loaderId),
     busy: (loaderId, unneeded = []) => counts(waiting.values(), loaderId, unneeded),
-    failed: (loaderId, unneeded = []) => {
-      const failed = [...(failures.get(loaderId) ?? [])].map((address) => ({ loaderId, address }));
-      return counts(failed.filter((request) => sameOrigin(request.address, origin) || delivered.has(sourceOf(request))), loaderId, unneeded);
-    },
+    failed: (loaderId, unneeded = []) => counts([...failures.values()].filter((request) => sameOrigin(request.address, origin) || delivered.has(sourceOf(request))), loaderId, unneeded),
     refusal: (loaderId) => {
       const answer = refusals.get(loaderId);
       return answer === undefined ? undefined : { ...answer, landing: documents.get(loaderId) ?? "" };

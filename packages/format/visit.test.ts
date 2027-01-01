@@ -113,7 +113,7 @@ describe("a tool that searches a page", () => {
     if (search === undefined) throw new Error("The example has no search.");
     const { paging, ...single } = search;
     const wanted = (page: Parameters<typeof wantedEntries>[0]) => [{ limit: 25 }, {}, { limit: 900 }, { limit: 5 }].map((input) => wantedEntries(page, input));
-    expect([paging === undefined, search.page.entries?.perLoad, wanted(single), wanted(search)]).toEqual([false, 10, [25, 15, 50, 5], [25, 15, 50, 10]]);
+    expect([paging === undefined, wanted(single), wanted(search)]).toEqual([false, [25, 15, 50, 5], [0, 0, 0, 0]]);
   });
 });
 

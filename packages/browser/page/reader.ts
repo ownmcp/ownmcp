@@ -70,10 +70,9 @@ const Looked = Schema.Struct({
   entries: Schema.Number,
   passed: Schema.Number,
   empty: Schema.Number,
-  total: Schema.Number,
   first: Schema.Number,
   shown: Schema.Number,
-  way: Schema.optionalKey(Way),
+  way: Way,
 });
 
 const Bar = Schema.Struct({ last: Schema.Number, isOpen: Schema.Boolean, shown: Schema.Array(Schema.Number) });
@@ -86,7 +85,6 @@ const Extracted = Schema.Union([
   Schema.Struct({ kind: Schema.Literals(["absent", "changed"]) }),
   Schema.Struct({
     kind: Schema.Literal("read"),
-    unread: Schema.Boolean,
     fields: Schema.Record(Schema.String, Schema.String),
     regions: Schema.Record(Schema.String, Schema.Struct({ text: Schema.String, links: Schema.Array(Link), cut: Schema.optionalKey(Schema.Literal(true)) })),
   }),
@@ -109,7 +107,7 @@ const idsIn = (session: Session, requests: ReadonlyArray<string>, prefixes: Read
 
 const signOf = ({ absent }: Page, url: string, pathname: string) => (absent ?? []).some((sign) => "landing" in sign && landsOn({ landing: [sign.landing] }, url, pathname));
 
-const visited = (session: Session, frameId: string, worldName: string, activity: Activity, { operation, url, page, limit, pager, notAfter = Infinity }: PageVisit) =>
+const visited = (session: Session, frameId: string, worldName: string, activity: Activity, { operation, url, page, limit = 0, pager, notAfter = Infinity }: PageVisit) =>
   Effect.gen(function* () {
     const lost = new ReplyLost({ operation });
     const { forMs = quietFor, withinMs = quietWithin } = page.quiet ?? {};
@@ -153,16 +151,18 @@ const visited = (session: Session, frameId: string, worldName: string, activity:
       return asks ? ends("changed") : Effect.void;
     };
 
-    const settledAfter = Effect.fnUntraced(function* (before?: number) {
+    let kept: number | undefined;
+
+    const settledAfter = Effect.fnUntraced(function* ({ before, isLast = false }: { readonly before?: number; readonly isLast?: boolean } = {}) {
       const started = yield* Clock.currentTimeMillis;
       let seen: (typeof Looked.Type & typeof Standing.Type & { readonly loaderId: string }) | undefined;
       let since = started;
       for (;;) {
-        const answer = yield* ask(look, { page }, Looked);
+        const answer = yield* ask(look, { page, kept }, Looked);
         const now = yield* Clock.currentTimeMillis;
         const current = answer?.loaderId;
         const found = answer === undefined || current === undefined ? undefined : { ...answer.found, ...answer.standing, loaderId: current };
-        const still = found !== undefined && found.loaded && !found.waits && current !== undefined && !activity.busy(current, page.unneeded) && found.shown !== before && seen?.text === found.text && seen.shown === found.shown && seen.landing === found.landing;
+        const still = found !== undefined && found.loaded && !(isLast && found.waits) && current !== undefined && !activity.busy(current, page.unneeded) && found.shown !== before && seen?.text === found.text && seen.shown === found.shown && seen.landing === found.landing;
         if (!still) since = now;
         seen = found;
         const refusal = current === undefined ? undefined : activity.refusal(current);
@@ -233,7 +233,7 @@ const visited = (session: Session, frameId: string, worldName: string, activity:
         if (next <= reached || (next !== pager.number && step >= numbersOnTheWay)) return changed;
         if ((yield* pressed({ within: pager.within, button: numbered, text: String(next) })) !== "pressed") return changed;
         const { shown }: { readonly shown: number } = state;
-        state = yield* settledAfter(shown);
+        state = yield* settledAfter({ before: shown });
         if (state.shown === shown) return changed;
         unsettled ||= !state.quiet;
         reached = next;
@@ -242,88 +242,72 @@ const visited = (session: Session, frameId: string, worldName: string, activity:
 
     const inTime = Effect.map(Clock.currentTimeMillis, (now) => now < notAfter);
 
-    type Seen = typeof Looked.Type;
+    const atTop = Effect.fnUntraced(function* (isLast: boolean) {
+      if (state.way.top > 0) yield* asked(look, { page, kept, to: 0 }, Looked);
+      else if (!isLast || page.loading === undefined) return;
+      state = yield* settledAfter({ isLast });
+      unsettled ||= !state.quiet;
+    });
 
-    let first: number | undefined;
-    const noted = <S extends Seen>(seen: S) => {
-      if (seen.entries > 0) first ??= seen.first;
-      return seen;
-    };
-
-    const scrolled = Effect.fnUntraced(function* (isDone: (seen: Seen) => boolean, screens = Infinity) {
-      let seen = yield* asked(look, { page }, Looked);
-      let turns = 0;
-      for (let stuck = 0; stuck < staleRounds; ) {
+    const walked = Effect.fnUntraced(function* (isDone: (seen: typeof Looked.Type) => boolean, screens: number) {
+      let seen = yield* asked(look, { page, kept }, Looked);
+      for (let turns = 1; ; turns += 1) {
         const { way } = seen;
-        if (way === undefined) return turns;
         yield* Effect.ignore(session.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: way.x, y: way.y, deltaX: 0, deltaY: way.height }, answerWithin));
         yield* Effect.sleep(between);
-        seen = noted(yield* asked(look, { page }, Looked));
-        turns += 1;
-        if (isDone(seen) || turns >= screens || !(yield* inTime)) return turns;
-        stuck = seen.way?.top === way.top ? stuck + 1 : 0;
+        seen = yield* asked(look, { page, kept }, Looked);
+        if (seen.way.top === way.top && !way.atEnd) {
+          yield* asked(look, { page, kept, to: way.top + way.height }, Looked);
+          yield* Effect.sleep(between);
+          seen = yield* asked(look, { page, kept }, Looked);
+          if (seen.way.top === way.top) return undefined;
+        }
+        if (isDone(seen) || seen.way.atEnd || turns >= screens || !(yield* inTime)) return turns;
       }
-      return undefined;
     });
 
     const { entries } = page;
-    let kept: number | undefined;
-    if (entries === undefined) {
-      yield* asked(look, { page, fromTop: true }, Looked);
-      for (let screens = 0; state.way !== undefined; ) {
-        const turns = screens < mostScreens && state.quiet && (yield* inTime) ? yield* scrolled((seen) => seen.way === undefined, mostScreens - screens) : undefined;
-        if (turns === undefined) {
-          unsettled = true;
-          break;
-        }
-        screens += turns;
-        state = yield* settledAfter();
-      }
-      unsettled ||= !state.quiet;
-    } else {
-      const wanted = Math.min(limit ?? entries.most, entries.most);
-      const mostPresses = Math.ceil(entries.most / entries.perLoad);
-      const around = entries.within === undefined ? {} : { within: entries.within };
-      const { total } = noted(yield* asked(look, { page, fromTop: true }, Looked));
-      const isEnough = ({ passed, empty }: Seen) => passed >= wanted && passed + empty >= total;
-      state = { ...state, ...noted(yield* asked(look, { page }, Looked)) };
+    const looks: Array<typeof Looked.Type> = [];
+    if (entries !== undefined || page.scroll === true) {
+      yield* atTop(false);
+      looks.push(state);
+      const wanted = entries === undefined ? 0 : limit > 0 ? Math.min(limit, entries.most) : entries.perLoad;
+      const isEnough = ({ passed, way }: typeof Looked.Type) => entries !== undefined && passed >= wanted && (limit > 0 || way.atEnd);
+      const rounds = entries === undefined ? 1 : staleRounds;
+      const mostPresses = entries === undefined ? 0 : Math.ceil(entries.most / entries.perLoad);
       let isWhole = false;
-      for (let [stale, presses] = [0, 0]; !isWhole && stale < staleRounds && !isEnough(state) && state.quiet && (yield* inTime); ) {
+      for (let [stale, presses, left] = [0, 0, entries === undefined ? mostScreens : Infinity]; stale < rounds && left > 0 && !isEnough(state) && state.quiet && (yield* inTime); ) {
         const before = state.entries;
-        let isGone = entries.button === undefined;
-        if (entries.button !== undefined && state.way?.atEnd === true) {
-          const wantedButton = { ...around, button: entries.button };
-          const done = presses < mostPresses ? yield* pressed(wantedButton) : (yield* spotAt(wantedButton)).kind;
-          if (done === "changed") return { kind: "changed", landing: state.landing } satisfies PageFound;
-          isGone = done === "none" || done === "hidden";
-          if (done === "pressed") presses += 1;
-          else if (!isGone) break;
-          isGone &&= presses > 0;
-          if (done === "pressed") {
-            state = noted(yield* settledAfter());
-            stale = state.entries > before ? 0 : stale + 1;
-            continue;
-          }
+        const button = state.way.atEnd && entries?.button !== undefined ? { ...(entries.within === undefined ? {} : { within: entries.within }), button: entries.button } : undefined;
+        const done = button === undefined ? "none" : presses < mostPresses ? yield* pressed(button) : (yield* spotAt(button)).kind;
+        if (done === "changed") return { kind: "changed", landing: state.landing } satisfies PageFound;
+        if (done === "pressed") presses += 1;
+        else {
+          const turns = done === "none" || done === "hidden" ? yield* walked(isEnough, left) : undefined;
+          if (turns === undefined) break;
+          left -= turns;
         }
-        if ((yield* scrolled((seen) => isEnough(seen) || seen.way?.atEnd === true)) === undefined || state.way === undefined) break;
-        state = noted(yield* settledAfter());
-        stale = state.entries > before || state.way?.atEnd !== true ? 0 : stale + 1;
-        isWhole = isGone && stale >= staleRounds;
+        state = yield* settledAfter();
+        stale = state.entries > before || !state.way.atEnd ? 0 : stale + 1;
+        isWhole = stale >= rounds && (entries?.button === undefined || (done !== "pressed" && presses > 0));
       }
-      if (isEnough(state)) kept = state.passed + state.empty;
-      unsettled ||= !state.quiet || state.empty > 0 || (first !== undefined && state.first !== first) || !(isWhole || isEnough(state));
+      looks.push(state);
+      if (limit > 0 && isEnough(state)) kept = wanted;
+      unsettled ||= !state.quiet || (!isEnough(state) && (!isWhole || state.empty > 0));
     }
+    yield* atTop(true);
+    unsettled ||= looks.some(({ entries: count, first }) => count > 0 && first !== state.first);
 
     let further = false;
     if (pager !== undefined) {
       const { last, isOpen } = yield* asked(barOf, { within: pager.within, button: numbered }, Bar);
       further = last > 0 && (last !== pager.number || isOpen);
-      unsettled ||= last === 0 && entries !== undefined && state.total >= entries.perLoad;
+      unsettled ||= last === 0 && entries !== undefined && state.entries + state.empty >= entries.perLoad;
     }
 
     yield* drawn;
     const isDoubtful = !state.quiet || activity.failed(state.loaderId, page.unneeded);
-    const read = yield* ask(extract, { page, isDoubtful, ...(kept === undefined ? {} : { kept }) }, Extracted);
+    const read = yield* ask(extract, { page, kept, isDoubtful }, Extracted);
     if (read === undefined) return yield* lost;
     yield* onCourse(read.standing);
     const {
@@ -331,8 +315,8 @@ const visited = (session: Session, frameId: string, worldName: string, activity:
       standing: { landing },
     } = read;
     if (value.kind !== "read") return { kind: value.kind, landing } satisfies PageFound;
-    const { fields, regions, unread } = value;
-    unsettled ||= unread || read.loaderId !== state.loaderId || activity.busy(read.loaderId, page.unneeded) || activity.failed(read.loaderId, page.unneeded);
+    const { fields, regions } = value;
+    unsettled ||= read.loaderId !== state.loaderId || activity.busy(read.loaderId, page.unneeded) || activity.failed(read.loaderId, page.unneeded);
     const replied = (page.links ?? []).flatMap((link) => ("replies" in link ? [link] : []));
     const requests = replied.length === 0 ? [] : activity.replies(read.loaderId);
     const links = yield* Effect.forEach(replied, ({ kind, replies }) => Effect.map(idsIn(session, requests, replies), (ids) => ids.map((id) => ({ kind, name: "", id }))));
@@ -344,7 +328,7 @@ const visited = (session: Session, frameId: string, worldName: string, activity:
         landing,
         fields,
         regions: Object.fromEntries(Object.entries(regions).map(([name, region]) => [name, name === main ? { ...region, links: [...region.links, ...links.flat()] } : region])),
-        entries: state.total,
+        entries: kept ?? state.entries + state.empty,
         ...(page.kept === undefined ? {} : { kept: page.kept.filter((name) => sent.has(name)) }),
         ...(unsettled ? { unsettled } : {}),
         ...(further ? { further } : {}),

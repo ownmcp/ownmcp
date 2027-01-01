@@ -92,7 +92,9 @@ export const checkPages = (document: RecipeDocument, { refuse, authorSchema }: C
     for (const [place, path] of landings) if (!isPath(path) || placeholders(path).length > 0) refuse(place, "a landing path starts with exactly one /, holds no backslash, ? or #, and writes * for a segment of any text");
     (page.absent ?? []).forEach((sign, index) => void ("select" in sign && css(at("absent", index, "select"), sign.select)));
     (page.unneeded ?? []).forEach((path, index) => void ((isPath(path) && placeholders(path).length === 0) || refuse(at("unneeded", index), "the path of a request starts with exactly one / and holds no placeholder, backslash, ? or #")));
+    if (page.loading !== undefined) css(at("loading"), page.loading);
     const { entries, quiet } = page;
+    if (entries !== undefined && page.scroll !== undefined) refuse(at("scroll"), "a page with entries is scrolled as far as its list needs");
     if (entries !== undefined) {
       const preset = entries.limit === undefined ? undefined : fieldOf(input, entries.limit)?.["default"];
       if (preset !== undefined && !(typeof preset === "number" && Number.isSafeInteger(preset) && preset > 0)) refuse(at("entries", "limit"), `the default of ${entries.limit} is a positive integer`);

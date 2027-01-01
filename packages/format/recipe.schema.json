@@ -1906,6 +1906,18 @@
                       ],
                       "additionalProperties": false
                     },
+                    "scroll": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ],
+                      "description": "The page loads parts as they come into view. Scrolled once, at most 20 screens."
+                    },
+                    "loading": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The site's own placeholder. One left at the end means text may be missing."
+                    },
                     "unneeded": {
                       "type": "array",
                       "prefixItems": [
@@ -1924,7 +1936,7 @@
                     "regions"
                   ],
                   "additionalProperties": false,
-                  "description": "A page without entries is scrolled once, for at most 20 screens. An answer without unsettled may still miss text. These give no sign: a request the page itself gives up, a worker, a request that starts after the quiet time without any sign, a button for more the recipe does not name, and a small part that scrolls by itself."
+                  "description": "The reader does exactly what is declared here. Declare scroll, loading, and entries for a list that grows, with its button for more and within if a part of the page scrolls. An answer without unsettled may still miss text: undeclared loading on scroll or placeholders, frames and shadow roots, text below a list whose limit is reached, columns that grow, entries with display: contents, a worker, a request the page itself gives up or one that starts after the quiet time without any sign. A dialog that opens while scrolling ends the read, and a Next disabled only by a class counts as a further page."
                 },
                 "paging": {
                   "anyOf": [

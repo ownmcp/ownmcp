@@ -12,14 +12,13 @@ interface Found extends Leaf {
   readonly innerText?: string;
   readonly getAttribute: (name: string) => string | null;
   readonly getBoundingClientRect: () => Box;
-  readonly checkVisibility: (options?: { readonly visibilityProperty: true; readonly opacityProperty?: true }) => boolean;
+  readonly checkVisibility: (options?: { readonly visibilityProperty: true }) => boolean;
   readonly scrollIntoView: (options: { readonly block: "center" | "nearest"; readonly behavior: "instant" }) => void;
   readonly scrollTo: (options: { readonly top: number; readonly behavior: "instant" }) => void;
   readonly contains: (other: Found | null) => boolean;
   readonly querySelectorAll: (selector: string) => Iterable<Found>;
   readonly matches: (selector: string) => boolean;
-  readonly shadowRoot: (Leaf & Pick<Found, "querySelectorAll">) | null;
-  readonly contentDocument?: { readonly readyState: string; readonly URL: string; readonly body: Found | null } | null;
+  readonly shadowRoot: Pick<Found, "querySelectorAll"> | null;
   readonly parentElement: Found | null;
   readonly children: Iterable<Found>;
   readonly clientHeight: number;
@@ -67,14 +66,12 @@ export type Look = {
   readonly entries: number;
   readonly passed: number;
   readonly empty: number;
-  readonly total: number;
   readonly first: number;
   readonly shown: number;
-  readonly way?: Way;
+  readonly way: Way;
 };
 
-export const look = ({ page, fromTop = false }: { readonly page: Page; readonly fromTop?: boolean }): Look => {
-  const smallest = 3;
+export const look = ({ page, kept, to }: { readonly page: Page; readonly kept: number | undefined; readonly to?: number }): Look => {
   const digestOf = (parts: ReadonlyArray<string>) => {
     let digest = 0;
     for (const part of parts) for (let index = 0; index <= part.length; index += 1) digest = (Math.imul(digest, 31) + (index === part.length ? 0 : part.charCodeAt(index)) + 1) | 0;
@@ -82,55 +79,30 @@ export const look = ({ page, fromTop = false }: { readonly page: Page; readonly 
   };
   const isShown = (element: Found) => element.checkVisibility() || getComputedStyle(element).display === "contents";
   const isFilled = (element: Found) => (element.textContent ?? "").trim() !== "";
-  const regions = Object.values(page.regions).flatMap(({ select, omit = [] }) => {
-    const region = document.querySelector(select);
-    return region === null ? [] : [{ region, omitted: omit.flatMap((selector) => [...region.querySelectorAll(selector)]) }];
-  });
   const text = digestOf(Object.values(page.regions).map(({ select }) => document.querySelector(select)?.innerText ?? ""));
 
-  const loading = `[aria-busy="true"], [role="progressbar"]`;
-  const isSeen = (element: Found) => {
-    const { width, height } = element.getBoundingClientRect();
-    return width > 0 && height > 0 && element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
-  };
-  const waits = regions.some(({ region, omitted }) => [...(region.matches(loading) ? [region] : []), ...region.querySelectorAll(loading)].some((sign) => isSeen(sign) && !omitted.some((part) => part.contains(sign))));
-
-  const scrolls = (element: Found) => element.scrollHeight > element.clientHeight + 1 && /auto|scroll/u.test(getComputedStyle(element).overflowY);
-  const isWindow = (element: Found) => element === document.scrollingElement || element === document.documentElement;
-  const holderOf = (element: Found | null): Found | undefined => (element === null || isWindow(element) ? undefined : scrolls(element) ? element : holderOf(element.parentElement));
-  const entries = page.entries === undefined ? [] : [...document.querySelectorAll(page.entries.select)].filter(isShown);
   const within = page.entries?.within === undefined ? null : document.querySelector(page.entries.within);
-  const areas =
-    page.entries === undefined
-      ? [...new Set(regions.flatMap(({ region }) => [holderOf(region), ...[...region.querySelectorAll("*")].filter((element) => element.clientHeight * smallest >= innerHeight && scrolls(element))]))]
-      : page.entries.within !== undefined && within === null
-        ? []
-        : [holderOf(entries.at(-1) ?? within)];
-  const wayOf = (area: Found | undefined): Way & { readonly bottom: number } => {
-    const { scrollTop, clientHeight, scrollHeight } = area ?? document.scrollingElement ?? { scrollTop: 0, clientHeight: innerHeight, scrollHeight: 0 };
-    const { left, top, width, height } = area?.getBoundingClientRect() ?? { left: 0, top: 0, width: innerWidth, height: innerHeight };
-    const [from, to, above, below] = [Math.max(0, left), Math.min(innerWidth, left + width), Math.max(0, top), Math.min(innerHeight, top + height)];
-    return { x: (from + to) / 2, y: (above + below) / 2, height: Math.max(0, below - above), top: scrollTop, atEnd: scrollTop + clientHeight >= scrollHeight - 2, bottom: below };
-  };
-  if (fromTop) for (const area of areas) (area ?? document.scrollingElement)?.scrollTo({ top: 0, behavior: "instant" });
-  const open = areas.find((area) => !wayOf(area).atEnd);
-  const chosen = areas.length === 0 || (page.entries === undefined && areas.every((area) => wayOf(area).atEnd)) ? [] : [areas.every((area) => wayOf(area).atEnd) ? areas[0] : open];
-  for (const area of chosen) area?.scrollIntoView({ block: "nearest", behavior: "instant" });
-  const [way] = chosen.map(wayOf);
+  const area = within !== null && within.scrollHeight > within.clientHeight + 1 && /auto|scroll/u.test(getComputedStyle(within).overflowY) ? within : undefined;
+  area?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  const scroller = area ?? document.scrollingElement ?? document.documentElement;
+  if (to !== undefined) scroller.scrollTo({ top: to, behavior: "instant" });
+  const { left, top, width, height } = area?.getBoundingClientRect() ?? { left: 0, top: 0, width: innerWidth, height: innerHeight };
+  const [from, until, above, below] = [Math.max(0, left), Math.min(innerWidth, left + width), Math.max(0, top), Math.min(innerHeight, top + height)];
 
-  const passed = entries.filter((entry) => way !== undefined && entry.getBoundingClientRect().top < way.bottom);
-  const texts = entries.filter(isFilled).map(({ textContent }) => textContent ?? "");
+  const entries = page.entries === undefined ? [] : [...document.querySelectorAll(page.entries.select)].filter(isShown);
+  const filled = entries.filter(isFilled);
+  const texts = filled.map(({ textContent }) => textContent ?? "");
+  const signs = page.loading === undefined ? [] : [...document.querySelectorAll(page.loading)].filter((sign) => sign.checkVisibility({ visibilityProperty: true }));
   return {
     loaded: document.readyState !== "loading",
-    waits,
+    waits: signs.some((sign) => kept === undefined || filled.slice(0, kept).some((entry) => entry.contains(sign))),
     text,
-    entries: texts.length,
-    passed: passed.filter(isFilled).length,
-    empty: passed.filter((entry) => !isFilled(entry)).length,
-    total: entries.length,
+    entries: filled.length,
+    passed: filled.filter((entry) => entry.getBoundingClientRect().top < below).length,
+    empty: entries.length - filled.length,
     first: digestOf(texts.slice(0, 1)),
     shown: page.entries === undefined ? text : digestOf(texts),
-    ...(way === undefined ? {} : { way: { x: way.x, y: way.y, height: way.height, top: way.top, atEnd: way.atEnd } }),
+    way: { x: (from + until) / 2, y: (above + below) / 2, height: Math.max(0, below - above), top: scroller.scrollTop, atEnd: scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2 },
   };
 };
 
@@ -181,9 +153,9 @@ type Link = { readonly kind: string; readonly name: string; readonly id?: string
 
 export type Extract =
   | { readonly kind: "absent" | "changed" }
-  | { readonly kind: "read"; readonly unread: boolean; readonly fields: Readonly<Record<string, string>>; readonly regions: Readonly<Record<string, { readonly text: string; readonly links: ReadonlyArray<Link>; readonly cut?: true }>> };
+  | { readonly kind: "read"; readonly fields: Readonly<Record<string, string>>; readonly regions: Readonly<Record<string, { readonly text: string; readonly links: ReadonlyArray<Link>; readonly cut?: true }>> };
 
-export const extract = ({ page, kept, isDoubtful }: { readonly page: Page; readonly kept?: number; readonly isDoubtful: boolean }): Extract => {
+export const extract = ({ page, kept, isDoubtful }: { readonly page: Page; readonly kept: number | undefined; readonly isDoubtful: boolean }): Extract => {
   const longest = 2048;
   const longestName = 200;
   const most = 500;
@@ -282,26 +254,10 @@ export const extract = ({ page, kept, isDoubtful }: { readonly page: Page; reado
   };
 
   const placeOf = (element: Found): string => (element.parentElement === null ? ":root" : `${placeOf(element.parentElement)} > :nth-child(${[...element.parentElement.children].indexOf(element) + 1})`);
-  const unseen = page.entries === undefined || kept === undefined ? [] : [...document.querySelectorAll(page.entries.select)].filter((entry) => entry.checkVisibility() || getComputedStyle(entry).display === "contents").slice(kept).map(placeOf);
+  const shown = page.entries === undefined || kept === undefined ? [] : [...document.querySelectorAll(page.entries.select)].filter((entry) => entry.checkVisibility() || getComputedStyle(entry).display === "contents");
+  const last = shown.filter(({ textContent }) => (textContent ?? "").trim() !== "")[(kept ?? 0) - 1];
+  const unseen = last === undefined ? [] : shown.slice(shown.indexOf(last) + 1).map(placeOf);
 
-  const isText = 3;
-  const smallestFrame = 2;
-  const holdsText = (root: Leaf & Pick<Found, "querySelectorAll">): boolean => {
-    const shown = [...root.querySelectorAll("*")].filter(isRendered);
-    return [...root.childNodes].some(({ nodeType, textContent }) => nodeType === isText && (textContent ?? "").trim() !== "") || shown.some((element) => (element.innerText ?? "").trim() !== "" || (element.shadowRoot !== null && holdsText(element.shadowRoot)) || isFrame(element));
-  };
-  const isFrame = (element: Found) => {
-    if (!element.matches("iframe, frame")) return false;
-    const { width, height } = element.getBoundingClientRect();
-    if (width < smallestFrame || height < smallestFrame) return false;
-    const inner = element.contentDocument ?? null;
-    if (inner === null || inner.readyState !== "complete" || (inner.body?.innerText ?? "").trim() !== "") return true;
-    return inner.URL === "about:blank" && !/^(?:about:|$)/u.test(element.getAttribute("src") ?? "");
-  };
-  const hidesText = (region: Found, omitted: ReadonlyArray<Found>) =>
-    [region, ...region.querySelectorAll("*")].some((element) => (element.shadowRoot !== null || element.matches("iframe, frame")) && isRendered(element) && !omitted.some((part) => part.contains(element)) && (isFrame(element) || (element.shadowRoot !== null && holdsText(element.shadowRoot))));
-
-  let unread = false;
   const regions: Record<string, { text: string; links: ReadonlyArray<Link>; cut?: true }> = {};
   for (const [name, { select, omit: left = [], characters }] of Object.entries(page.regions)) {
     const omit = [...left, ...unseen];
@@ -311,7 +267,6 @@ export const extract = ({ page, kept, isDoubtful }: { readonly page: Page; reado
     const omitted = omit.flatMap((selector) => [...region.querySelectorAll(selector)]);
     const text = textOf(region, omit).trim();
     const links = linksIn(region, omitted);
-    unread ||= hidesText(region, omitted);
     const whole = [...text];
     regions[name] = { text: whole.slice(0, characters).join(""), links: links.slice(0, most), ...(whole.length > characters || links.length > most ? { cut: true } : {}) };
   }
@@ -321,7 +276,7 @@ export const extract = ({ page, kept, isDoubtful }: { readonly page: Page; reado
       return element === null || !isRendered(element) ? [] : [[name, line(element.innerText)] as const];
     }),
   );
-  return { kind: "read", unread, fields, regions };
+  return { kind: "read", fields, regions };
 };
 
 export const seeing = <I, O>(page: Page, run: (input: I) => O, input: I) => `"use strict"; ({ standing: (${standing.toString()})(${JSON.stringify(page)}), found: (${run.toString()})(${JSON.stringify(input)}) })`;
