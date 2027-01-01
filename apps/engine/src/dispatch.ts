@@ -154,8 +154,9 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
       const settings: Settings = (use) => stores.permitted(account, Effect.flatMap(Effect.mapError(Effect.flatMap(called, ({ provider }) => stores.snapshot(account, provider.limits)), (error) => new SettingsUnavailable(error._tag === "SqlError" || error._tag === "StorageFull" ? {} : { told: error })), use));
       const whileOpen = turns.whileOpen(account, open(enrolled));
       const inConnection: WhileOpen = (work) => Effect.flatMap(CallConnection, ({ during }) => during(new AccountPaused({ account }))(whileOpen(work)));
+      const leased = (origin: string) => Effect.flatMap(called, ({ provider }) => provider.leaseOf(leases, account).acquire(origin));
       return session(source.device, journal, settings, { account, scope, ...rights, whileOpen: inConnection, unmarked: Effect.andThen(installedFor(account), unmarked(account)) }).pipe(
-        Effect.provideService(ExecutorLease, { acquire: (origin) => inItsOwnFiber(inConnection(Effect.updateContext(leases.leaseOf(account).acquire(origin), (current: Context.Context<Scope.Scope>) => Context.merge(own, current)))) }),
+        Effect.provideService(ExecutorLease, { acquire: (origin) => inItsOwnFiber(inConnection(Effect.updateContext(leased(origin), (current: Context.Context<Scope.Scope>) => Context.merge(own, current)))) }),
         Effect.provideService(MirrorAnswers, answers),
         Effect.provideService(MirrorPages, pages),
         Effect.provide(layerDispatch),

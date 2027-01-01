@@ -5,7 +5,7 @@ import { type CurrentTool, idOf, type Resource } from "@ownmcp.dev/core/grant";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { Context, Effect, Layer, Option, Stream } from "effect";
 import { Accounts, PlatformTools } from "./admission.ts";
-import { makeOffered, Offered, type Provider, providerIn } from "./offered.ts";
+import { InstalledBridges, installedIn, makeOffered, Offered, type Provider } from "./offered.ts";
 
 export { toolsOf } from "./offered.ts";
 
@@ -145,14 +145,16 @@ export const layerAccounts: Layer.Layer<Accounts | PlatformTools | Offered, neve
     const recipes = yield* Recipes;
     const resourcesOf = (enrolled: ReadonlyArray<Enrolled>): ReadonlyArray<Resource> => enrolled.map(({ account, integration }) => ({ kind: "account", account, integration }));
     const accounts: Accounts["Service"] = { current: Effect.map(source.current, resourcesOf), changes: Stream.map(source.changes, resourcesOf) };
-    const offered = makeOffered(source, recipes);
+    const bridges = yield* InstalledBridges;
+    const offered = makeOffered(source, recipes, bridges);
     const tools: PlatformTools["Service"] = {
       current: Effect.map(offered.current, (offers) => offers.flatMap(({ provider: { id, tools } }) => tools.filter(({ name }) => (offered.holderOf(name) ?? id) === id))),
     };
-    const integrationOf: Installed["integrationOf"] = (integration) => providerIn(recipes, integration);
-    const sites = () => recipes.ids().flatMap((integration) => Option.toArray(integrationOf(integration)));
+    const integrationOf: Installed["integrationOf"] = installedIn(recipes, bridges);
+    const formerly: Installed["formerly"] = (integration) => Option.orElse(recipes.known(integration), () => Option.map(Option.fromUndefinedOr(bridges.get(integration)), ({ name, tools }) => ({ name, tools })));
+    const sites = () => [...new Set([...recipes.ids(), ...bridges.keys()])].flatMap((integration) => Option.toArray(integrationOf(integration)));
     const usable = () => sites().filter(offered.isUsable);
     const withoutAccounts = () => sites().filter(offered.compiles);
-    return Context.make(Accounts, accounts).pipe(Context.add(PlatformTools, tools), Context.add(Offered, offered), Context.add(Installed, { known: Effect.map(source.known, kept), ever: source.known, integrationOf, formerly: recipes.known, usable, withoutAccounts }));
+    return Context.make(Accounts, accounts).pipe(Context.add(PlatformTools, tools), Context.add(Offered, offered), Context.add(Installed, { known: Effect.map(source.known, kept), ever: source.known, integrationOf, formerly, usable, withoutAccounts }));
   }),
 );
