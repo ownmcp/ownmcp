@@ -22,7 +22,11 @@ const states: Readonly<Record<ShownState, { readonly word: string; readonly dot:
   unsupported: { word: "Not supported", dot: "bg-muted-foreground", inUse: null, turn: 9 },
 };
 
-export const wordOf = (state: ShownState) => states[state].word;
+type Halt = string | null | undefined;
+
+export const runs = (state: ShownState, halt: Halt) => state === "active" && halt == null;
+
+export const wordOf = (state: ShownState, halt?: Halt) => (state === "active" ? (halt ?? states.active.word) : states[state].word);
 
 export const firstOf = <S extends ShownState>(held: ReadonlyArray<S>) => held.toSorted((left, right) => states[left].turn - states[right].turn)[0];
 
@@ -63,4 +67,7 @@ const dotted = <Msg>(h: Html.H<Msg>, { word, dot }: { readonly word: string; rea
 
 export const LackBadge = <Msg>(h: Html.H<Msg>, { _tag }: Lack) => dotted(h, lacks[_tag]);
 
-export const StateBadge = <Msg>(h: Html.H<Msg>, state: ShownState, { available = true }: { readonly available?: boolean } = {}) => dotted(h, available || inUse(state) !== true ? states[state] : unavailable);
+export const StateBadge = <Msg>(h: Html.H<Msg>, state: ShownState, { available = true, halt }: { readonly available?: boolean; readonly halt?: Halt } = {}) => {
+  if (!available && inUse(state) === true) return dotted(h, unavailable);
+  return dotted(h, { word: wordOf(state, halt), dot: state !== "active" || runs(state, halt) ? states[state].dot : unavailable.dot });
+};

@@ -525,14 +525,15 @@ test.describe("the page of an account", () => {
     ["the keyring is locked", { journal: { state: "locked" }, settings: { state: "locked" }, accounts: { state: "locked" } }, "The limits and active times of this account did not load.", "They are stored with your data and come back once it is open.", false],
     ["the key of the record is gone", { journal: { state: "key_missing", canRenew: true } }, "The limits of this account did not load.", "OwnMCP cannot open the file it needs for them.", true],
   ] as const) {
-    test(`keeps its switch and says why a part is not shown when ${name}`, async ({ page }) => {
+    test(`has a sentence in place of its switch and says why a part is not shown when ${name}`, async ({ page }) => {
       await page.goto("/accounts/linkedin-1");
       await set(page, { schedule: schedules.open });
       const { notice, use, limits, times, badges } = await work(page, changes);
       await set(page, { schedule: schedules.open });
       await reread(page);
       await expect(notice).toBeVisible();
-      await expect(use).toBeChecked();
+      await expect(use).toHaveCount(0);
+      await expect(page.locator("[data-part=use]")).toHaveText("Assistants and apps cannot use this account");
       await expect(badges).toHaveText("Not available");
       await expect(page.getByText(title, { exact: true })).toBeVisible();
       await expect(page.getByText(reason, { exact: true })).toBeVisible();
@@ -587,7 +588,7 @@ test.describe("the page of an account", () => {
     await looksAgain(page);
     await expect(notice).toBeVisible();
     await expect(page.locator("[data-part=use]")).toBeFocused();
-    await expect(use).toBeVisible();
+    await expect(use).toHaveCount(0);
   });
 
   test("says until when each limit is used up after a new record, and is quiet once the engine frees them", async ({ page }) => {

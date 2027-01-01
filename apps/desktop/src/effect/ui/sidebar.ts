@@ -1,5 +1,5 @@
-import { Mount, UiSchema } from "effect/ui"
-import type { Component, View } from "effect/ui"
+import { Component, Mount, UiSchema } from "effect/ui"
+import type { View } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Icon } from "./icon.ts"
@@ -216,6 +216,12 @@ export const SidebarWrapper = <Msg>(h: Html.H<Msg>, sidebar: SidebarParts, optio
     .attr("data-slot", "sidebar-wrapper")
     .style({ "--sidebar-width": SIDEBAR_WIDTH, "--sidebar-width-icon": SIDEBAR_WIDTH_ICON, "--sidebar-duration": `${sidebar.open ? SIDEBAR_OPEN_MS : SIDEBAR_CLOSE_MS}ms`, "--sidebar-ease": SIDEBAR_EASE, ...options.style })
 
+const SwitchAtOnce = Mount.make("SwitchSidebarAtOnce", {}, (sidebar: HTMLElement) =>
+  Effect.sync(() => {
+    for (const motion of sidebar.parentElement?.getAnimations({ subtree: true }) ?? []) if (motion instanceof CSSTransition) motion.finish()
+    return Component.noop
+  }))
+
 export type SidebarSide = "left" | "right"
 export type SidebarVariant = "sidebar" | "floating" | "inset"
 export type SidebarCollapsible = "offcanvas" | "fade" | "icon" | "none"
@@ -289,6 +295,7 @@ export const Sidebar = <Msg>(
         "data-slot": "sidebar",
         "data-mode": "docked"
       })
+      .onMount(SwitchAtOnce())
       .children(
         h.div
           .class(

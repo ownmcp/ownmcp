@@ -13,6 +13,8 @@ import { connectCopy, rowText, stepWord } from "../connect-copy.ts";
 import { accountLack, canTryAgain, holderOf, isRunning, Known, type SignIn, signInFor, Target, targetOf } from "../connecting.ts";
 import { FolderButton, keptText } from "../deletion-files.ts";
 import { Deleted, deletedLast, FolderNote, forgetDeleted, OpenFolder } from "../deletion-run.ts";
+import { Halted, halted } from "../halts.ts";
+import { followHalts } from "../halts-run.ts";
 import { AtSignIcon } from "../icons.ts";
 import { type Lack, onlySite, siteIn } from "../integration-state.ts";
 import { DoneNotice } from "../locked.ts";
@@ -52,6 +54,7 @@ const AccountsMessage = UiSchema.TaggedEnum({
   Removed: { account: Schema.String, failure: Schema.NullOr(Schema.String), known: Known },
   FocusedRow: {},
   SawStores: { stores: Schema.NullOr(Schema.Array(CheckedStore)) },
+  SawHalts: { halted: Halted },
   SawDeleted: { deleted: Schema.NullOr(Deleted) },
   ClosedDeleted: {},
   ClickedOpenFolder: { account: Schema.String },
@@ -66,6 +69,7 @@ const Model = Schema.Struct({
   step: RemovalStep,
   removing: Schema.Array(Schema.String),
   stores: Schema.NullOr(Schema.Array(CheckedStore)),
+  halted: Halted,
   deleted: Schema.NullOr(Deleted),
   folder: FolderNote,
 });
@@ -193,7 +197,7 @@ export const AccountsNoDeps = Html.component({
   model: Model,
   message: AccountsMessage,
 }).make({
-  init: () => ({ known: null, refusal: null, pending: [], asked: null, step: "closed" as const, removing: [], stores: null, deleted: null, folder: null }),
+  init: () => ({ known: null, refusal: null, pending: [], asked: null, step: "closed" as const, removing: [], stores: null, halted: {}, deleted: null, folder: null }),
   update: ($, message) => {
     const { refusal, pending, asked, step, removing } = $.model;
     const listed = (known: Known, focused: Focused, change: Partial<Model>) => {
@@ -231,6 +235,7 @@ export const AccountsNoDeps = Html.component({
           removing: removing.filter((selector) => selector !== account),
         }),
       FocusedRow: () => $,
+      SawHalts: ({ halted }) => $.evolve({ halted }),
       SawStores: ({ stores }) => $.evolve({ stores }),
       SawDeleted: ({ deleted }) => $.evolve({ deleted, folder: null }),
       ClosedDeleted: () => $.evolve({}).run(CloseDeleted.make().pipe(Command.asNoop)),
@@ -239,12 +244,14 @@ export const AccountsNoDeps = Html.component({
     });
   },
   subscriptions: () => [
+    Subscription.make("follow halts", followHalts),
+    Subscription.make("halts", Stream.map(halted, (halted) => AccountsMessage.SawHalts({ halted }))),
     Subscription.make("stores", Stream.map(sharedStores, ({ stores }) => AccountsMessage.SawStores({ stores }))),
     Subscription.make("known", Stream.map(knowns, (known) => AccountsMessage.Changed({ known, focused: focusedPart() }))),
     Subscription.make("deleted", Stream.ensuring(Stream.map(deletedLast, (deleted) => AccountsMessage.SawDeleted({ deleted })), forgetDeleted)),
     Subscription.make("again", Stream.drain(Stream.mapEffect(deletedLast, () => readAgain))),
   ],
-  view: (h, { known: read, refusal, pending, asked, step, removing, stores, deleted, folder }) => {
+  view: (h, { known: read, refusal, pending, asked, step, removing, stores, halted, deleted, folder }) => {
     const { waiting } = h.props;
     const known = withoutDeleted(read, deleted);
     const accounts = known?.accounts ?? null;
@@ -276,7 +283,7 @@ export const AccountsNoDeps = Html.component({
                 title === label ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(label),
               ),
               h.span.class("text-muted-foreground hidden w-28 shrink-0 text-sm leading-5 @2xl:block").children("This device"),
-              h.div.class("flex shrink-0 @2xl:w-32").children(lack === null || state === "removing" || state === "signingIn" ? StateBadge(h, state, { available: accountsOpen(stores) }) : LackBadge(h, lack)),
+              h.div.class("flex shrink-0 @2xl:w-32").children(lack === null || state === "removing" || state === "signingIn" ? StateBadge(h, state, { available: accountsOpen(stores), halt: account === null ? null : halted[account.selector] }) : LackBadge(h, lack)),
             ),
           ];
           const nameClass = "flex min-w-0 grow items-center gap-3";

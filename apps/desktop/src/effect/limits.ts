@@ -6,6 +6,7 @@ import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
 import { failureText, missingAccount, type Place, places } from "./catalog.ts";
+import { noteLimits } from "./halts.ts";
 import { failureLine, stoppedText } from "./pages/lines.ts";
 import { inTurnResult, rereading } from "./pages/reads.ts";
 import { spentUntil } from "./stores.ts";
@@ -67,6 +68,7 @@ export const readLimits = (account: string): Effect.Effect<ReadonlyArray<LimitRo
   Effect.scoped(Effect.flatMap(engine, (client) => client["limit show"]({ account }))).pipe(
     Effect.map(({ limits }) => limits),
     Effect.catch((error) => (missingAccount(error) ? Effect.succeed([]) : Effect.fail(error))),
+    Effect.tap((limits) => noteLimits(account, limits)),
   );
 
 const standing = (edits: Model["edits"], limits: ReadonlyArray<LimitRow>): Model["edits"] =>
