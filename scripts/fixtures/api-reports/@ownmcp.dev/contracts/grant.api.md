@@ -280,7 +280,7 @@ export type IntegrationActionsRequest = typeof IntegrationActionsRequest.Type;
 // @public (undocumented)
 export const IntegrationList: Schema.Struct<{
     readonly integrations: Schema.$Array<Schema.Struct<{
-        readonly auth: Schema.Literals<readonly ["browserSession", "anonymous"]>;
+        readonly auth: Schema.Literals<readonly ["browserSession", "anonymous", "steps"]>;
         readonly integration: Schema.String;
         readonly label: Schema.String;
         readonly logo: Schema.String;
@@ -355,7 +355,7 @@ export const RegistryShown: Schema.Struct<{
         readonly needsNewerApp: Schema.Boolean;
         readonly switchedOff: Schema.Boolean;
         readonly logo: Schema.optionalKey<Schema.String>;
-        readonly auth: Schema.optionalKey<Schema.Literals<readonly ["browserSession", "anonymous"]>>;
+        readonly auth: Schema.optionalKey<Schema.Literals<readonly ["browserSession", "anonymous", "steps"]>>;
     }>>;
 }>;
 

@@ -1,29 +1,49 @@
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { Data, Deferred, Duration, Effect, Exit, Result, Scope } from "effect";
+import type { SiteAnswer } from "@ownmcp.dev/bridge-sdk";
+import type { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
+import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
+import type { Binding } from "@ownmcp.dev/bridge-sdk/identity";
+import { Data, Deferred, Duration, Effect, Exit, Queue, Result, Scope, Semaphore } from "effect";
+import type { RunningSignIn, SourceEnd } from "../sign-in-steps.ts";
 import { limits as standard, type WorkerLimits } from "./limits.ts";
 import { type BridgeOptions, type Incompatible, type Library, loadLibrary } from "./loader.ts";
 import { placementsOf } from "./lock.ts";
-import { type Binding, encodeFrame, type Folders, FromWorker, makeDecoder, type WorkerFault, workerMode } from "./wire.ts";
+import { type BridgeCalls, type BridgeNews, type Health, makeRemote, type Parcel, type Remote, type Sent } from "./remote.ts";
+import { memoryKeeper, type SessionKeeper } from "./session.ts";
+import { makeOffers } from "./signing.ts";
+import { engineFrame, type Folders, type FromEngine, FromWorker, makeDecoder, type Purpose, type ServiceFailure, type WorkerFault, workerMode } from "./wire.ts";
 import { startProcess, type WorkerProcess } from "./worker-process.ts";
 
 export type WorkerEnd = "ended" | "not started" | "too late" | "exited" | WorkerFault;
 
 export class WorkerFailed extends Data.TaggedError("WorkerFailed")<{ readonly reason: WorkerEnd }> {}
 
-export type WorkerOptions = {
+export type ProcessOptions = {
   readonly library: BridgeOptions;
   readonly id: string;
-  readonly binding: Binding;
-  readonly folders: Folders;
+  readonly development?: string;
   readonly workingFolders: string;
   readonly program?: { readonly executable: string; readonly args: readonly string[] };
   readonly limits?: Partial<WorkerLimits>;
 };
 
-export type RunningWorker = { readonly pid: number; readonly end: Effect.Effect<WorkerEnd> };
+type AccountOptions = ProcessOptions & { readonly binding: Binding; readonly folders: Folders; readonly site?: SiteAddress; readonly keeper: SessionKeeper };
 
-const engineBinary = { executable: process.execPath, args: [workerMode] };
+export type WorkerOptions = AccountOptions & { readonly hears?: (health: Health) => void; readonly takes?: (news: BridgeNews) => Effect.Effect<void> };
+
+export type SignInOptions = AccountOptions & { readonly attempt: LoginAttemptId };
+
+export type SiteCheckOptions = ProcessOptions & { readonly assets: string };
+
+export class SiteUnchecked extends Data.TaggedError("SiteUnchecked")<ServiceFailure> {}
+
+export type RunningWorker = { readonly pid: number; readonly end: Effect.Effect<WorkerEnd>; readonly ready: Effect.Effect<BridgeCalls, WorkerFailed>; readonly isFull: () => boolean; readonly retire: Effect.Effect<void> };
+
+const sourceEntry = path.join(import.meta.dir, "../main.ts");
+
+const ownProgram = () => ({ executable: process.execPath, args: existsSync(sourceEntry) ? ["--no-install", sourceEntry, workerMode] : [workerMode] });
 
 const failed = (reason: WorkerEnd) => new WorkerFailed({ reason });
 
@@ -43,34 +63,43 @@ const emptyFolder = (parent: string) =>
     (folder) => Effect.ignore(Effect.tryPromise(() => fs.rm(folder, { recursive: true, force: true, maxRetries: 10 }))),
   );
 
-const startFrames = function* ({ library: { lock, target }, id, binding, folders }: WorkerOptions, { root, wasm }: Library, { lockMillis }: WorkerLimits) {
-  yield encodeFrame({
+const startFrames = function* ({ library: { lock, target }, id, development }: ProcessOptions, purpose: Purpose, { root, wasm }: Library) {
+  yield engineFrame({
     _tag: "Start",
     id,
     root,
-    placements: placementsOf(lock, id, target).map((placement) => placement.path),
-    binding,
-    folders,
-    lockMillis,
+    placements: development === undefined ? placementsOf(lock, id, target).map((placement) => placement.path) : [],
+    purpose,
+    ...(development === undefined ? {} : { isDevelopment: true as const }),
     wasm: wasm.map(({ placement, member, bytes }) => ({ placement, member, size: bytes.length })),
   });
   const { pieceBytes } = standard;
-  for (const { bytes } of wasm) for (let from = 0; from < bytes.length; from += pieceBytes) yield encodeFrame({ _tag: "Piece", bytes: bytes.subarray(from, from + pieceBytes) });
+  for (const { bytes } of wasm) for (let from = 0; from < bytes.length; from += pieceBytes) yield engineFrame({ _tag: "Piece", bytes: bytes.subarray(from, from + pieceBytes) });
 };
 
-const endOf = (worker: WorkerProcess, ready: Deferred.Deferred<void, WorkerFailed>): Effect.Effect<WorkerEnd> =>
+type Heard = Exclude<FromWorker, Sent | { readonly _tag: "Ended" | "Failed" }>;
+
+type Talk = { readonly hear: (frame: Heard) => Effect.Effect<WorkerEnd | undefined>; readonly isSettled: () => boolean };
+
+const heardTags: ReadonlySet<FromWorker["_tag"]> = new Set<Heard["_tag"]>(["Ready", "Offer", "Withdrawn", "Proven", "Unproven", "Site"]);
+
+const isSent = (frame: Sent | Heard): frame is Sent => !heardTags.has(frame._tag);
+
+const endOf = (worker: WorkerProcess, isEnding: () => boolean, { hear, isSettled }: Talk, receive: (frame: Sent) => Effect.Effect<void>): Effect.Effect<WorkerEnd> =>
   Effect.gen(function* () {
     const { push, end } = makeDecoder(FromWorker);
-    for (let isReady = false; ; ) {
+    for (;;) {
       const chunk = yield* worker.read;
       const frames = chunk === undefined ? Result.map(end(), () => []) : push(chunk);
       if (Result.isFailure(frames)) return "broken frame";
       for (const frame of frames.success) {
         if (frame._tag === "Failed") return frame.reason;
-        if ((frame._tag === "Ended") !== isReady) return "broken frame";
-        if (frame._tag === "Ended") return "ended";
-        isReady = true;
-        yield* Deferred.succeed(ready, undefined);
+        if (frame._tag === "Ended") return isSettled() || isEnding() ? "ended" : "broken frame";
+        if (isSent(frame)) yield* receive(frame);
+        else {
+          const last = yield* hear(frame);
+          if (last !== undefined) return last;
+        }
       }
       if (chunk === undefined) return "exited";
     }
@@ -78,33 +107,157 @@ const endOf = (worker: WorkerProcess, ready: Deferred.Deferred<void, WorkerFaile
 
 const exitOf = ({ exited, kill }: WorkerProcess): Effect.Effect<WorkerEnd> => exited.pipe(Effect.andThen(kill), Effect.andThen(Effect.sleep(Duration.millis(standard.drainMillis))), Effect.as("exited"));
 
-const started = (options: WorkerOptions) =>
+type Line = { readonly post: (parcel: Parcel) => void; readonly remote: Remote; readonly told: (fact: string) => Effect.Effect<void> };
+
+type Work = Pick<WorkerOptions, "keeper" | "hears" | "takes"> & { readonly name: string; readonly purpose: Purpose; readonly settlesWithin: number };
+
+const started = <T extends Talk>(options: ProcessOptions, limits: WorkerLimits, { name, purpose, settlesWithin, keeper, hears = () => undefined, takes = () => Effect.void }: Work, talkOver: (line: Line) => T) =>
   Effect.gen(function* () {
-    const limits: WorkerLimits = { ...standard, ...options.limits };
-    const ended = yield* Effect.acquireRelease(Deferred.make<WorkerEnd>(), (end) => Deferred.succeed(end, "exited"));
-    const library = yield* loadLibrary(options.library, options.id);
-    const directory = yield* emptyFolder(options.workingFolders);
-    const worker = yield* Effect.mapError(startProcess({ ...(options.program ?? engineBinary), directory, hardEndMillis: limits.hardEndMillis }), () => failed("not started"));
-    const ready = yield* Deferred.make<void, WorkerFailed>();
+    const told = (fact: string) => Effect.logInfo(`${name} ${fact}`);
+    let hasStarted = false;
+    const ended = yield* Effect.acquireRelease(Deferred.make<WorkerEnd>(), (end) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(end, "exited");
+        if (hasStarted) yield* told(`ended: ${yield* Deferred.await(end)}`);
+      }),
+    );
+    const { library, worker } = yield* Effect.gen(function* () {
+      const library: Library = options.development === undefined ? yield* loadLibrary(options.library, options.id) : { root: options.development, wasm: [] };
+      const directory = yield* emptyFolder(options.workingFolders);
+      const worker = yield* Effect.mapError(startProcess({ ...(options.program ?? ownProgram()), directory, hardEndMillis: limits.hardEndMillis }), () => failed("not started"));
+      return { library, worker };
+    }).pipe(Effect.tapError(({ reason }) => told(`did not start: ${reason}`)));
+    hasStarted = true;
+    yield* told("started");
+    const outbox = yield* Queue.unbounded<Parcel>();
+    const post = (parcel: Parcel) => void Queue.offerUnsafe(outbox, parcel);
+    let isEnding = false;
+    const broken = yield* Deferred.make<WorkerEnd>();
+    const remote = yield* makeRemote({ platform: options.id, keeper, hears, takes }, post, Effect.asVoid(Deferred.succeed(broken, "session")));
+    const talk = talkOver({ post, remote, told });
+    const receiving = endOf(worker, () => isEnding, talk, remote.receive);
+    const tooLate = Effect.sleep(Duration.millis(settlesWithin)).pipe(Effect.andThen(Effect.suspend(() => (isEnding || talk.isSettled() ? Effect.never : Effect.succeed<WorkerEnd>("too late")))));
     yield* Effect.forkScoped(
       Effect.gen(function* () {
-        const end = yield* Effect.raceFirst(endOf(worker, ready), exitOf(worker));
+        const end = yield* Effect.raceAllFirst([receiving, exitOf(worker), Deferred.await(broken), tooLate]);
         yield* worker.kill;
         yield* worker.exited;
-        yield* Deferred.fail(ready, failed(end));
+        yield* remote.lose;
         yield* Deferred.succeed(ended, end);
       }),
     );
-    yield* Effect.forkScoped(Effect.ignore(Effect.forEach(startFrames(options, library, limits), worker.write, { discard: true })));
-    yield* Effect.timeoutOrElse(Deferred.await(ready), { duration: Duration.millis(limits.readyMillis), orElse: () => Effect.fail(failed("too late")) });
-    yield* Effect.addFinalizer(() =>
-      worker.write(encodeFrame({ _tag: "End" })).pipe(Effect.ignore, Effect.andThen(Deferred.await(ended)), Effect.interruptible, Effect.timeoutOption(Duration.millis(limits.cleanEndMillis))),
-    );
-    return { pid: worker.pid, end: Deferred.await(ended) };
+    const writing = Effect.gen(function* () {
+      yield* Effect.forEach(startFrames(options, purpose, library), worker.write, { discard: true });
+      for (;;) {
+        const bytes = (yield* Queue.take(outbox))();
+        if (bytes !== undefined) yield* worker.write(bytes);
+      }
+    });
+    yield* Effect.forkScoped(Effect.catchDefect(Effect.ignore(writing), () => Deferred.succeed(broken, "broken frame")));
+    const cleanEnd = Effect.sync(() => {
+      isEnding = true;
+      post(() => engineFrame({ _tag: "End" }));
+    }).pipe(Effect.andThen(remote.refuse), Effect.andThen(Deferred.await(ended)), Effect.andThen(remote.drained));
+    yield* Effect.addFinalizer(() => cleanEnd.pipe(Effect.interruptible, Effect.timeoutOption(Duration.millis(limits.cleanEndMillis)), Effect.andThen(remote.retire), Effect.andThen(remote.lose)));
+    return { pid: worker.pid, end: Deferred.await(ended), isOver: () => Deferred.isDoneUnsafe(ended), stop: (end: WorkerEnd) => Effect.asVoid(Deferred.succeed(broken, end)), remote, talk };
   });
+
+const inOwnScope = <A, E, R>(starting: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.fork(yield* Effect.scope);
+    return yield* Effect.onError(Scope.provide(starting, scope), (cause) => Scope.close(scope, Exit.failCause(cause)));
+  });
+
+const limitsOf = (options: ProcessOptions): WorkerLimits => ({ ...standard, ...options.limits });
+
+const serves = ({ binding, folders, site }: AccountOptions, { lockMillis }: WorkerLimits) => ({ binding, folders, ...(site === undefined ? {} : { site }), lockMillis });
 
 export const startWorker = (options: WorkerOptions): Effect.Effect<RunningWorker, Incompatible | WorkerFailed, Scope.Scope> =>
   Effect.gen(function* () {
-    const scope = yield* Scope.fork(yield* Effect.scope);
-    return yield* Effect.onError(Scope.provide(started(options), scope), (cause) => Scope.close(scope, Exit.failCause(cause)));
+    const limits = limitsOf(options);
+    const ready = Deferred.makeUnsafe<BridgeCalls>();
+    const work = { ...options, name: `bridge worker of account ${options.binding.account}`, purpose: { _tag: "Connect" as const, ...serves(options, limits) }, settlesWithin: limits.readyMillis };
+    const { pid, end, remote } = yield* inOwnScope(
+      started(options, limits, work, ({ remote: { connectionOf }, told }) => ({
+        isSettled: () => Deferred.isDoneUnsafe(ready),
+        hear: (frame) => {
+          if (frame._tag !== "Ready" || Deferred.isDoneUnsafe(ready)) return Effect.succeed("broken frame");
+          return told("is ready").pipe(Effect.andThen(Deferred.succeed(ready, connectionOf(frame.offers))), Effect.as(undefined));
+        },
+      })),
+    );
+    return { pid, end, ready: Effect.raceFirst(Deferred.await(ready), Effect.flatMap(end, (reason) => Effect.fail(failed(reason)))), isFull: remote.isFull, retire: remote.retire };
+  });
+
+const stopped: SourceEnd = { _tag: "Stopped" };
+
+export const startSignIn = (options: SignInOptions): Effect.Effect<RunningSignIn, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const limits = limitsOf(options);
+    const offers = makeOffers();
+    let proof: SourceEnd | undefined;
+    const work = { keeper: options.keeper, name: `sign-in worker of account ${options.binding.account}`, purpose: { _tag: "SignIn" as const, ...serves(options, limits), attempt: options.attempt }, settlesWithin: limits.readyMillis + standard.cleanEndMillis };
+    const { end, isOver, remote, talk } = yield* inOwnScope(
+      started(options, limits, work, ({ post }) => ({
+        post,
+        isSettled: offers.hasOffered,
+        hear: (frame) => Effect.sync(() => {
+          if (frame._tag === "Offer" || frame._tag === "Withdrawn") return offers.hear(frame) ? undefined : "broken frame";
+          if (frame._tag === "Proven") proof = { _tag: "Proven", identity: frame.identity };
+          else if (frame._tag === "Unproven") proof = frame.failure;
+          else return "broken frame";
+          return "ended";
+        }),
+      })),
+    );
+    const over = Effect.map(Effect.andThen(end, remote.drained), () => proof ?? stopped);
+    const sent = (offer: number, message: FromEngine) =>
+      Effect.suspend(() => {
+        if (isOver() || !offers.isOpen(offer)) return Effect.void;
+        const written = Deferred.makeUnsafe<void>();
+        talk.post(() => engineFrame(message));
+        talk.post(() => void Deferred.doneUnsafe(written, Effect.void));
+        return Effect.raceFirst(Deferred.await(written), Effect.asVoid(end));
+      });
+    return {
+      next: (handled) => Effect.suspend(() => (isOver() ? over : Effect.raceFirst(over, offers.after(handled)))),
+      answer: (offer, answer) => sent(offer, { _tag: "Answered", offer, answer }),
+      over: (offer, cause) => sent(offer, { _tag: "WaitOver", offer, cause }),
+    } satisfies RunningSignIn;
+  }).pipe(Effect.catch(() => Effect.succeed<RunningSignIn>({ next: () => Effect.succeed(stopped), answer: () => Effect.void, over: () => Effect.void })));
+
+export type RunningSiteCheck = { readonly ask: (site: SiteAddress) => Effect.Effect<SiteAnswer, SiteUnchecked | WorkerFailed> };
+
+export const startSiteCheck = (options: SiteCheckOptions): Effect.Effect<RunningSiteCheck, Incompatible | WorkerFailed, Scope.Scope> =>
+  Effect.gen(function* () {
+    const limits = limitsOf(options);
+    let waiting: Deferred.Deferred<SiteAnswer, SiteUnchecked> | undefined;
+    let hasAnswered = false;
+    const oneAtATime = yield* Semaphore.make(1);
+    const work = { keeper: memoryKeeper().keeper, name: `site check of ${options.id}`, purpose: { _tag: "CheckSites" as const, assets: options.assets }, settlesWithin: limits.siteMillis };
+    const { end, stop, talk } = yield* inOwnScope(
+      started(options, limits, work, ({ post }) => ({
+        post,
+        isSettled: () => hasAnswered,
+        hear: (frame) => Effect.sync(() => {
+          if (frame._tag !== "Site" || waiting === undefined) return "broken frame";
+          const { outcome } = frame;
+          const asked = waiting;
+          waiting = undefined;
+          hasAnswered = true;
+          Deferred.doneUnsafe(asked, outcome._tag === "Unanswered" ? Effect.fail(new SiteUnchecked(outcome)) : Effect.succeed(outcome));
+          return undefined;
+        }),
+      })),
+    );
+    const over = Effect.flatMap(end, (reason) => Effect.fail(failed(reason)));
+    return {
+      ask: (site) =>
+        Effect.suspend(() => {
+          const answer = (waiting = Deferred.makeUnsafe<SiteAnswer, SiteUnchecked>());
+          talk.post(() => engineFrame({ _tag: "CheckSite", site }));
+          const tooLate = Effect.andThen(Effect.sleep(Duration.millis(limits.siteMillis)), Effect.andThen(stop("too late"), over));
+          return Effect.onInterrupt(Effect.raceAllFirst([over, Deferred.await(answer), tooLate]), () => stop("ended"));
+        }).pipe(oneAtATime.withPermit),
+    };
   });

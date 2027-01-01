@@ -1,15 +1,24 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Cause, Data, Duration, Effect, Queue, Result, type Scope } from "effect";
+import type { Bridge } from "@ownmcp.dev/bridge-sdk";
+import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
+import type { ProvenIdentity } from "@ownmcp.dev/bridge-sdk/identity";
+import { Cause, Data, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, Result, Scope } from "effect";
+import { ChatError } from "effect/chat";
 import { fileFence } from "../fence-file.ts";
 import type { CheckedWasm } from "./loader.ts";
+import { folderBridge } from "./folder-bridge.ts";
+import { limits } from "./limits.ts";
+import { networkOf, type Reach } from "./network.ts";
 import { resolveInside } from "./resolution.ts";
-import { type Binding, BrokenFrame, encodeFrame, type Folders, FromEngine, type FromWorker, makeDecoder, type WorkerFault } from "./wire.ts";
+import { makeServing } from "./serving.ts";
+import { makeSigning, serviceFailure, unproven } from "./signing.ts";
+import { BrokenFrame, type Folders, FromEngine, type FromWorker, makeDecoder, type WorkerFault, workerFrame } from "./wire.ts";
 
 const writerLock = "writer.lock";
 
-export type WorkerStart = { readonly root: string; readonly binding: Binding; readonly folders: Folders; readonly wasm: readonly CheckedWasm[] };
-export type WorkerBridge = (start: WorkerStart) => Effect.Effect<void, unknown, Scope.Scope>;
+export type WorkerStart = { readonly root: string; readonly folders: Folders; readonly wasm: readonly CheckedWasm[] };
+export type WorkerBridge = (start: WorkerStart) => Effect.Effect<Bridge, unknown, Scope.Scope>;
 export type WorkerBridges = Readonly<Record<string, WorkerBridge>>;
 
 type Input = Queue.Queue<FromEngine, BrokenFrame>;
@@ -24,8 +33,7 @@ const endProcess = () => {
   }
 };
 
-const send = (message: FromWorker) => {
-  const frame = encodeFrame(message);
+const write = (frame: Uint8Array) => {
   for (let written = 0; written < frame.length; ) {
     try {
       written += fs.writeSync(1, frame, written);
@@ -37,7 +45,7 @@ const send = (message: FromWorker) => {
 };
 
 const endWith = (last: FromWorker) => {
-  send(last);
+  write(workerFrame(last));
   endProcess();
 };
 
@@ -105,32 +113,109 @@ const startFrames = (input: Input) =>
     return { start, wasm };
   });
 
-const endFrame = (input: Input) =>
-  Effect.flatMap(Queue.take(input), ({ _tag }) => (_tag === "End" ? Effect.void : unexpected)).pipe(Effect.catch(() => failWith("broken frame")));
+type Talk = Exclude<FromEngine, { readonly _tag: "Start" | "Piece" | "End" }>;
+
+const received = (input: Input, receive: (frame: Talk) => Effect.Effect<void, BrokenFrame>, ending: Deferred.Deferred<void>) =>
+  Effect.gen(function* () {
+    for (;;) {
+      const frame = yield* Queue.take(input);
+      if (frame._tag === "End") yield* Deferred.succeed(ending, undefined);
+      else if (frame._tag === "Start" || frame._tag === "Piece") return yield* unexpected;
+      else yield* receive(frame);
+    }
+  }).pipe(Effect.catch(() => failWith("broken frame")));
 
 const lockedFor = (directory: string, within: Duration.Duration) =>
   Effect.flatMap(fileFence(path.join(directory, writerLock), within), ({ _tag }) => (_tag === "Taken" ? Effect.void : Effect.fail(new Fault({ reason: _tag === "Held" ? "lock held" : "lock unknown" }))));
 
-const served = (bridges: WorkerBridges, input: Input) =>
+const sessionFailed = (): never => {
+  endWith({ _tag: "Failed", reason: "session" });
+  throw new Fault({ reason: "session" });
+};
+
+const faultOf = (cause: Cause.Cause<unknown>): Fault => {
+  const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+  if (!ChatError.isChatError(error)) return new Fault({ reason: "library" });
+  return new Fault({ reason: error.reason._tag === "Unauthenticated" ? "signed out" : "not connected" });
+};
+
+const asFault = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.catchCause(effect, (cause) => Effect.fail(faultOf(cause)));
+
+const send = (frame: FromWorker) => write(workerFrame(frame));
+
+const proven = (signing: Effect.Effect<ProvenIdentity, unknown, Scope.Scope>) =>
   Effect.gen(function* () {
-    const { start: { id, root, placements, binding, folders, lockMillis }, wasm } = yield* startFrames(input);
-    const bridge = Object.hasOwn(bridges, id) ? bridges[id] : undefined;
-    if (bridge === undefined) return yield* new Fault({ reason: "unknown bridge" });
-    yield* lockedFor(folders.directory, Duration.millis(lockMillis));
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* Effect.sync(() => resolveInside(root, placements));
-        yield* bridge({ root, binding, folders, wasm });
-        send({ _tag: "Ready" });
-        yield* endFrame(input);
-      }),
-    ).pipe(Effect.catchCause(() => Effect.fail(new Fault({ reason: "library" }))));
+    const scope = yield* Scope.make();
+    const end = yield* Effect.onInterrupt(Effect.exit(Scope.provide(signing, scope)), () => Scope.close(scope, Exit.void));
+    const closing = yield* Effect.forkDetach(Scope.close(scope, end), { startImmediately: true });
+    yield* Effect.timeoutOption(Fiber.await(closing), Duration.millis(limits.cleanEndMillis));
+    endWith(Exit.isSuccess(end) ? { _tag: "Proven", identity: end.value } : unproven(end.cause));
+  });
+
+type Asked = { readonly sites: Queue.Queue<SiteAddress>; isBusy: boolean };
+
+const checking = ({ capabilities, checkSite }: Bridge, asked: Asked, reach: Reach | undefined) =>
+  Effect.gen(function* () {
+    if (checkSite === undefined) return yield* new Fault({ reason: "library" });
+    for (;;) {
+      const site = yield* Queue.take(asked.sites);
+      const outcome = yield* Effect.catchIf(checkSite(site, networkOf(capabilities, site, reach)), ChatError.isChatError, (error) => Effect.succeed({ _tag: "Unanswered" as const, ...serviceFailure(error) }));
+      asked.isBusy = false;
+      send({ _tag: "Site", outcome });
+    }
+  });
+
+const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) =>
+  Effect.gen(function* () {
+    const { start: { id, root, placements, purpose, isDevelopment = false }, wasm } = yield* startFrames(input);
+    const open = isDevelopment ? folderBridge : Object.hasOwn(bridges, id) ? bridges[id] : undefined;
+    if (open === undefined) return yield* new Fault({ reason: "unknown bridge" });
+    const ending = yield* Deferred.make<void>();
+    const untilEnding = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.raceFirst(Effect.as(effect, true), Effect.as(Deferred.await(ending), false));
+    const opened = (folders: Folders) =>
+      Effect.suspend(() => {
+        if (!isDevelopment) resolveInside(root, placements);
+        return open({ root, folders, wasm });
+      });
+
+    if (purpose._tag === "CheckSites") {
+      const asked: Asked = { sites: yield* Queue.unbounded<SiteAddress>(), isBusy: false };
+      const receive = (frame: Talk) =>
+        Effect.suspend(() => {
+          if (frame._tag !== "CheckSite" || asked.isBusy) return unexpected;
+          asked.isBusy = true;
+          return Effect.asVoid(Queue.offer(asked.sites, frame.site));
+        });
+      yield* Effect.forkScoped(received(input, receive, ending));
+      yield* asFault(Effect.scoped(untilEnding(Effect.flatMap(opened({ directory: process.cwd(), assets: purpose.assets }), (bridge) => checking(bridge, asked, reach)))));
+      return endWith({ _tag: "Ended" });
+    }
+
+    const { binding, folders, site, lockMillis } = purpose;
+    const serving = yield* makeServing(id, { write, sessionFailed });
+    const signing = purpose._tag === "SignIn" ? makeSigning(id, purpose.attempt, send) : undefined;
+    const receive = (frame: Talk): Effect.Effect<void, BrokenFrame> => {
+      if (frame._tag === "CheckSite") return unexpected;
+      if (frame._tag === "Answered" || frame._tag === "WaitOver") return signing === undefined ? unexpected : signing.receive(frame);
+      return serving.receive(frame);
+    };
+    yield* Effect.forkScoped(received(input, receive, ending));
+    const working = Effect.gen(function* () {
+      const { capabilities, connect, signIn } = yield* opened(folders);
+      const host = { binding, store: serving.store, ...folders, ...networkOf(capabilities, site, reach), ...(site === undefined ? {} : { site }) };
+      if (signing === undefined) yield* serving.serve(yield* connect(host, []));
+      else yield* proven(signIn(host, signing.signIn));
+      return yield* Effect.never;
+    });
+    const isLocked = yield* untilEnding(lockedFor(folders.directory, Duration.millis(lockMillis)));
+    if (isLocked) yield* asFault(Effect.scoped(untilEnding(working)));
+    yield* serving.lastAnswers;
     endWith({ _tag: "Ended" });
   });
 
-export const runWorker = async (bridges: WorkerBridges): Promise<void> => {
+export const runWorker = async (bridges: WorkerBridges, reach?: Reach): Promise<void> => {
   const input = inputFrames();
   silenceOutput();
   for (const event of ["uncaughtException", "unhandledRejection"] as const) process.on(event, () => endWith({ _tag: "Failed", reason: "library" }));
-  await Effect.runPromise(Effect.scoped(served(bridges, input).pipe(Effect.catchTags({ BrokenFrame: () => failWith("broken frame"), Fault: ({ reason }) => failWith(reason) }))));
+  await Effect.runPromise(Effect.scoped(served(bridges, input, reach).pipe(Effect.catchTags({ BrokenFrame: () => failWith("broken frame"), Fault: ({ reason }) => failWith(reason) }))));
 };
