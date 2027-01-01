@@ -110,8 +110,9 @@ describe("a reply in a conversation", () => {
       await replies({ name: "test shop" }, at(false, null, everybody(shop)), true),
       await replies({ name: "Mono" }, at(false, null, everybody(mono)), true),
       await replies({ name: "Own Person" }, at(false, null, everybody(ada)), false),
-      await replies({ name: "Ada Test" }, at(true, null, everybody(ada, shop)), false),
-    ]).toEqual([[], [], [], [], []]);
+      await replies({ name: "Ada Test" }, at(true, null, everybody(ada)), false),
+      await replies({ name: "Ada Test" }, at(false, null, everybody(ada, shop)), false),
+    ]).toEqual([[], [], [], [], [], []]);
   });
 
   test("names a group by its title or its people, and by how many others there are", async () => {

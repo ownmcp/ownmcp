@@ -108,9 +108,9 @@ describe("a tool that searches a page", () => {
   });
 
   test("wants the entries of the input, else the default, at most what the page allows", () => {
-    const search = people().document.pages?.["search"];
+    const search = people([["pages", "search", "input", "properties", "limit", "default"], 15]).document.pages?.["search"];
     if (search === undefined) throw new Error("The example has no search.");
-    expect([wantedEntries(search, { limit: 25 }), wantedEntries(search, {}), wantedEntries(search, { limit: 900 })]).toEqual([25, 10, 50]);
+    expect([wantedEntries(search, { limit: 25 }), wantedEntries(search, {}), wantedEntries(search, { limit: 900 })]).toEqual([25, 15, 50]);
   });
 });
 
