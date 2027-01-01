@@ -230,6 +230,7 @@ describe("the outcomes of a connect", () => {
       kind: "add",
       key: "mcpServers.ownmcp",
       entry: `${JSON.stringify({ mcpServers: { ownmcp: { type: "stdio", command: where.command, args } } }, null, 2)}\n`,
+      place: "whole_file",
       command: ["claude", "mcp", "add", "--transport", "stdio", "--scope", "user", "ownmcp", "--", where.command, ...args],
       after: "Start a new Claude Code session, then run /mcp to see OwnMCP.",
     });
@@ -498,7 +499,7 @@ describe("receipts and retries", () => {
     expect({ state: stateOf(retried), fresh: field(retried, "receipt") !== field(first, "receipt"), bytes: bytesOf(file) }).toEqual({ state: "applied", fresh: true, bytes });
   });
 
-  test("a registered entry of an installation whose id changed yields the documented replacement with its whole entry", async () => {
+  test("a registered entry of an installation whose id changed yields the documented replacement with its entry alone", async () => {
     const where = rootIn("outcome-renewed");
     const client = definition("claude-desktop");
     prepareDirectory(where, client);
@@ -509,7 +510,7 @@ describe("receipts and retries", () => {
     const replaced = await connectIn(where, "claude-desktop");
     expect({ replaced: [stateOf(replaced), field(replaced, "reason")], step: field(replaced, "step") }).toEqual({
       replaced: ["client_managed", "replacement"],
-      step: { kind: "add", key: "mcpServers.ownmcp", entry: registered.replace(old, installationOf(where)), after: client.after },
+      step: { kind: "add", key: "mcpServers.ownmcp", entry: `"ownmcp": ${JSON.stringify(JSON.parse(registered.replace(old, installationOf(where))).mcpServers.ownmcp, null, 2)}\n`, after: client.after },
     });
   });
 
@@ -852,7 +853,8 @@ describe("receipt-based undo", () => {
 
 const stepText = (outcome: Outcome) => {
   const step = field(outcome, "step");
-  return typeof step === "object" && step !== null && "entry" in step ? String(step.entry) : "";
+  const entry = typeof step === "object" && step !== null && "entry" in step ? String(step.entry) : "";
+  return entry.startsWith('"ownmcp"') ? `${JSON.stringify({ mcpServers: JSON.parse(`{${entry.trimEnd().replace(/,$/u, "")}}`) }, null, 2)}\n` : entry;
 };
 
 const withFields = (client: LocalClient, text: string, fields: { readonly [name: string]: string | boolean | { readonly [name: string]: string } }) => {
@@ -1343,6 +1345,39 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
         ["client_managed", "replacement", undefined, "mcpServers.ownmcp.args", undefined, true, []],
         ["client_managed", "shared_file", undefined, "mcpServers.ownmcp", undefined, true, []],
       ]);
+    });
+
+    const followed = (text: string | undefined, { entry, place }: { readonly entry: string; readonly place?: string }) => {
+      if (place === "whole_file") return entry;
+      const before = text ?? "";
+      const start = before.indexOf("{", before.indexOf('"mcpServers"')) + 1;
+      return place === "start_of_servers" ? `${before.slice(0, start)}\n${entry}${before.slice(start)}` : before;
+    };
+
+    test.each([
+      ["no file", undefined, [], JSON.parse],
+      ["an empty file", "", [], JSON.parse],
+      ["a file without a setting", "{}\n", [], JSON.parse],
+      ["a file without a server", '{ "mcpServers": {} }\n', [], JSON.parse],
+      ["a file with another server", '{ "mcpServers": { "other": { "command": "x" } } }\n', ["other"], JSON.parse],
+      ...noted.map(([name, text]) => [name, text(""), ["other"], Bun.JSONC.parse] as const),
+    ] as const)("with %s gets the entry of OwnMCP by hand, and every other server stays", async (_, before, others, parse) => {
+      const { where, file } = placed("vendor-by-hand", "antigravity-cli", { text: () => before });
+      const outcome = await connectIn(where, "antigravity-desktop", { qualifies: () => Effect.succeed(false) });
+      write(file, followed(bytesOf(file), Object(field(outcome, "step"))));
+      const servers = Object(Object(parse(bytesOf(file) ?? "")).mcpServers);
+      expect({ state: stateOf(outcome), servers: Object.keys(servers).sort(), own: servers.ownmcp }).toEqual({
+        state: "client_managed",
+        servers: [...others, "ownmcp"].sort(),
+        own: expectedEntry(where, definition("antigravity-desktop")),
+      });
+    });
+
+    test("whose entry names another profile shows the new entry alone, so that it goes in place of the old one", async () => {
+      const { where } = placed("vendor-by-hand-replacement", "antigravity-cli", { text: (root) => `{ "mcpServers": { "other": { "command": "x" }, "ownmcp": ${own(root, "work")} } }` });
+      const outcome = await connectIn(where, "antigravity-cli", { qualifies: () => Effect.succeed(false) });
+      const { entry, place } = Object(field(outcome, "step"));
+      expect([...described(outcome), place, JSON.parse(`{${entry}}`)]).toEqual(["client_managed", "replacement", undefined, undefined, { ownmcp: expectedEntry(where, definition("antigravity-cli")) }]);
     });
 
     test.skipIf(!posix)("that is a link stays one, and the steps of connect and undo are for the file, because the command of Antigravity would replace the link with a file", async () => {

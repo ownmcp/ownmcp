@@ -23,6 +23,13 @@ describe("what the command line says about a connect", () => {
     );
   });
 
+  test.each([
+    ["the whole content of a file that is not there", "whole_file", entry, `Create ${destination} with this content. If there is an empty file already, use that one:\n\n  {\n    "mcpServers": {\n      "ownmcp": {}\n    }\n  }`],
+    ["the place inside a file with other servers", "start_of_servers", '"ownmcp": {},\n', `Open ${destination}, find mcpServers, add this entry right after the { that follows it, and keep everything else in the file:\n\n  "ownmcp": {},`],
+  ] as const)("names %s", (_, place, text, shown) => {
+    expect(connectReport({ state: "client_managed", destination, reason: "existing_file", step: { ...step, place, entry: text } }, { client: "antigravity-desktop" })).toBe(`Antigravity is not connected yet.\n\n${shown}\n\nStart again.`);
+  });
+
   test("says that the code editor of Grok Build cannot use OwnMCP yet, above the entry, for an older entry and for a finished one", () => {
     const refusal = "OwnMCP does not work with its code editor yet.";
     const file = "/home/ada/.cursor/mcp.json";
