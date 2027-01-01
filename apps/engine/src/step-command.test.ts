@@ -88,7 +88,7 @@ const fromPipe = async (env: ChildEnvironment, args: ReadonlyArray<string>, byte
   return { exitCode: exit === undefined ? code : Number(exit), left: left === undefined ? undefined : Number(left), said: out.replace(line ?? "", "") + err };
 };
 
-const fromFile = async (env: ChildEnvironment, args: ReadonlyArray<string>, bytes: string) => {
+const fromFile = async (env: ChildEnvironment, args: ReadonlyArray<string>, bytes: string | Uint8Array) => {
   const given = path.join(scratch("redirected"), "given");
   writeFileSync(given, bytes);
   const child = Bun.spawn(command(...args), { env, stdin: openSync(given, "r"), stdout: "pipe", stderr: "pipe" });
@@ -104,7 +104,7 @@ const closed = async (env: ChildEnvironment, args: ReadonlyArray<string>) => {
 
 type From =
   | { readonly pipe: string }
-  | { readonly file: string }
+  | { readonly file: string | Uint8Array }
   | { readonly keys: ReadonlyArray<readonly [string, string]> }
   | "closed";
 
@@ -120,7 +120,10 @@ const ranRow = async ({ env, begins }: Setting, { step, input, flag, from }: Row
   const request = input === undefined ? ["--form", "follow", "--attempt", attempt, "--step", id] : ["--input", input === "-" ? "-" : file];
   const args = [...request, ...(flag === undefined ? [] : ["--secret-stdin"]), "--json"];
   const ending = { over: false };
-  const answering = awaited(() => ending.over || run.answers.length > 0).then(() => run.ends(proven));
+  const answering = (async () => {
+    while (!ending.over && run.answers.length === 0) await Bun.sleep(20);
+    run.ends(proven);
+  })();
   const before = input === "-" ? record : "";
   const seen = await (async () => {
     if (from === "closed") return closed(env, args);
@@ -180,12 +183,15 @@ const rows: Readonly<Record<string, Row>> = {
   "S16 a closed input with the flag": { step: pinStep(), flag: true, from: "closed", exit: 7 },
   "S17 a secret at a terminal with the flag": { step: pinStep(), flag: true, from: typesPin, exit: 0, taken: pin },
   "S18 a name from a pipe with the flag": { step: nameStep, flag: true, from: { pipe: `${canary}\n` }, exit: 7, left: secretBytes },
+  "S18 a name at a terminal with the flag": { step: nameStep, flag: true, from: { keys: [["", "Ada\r"]] }, exit: 7 },
   "S20 the flag beside the request on standard input": { step: pinStep(), flag: true, input: "-", from: { pipe: "" }, exit: 2, left: 112 },
   "S20 the flag beside the request in a file": { step: pinStep(), flag: true, input: "file", from: { pipe: `${canary}\n` }, exit: 2, left: secretBytes },
   "two fields at a terminal": { step: bothStep, from: { keys: [["Address:", "ann@example.org\r"], ["Password:", `${canary}\r`]] }, exit: 0, taken: { address: "ann@example.org", password: canary } },
   "two fields from a pipe": { step: bothStep, from: { pipe: `ann@example.org\n${canary}\n` }, exit: 7, left: 16 + secretBytes },
   "two fields from a pipe with the flag": { step: bothStep, flag: true, from: { pipe: `ann@example.org\n${canary}\n` }, exit: 7, left: 16 + secretBytes },
-  "a pipe that is no UTF-8 text": { step: pinStep(), flag: true, from: { file: "\ud800".repeat(70_000) }, exit: 1 },
+  "two fields pasted at once": { step: bothStep, from: { keys: [["Address:", `ann@example.org\r${canary}\r`]] }, exit: 0, taken: { address: "ann@example.org", password: canary } },
+  "a file that is no UTF-8 text": { step: pinStep(), flag: true, from: { file: Uint8Array.of(0x31, 0xff, 0x32) }, exit: 1 },
+  "a file over 64 KiB": { step: pinStep(), flag: true, from: { file: "1".repeat(65_537) }, exit: 1 },
 };
 
 describe("a follow that names its step", () => {
@@ -195,10 +201,10 @@ describe("a follow that names its step", () => {
     const results = await inParts(Object.values(rows), (row) => ranRow(setting, row));
     const seen = Object.fromEntries(names.map((name, at) => [name, results[at]]));
     const counted = process.platform !== "win32";
-    expect(Object.fromEntries(Object.entries(seen).map(([name, result]) => [name, { exit: result?.exitCode, taken: result?.taken, left: result?.left, secret: result?.said.includes("c4n"), flagNamed: result?.exitCode === 7 && result.said.includes("secret-stdin"), app: result?.said.includes(namesTheApp) }]))).toEqual(
+    expect(Object.fromEntries(Object.entries(seen).map(([name, result]) => [name, { exit: result?.exitCode, taken: result?.taken, left: result?.left, secret: result?.said.includes("c4nary"), flagNamed: result?.exitCode === 7 && result.said.includes("secret-stdin"), app: result?.said.includes(namesTheApp) }]))).toEqual(
       Object.fromEntries(Object.entries(rows).map(([name, { exit, taken, left }]) => [name, { exit, taken: taken === undefined ? [] : [taken], left: counted ? left : undefined, secret: false, flagNamed: false, app: exit === 7 }])),
     );
-    expect([...setting.engine.logs, ...setting.engine.replies].filter((line) => line.includes("c4n"))).toEqual([]);
+    expect([...setting.engine.logs, ...setting.engine.replies].filter((line) => line.includes("c4nary"))).toEqual([]);
   }, 240_000);
 
   test("loses a race for the step with an error, and the bridge gets one value", async () => {
@@ -238,6 +244,19 @@ describe("a follow that names its step", () => {
     await offers;
     const left = process.platform === "win32" ? undefined : secretBytes;
     expect({ seen: seen.map(({ exitCode, left: rest }) => [exitCode, rest]), answers: run.answers }).toEqual({ seen: calls.map(([, code]) => [code, left]), answers: [] });
+  }, 60_000);
+
+  test("belongs to the one command that reads a secret", async () => {
+    const child = Bun.spawn([process.execPath, ...testEngine, "cli", "status", "show", "--secret-stdin"], { env: childEnvironment(scratch("steps-flag")), stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    expect(await child.exited).toBe(2);
+  });
+
+  test.skipIf(process.platform === "win32")("gives the terminal back before the bridge answers, so Ctrl-C ends the wait", async () => {
+    const { env, begins } = await settingOf("steps-release");
+    const { attempt, run, step } = await begins(pinStep());
+    const began = performance.now();
+    const seen = await inTerminal(command("--form", "follow", "--attempt", attempt, "--step", step), [["PIN:", `${canary}\r`], [() => run.answers.length > 0, "\u0003"]], env);
+    expect({ answered: seen.exitCode === 7, soon: performance.now() - began < 20_000 }).toEqual({ answered: false, soon: true });
   }, 60_000);
 
   test("takes no value in its request", async () => {
