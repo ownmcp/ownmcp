@@ -333,6 +333,8 @@ fn a_link_whose_bus_owner_leaves_without_an_answer_opens_in_a_new_app() {
     let (hole, seen, _monitor) = black_hole();
 
     let mut second = shell(&home)
+        .env("SNAP", "/snap/code/1")
+        .env_remove("DBUS_SYSTEM_BUS_ADDRESS")
         .arg("ownmcp://integration/notion")
         .spawn()
         .unwrap_or_else(|error| panic!("the shell does not start: {error}"));
@@ -344,6 +346,13 @@ fn a_link_whose_bus_owner_leaves_without_an_answer_opens_in_a_new_app() {
     wait_for(&said, WAIT, |line| line == "admitted 1", "the link in the new app");
     wait_for(&said, COLD_START, |line| line.starts_with("shown "), "the page of the new app");
     assert!(!has_a_message_box(), "the start that became the app also showed a message box");
+    let started_with = std::fs::read(format!("/proc/{}/environ", second.child.id())).unwrap_or_default();
+    let started_with = String::from_utf8_lossy(&started_with);
+    assert!(started_with.contains("OWNMCP_STARTED_AGAIN=1"), "the start did not become the app");
+    assert!(
+        started_with.split('\0').any(|variable| variable == "SNAP=/snap/code/1") && !started_with.contains("DBUS_SYSTEM_BUS_ADDRESS="),
+        "the new app did not start with the variables of the user"
+    );
     let deadline = Instant::now() + WAIT;
     while engines(&home).is_empty() {
         assert!(Instant::now() < deadline, "the new app started no engine within {WAIT:?}");
