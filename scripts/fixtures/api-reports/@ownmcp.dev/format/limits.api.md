@@ -25,6 +25,15 @@ export type ChangingRequest = readonly [kind: string, origin: string, path: stri
 export const changingRequests: (document: RecipeDocument, tool: RecipeDocument["tools"][string]) => ReadonlyArray<ChangingRequest>;
 
 // @public (undocumented)
+export type Charge = Pick<RecipeDocument["operations"][string], "class" | "furtherClasses" | "weight" | "route">;
+
+// @public (undocumented)
+export type ChargedPart = "operations" | "pages" | "presses";
+
+// @public (undocumented)
+export const chargeFor: (document: RecipeDocument, part: ChargedPart, id: string, released?: RecipeDocument) => Charge | undefined;
+
+// @public (undocumented)
 export const limitsAbove: (document: RecipeDocument, released?: RecipeDocument) => ReadonlyArray<Above>;
 
 // @public (undocumented)

@@ -97,6 +97,34 @@ const isForReads = (released: ReadonlyArray<Charged>, { classes }: Limits, name:
   return users.length === 0 ? name === "read" : users.every(({ writes }) => !writes);
 };
 
+const sameIn = (charges: ReadonlyArray<Charged>, charged: Charged) => charges.filter((other) => isSameRequest(charged, other));
+
+const reachedIn = (charges: ReadonlyArray<Charged>, charged: Charged) => charges.filter(({ address }) => reaches(charged.address, address));
+
+const isCostlier = (one: Charged, other: Charged) => one.charge.weight - other.charge.weight || classesOf(one).length - classesOf(other).length;
+
+export type ChargedPart = "operations" | "pages" | "presses";
+
+export type Charge = Pick<RecipeDocument["operations"][string], "class" | "furtherClasses" | "weight" | "route">;
+
+export const chargeFor = (document: RecipeDocument, part: ChargedPart, id: string, released?: RecipeDocument): Charge | undefined => {
+  const charged = chargesIn(document).find(({ at }) => at[0] === part && at[1] === id);
+  if (charged === undefined) return undefined;
+  const charges = released === undefined ? [] : chargesIn(released);
+  const same = sameIn(charges, charged).toSorted(isCostlier).slice(-1);
+  const held = same.length > 0 ? same : reachedIn(charges, charged);
+  const names = [...new Set(held.flatMap(classesOf))];
+  const isChange = (charged.mayChange && same.length === 0) || changingChecks(document, released).includes(originOf(charged));
+  const [first = "read", ...further] = isChange && names.every((name) => isForReads(charges, document.limits, name)) ? new Set(["change", ...names]) : names;
+  const [second, ...others] = further;
+  return {
+    class: first,
+    ...(second === undefined ? {} : { furtherClasses: [second, ...others] }),
+    weight: Math.max(1, ...held.map(({ charge }) => charge.weight)),
+    route: slowestOf(held, released?.limits.routes ?? {})[0] ?? "api",
+  };
+};
+
 export const limitsAbove = (document: RecipeDocument, released?: RecipeDocument): ReadonlyArray<Above> => {
   const { limits } = document;
   const bound = released?.limits ?? standardLimits;
@@ -105,14 +133,14 @@ export const limitsAbove = (document: RecipeDocument, released?: RecipeDocument)
   const above = (charged: Charged): Above["why"] | undefined => {
     const isForChanges = classesOf(charged).some((name) => !isForReads(charges, limits, name));
     if (checks.includes(originOf(charged)) && !isForChanges) return "check";
-    const equal = charges.filter((other) => isSameRequest(charged, other));
+    const equal = sameIn(charges, charged);
     if (equal.length > 0) {
       const paid = equal.filter((bound) => covers(charged, bound) && charged.charge.route === bound.charge.route);
       if (paid.length === 0) return "more";
       return charged.writes || paid.some(({ writes }) => !writes) ? undefined : "writes";
     }
     if (charged.mayChange && !isForChanges) return "changes";
-    const reached = charges.filter(({ address }) => reaches(charged.address, address));
+    const reached = reachedIn(charges, charged);
     if (!charged.mayChange && reached.some(({ writes }) => writes)) return "writes";
     return reached.length === 0 || (reached.every((bound) => covers(charged, bound)) && slowestOf(reached, bound.routes).includes(charged.charge.route)) ? undefined : "more";
   };

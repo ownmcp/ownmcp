@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Result } from "effect";
 import { mayChange, type RecipeDocument, validateRecipe } from "./document.ts";
-import { canMeet, changingChecks, limitsAbove, standardLimits } from "./limits.ts";
+import { canMeet, chargeFor, changingChecks, type ChargedPart, limitsAbove, standardLimits } from "./limits.ts";
 
 const released = Result.getOrThrow(validateRecipe(readFileSync(new URL("../../fixtures/site/recipe/recipe.json", import.meta.url)))).document;
 
@@ -149,4 +149,54 @@ test("behind a sign-in check of its own that is no GET, each request counts as a
     second: [changing(second, released), refused(second, released)],
     counted: [refused(own, released).includes("readReceipt"), refused({ ...own, operations: charged({ session: posted }) }, released), refused(own, own)],
   }).toEqual({ own: [["whoami", "read_receipt"], ["whoami", "read_receipt"], ["whoami"], []], second: [["elsewhere"], ["other", "elsewhere"]], counted: [true, [], []] });
+});
+
+const read = operationOf("readReceipt");
+const person = { origin: read.origin, path: "/in/{person}/", input: {}, page: { regions: { main: { select: "main", characters: 100 } } }, class: "profile", weight: 2, route: "pages" } as const;
+const press: NonNullable<RecipeDocument["presses"]>[string] = { origin: read.origin, path: "/new", input: {}, language: "en", effect: "read", open: [{ select: "button" }], class: "read", weight: 1, route: "api" };
+const few = { window: "utcDay", recommended: 3, maximum: 3 } as const;
+const wider: RecipeDocument = {
+  ...released,
+  limits: { ...limits, classes: { ...limits.classes, receipts: few, profile: few }, routes: { ...limits.routes, pages: { perMinute: 5 } } },
+  operations: { session, findConversation: search, sendMessage: { ...send, furtherClasses: ["profile"] }, readReceipt: { ...read, class: "receipts", route: "api" }, readBadge: { ...read, path: "/api/badges/{id}", class: "profile", weight: 3, route: "pages" } },
+  pages: { person },
+};
+
+test("a drafted request gets the charge that the limits ask for, whatever charge it had", () => {
+  const wrong = { class: "none", weight: 1, route: "none" };
+  const classes = { ...standardLimits.classes, ...wider.limits.classes };
+  const charged = (part: ChargedPart, entry: object, than?: RecipeDocument, more: Partial<RecipeDocument> = {}) => {
+    const base = { ...released, operations: {}, pages: {}, presses: {}, ...more };
+    const at = (one: object): RecipeDocument => ({ ...base, limits: { ...(than?.limits ?? standardLimits), classes }, [part]: { ...base[part], added: one } });
+    const charge = chargeFor(at({ ...entry, ...wrong }), part, "added", than);
+    const { furtherClasses: _, ...rest } = entry as typeof send;
+    expect(limitsAbove(at({ ...rest, ...charge }), than).filter(({ at: [, id] }) => id === "added")).toEqual([]);
+    return charge;
+  };
+  const other = { ...read.request, query: [{ name: "view", value: "all" }] };
+  const plain = { class: "read", weight: 1, route: "api" };
+  const change = { ...plain, class: "change" };
+  expect({
+    first: [charged("operations", read), charged("operations", search), charged("operations", { ...read, effect: "write" }), charged("pages", person), charged("presses", press)],
+    same: [charged("operations", search, wider), charged("operations", send, wider), charged("operations", { ...search, path: search.path.replace("api", "%61pi") }, wider)],
+    changed: [charged("operations", { ...search, request: { ...search.request, body: { kind: "json", value: "other" } } }, wider), charged("operations", { ...send, request: { body: { kind: "json", value: "other" } } }, wider)],
+    free: [charged("operations", { ...read, path: "/api/new/{id}" }, wider), charged("operations", { ...search, path: "/api/new" }, wider)],
+    wide: [charged("operations", { ...read, request: other, path: "/api/{kind}/{id}" }, wider), charged("pages", { ...person, path: "/{area}/{person}" }, wider), charged("presses", { ...press, path: person.path }, wider)],
+  }).toEqual({
+    first: [plain, change, change, plain, change],
+    same: [{ class: search.class, weight: search.weight, route: search.route }, { class: send.class, furtherClasses: ["profile"], weight: send.weight, route: send.route }, { class: search.class, weight: search.weight, route: search.route }],
+    changed: [{ class: "change", furtherClasses: [search.class], weight: search.weight, route: search.route }, { class: send.class, furtherClasses: ["profile"], weight: send.weight, route: send.route }],
+    free: [plain, change],
+    wide: [{ class: "receipts", furtherClasses: ["profile"], weight: 3, route: "pages" }, { class: "profile", weight: 2, route: "pages" }, { class: "change", furtherClasses: ["profile"], weight: 2, route: "pages" }],
+  });
+  const twice: RecipeDocument = { ...released, operations: { ...operations, cheap: { ...send, weight: 1 } } };
+  expect(charged("operations", send, twice)).toEqual({ class: send.class, weight: send.weight, route: send.route });
+  const beside: RecipeDocument = { ...wider, operations: { ...wider.operations, any: { ...read, path: "/api/{kind}/{id}", class: "profile" } } };
+  expect(charged("operations", read, beside)).toEqual({ ...plain, class: "receipts" });
+  const loose: RecipeDocument = { ...released, limits: { ...limits, classes: { ...limits.classes, change: { window: "utcDay", recommended: 20, maximum: 1000 } } }, operations: { session, findConversation: { ...search, class: "change" } } };
+  const added = { ...search, request: { body: { kind: "json", value: "other" } } } as const;
+  expect([charged("operations", added, loose), chargeFor({ ...loose, operations: { added } }, "operations", "added", loose)]).toEqual([change, change]);
+  const posting = { operations: { session: { ...session, method: "POST" as const } } };
+  expect([charged("operations", read, released, posting), charged("operations", { ...read, origin: "https://second.example" }, released, posting)]).toEqual([{ ...change, furtherClasses: ["read"] }, plain]);
+  expect(chargeFor(released, "pages", "sendMessage")).toBeUndefined();
 });
