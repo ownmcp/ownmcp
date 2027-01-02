@@ -107,13 +107,18 @@ const recipes = Effect.runSync(Effect.provide(Recipes, layerNoRecipes));
 
 const holding = { ...recipes, of: (id: string) => (id === integration ? Option.some(fixtureRecipe) : Option.none()), logoOf: () => Option.some(fixtureLogo) };
 
-const offeredTo = (accounts: ReadonlyArray<Enrolled>, held: BridgeIntegration) =>
-  Effect.runSync(Effect.map(makeOffered({ device: "device-1", known: Effect.succeed([]), current: Effect.succeed(accounts), changes: Stream.empty }, holding, new Map([[chat, bridgeProvider(held, noConnections)]])).current, (offers) => offers.map(({ provider, tools, taken }) => [provider.id, Result.isSuccess(tools) ? "on" : tools.failure, ...taken.map(({ tool, holder }) => `${tool} of ${holder}`)])));
+const offeredTo = (accounts: ReadonlyArray<Enrolled>, held: BridgeIntegration, isOff = recipes.isOff) =>
+  Effect.runSync(Effect.map(makeOffered({ device: "device-1", known: Effect.succeed([]), current: Effect.succeed(accounts), changes: Stream.empty }, { ...holding, isOff }, new Map([[chat, bridgeProvider(held, noConnections)]])).current, (offers) => offers.map(({ provider, tools, taken }) => [provider.id, Result.isSuccess(tools) ? "on" : tools.failure, ...taken.map(({ tool, holder }) => `${tool} of ${holder}`)])));
 
 test("two integrations with the same tool name: the later one has no such tool, whichever kind it is", () => {
   const held = chatWith([{ ...listRooms, definition: { ...listRooms.definition, name: "whoami" } }]);
   expect(offeredTo([enrolled("a"), inRoom("c")], held)).toEqual([[integration, "on"], [chat, "on", "whoami of site"]]);
   expect(offeredTo([inRoom("c"), enrolled("a")], held)).toEqual([[chat, "on"], [integration, "on", "whoami of chat"]]);
+});
+
+test("a tool that a person turned off leaves its name to another integration", () => {
+  const held = chatWith([{ ...listRooms, definition: { ...listRooms.definition, name: "whoami" } }]);
+  expect(offeredTo([enrolled("a"), inRoom("c")], held, (id, tool) => id === integration && tool === "whoami")).toEqual([[integration, "on"], [chat, "on"]]);
 });
 
 test.each([

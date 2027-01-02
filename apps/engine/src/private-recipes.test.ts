@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { standardLimits } from "@ownmcp.dev/format/limits";
 import { RecipeVersion } from "@ownmcp.dev/format/registry";
@@ -75,7 +75,7 @@ const answersOf = async (engine: { readonly call: (account: string, tool: string
 };
 
 describe("a private recipe", () => {
-  test("gives its tool to a client that stays connected, and keeps it after a look at the registry and a new start", async () => {
+  test("gives its tool to a client that stays connected, and keeps it after a look at the registry and a new start, also one without a registry", async () => {
     const { registry, start, engine, account } = await connectedDevice("release");
     const assistant = await assistantAt(engine.target);
     await engine.release(ownWith(["own_tool"]));
@@ -87,9 +87,12 @@ describe("a private recipe", () => {
     await engine.stop();
     const next = await start();
     await next.refresh();
-    const kept: ReadonlyArray<unknown> = [{ whoami: true, own_tool: true, public_tool: false }, ["whole", ["current", "1.0.0", "1.1.0"]]];
+    const answers = { whoami: true, own_tool: true, public_tool: false };
+    const kept: ReadonlyArray<unknown> = [answers, ["whole", ["current", "1.0.0", "1.1.0"]]];
     const restarted: ReadonlyArray<unknown> = [await answersOf(next, account, tools), await next.states()];
-    expect([looked, restarted]).toEqual([kept, kept]);
+    await next.stop();
+    const alone = await answersOf(await start({ shell: absentShell }), account, tools);
+    expect({ looked, restarted, alone }).toEqual({ looked: kept, restarted: kept, alone: answers });
   });
 
   test("goes back one step at a time: to the private one before, then to the newest public one", async () => {
@@ -288,7 +291,7 @@ describe("a private recipe", () => {
       const next = await start();
       const assistant = await assistantAt(next.target);
       const asked = async () => [await assistant.outcome("whoami", { account }), await assistant.outcome("read_conversation", { account, with: "bo" })];
-      const hint = async () => (await assistant.tools()).flatMap(({ name, annotations }) => (name === "read_conversation" ? [Reflect.get(Object(annotations), "readOnlyHint")] : []));
+      const hint = async () => (await assistant.tools()).flatMap(({ name, annotations, inputSchema }) => (name === "read_conversation" ? [Reflect.get(Object(annotations), "readOnlyHint"), Object.keys(Object(Reflect.get(Object(inputSchema), "properties"))).includes("intentId")] : []));
       const seenPublic = [...(await asked()), ...(await hint())];
       await next.release(ownWith([]));
       seen.push({ level, public: seenPublic, private: [...(await asked()), ...(await hint())] });
@@ -297,8 +300,8 @@ describe("a private recipe", () => {
     }
     const reached = "UpstreamChanged";
     expect(seen).toEqual([
-      { level: "read", public: [ann, reached, true], private: [ann, "GrantDenied", false] },
-      { level: "readWrite", public: [ann, reached, true], private: [ann, reached, false] },
+      { level: "read", public: [ann, reached, true, false], private: [ann, "GrantDenied", false, false] },
+      { level: "readWrite", public: [ann, reached, true, false], private: [ann, reached, false, false] },
     ]);
   });
 
@@ -405,6 +408,23 @@ describe("the file of the private recipes", () => {
     const next = await start();
     const refused = await failureOf(next.release(ownWith(["own_tool"])));
     expect({ refused, states: await next.states(), answers: await answersOf(next, account, ["whoami", "own_tool"]) }).toEqual({ refused: "NotSaved", states: ["unreadable"], answers: { whoami: true, own_tool: false } });
+  });
+
+  test("that cannot be read at the start stays as it is once it can be read again, until the next start", async () => {
+    const { root, start, engine, account } = await connectedDevice("locked");
+    await engine.release(ownWith(["own_tool"]));
+    await engine.stop();
+    const file = privateFileIn(root);
+    const held = readFileSync(file, "utf8");
+    rmSync(file);
+    mkdirSync(file);
+    const next = await start();
+    rmdirSync(file);
+    writeFileSync(file, held);
+    const refused = await failureOf(next.release(ownWith(["other_tool"])));
+    const kept = readFileSync(file, "utf8") === held;
+    await next.stop();
+    expect({ refused, kept, answers: await answersOf(await start(), account, ["own_tool", "other_tool"]) }).toEqual({ refused: "NotSaved", kept: true, answers: { own_tool: true, other_tool: false } });
   });
 });
 

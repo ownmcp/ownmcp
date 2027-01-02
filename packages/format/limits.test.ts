@@ -49,13 +49,14 @@ test("a request that the public version has too keeps its class, weight and rout
     sending({ class: "read" }),
     sending({ class: "read", effect: "read" }, "renamed"),
     sending({ class: "read", path: send.path.replaceAll(/\{[^}]*\}/gu, "{other}") }, "renamed"),
-    sending({ class: "read", effect: "read", origin: `${send.origin}/` }, "renamed"),
+    sending({ class: "change", origin: `${send.origin}/` }, "renamed"),
     sending({ class: "change", path: send.path.replace("messages", "%6Dessages").replace("api", "%61pi") }, "renamed"),
     sending({ class: "change", path: send.path.replace("api", "{other}") }, "renamed"),
     sending({ route: "other" }),
     above({ operations: { sendMessage: { ...send, weight: 1 } } }, { ...released, operations: { ...operations, sendMessage: { ...send, weight: 2 } } }),
+    above({ operations: { renamed: { ...send, weight: 1, request: { ...send.request, body: { kind: "json", value: "other" } } } } }, { ...released, operations: { ...operations, sendMessage: { ...send, weight: 2 } } }),
     above({ operations: { sendMessage: send } }, { ...released, operations: { ...operations, sendMessage: { ...send, furtherClasses: ["read"] } } }),
-  ]).toEqual([[], [], ["operations.sendMessage"], ["operations.renamed"], ["operations.renamed"], ["operations.renamed"], ["operations.renamed"], ["operations.renamed"], ["operations.sendMessage"], ["operations.sendMessage"], ["operations.sendMessage"]]);
+  ]).toEqual([[], [], ["operations.sendMessage"], ["operations.renamed"], ["operations.renamed"], ["operations.renamed"], ["operations.renamed"], ["operations.renamed"], ["operations.sendMessage"], ["operations.sendMessage"], ["operations.renamed"], ["operations.sendMessage"]]);
 });
 
 test("a new request that can change something is charged to no class that only reads, also when it calls itself reading, and a page may read on", () => {
