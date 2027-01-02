@@ -32,6 +32,6 @@ export const placeProgram = (folder: string, name: string, command: ReadonlyArra
     writeFileSync(file, `#!/bin/sh\nexec ${command.map((part) => `'${part}'`).join(" ")} "$@"\n`, { mode: 0o755 });
     return;
   }
-  copyFileSync(compiled(), `${file}.exe`);
+  if (!existsSync(`${file}.exe`)) copyFileSync(compiled(), `${file}.exe`);
   writeFileSync(`${file}.exe.json`, JSON.stringify(command));
 };
