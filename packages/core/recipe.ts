@@ -611,6 +611,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           task: { kind: "tokenThenWrite", live, token, write, target: (raw) => (target === undefined ? "" : textOf(own(sure(inputFor(raw), "the input"), target.key) ?? null)) },
           screen: (raw) => (writeOperation.declaration.condition === undefined ? Result.fail<ToolResultError>({ _tag: "UpstreamChanged" }) : screenOf([liveOperation, tokenOperation])(raw)),
           canonical: (raw) => sure(Result.flatMap(translateInput(tool, raw), (input) => (isObject(input) ? Result.succeed(input) : Result.fail("InputInvalid"))), "the input"),
+          ...ruledBy(writeOperation.declaration, undefined),
           ...(writeOperation.declaration.invalidates === undefined ? {} : { invalidates: staleAfter(writeOperation.declaration.invalidates) }),
         };
         return Result.succeed(binding);

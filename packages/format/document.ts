@@ -910,6 +910,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       const operation = own(document.operations, id);
       if (operation === undefined) return refuse(at, `operations declares no ${id}`);
       if (role === "write" && (task.kind === "tokenThenWrite" || operation.repeatable !== true) && (operation.outcomes ?? []).some(({ outcome }) => outcome === "refused")) refuse(at, `a refused status may answer the second copy of a change that arrived, so only a repeatable change takes it. Compare the reply to ${id} in a zeroEffect outcome`);
+      if (role === "write" && task.kind === "tokenThenWrite" && Object.values(operation.request?.slots ?? {}).some(({ from }) => from === "unique")) refuse(at, `${id} sends the token that is read before it, and only the task write draws a new value for each change`);
       const expected = role === "write" ? "write" : role === "operation" ? operation.effect : "read";
       if (operation.effect !== expected) refuse(at, `the role ${role} binds a ${expected}`);
       if (task.kind === "listPaged" && operation.paging === undefined) refuse(at, "the list of listPaged declares its paging");
