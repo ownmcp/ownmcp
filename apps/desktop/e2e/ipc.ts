@@ -34,7 +34,7 @@ type SignInMove = SignInAnswer | Refused;
 
 type SignInCalls = { readonly starts: SignInTarget[]; readonly presents: string[]; readonly cancels: string[] };
 
-type Offering = { readonly auth?: "browserSession" | "anonymous"; readonly label: string; readonly logo: string; readonly actions: readonly Offered[] };
+type Offering = { readonly auth?: "browserSession" | "anonymous" | "steps"; readonly label: string; readonly logo: string; readonly actions: readonly Offered[] };
 
 type Row = { readonly grant: Grant; readonly revision: string };
 
@@ -135,6 +135,7 @@ export type MockedShell = {
   settingChanges: unknown[];
   signInRefusal: Refused | null;
   signInOpens: SignInMove;
+  codes: Readonly<Record<string, { readonly code: { readonly qr: string } | { readonly text: string } } | Refused>>;
   savingSignIn: boolean;
   followsWithin: number;
   readonly signIns: SignInCalls;
@@ -460,7 +461,7 @@ type MockedSignIn = { readonly attempt: string; readonly target: SignInTarget; s
 
 let mockedSignIns: ReadonlyArray<MockedSignIn> = [];
 
-const isOver = (state: SignInMove) => "refused" in state || state.state === "connected" || state.state === "cancelled";
+const isOver = (state: SignInMove) => "refused" in state || state.state === "connected" || state.state === "cancelled" || state.state === "expired" || state.state === "refused";
 
 const signInAnswer = ({ attempt, state }: MockedSignIn) => ("refused" in state ? state : { ...state, attempt });
 
@@ -481,9 +482,18 @@ const settleSignIn = (held: MockedSignIn, state: SignInMove) => {
 const runningSignIns = (): ReadonlyArray<RunningConnect> =>
   mockedSignIns.flatMap(({ attempt, target, state }) => {
     if ("refused" in state) return [];
-    const phase: ConnectPhase | undefined = state.state === "opening" || state.state === "waiting" || state.state === "checking" ? state.state : undefined;
+    const phase: ConnectPhase | undefined = state.state === "opening" || state.state === "waiting" || state.state === "step" || state.state === "checking" ? state.state : undefined;
     return phase === undefined ? [] : [{ attempt, ...target, state: phase }];
   });
+
+const stepIn = (state: SignInMove) => ("step" in state ? state.step?.id : undefined);
+
+const shownCode = (payload: unknown): unknown => {
+  const held = mockedSignIns.find(({ attempt }) => attempt === channelOf(payload, "attempt"));
+  const step = held === undefined ? undefined : stepIn(held.state);
+  const code = step === undefined || step !== channelOf(payload, "step") ? undefined : window.ownmcpShell.codes[step];
+  return code ?? { refused: { _tag: "InputInvalid", details: [{ origin: "core", text: "This step is no longer open." }], paths: [] } };
+};
 
 const connecting = (payload: unknown): unknown => {
   const { access, signInRefusal, signIns, savingSignIn } = window.ownmcpShell;
@@ -500,7 +510,7 @@ const connecting = (payload: unknown): unknown => {
     signIns.cancels.push(held.attempt);
     if (!isOver(held.state) && !savingSignIn) settleSignIn(held, { state: "cancelled", by: "caller" });
   }
-  if (form === "follow" && "state" in held.state && held.state.state === known) return { later: (answer: () => void) => {
+  if (form === "follow" && "state" in held.state && held.state.state === known && stepIn(held.state) === channelOf(payload, "step")) return { later: (answer: () => void) => {
         const once = () => {
           if (!held.waiting.includes(once)) return;
           held.waiting = held.waiting.filter((other) => other !== once);
@@ -629,6 +639,8 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts.map((held) => ({ ...held, executionPlacement: "device", integrationInstalled: Object.hasOwn(access.integrations, held.integration) })), ...(runningSignIns().length === 0 ? {} : { attempts: runningSignIns() }) } : { refused: window.ownmcpShell.accountsFailing };
     case "account connect":
       return connecting(payload);
+    case "step show":
+      return shownCode(payload);
     case "integration list":
       return {
         integrations: Object.entries(access.integrations)
@@ -848,6 +860,7 @@ window.ownmcpShell = {
   settingChanges: [],
   signInRefusal: null,
   signInOpens: { state: "opening" },
+  codes: {},
   savingSignIn: false,
   followsWithin: 1_000,
   signIns: { starts: [], presents: [], cancels: [] },

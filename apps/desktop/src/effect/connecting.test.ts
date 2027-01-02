@@ -61,9 +61,9 @@ describe("the sign-ins that the app knows", () => {
     expect(cancelled.accounts?.map(({ state }) => state)).toEqual(["signedOut"]);
   });
 
-  test.each([["site", "window"], ["window", "window"], ["engine", "engine"]] as const)("a sign-in that the %s cancelled is closed by the %s", (by, closed) => {
+  test.each(["site", "window", "engine"] as const)("a sign-in that the %s cancelled says so", (by) => {
     const running = listed(nothingKnown, { ann: "signedOut" }, runs(first, "step", "ann"));
-    expect(signInOf(answer(running, { state: "cancelled", attempt: first, by }), ann)?.step).toEqual({ _tag: "Closed", by: closed });
+    expect(signInOf(answer(running, { state: "cancelled", attempt: first, by }), ann)?.step).toEqual({ _tag: "Closed", by });
   });
 
   test("a start that joins a sign-in of the site keeps one row, which belongs to the wanted account", () => {

@@ -127,7 +127,7 @@ export const DialogContent = <Msg>(h: Html.H<Msg>, dialog: DialogParts, { closeL
       .children(
         h.div.key(below ?? "middle").class("absolute inset-0 -z-10 rounded-[inherit] bg-background ring-1 ring-foreground/10").attr("data-slot", "dialog-surface").onMount(StandOnEdge({ below: below ?? null, awaits })),
         logo == null ? null : h.div.class("shrink-0").attr("data-slot", "dialog-logo").children(logo),
-        ScrollArea(h, { key: "body", label, class: "-mr-(--dialog-inset) flex min-h-0 flex-col", contentClass: "flex flex-col gap-(--dialog-gap) pr-(--dialog-inset)" }, ...children),
+        ScrollArea(h, { key: "body", label, class: "-mr-(--dialog-inset) flex min-h-0 flex-col", contentClass: "flex min-w-0! flex-col gap-(--dialog-gap) pr-(--dialog-inset)" }, ...children),
         warning ?? null,
         footer ?? null,
         Button(h, { variant: "ghost", size: "icon-sm", class: "absolute top-2 right-2", element: dialog.close(h.button) })

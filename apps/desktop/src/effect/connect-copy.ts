@@ -6,7 +6,7 @@ import { failureText, places, timeOf } from "./catalog.ts";
 import type { SignIn } from "./connecting.ts";
 import { integrationCopy } from "./integration-copy.ts";
 
-type Named = { readonly site: string; readonly label: string | null; readonly holder: string | null; readonly lack: string | null };
+type Named = { readonly site: string; readonly label: string | null; readonly holder: string | null; readonly lack: string | null; readonly inSteps: boolean };
 
 export const connectCopy = {
   add: "Add account",
@@ -14,6 +14,7 @@ export const connectCopy = {
   addText: "Choose where you want to sign in.",
   onlyText: (site: string) => `${site} is the only site so far. ${integrationCopy.emptyText}`,
   opensWindow: "Opens a browser window",
+  opensHere: "Sign in from this window",
   firstTitle: "Add your first account",
   firstText: (site: string) => `Sign in to ${site} once to connect your account. Your AI assistant can then read it for you.`,
   firstTextAnySite: "Sign in to a site once to connect your account. Your AI assistant can then read it for you.",
@@ -34,6 +35,19 @@ export const connectCopy = {
   pauseText: (site: string, time: string) => `${site} asked OwnMCP to slow down until ${time}. Leave the browser window open until then. If you close it earlier, this sign-in ends.`,
   ownPauseText: (site: string, time: string) => `${site} asked OwnMCP to slow down. Leave the browser window open until ${time}. If you close it earlier, this sign-in ends.`,
   pausedText: (site: string) => `You can close the browser window now if you are signed in to ${site} there. OwnMCP then checks your sign-in.`,
+  contactText: (site: string) => `OwnMCP contacts ${site}. This can take a few seconds.`,
+  scanTitle: (site: string) => `Scan with ${site}`,
+  typeTitle: (site: string) => `Enter this code in ${site}`,
+  ofAccount: (label: string) => `Sign in with your account ${label}.`,
+  qrCode: "QR code",
+  copyCode: (code: string) => `Copy the code ${code}`,
+  worksUntil: (time: string) => `The code works until ${time}.`,
+  codeCopied: "Copied.",
+  codeUncopied: "The code could not be copied.",
+  unshownTitle: "OwnMCP cannot show the code",
+  unshownText: "Quit OwnMCP, open it again and repeat the sign-in.",
+  savingTitle: "Saving your sign-in",
+  leftOnPhone: (destination: string) => `If your phone already lists OwnMCP under ${destination}, remove it there before you try again.`,
   checkingTitle: "Checking your sign-in",
   checkingText: "This can take up to a minute.",
   steps: "Steps",
@@ -75,7 +89,7 @@ const stepWords: Readonly<Record<NextStep, (site: string) => string>> = {
 
 export const stepWord = (step: NextStep, site: string) => stepWords[step](site);
 
-const errorText = (error: CatalogError, { site, label, holder }: Named) => {
+const errorText = (error: CatalogError, { site, label, holder, inSteps }: Named) => {
   switch (error._tag) {
     case "AccountLimitReached":
       return holder === null ? failureText(error, places.signIn) : `This version of OwnMCP connects one account per site, and for ${site} that is ${holder}. To connect another one, remove that account first.`;
@@ -84,7 +98,7 @@ const errorText = (error: CatalogError, { site, label, holder }: Named) => {
     case "AccountCheckpoint":
       return `${site} still wants to confirm that it is you. Select "Try again" and finish that in the browser window.`;
     case "Cooldown":
-      return `${site} asked OwnMCP to slow down. You can sign in again at ${timeOf(error.until)}.`;
+      return `${error.untilOrigin === "core" ? "OwnMCP waits a while before the next try." : `${site} asked OwnMCP to slow down.`} You can sign in again at ${timeOf(error.until)}.`;
     case "InputInvalid":
       if (error.reason === "dataDeleting") return 'OwnMCP is still deleting data of this account. You can select "Try again" in a minute.';
       return error.reason === "accountDeleting" ? 'This account is being deleted. Select "Add account" to connect it as a new one.' : 'This account is no longer on your device. Select "Add account" to connect it as a new one.';
@@ -95,6 +109,7 @@ const errorText = (error: CatalogError, { site, label, holder }: Named) => {
     case "RequestDenied":
       return `${site} did not let OwnMCP check your sign-in. Look in your own browser whether your account works there.`;
     case "SessionUnavailable":
+      if (inSteps) return `The connection to ${site} ended before you were signed in. You can select "Try again".`;
       return error.reason === "chromeSilent"
         ? 'Google Chrome did not answer, so OwnMCP could not check your sign-in. You can select "Try again".'
         : 'The browser window did not open, or it ended before you were signed in. You can select "Try again".';
@@ -105,10 +120,16 @@ const errorText = (error: CatalogError, { site, label, holder }: Named) => {
 
 export const endTitle = ({ step }: SignIn, { site, lack }: Pick<Named, "site" | "lack">) => (step._tag === "NotStarted" || lack !== null ? connectCopy.notStartedTitle(site) : connectCopy.unfinishedTitle(site));
 
-export const endText = ({ step }: SignIn, named: Named): string | null => {
+const closedText = { caller: () => "You cancelled this sign-in.", window: () => "The browser window closed before you were signed in.", engine: () => "This sign-in ended before you were signed in.", site: (site: string) => `This sign-in was cancelled at ${site}.` } as const;
+
+const reasonOf = ({ step }: SignIn, named: Named): string | null => {
   switch (step._tag) {
     case "Closed":
-      return step.by === "window" ? "The browser window closed before you were signed in." : "This sign-in ended before you were signed in.";
+      return closedText[step.by](named.site);
+    case "Expired":
+      return "The time for this sign-in ran out before you were signed in.";
+    case "Refused":
+      return `${named.site} did not accept this sign-in.`;
     case "Failed":
       return named.lack ?? errorText(step.error, named);
     case "NotStarted":
@@ -116,6 +137,11 @@ export const endText = ({ step }: SignIn, named: Named): string | null => {
     default:
       return null;
   }
+};
+
+export const endText = (held: SignIn, named: Named): string | null => {
+  const reason = reasonOf(held, named);
+  return reason === null || held.coded === null ? reason : `${reason} ${connectCopy.leftOnPhone(held.coded)}`;
 };
 
 export const rowText = (held: SignIn, named: Named): string | null => {

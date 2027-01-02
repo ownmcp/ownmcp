@@ -24,6 +24,9 @@ export const listedSites = (known: Read): ReadonlyArray<Site> => [...installedSi
 
 export const siteIn = (known: Read, integration: string): Site | null => known.sites?.find((held) => held.integration === integration) ?? missing(known).map(siteOf).find((held) => held.integration === integration) ?? null;
 
+export const asksInSteps = ({ sites, registry }: Read, integration: string) =>
+  (sites?.find((held) => held.integration === integration) ?? registry?.integrations.find((held) => held.integration === integration))?.auth === "steps";
+
 export const lackOf = ({ sites, registry }: Read, integration: string): Lack | null => {
   const entry = registry?.integrations.find((held) => held.integration === integration);
   if (registry === null || entry?.version !== undefined || sites?.some((held) => held.integration === integration) === true) return null;
