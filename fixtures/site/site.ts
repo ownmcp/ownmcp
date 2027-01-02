@@ -44,7 +44,7 @@ import {
 } from "./state.ts";
 import { openStream } from "./stream.ts";
 import { lacksVersion, mixedId, siteVersion, strictType, versionHeader } from "./strict.ts";
-import { movingButton } from "./unsteady.ts";
+import { lateSignIn, movingButton } from "./unsteady.ts";
 
 export type { FeedEvent, Gap, LiveConnection, LiveRoute, NewEvent, Place } from "./feed.ts";
 export { botTokens, gatewayEvent } from "./gateway.ts";
@@ -455,6 +455,8 @@ const startPage = document("Fixture site", "<h1>Fixture site</h1>");
 const guidePage = (title: string, section: string, file: string) =>
   Effect.sync(() => document(title, `<section id="${section}">${Bun.markdown.html(readFileSync(new URL(`../../docs/guides/${file}`, import.meta.url), "utf8"))}</section>`));
 
+const stepIn = (request: HttpServerRequest.HttpServerRequest) => count(located(request).searchParams.get("step"), 1, 1000) ?? 1;
+
 const typeOf = ({ body, headers }: Answer) => (body._tag === "Raw" && body.body instanceof globalThis.Response ? body.body.headers.get("content-type") : headers["content-type"]);
 
 const unversioned = failure(400, "site-version");
@@ -649,6 +651,7 @@ const routes = (state: State, csrf: CsrfOptions, strict: boolean, applying: Appl
     HttpRouter.route("GET", "/strict", counted(state, "page", () => Effect.succeed(strictPage))),
     HttpRouter.route("*", "/stalled/:name", counted(state, "stalled", (request) => stalled(state, request))),
     HttpRouter.route("GET", "/unsteady/button", counted(state, "page", () => Effect.succeed(document("Moving button", movingButton)))),
+    HttpRouter.route("GET", "/unsteady/sign-in", counted(state, "page", (request) => Effect.map(state.session(request.cookies[sessionCookie]), (session) => document("Late sign-in", lateSignIn(stepIn(request), Option.isSome(session)))))),
     HttpRouter.route("GET", "/obeying", counted(state, "page", () => Effect.succeed(obeyingPage))),
     HttpRouter.route("GET", "/open/seen", (request) => seen(state, request.cookies)),
     HttpRouter.route(

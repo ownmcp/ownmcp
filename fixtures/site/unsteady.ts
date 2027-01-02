@@ -28,3 +28,46 @@ const move = async () => {
 };
 move();
 </script>`;
+
+const steps = (step: number, shown: string, stop: string) => `<h1>Step <span id="step">${step}</span></h1><div id="place"></div><script>
+${cue}
+const [step, place] = [document.querySelector("#step"), document.querySelector("#place")];
+const showButtons = () => {
+  place.innerHTML = '<button id="next">Next step</button>';
+};
+place.addEventListener("click", async ({ target }) => {
+  if (target.id !== "next") return;
+  const answer = await fetch("/session");
+  await answer.text();
+  if (!answer.ok) return;
+  const address = new URL(location.href);
+  step.textContent = Number(step.textContent) + 1;
+  address.searchParams.set("step", step.textContent);
+  history.replaceState(null, "", address);
+});
+${stop}
+${shown}();
+</script>`;
+
+export const lateSignIn = (step: number, isSignedIn: boolean) =>
+  steps(
+    step,
+    isSignedIn ? "showButtons" : "showForm",
+    `const showForm = () => {
+  place.innerHTML = '<form id="sign-in"><label>Password <input type="password" name="password"></label><button>Sign in</button></form>';
+};
+place.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const answer = await fetch("/session", { method: "POST", body: JSON.stringify({ account: "a" }) });
+  await answer.text();
+  if (answer.ok) showButtons();
+});
+const signOut = async () => {
+  await cue("signs-out");
+  await fetch("/session", { method: "DELETE" });
+  place.replaceChildren();
+  await cue("form");
+  showForm();
+};
+signOut();`,
+  );

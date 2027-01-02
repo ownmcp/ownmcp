@@ -1,18 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { FixtureSite, type Hold } from "@ownmcp.dev/fixture-site";
 import { Duration, Effect } from "effect";
-import { data, opened, printSamplesAtTheEnd, runWith, started, waitFor } from "./chrome.ts";
+import { data, opened, printSamplesAtTheEnd, runWith, signIn, started, waitFor } from "./chrome.ts";
 
 printSamplesAtTheEnd();
 
-const at = (path: string) =>
+const at = (path: string, isSignedIn = false) =>
   Effect.gen(function* () {
     const site = yield* FixtureSite;
     const browser = yield* started(yield* data);
     const page = yield* opened(browser, site.origin);
+    if (isSignedIn) yield* signIn(page, "a");
     yield* page.evaluate(`location.href = ${JSON.stringify(path)}`);
     yield* page.until(`location.pathname === ${JSON.stringify(path)} && document.readyState === "complete"`);
-    return { site, page };
+    return { site, browser, page };
   });
 
 const reached = (hold: Hold) => Effect.orDie(Effect.timeout(hold.reached, Duration.seconds(15)));
@@ -46,5 +47,63 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("an unstead
       }),
     );
     expect(seen).toEqual({ between: "true true Share", isElsewhere: true, isBackAfterReload: true });
+  });
+
+  test("signs the visitor out when the test says so, shows the form later, and goes on at the same step after the sign-in", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page } = yield* at("/unsteady/sign-in", true);
+        const [signsOut, form] = [yield* site.stall("signs-out"), yield* site.stall("form")];
+        const shown = page.evaluate(`[document.querySelector("h1").textContent, ...[...document.querySelectorAll("button, input")].map((element) => element.textContent || element.type)].join()`);
+        const session = page.evaluate(`fetch("/session").then(({ status }) => status)`);
+        const look = Effect.all([shown, session]);
+        const next = (step: number) => Effect.andThen(page.evaluate(`document.querySelector("#next").click()`), page.until(`document.querySelector("#step").textContent === "${step}"`));
+        yield* next(2);
+        const before = yield* look;
+        yield* signsOut.release;
+        yield* reached(form);
+        const between = yield* look;
+        yield* form.release;
+        yield* page.until(`document.querySelector("#sign-in") !== null`);
+        const asked = yield* look;
+        yield* page.evaluate(`document.querySelector("#sign-in button").click()`);
+        yield* page.until(`document.querySelector("#next") !== null`);
+        const after = yield* look;
+        yield* next(3);
+        return { before, between, asked, after };
+      }),
+    );
+    expect(seen).toEqual({ before: ["Step 2,Next step", 200], between: ["Step 2", 401], asked: ["Step 2,password,Sign in", 401], after: ["Step 2,Next step", 200] });
+  });
+
+  test("shows the form at once to a visitor who comes signed out", async () => {
+    const shown = await run(Effect.flatMap(at("/unsteady/sign-in"), ({ page }) => page.evaluate(`document.querySelector("#sign-in") !== null && document.querySelector("#next") === null`)));
+    expect(shown).toBe(true);
+  });
+
+  test("goes on at the same step in the first window after a sign-in in a second one", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* at("/unsteady/sign-in", true);
+        const [signsOut, form] = [yield* site.stall("signs-out"), yield* site.stall("form")];
+        const shown = `[document.querySelector("h1").textContent, document.querySelector("#place button").textContent].join()`;
+        yield* page.evaluate(`document.querySelector("#next").click()`);
+        yield* page.until(`document.querySelector("#step").textContent === "2"`);
+        yield* signsOut.release;
+        yield* reached(form);
+        const second = yield* opened(browser, site.origin);
+        yield* second.evaluate(`location.href = ${JSON.stringify(yield* page.evaluate("location.href"))}`);
+        yield* second.until(`document.querySelector("#sign-in") !== null`);
+        const asked = yield* second.evaluate(shown);
+        yield* second.evaluate(`document.querySelector("#sign-in button").click()`);
+        yield* second.until(`document.querySelector("#next") !== null`);
+        const again = yield* site.stall("signs-out");
+        yield* page.evaluate("location.reload()");
+        yield* reached(again);
+        yield* page.until(`document.querySelector("#next") !== null`);
+        return { asked, after: yield* page.evaluate(shown), session: yield* page.evaluate(`fetch("/session").then(({ status }) => status)`) };
+      }),
+    );
+    expect(seen).toEqual({ asked: "Step 2,Sign in", after: "Step 2,Next step", session: 200 });
   });
 });
