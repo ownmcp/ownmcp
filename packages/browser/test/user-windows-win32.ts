@@ -65,6 +65,10 @@ const detailsOf = (window: bigint) => {
 
 export const shownWindows = () => owned().map(({ window, owner }) => ({ number: Number(window), owner, details: () => detailsOf(window) }));
 
+const tallerThanAStatusBubble = 100;
+
+export const showsMenu = (pid: number, before: ReadonlySet<number>) => shownWindows().some(({ number, owner, details }) => owner === pid && !before.has(number) && details().height > tallerThanAStatusBubble);
+
 export const closeWindowsOf = (pid: number) => {
   for (const { window, owner } of owned()) if (owner === pid) PostMessageW(window, closeMessage, 0n, 0n);
 };

@@ -18,10 +18,12 @@
     "./locator": "./locator.ts",
     "./processes": "./processes.ts",
     "./profile": "./profile.ts",
+    "./sign-in-window": "./sign-in-window.ts",
     "./supervisor": "./supervisor.ts",
     "./windows": "./windows.ts"
   },
   "dependencies": {
+    "@ownmcp.dev/bridge-sdk": "workspace:*",
     "@ownmcp.dev/contracts": "workspace:*",
     "@ownmcp.dev/core": "workspace:*",
     "@ownmcp.dev/protocol": "workspace:*",
