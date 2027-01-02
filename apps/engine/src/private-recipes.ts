@@ -6,15 +6,18 @@ import { AccountRegistry, type Integration, Recipes, toolsOf } from "./accounts.
 import { sharesChrome } from "./chrome-parts.ts";
 import { type PrivateKept, type PrivateRecipe, type PrivateVersion, writePrivate } from "./private-recipe-file.ts";
 import { RecipeChanges } from "./recipe-changes.ts";
-import { chosenOf, isBaseOff, publicOf, RecipeRegistry, unmarkedIn } from "./registry.ts";
+import { chosenOf, isBaseOff, ownOf, publicOf, RecipeRegistry, unmarkedIn } from "./registry.ts";
 
-export type PrivateState = { readonly integration: string; readonly name: string; readonly runs: "current" | "before" | "public" | "nothing" | "off"; readonly base?: RecipeVersion; readonly newer?: RecipeVersion; readonly off: ReadonlyArray<string> };
+export type PrivateState = { readonly integration: string; readonly name: string; readonly runs: "current" | "before" | "public" | "nothing" | "off"; readonly base?: RecipeVersion; readonly newer?: RecipeVersion; readonly rests?: true; readonly off: ReadonlyArray<string> };
 
 export type PrivateStates = { readonly file: "whole" | "damaged" | "unreadable"; readonly recipes: ReadonlyArray<PrivateState> };
 
+export type Released = { readonly rests: boolean; readonly off: ReadonlyArray<string> };
+
 export type PrivateRecipes = {
-  readonly release: (integration: string, version: PrivateVersion) => Effect.Effect<void, CatalogError>;
+  readonly release: (integration: string, version: PrivateVersion) => Effect.Effect<Released, CatalogError>;
   readonly withdraw: (integration: string) => Effect.Effect<void, CatalogError>;
+  readonly use: (integration: string, version: "private" | "public") => Effect.Effect<void, CatalogError>;
   readonly turn: (integration: string, tool: string, isOn: boolean) => Effect.Effect<void, CatalogError>;
   readonly states: Effect.Effect<PrivateStates>;
 };
@@ -23,7 +26,7 @@ const notSaved: CatalogError = { _tag: "NotSaved" };
 
 const refusedAt = (path: string, text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: [path] });
 
-const unable: PrivateRecipes = { release: () => Effect.fail(notSaved), withdraw: () => Effect.fail(notSaved), turn: () => Effect.fail(notSaved), states: Effect.succeed({ file: "whole", recipes: [] }) };
+const unable: PrivateRecipes = { release: () => Effect.fail(notSaved), withdraw: () => Effect.fail(notSaved), use: () => Effect.fail(notSaved), turn: () => Effect.fail(notSaved), states: Effect.succeed({ file: "whole", recipes: [] }) };
 
 export const PrivateRecipes = Context.Reference<PrivateRecipes>("ownmcp/engine/PrivateRecipes", { defaultValue: () => unable });
 
@@ -75,27 +78,42 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
       return Effect.flatMap(Effect.forkIn(work, lifetime), Fiber.join);
     };
 
-    const release: PrivateRecipes["release"] = (integration, version) =>
-      swapped(integration, (former) =>
-        Result.map(Result.mapError(held.compiled({ id: integration, ...version }), (reason) => refusedAt("/recipe", reason)), (made) => {
+    const runsOf = (recipe: PrivateRecipe) => {
+      const choice = recipe.rests === true ? undefined : chosenOf(held, recipe);
+      if (choice === undefined) return publicOf(held, recipe.id);
+      return isBaseOff(held, recipe.id, choice.version) ? Option.none() : Option.some(choice.integration);
+    };
+
+    const noPrivate = Result.fail(refusedAt("/integration", "This integration has no private version."));
+
+    const release: PrivateRecipes["release"] = (integration, version) => {
+      const saved = swapped(integration, (former) =>
+        Result.map(Result.mapError(held.compiled({ id: integration, ...version, isPrivate: true }), (reason) => refusedAt("/recipe", reason)), (made) => {
           const ran = former && chosenOf(held, former);
           const before = ran === undefined || Bun.deepEquals(ran.version, version) ? former?.before : ran.version;
           const tools = { ...former?.tools, ...Object.fromEntries(toolsOf(integration, made.recipe).map(({ name, effect }) => [name, effect])) };
-          return {
-            next: { id: made.recipe.document.id, name: made.recipe.document.name, tools, current: version, ...(before === undefined ? {} : { before }) },
-            runs: isBaseOff(held, integration, version) ? Option.none() : Option.some(made),
-          };
+          const next: PrivateRecipe = { id: made.recipe.document.id, name: made.recipe.document.name, tools, current: version, ...(before === undefined ? {} : { before }), ...(former?.rests === true ? { rests: true } : {}) };
+          return { next, runs: runsOf(next) };
         }),
       );
+      return Effect.map(saved, () => ({ rests: held.own.recipes.some(({ id, rests }) => id === integration && rests === true), off: held.own.off[integration] ?? [] }));
+    };
 
     const withdraw: PrivateRecipes["withdraw"] = (integration) =>
       swapped(integration, (former) => {
-        if (former === undefined) return Result.fail(refusedAt("/integration", "This integration has no private version."));
+        if (former === undefined) return noPrivate;
         const { before, ...rest } = former;
         const next = before === undefined || chosenOf(held, former)?.runs !== "current" ? undefined : { ...rest, current: before };
-        const choice = next && chosenOf(held, next);
-        if (next === undefined || choice === undefined) return Result.succeed({ next: undefined, runs: publicOf(held, integration) });
-        return Result.succeed({ next, runs: isBaseOff(held, integration, choice.version) ? Option.none() : Option.some(choice.integration) });
+        if (next === undefined || chosenOf(held, next) === undefined) return Result.succeed({ next: undefined, runs: publicOf(held, integration) });
+        return Result.succeed({ next, runs: runsOf(next) });
+      });
+
+    const use: PrivateRecipes["use"] = (integration, version) =>
+      swapped(integration, (former) => {
+        if (former === undefined) return noPrivate;
+        const { rests: _, ...own } = former;
+        const next: PrivateRecipe = version === "public" ? { ...own, rests: true } : own;
+        return Result.succeed({ next, runs: runsOf(next) });
       });
 
     const turn: PrivateRecipes["turn"] = (integration, tool, isOn) =>
@@ -110,15 +128,15 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
 
     const stateOf = (recipe: PrivateRecipe): PrivateState => {
       const { id, name } = recipe;
-      const choice = chosenOf(held, recipe);
-      const shown = { integration: id, name, off: held.own.off[id] ?? [] };
+      const choice = ownOf(held, id);
+      const shown = { integration: id, name, off: held.own.off[id] ?? [], ...(recipe.rests === true ? { rests: true as const } : {}) };
       if (choice === undefined) return { ...shown, runs: Option.isSome(recipes.of(id)) ? "public" : "nothing" };
       const { base } = choice.version;
       const newer = base && held.published.find((entry) => entry.id === id && compareVersions(entry.version, base.version) > 0);
       return { ...shown, runs: isBaseOff(held, id, choice.version) ? "off" : choice.runs, ...(base === undefined ? {} : { base: base.version }), ...(newer === undefined ? {} : { newer: newer.version }) };
     };
 
-    return { release, withdraw, turn, states: Effect.sync(() => ({ file: held.own.state, recipes: held.own.recipes.map(stateOf) })) } satisfies PrivateRecipes;
+    return { release, withdraw, use, turn, states: Effect.sync(() => ({ file: held.own.state, recipes: held.own.recipes.map(stateOf) })) } satisfies PrivateRecipes;
   });
 
 export const layerPrivateRecipes = Layer.effect(PrivateRecipes)(Effect.flatMap(RecipeChanges, makePrivateRecipes));

@@ -101,6 +101,8 @@ export interface CompiledRecipe {
     // (undocumented)
     readonly hints: ReadonlyArray<Hint>;
     // (undocumented)
+    readonly isPrivate?: true;
+    // (undocumented)
     readonly operations: ReadonlyMap<string, CompiledOperation>;
     // (undocumented)
     readonly origins: ReadonlyMap<string, AuthOrigin>;
