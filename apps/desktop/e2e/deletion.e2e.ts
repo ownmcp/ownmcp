@@ -1006,6 +1006,19 @@ const unanswered = async (page: Page) => {
 
 test.describe("a new try", () => {
   test("on a disconnected account asks first, and Cancel gives the focus back to its button", async ({ page }) => {
+    await page.addInitScript(() => {
+      const steps: string[] = [];
+      const named = (target: EventTarget | null) => target instanceof Element ? `${target.localName}#${(target.getAttribute("aria-label") ?? target.textContent ?? "").slice(0, 24)}|${target.getAttribute("data-slot") ?? ""}|${target.closest("[data-part]")?.getAttribute("data-part") ?? ""}` : String(target);
+      const note = (what: string) => steps.push(`${Math.round(performance.now())} ${what}`);
+      for (const kind of ["focusin", "focusout", "pointerdown", "pointerup", "click", "blur", "focus"]) window.addEventListener(kind, (event) => note(`${kind} ${named(event.target)} active ${named(document.activeElement)}`), true);
+      const focus = HTMLElement.prototype.focus;
+      HTMLElement.prototype.focus = function (options) {
+        note(`focus() ${named(this)} ${String(new Error().stack).split("\n").slice(1, 5).map((line) => line.trim().replace(/http:\/\/localhost:\d+\/assets\//, "")).join(" < ")}`);
+        focus.call(this, options);
+      };
+      new MutationObserver((records) => records.forEach((record) => record.target instanceof Element && record.target.matches("[role=dialog]") && note(`dialog ${record.attributeName} ${record.target.getAttribute(record.attributeName ?? "")}`))).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-open", "data-closed", "inert", "data-ending-style", "data-starting-style"] });
+      Object.assign(window, { ownmcpSteps: steps });
+    });
     const { confirm, again, dialog, done } = await ask(page, "disconnected");
     await set(page, { deletion: { refused: { _tag: "StorageFull", store: "accounts", limit: "volume" } } });
     await confirm.click();
@@ -1013,7 +1026,10 @@ test.describe("a new try", () => {
     await expect(dialog).toHaveAccessibleName("Delete the data of this account?");
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(again).toBeFocused();
+    const back = await expect(again).toBeFocused({ timeout: 1500 }).then(() => true, () => false);
+    const steps = await page.evaluate(() => (window as unknown as { ownmcpSteps: string[] }).ownmcpSteps);
+    if (!back || process.env.STEPS !== undefined) console.log([`LOST ${!back}`, ...steps.slice(-70)].map((step) => `CASE ${step}`).join("\n"));
+    expect(back).toBe(true);
     expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
     await erases(page);
     await again.click();
