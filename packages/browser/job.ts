@@ -35,6 +35,45 @@ const advapi = dlopen("advapi32.dll", {
   ConvertStringSecurityDescriptorToSecurityDescriptorW: { args: [T.ptr, T.u32, T.ptr, T.ptr], returns: T.i32 },
 }).symbols;
 
+const userenv = dlopen("userenv.dll", {
+  CreateAppContainerProfile: { args: [T.ptr, T.ptr, T.ptr, T.ptr, T.u32, T.ptr], returns: T.i32 },
+  DeriveAppContainerSidFromAppContainerName: { args: [T.ptr, T.ptr], returns: T.i32 },
+}).symbols;
+const sids = dlopen("advapi32.dll", {
+  ConvertSidToStringSidW: { args: [T.u64, T.ptr], returns: T.i32 },
+  ConvertStringSidToSidW: { args: [T.ptr, T.ptr], returns: T.i32 },
+}).symbols;
+const memory = dlopen("kernel32.dll", { RtlMoveMemory: { args: [T.ptr, T.u64, T.u64], returns: T.void }, lstrlenW: { args: [T.u64], returns: T.i32 } }).symbols;
+
+const containerFor = (text: string | undefined) => {
+  if (text === undefined || text === "") return undefined;
+  const { engine, tree, account, assets, working } = JSON.parse(text) as Record<"engine" | "tree" | "account" | "assets" | "working", string>;
+  const name = wide("ownmcp.probe.bridge");
+  const sid = view(8);
+  const made = userenv.CreateAppContainerProfile(ptr(name), ptr(name), ptr(name), null, 0, ptr(sid));
+  const derived = made < 0 ? userenv.DeriveAppContainerSidFromAppContainerName(ptr(name), ptr(sid)) : 0;
+  if (derived < 0) throw new Error(`AppContainer ${made} ${derived}`);
+  const held = view(8);
+  check(sids.ConvertSidToStringSidW(handleAt(sid), ptr(held)), "ConvertSidToStringSidW");
+  const characters = Buffer.alloc(memory.lstrlenW(handleAt(held)) * 2);
+  memory.RtlMoveMemory(ptr(characters), handleAt(held), BigInt(characters.byteLength));
+  const named = characters.toString("utf16le");
+  for (const [place, rights] of [[engine, "RX"], [tree, "(OI)(CI)RX"], [assets, "(OI)(CI)RX"], [account, "(OI)(CI)M"], [working, "(OI)(CI)M"]] as const) {
+    const granted = Bun.spawnSync(["C:\\Windows\\System32\\icacls.exe", place, "/grant", `*${named}:${rights.replace(/(RX|M)$/u, "($1)")}`, "/Q"]);
+    if (granted.exitCode !== 0) throw new Error(`icacls ${place}: ${granted.stdout.toString()}${granted.stderr.toString()}`);
+  }
+  const internet = view(8);
+  check(sids.ConvertStringSidToSidW(ptr(wide("S-1-15-3-1")), ptr(internet)), "ConvertStringSidToSidW");
+  const capability = view(16);
+  capability.setBigUint64(0, handleAt(internet), true);
+  capability.setUint32(8, 4, true);
+  const security = view(24);
+  security.setBigUint64(0, handleAt(sid), true);
+  security.setBigUint64(8, BigInt(ptr(capability)), true);
+  security.setUint32(16, 1, true);
+  return { security, capability };
+};
+
 const handleList = 0x00020002n;
 const jobList = 0x0002000dn;
 const killOnJobClose = 0x00002000;
@@ -173,9 +212,11 @@ export const launchInJob = ({ executable, args, environment, pipes, directory, d
     const handles = BigUint64Array.from([readRequest, writeReply, ...(nowhere === undefined ? [] : [nowhere])]);
     const jobs = BigUint64Array.from([job]);
     const size = view(8);
-    kernel.InitializeProcThreadAttributeList(null, 2, 0, ptr(size));
+    const container = containerFor(process.env["OWNMCP_PROBE_CONTAINER"]);
+    const count = container === undefined ? 2 : 3;
+    kernel.InitializeProcThreadAttributeList(null, count, 0, ptr(size));
     const attributes = Buffer.alloc(Number(handleAt(size)));
-    check(kernel.InitializeProcThreadAttributeList(ptr(attributes), 2, 0, ptr(size)), "InitializeProcThreadAttributeList");
+    check(kernel.InitializeProcThreadAttributeList(ptr(attributes), count, 0, ptr(size)), "InitializeProcThreadAttributeList");
     const info = view(24);
     const startup = view(112);
     startup.setUint32(0, 112, true);
@@ -192,17 +233,18 @@ export const launchInJob = ({ executable, args, environment, pipes, directory, d
     try {
       check(kernel.UpdateProcThreadAttribute(ptr(attributes), 0, handleList, ptr(handles), BigInt(handles.byteLength), null, null), "UpdateProcThreadAttribute handle list");
       check(kernel.UpdateProcThreadAttribute(ptr(attributes), 0, jobList, ptr(jobs), BigInt(jobs.byteLength), null, null), "UpdateProcThreadAttribute job list");
+      if (container !== undefined) check(kernel.UpdateProcThreadAttribute(ptr(attributes), 0, 0x00020009n, ptr(container.security), 24n, null, null), "UpdateProcThreadAttribute security capabilities");
       check(kernel.CreateProcessW(ptr(application), ptr(command), null, null, 1, creationFlags | (pipes === "standard" ? createNoWindow : 0), ptr(block), folder === null ? null : ptr(folder), ptr(startup), ptr(info)), "CreateProcessW");
     } finally {
       kernel.DeleteProcThreadAttributeList(ptr(attributes));
     }
-    const process = own(handleAt(info));
+    const started = own(handleAt(info));
     const thread = own(handleAt(info, 8));
     const pid = info.getUint32(16, true);
     const member = view(4);
-    check(kernel.IsProcessInJob(process, job, ptr(member)), "IsProcessInJob");
+    check(kernel.IsProcessInJob(started, job, ptr(member)), "IsProcessInJob");
     if (member.getUint32(0, true) !== 1) {
-      kernel.TerminateProcess(process, 1);
+      kernel.TerminateProcess(started, 1);
       throw new Error("the new process is outside its job");
     }
     release(readRequest);
@@ -230,7 +272,7 @@ export const launchInJob = ({ executable, args, environment, pipes, directory, d
     };
     return {
       pid,
-      alive: () => kernel.WaitForSingleObject(process, 0) === waitTimeout,
+      alive: () => kernel.WaitForSingleObject(started, 0) === waitTimeout,
       active: () => {
         const message = view(4);
         const key = view(8);
