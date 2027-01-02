@@ -289,6 +289,7 @@ test("a code to type stands with its time, and a click copies it", async ({ page
   const { first, dialog } = await open(page);
   await clipboard(page, true);
   await first.click();
+  await begun(page);
   await move(page, shows("typed", typeText));
   await expect(dialog).toHaveAccessibleName("Enter this code in WhatsApp");
   await expect(dialog).toHaveAccessibleDescription(typeText);
