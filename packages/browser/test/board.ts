@@ -18,7 +18,7 @@ const at = (path: string, isSignedIn = true) =>
       Effect.forEach(["keyDown", "keyUp"], (type) => browser.call("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: keys[key], ...(key === "Enter" && type === "keyDown" ? { text: "\r" } : {}) }, page.sessionId));
     const point = (element: string, type: "mouseMoved" | "click") =>
       Effect.gen(function* () {
-        const [x, y] = (yield* page.evaluate(`(() => { const { left, top, width, height } = (${element}).getBoundingClientRect(); return [left + width / 2, top + height / 2]; })()`)) as readonly [number, number];
+        const [x, y] = (yield* page.evaluate(`(() => { const target = ${element}; target.scrollIntoView({ block: "nearest", behavior: "instant" }); const { left, top, width, height } = target.getBoundingClientRect(); return [left + width / 2, top + height / 2]; })()`)) as readonly [number, number];
         const mouse = (kind: string, more: object = {}) => browser.call("Input.dispatchMouseEvent", { type: kind, x, y, ...more }, page.sessionId);
         yield* mouse("mouseMoved");
         if (type === "click") for (const kind of ["mousePressed", "mouseReleased"]) yield* mouse(kind, { button: "left", clickCount: 1 });
