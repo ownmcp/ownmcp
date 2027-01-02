@@ -2,7 +2,8 @@ import { Schema, String as Text } from "effect";
 import { thisDevice } from "$lib/platform.ts";
 import type { Updates } from "$lib/shell.ts";
 import { dayText, deviceClock } from "./activity.ts";
-import { pasted } from "./integration-copy.ts";
+import { reachedNote } from "./integration-copy.ts";
+import type { Reached } from "./places.ts";
 
 const Version = { version: Schema.String };
 
@@ -20,7 +21,7 @@ export const UpdatesSeen = Schema.Struct({
 export type UpdateRow = {
   readonly title: string;
   readonly text: string | null;
-  readonly button: "install" | "again" | "copy" | null;
+  readonly button: "install" | "again" | "newest" | null;
   readonly busy: boolean;
   readonly names: "installed" | "newer";
 };
@@ -35,14 +36,14 @@ const failures = {
   space: (version: string) => `The update to ${version} needs more free space`,
 } as const;
 
-type Shown = { readonly now: number; readonly copied: boolean | null; readonly clock?: ReturnType<typeof deviceClock> };
+type Shown = { readonly now: number; readonly reached: Reached; readonly clock?: ReturnType<typeof deviceClock> };
 
 const lateLine = (overdue: Updates["overdue"], now: number, clock: ReturnType<typeof deviceClock>) => {
   if (overdue === null) return null;
   return overdue.checkedAt === null ? "OwnMCP could not check for updates yet" : `Last checked for updates on ${dayText(overdue.checkedAt, now, clock)}`;
 };
 
-const wordsOf = ({ installed, overdue, update }: Updates, { now, copied, clock = deviceClock() }: Shown): Omit<UpdateRow, "names" | "busy"> => {
+const wordsOf = ({ installed, overdue, update }: Updates, { now, reached, clock = deviceClock() }: Shown): Omit<UpdateRow, "names" | "busy"> => {
   const title = `OwnMCP ${installed}`;
   switch (update.kind) {
     case "none":
@@ -57,7 +58,7 @@ const wordsOf = ({ installed, overdue, update }: Updates, { now, copied, clock =
     case "notInstalled":
       return { title: `OwnMCP ${update.version} did not install`, text: `${Text.capitalize(thisDevice)} keeps OwnMCP ${installed}.`, button: "again" };
     case "byHand":
-      return { title: `OwnMCP ${update.version} is out`, text: copied === null ? "Get it at ownmcp.dev and install it over this version." : pasted(copied), button: "copy" };
+      return { title: `OwnMCP ${update.version} is out`, text: reached === null ? "Get it at ownmcp.dev and install it over this version." : reachedNote(reached), button: "newest" };
   }
 };
 

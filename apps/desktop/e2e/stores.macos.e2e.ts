@@ -18,7 +18,10 @@ test("a damaged entry in the keychain leads to the guide and to us, and no step 
   await expect(dialog).toHaveAccessibleName("Ask us about the damaged entry");
   await expect(dialog).toContainText("Your keychain has more entries of OwnMCP, and they look alike. Each of them opens a part of your data.Remove nothing.");
   await expect(dialog.getByRole("listitem")).toHaveText([
-    `1.Open the guide. In Finder, choose Go, then Go to Folder, and paste this path. Then open the selected file.${path}Go to the part "If an entry is not a key".`,
+    '1.Open the guide.Go to the part "If an entry is not a key".',
     "2.Ask us about the entry for the record of sent messages and used limits, as the guide shows.",
   ]);
+  await set(page, { opensPlaces: false });
+  await dialog.getByRole("button", { name: "Open the guide", exact: true }).click();
+  await expect(dialog.getByRole("listitem").first()).toContainText(`1.Open the guide. In Finder, choose Go, then Go to Folder, and paste this path. Then open the selected file.${path}`);
 });

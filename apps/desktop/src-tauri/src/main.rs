@@ -30,6 +30,7 @@ mod need;
 mod notice;
 #[cfg(windows)]
 mod pipe;
+mod places;
 #[cfg(feature = "webview-probe")]
 mod probe;
 mod registry;
@@ -758,6 +759,14 @@ async fn claude_show(app: AppHandle) -> bool {
     handed(app, claude::show).await
 }
 
+#[tauri::command]
+async fn place_open(app: AppHandle, place: places::Place) -> bool {
+    let resources = app.path().resource_dir().ok();
+    tauri::async_runtime::spawn_blocking(move || places::open(place, resources.as_deref()))
+        .await
+        .unwrap_or(false)
+}
+
 #[cfg(target_os = "linux")]
 struct Tray(MenuItem<Wry>);
 
@@ -1093,6 +1102,8 @@ fn start_new(app: &AppHandle, links: Vec<String>) -> ! {
     let mut env = app.env();
     env.args_os.truncate(1);
     env.args_os.extend(links.into_iter().map(Into::into));
+    #[cfg(target_os = "linux")]
+    folder::system::give_back();
     tauri::process::restart(&env)
 }
 
@@ -1379,6 +1390,7 @@ fn start_again_if_the_running_app_ended(error: &str, started_again: bool) {
         && !started_again
         && let Ok(program) = std::env::current_exe()
     {
+        folder::system::give_back();
         let _error = std::process::Command::new(program)
             .args(std::env::args_os().skip(1))
             .env(STARTED_AGAIN, "1")
@@ -1494,6 +1506,7 @@ fn keep_webkit_from_realtimekit() {
     const WITHOUT_REAL_TIME_THREADS: semver::Version = semver::Version::new(2, 54, 1);
     let webkit = tauri::webview_version().ok().and_then(|version| semver::Version::parse(&version).ok());
     if webkit.is_some_and(|webkit| webkit < WITHOUT_REAL_TIME_THREADS) {
+        folder::system::keep_for_others(&["DBUS_SYSTEM_BUS_ADDRESS", "SNAP"]);
         unsafe {
             std::env::set_var("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent");
             std::env::remove_var("SNAP");

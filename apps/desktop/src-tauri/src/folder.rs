@@ -97,8 +97,12 @@ fn show(folder: &Path, until: Instant, read: impl FnOnce(&Path) -> bool, open: i
 }
 
 #[cfg(target_os = "linux")]
-mod system {
+pub mod system {
+    use gtk::gio::prelude::*;
+    use gtk::gio::{AppInfo, AppLaunchContext};
+    use std::ffi::OsString;
     use std::path::Path;
+    use std::sync::OnceLock;
     use std::time::Instant;
     use tauri::Url;
     use zbus::blocking::Connection;
@@ -106,6 +110,21 @@ mod system {
 
     pub const SERVICE: &str = "org.freedesktop.FileManager1";
     pub const OBJECT: &str = "/org/freedesktop/FileManager1";
+
+    static USERS: OnceLock<Vec<(&'static str, Option<OsString>)>> = OnceLock::new();
+
+    pub fn keep_for_others(names: &[&'static str]) {
+        USERS.get_or_init(|| names.iter().map(|name| (*name, std::env::var_os(name))).collect());
+    }
+
+    pub fn give_back() {
+        for (name, value) in USERS.get().into_iter().flatten() {
+            match value {
+                Some(value) => unsafe { std::env::set_var(name, value) },
+                None => unsafe { std::env::remove_var(name) },
+            }
+        }
+    }
 
     pub fn open(folder: &Path, until: Instant) -> bool {
         Builder::session().is_ok_and(|bus| open_over(bus, folder, until))
@@ -118,6 +137,26 @@ mod system {
             .is_ok_and(|bus| Instant::now() < until && show(&bus, folder).is_ok())
     }
 
+    pub fn start(address: &str, _: Instant) -> bool {
+        let address = if Path::new(address).is_absolute() {
+            Url::from_file_path(address).ok()
+        } else {
+            Url::parse(address).ok()
+        };
+        address.is_some_and(|address| AppInfo::launch_default_for_uri(address.as_str(), Some(&as_the_user_started())).is_ok())
+    }
+
+    fn as_the_user_started() -> AppLaunchContext {
+        let context = AppLaunchContext::new();
+        for (name, value) in USERS.get().into_iter().flatten() {
+            match value {
+                Some(value) => context.setenv(name, value),
+                None => context.unsetenv(name),
+            }
+        }
+        context
+    }
+
     fn show(bus: &Connection, folder: &Path) -> zbus::Result<()> {
         let address = Url::from_file_path(folder).map_err(|()| zbus::Error::Unsupported)?;
         bus.call_method(Some(SERVICE), OBJECT, Some(SERVICE), "ShowFolders", &([address.as_str()].as_slice(), ""))?;
@@ -126,7 +165,7 @@ mod system {
 }
 
 #[cfg(target_os = "macos")]
-mod system {
+pub mod system {
     use objc2_foundation::{NSNumber, NSString, NSURL, NSURLIsPackageKey};
     use std::path::Path;
     use std::process::{Command, Stdio};
@@ -152,6 +191,10 @@ mod system {
         !is_package(&folder) && ran(Command::new("/usr/bin/open").args(["-b", FINDER]).arg(folder), until)
     }
 
+    pub fn start(address: &str, until: Instant) -> bool {
+        ran(Command::new("/usr/bin/open").arg(address), until)
+    }
+
     pub fn ran(command: &mut Command, until: Instant) -> bool {
         if Instant::now() >= until {
             return false;
@@ -173,7 +216,7 @@ mod system {
 }
 
 #[cfg(windows)]
-mod system {
+pub mod system {
     use std::path::{Path, PathBuf};
     use std::time::Instant;
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize};
@@ -181,7 +224,7 @@ mod system {
     use windows::Win32::UI::Shell::{
         SEE_MASK_CLASSNAME, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHParseDisplayName, ShellExecuteExW,
     };
-    use windows::core::{HSTRING, Result, w};
+    use windows::core::{HSTRING, PCWSTR, Result, w};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     struct Apartment;
@@ -216,6 +259,27 @@ mod system {
 
     pub fn open(folder: &Path, until: Instant) -> bool {
         show(folder, until).unwrap_or(false)
+    }
+
+    pub fn start(address: &str, until: Instant) -> bool {
+        begin(&HSTRING::from(address), until).unwrap_or(false)
+    }
+
+    fn begin(address: &HSTRING, until: Instant) -> Result<bool> {
+        let _apartment = Apartment::enter()?;
+        if Instant::now() >= until {
+            return Ok(false);
+        }
+        let mut asked = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+            lpVerb: w!("open"),
+            lpFile: PCWSTR(address.as_ptr()),
+            nShow: SW_SHOWNORMAL,
+            ..Default::default()
+        };
+        unsafe { ShellExecuteExW(&mut asked)? };
+        Ok(true)
     }
 
     fn show(folder: &Path, until: Instant) -> Result<bool> {
@@ -584,6 +648,25 @@ mod tests {
             let script = "$found = @((New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.Document.Folder.Self.Path -eq $env:OWNMCP_TEST_FOLDER }); $found | ForEach-Object { $_.Quit() }; $found.Count";
             while powershell(script, &folder) != "1" {
                 assert!(Instant::now() < deadline, "no window shows the folder");
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+
+        #[test]
+        fn a_text_file_opens_in_its_editor_from_the_long_form_of_its_path() {
+            if std::env::var_os("CI").is_none() {
+                return;
+            }
+            let (_root, folder) = made("Guides, 100% new & a");
+            let plain = shell_path(&folder).join("start-fresh.txt");
+            std::fs::write(&plain, "guide").expect("the guide");
+            let long = format!(r"\\?\{}", plain.display());
+            assert!(!system::start(&long, Instant::now()));
+            assert!(system::start(&long, Instant::now() + SOON));
+            let deadline = Instant::now() + SOON;
+            let script = "$found = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'notepad.exe' -and $_.CommandLine -and $_.CommandLine.EndsWith(' ' + $env:OWNMCP_TEST_FOLDER) }); $found | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; $found.Count";
+            while powershell(script, &plain) != "1" {
+                assert!(Instant::now() < deadline, "no editor shows the file");
                 std::thread::sleep(Duration::from_millis(200));
             }
         }
