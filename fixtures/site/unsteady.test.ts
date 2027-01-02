@@ -8,6 +8,14 @@ afterEach(async () => {
   fixture = undefined;
 });
 
+test("refuses a confirmation without the one-time code", async () => {
+  fixture = await startSite();
+  const { origin } = fixture.site;
+  const confirm = async (headers: Readonly<Record<string, string>>) => (await fetch(`${origin}/unsteady/code`, { method: "POST", headers })).status;
+
+  expect([await confirm({}), await confirm({ "x-otp": "482914" }), await confirm({ "x-otp": "482913" })]).toEqual([403, 403, 200]);
+});
+
 test("leads a sign-in back only to a page of the site", async () => {
   fixture = await startSite();
   const { origin, secondOrigin } = fixture.site;

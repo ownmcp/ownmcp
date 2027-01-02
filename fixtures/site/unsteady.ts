@@ -109,3 +109,17 @@ document.querySelector("#more").addEventListener("click", async () => {
 </script>`;
 
 export const newTabLink = `<a id="open" href="/next" target="_blank">Open the next page in a new tab</a>`;
+
+export const codeHeader = "x-otp";
+
+export const oneTimeCode = "482913";
+
+const joined = (text: string, at: number) => `[${JSON.stringify(text.slice(0, at))}, ${JSON.stringify(text.slice(at))}].join("")`;
+
+export const codeButton = `<button id="confirm">Confirm</button><p id="answer"></p><script>
+document.querySelector("#confirm").addEventListener("click", async () => {
+  const answer = await fetch("/unsteady/code", { method: "POST", headers: { [${joined(codeHeader, 3)}]: ${joined(oneTimeCode, 3)} } });
+  await answer.text();
+  document.querySelector("#answer").textContent = answer.ok ? "Confirmed" : "Refused";
+});
+</script>`;
