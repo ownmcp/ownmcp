@@ -746,7 +746,7 @@ describe("process cuts on each side of each phase", () => {
   });
 
   const undoCases: ReadonlyArray<readonly [Point, ReadonlyArray<string>]> = [
-    ["undo:intent", ["unresolved own_fingerprint", "removed"]],
+    ["undo:intent", ["removed"]],
     ["undo:moved", ["removed"]],
     ["undo:removed", ["removed"]],
     ["undo:verified", ["removed"]],
@@ -777,6 +777,27 @@ describe("process cuts on each side of each phase", () => {
       again: ["ClientRegistrationChanged", undefined],
       survivor: recreated,
     });
+  });
+
+  const rightAfterTheStart = async (point: Point, click: (configurator: Configurator) => Effect.Effect<unknown, CatalogError>) => {
+    const where = rootIn("cut-clicked", moved);
+    const client = definition("grok-terminal");
+    prepareDirectory(where, client);
+    await connectIn(where, "grok-terminal");
+    const cut = await cutAt(where, "grok-terminal", "undo", point);
+    const outcome = outcomeOf(await using(where, (configurator) => Effect.andThen(configurator.reconcile, Effect.tap(click(configurator), () => Effect.sleep("300 millis")))));
+    const file = destinationIn(where, client);
+    return { where, killed: cut.killed, state: stateOf(outcome), leftovers: leftovers(file), bytes: bytesOf(file) };
+  };
+
+  test.each(undoCases.map(([point]) => point))("a click on Disconnect right after the start ends an undo stopped after %s", async (point) => {
+    const { where, ...seen } = await rightAfterTheStart(point, (configurator) => configurator.undo({ client: definition("grok-terminal") }));
+    expect({ ...seen, again: stateOf(await undoIn(where, "grok-terminal")) }).toEqual({ killed: true, state: "already_absent", leftovers: [], bytes: undefined, again: "already_absent" });
+  });
+
+  test.each(undoCases.map(([point]) => point))("a click on Connect right after the start, with an undo stopped after %s, leaves the entry that it reports", async (point) => {
+    const { where, ...seen } = await rightAfterTheStart(point, (configurator) => configurator.connect({ client: definition("grok-terminal"), profile: "default" }));
+    expect({ ...seen, bytes: seen.bytes !== undefined, again: stateOf(await connectIn(where, "grok-terminal")) }).toEqual({ killed: true, state: "applied", leftovers: [], bytes: true, again: "already_registered" });
   });
 });
 

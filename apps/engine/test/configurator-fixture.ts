@@ -2,12 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { type LocalClient, localClients, type Place, type System } from "@ownmcp.dev/actions/clients";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
-import { Effect, Result } from "effect";
+import { Effect, Result, Schedule } from "effect";
 import { type Configurator, makeConfigurator, type Point, type Settings } from "../src/clients/configurator.ts";
 import { bundleIn, extensionId } from "../src/clients/bundle.ts";
 import { installationIn } from "../src/clients/installation.ts";
 import { copiesOf, journalIn, osUserOf } from "../src/clients/layer.ts";
-import { openJournal } from "../src/clients/journal.ts";
+import { openJournal, undoWantedIn } from "../src/clients/journal.ts";
 import { destinationOf, resolve, type Surroundings } from "../src/clients/places.ts";
 import { writerIn } from "../src/clients/programs.ts";
 import type { Reach } from "../src/clients/reach.ts";
@@ -144,7 +144,10 @@ export const connectIn = async (where: Root, id: LocalClient["id"], options: Opt
 
 export const undoIn = async (where: Root, id: LocalClient["id"], options: Options = {}) => outcomeOf(await using(where, (configurator) => configurator.undo({ client: definition(id) }), options));
 
-export const reconcileIn = (where: Root, options: Options = {}) => using(where, (configurator) => configurator.reconcile, options);
+const waitingUndos = (where: Root) => Effect.scoped(Effect.flatMap(openJournal(journalIn(where.data), osUserOf(system)), ({ open }) => Effect.map(open, (operations) => operations.filter(({ outcome }) => undoWantedIn(outcome) !== undefined))));
+
+export const reconcileIn = (where: Root, options: Options = {}) =>
+  using(where, ({ reconcile }) => Effect.andThen(reconcile, waitingUndos(where).pipe(Effect.repeat({ until: (undos) => undos.length === 0, schedule: Schedule.spaced("10 millis") }), Effect.timeoutOption("10 seconds"), Effect.asVoid)), options);
 
 export const installationOf = (where: Root) => Effect.runSync(installationIn(where.data));
 
