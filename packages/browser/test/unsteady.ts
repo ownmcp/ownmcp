@@ -5,11 +5,11 @@ import { data, opened, printSamplesAtTheEnd, runWith, signIn, started, waitFor }
 
 printSamplesAtTheEnd();
 
-const at = (path: string, isSignedIn = false) =>
+const at = (path: string, isSignedIn = false, server: "origin" | "transportOrigin" = "origin") =>
   Effect.gen(function* () {
     const site = yield* FixtureSite;
     const browser = yield* started(yield* data);
-    const page = yield* opened(browser, site.origin);
+    const page = yield* opened(browser, site[server]);
     if (isSignedIn) yield* signIn(page, "a");
     yield* page.evaluate(`location.href = ${JSON.stringify(path)}`);
     yield* page.until(`location.pathname + location.search === ${JSON.stringify(path)} && document.readyState === "complete"`);
@@ -140,6 +140,24 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("an unstead
       }),
     );
     expect(seen).toBe("true,true");
+  });
+
+  test("shows the messages of a socket, also one that came before the page", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        yield* site.live.append("a", { body: "Early" });
+        const { page } = yield* at("/unsteady/messages", true, "transportOrigin");
+        const shown = page.evaluate(`[...document.querySelectorAll("#messages li")].map((message) => message.textContent)`);
+        yield* page.until(`document.querySelectorAll("#messages li").length === 1`);
+        const first = yield* shown;
+        yield* site.live.heartbeat("a");
+        for (const body of ["Hello", "See you at <noon>"]) yield* site.live.append("a", { body });
+        yield* page.until(`document.querySelectorAll("#messages li").length >= 3`);
+        return [first, yield* shown];
+      }),
+    );
+    expect(seen).toEqual([["Early"], ["Early", "Hello", "See you at <noon>"]]);
   });
 
   test("asks for a person while the visitor stays signed in, until a press in any window, and goes on at the same step", async () => {
