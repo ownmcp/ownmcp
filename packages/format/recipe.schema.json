@@ -6,6 +6,29 @@
       "type": "string",
       "pattern": "^#[0-9A-Fa-f]{6}$"
     },
+    "TupleValue": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "patternProperties": {
+            "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+              "$ref": "#/$defs/TupleValue"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TupleValue"
+          }
+        }
+      ],
+      "description": "A template, a nested tuple written as (name:value), or an array written as List(value)."
+    },
     "ListProjection": {
       "type": "object",
       "properties": {
@@ -18,6 +41,28 @@
             "anyOf": [
               {
                 "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "join": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "string"
+                      }
+                    ],
+                    "minItems": 1,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Texts that are joined with a space, such as a first and a last name. A missing part is left out."
+                  }
+                },
+                "required": [
+                  "join"
+                ],
+                "additionalProperties": false
               },
               {
                 "$ref": "#/$defs/ListProjection"
@@ -122,7 +167,7 @@
                                 "type": "object",
                                 "patternProperties": {
                                   "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
-                                    "type": "string"
+                                    "$ref": "#/$defs/TupleValue"
                                   }
                                 },
                                 "additionalProperties": false
@@ -205,11 +250,54 @@
                                 },
                                 "field": {
                                   "type": "string"
+                                },
+                                "map": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  },
+                                  "description": "The text that the site expects for each value of the input. An enum has an entry for every value. A value without an entry is left out."
+                                },
+                                "as": {
+                                  "type": "string",
+                                  "enum": [
+                                    "list",
+                                    "commas"
+                                  ],
+                                  "description": "list writes one value or an array as a JSON array, commas joins the values with commas."
+                                },
+                                "otherwise": {
+                                  "type": "string",
+                                  "description": "The text that is sent when the input is left out. Without it, the query entry is left out."
                                 }
                               },
                               "required": [
                                 "from",
                                 "field"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "enum": [
+                                    "unique"
+                                  ]
+                                },
+                                "as": {
+                                  "type": "string",
+                                  "enum": [
+                                    "uuid",
+                                    "bytes"
+                                  ],
+                                  "description": "A new value for each change, by which the site can drop a second copy. uuid is a UUID, bytes is a string of 16 characters with the codes 0 to 255."
+                                }
+                              },
+                              "required": [
+                                "from",
+                                "as"
                               ],
                               "additionalProperties": false
                             },
@@ -433,6 +521,28 @@
                             "type": "string"
                           },
                           {
+                            "type": "object",
+                            "properties": {
+                              "join": {
+                                "type": "array",
+                                "prefixItems": [
+                                  {
+                                    "type": "string"
+                                  }
+                                ],
+                                "minItems": 1,
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "Texts that are joined with a space, such as a first and a last name. A missing part is left out."
+                              }
+                            },
+                            "required": [
+                              "join"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
                             "$ref": "#/$defs/ListProjection"
                           }
                         ]
@@ -464,6 +574,20 @@
                 "class": {
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                },
+                "furtherClasses": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                    }
+                  ],
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                  }
                 },
                 "weight": {
                   "type": "integer",
@@ -586,6 +710,12 @@
                                   },
                                   "field": {
                                     "type": "string"
+                                  },
+                                  "map": {
+                                    "type": "object"
+                                  },
+                                  "otherwise": {
+                                    "description": "The value that is compared when the input is left out."
                                   }
                                 },
                                 "required": [
@@ -655,6 +785,26 @@
                                   "from": {
                                     "type": "string",
                                     "enum": [
+                                      "unique"
+                                    ]
+                                  },
+                                  "slot": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                  }
+                                },
+                                "required": [
+                                  "from",
+                                  "slot"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "from": {
+                                    "type": "string",
+                                    "enum": [
                                       "const"
                                     ]
                                   },
@@ -669,14 +819,26 @@
                             ]
                           }
                         },
+                        "among": {
+                          "type": "string",
+                          "description": "A list of the reply. The pointers of equal then start at its one element that has all of them."
+                        },
+                        "empty": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ],
+                          "description": "The reply has no body. The result of the operation is then an empty object."
+                        },
                         "outcome": {
                           "type": "string",
                           "enum": [
                             "committed",
                             "unknown",
-                            "zeroEffect"
+                            "zeroEffect",
+                            "refused"
                           ],
-                          "description": "zeroEffect states that the site never applied a write for this token. Chrome can send a write twice, so the reply to a used token must match no zeroEffect outcome. A reply with status 401 or with the mismatch status of the condition is always unknown, because the sign-in can change between the two requests. The two limits are a site that answers the second request with a rate limit before it checks the token, and a site that reports a sign-out with another status than 401."
+                          "description": "zeroEffect states that the site never applied a write for this token. Chrome can send a write twice, so the reply to a used token must match no zeroEffect outcome. A reply with status 401 or with the mismatch status of the condition is always unknown, because the sign-in can change between the two requests. The two limits are a site that answers the second request with a rate limit before it checks the token, and a site that reports a sign-out with another status than 401. refused states that the site turned the change down and did nothing. It needs no comparison and takes a 4xx status other than 401, 408, 409, 425 and 429. Only a repeatable change has it, since a status alone may answer the second copy of a change that arrived."
                         }
                       },
                       "required": [
@@ -756,6 +918,12 @@
                                 },
                                 "field": {
                                   "type": "string"
+                                },
+                                "map": {
+                                  "type": "object"
+                                },
+                                "otherwise": {
+                                  "description": "The value that is compared when the input is left out."
                                 }
                               },
                               "required": [
@@ -825,6 +993,26 @@
                                 "from": {
                                   "type": "string",
                                   "enum": [
+                                    "unique"
+                                  ]
+                                },
+                                "slot": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                }
+                              },
+                              "required": [
+                                "from",
+                                "slot"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "enum": [
                                     "const"
                                   ]
                                 },
@@ -839,14 +1027,26 @@
                           ]
                         }
                       },
+                      "among": {
+                        "type": "string",
+                        "description": "A list of the reply. The pointers of equal then start at its one element that has all of them."
+                      },
+                      "empty": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ],
+                        "description": "The reply has no body. The result of the operation is then an empty object."
+                      },
                       "outcome": {
                         "type": "string",
                         "enum": [
                           "committed",
                           "unknown",
-                          "zeroEffect"
+                          "zeroEffect",
+                          "refused"
                         ],
-                        "description": "zeroEffect states that the site never applied a write for this token. Chrome can send a write twice, so the reply to a used token must match no zeroEffect outcome. A reply with status 401 or with the mismatch status of the condition is always unknown, because the sign-in can change between the two requests. The two limits are a site that answers the second request with a rate limit before it checks the token, and a site that reports a sign-out with another status than 401."
+                        "description": "zeroEffect states that the site never applied a write for this token. Chrome can send a write twice, so the reply to a used token must match no zeroEffect outcome. A reply with status 401 or with the mismatch status of the condition is always unknown, because the sign-in can change between the two requests. The two limits are a site that answers the second request with a rate limit before it checks the token, and a site that reports a sign-out with another status than 401. refused states that the site turned the change down and did nothing. It needs no comparison and takes a 4xx status other than 401, 408, 409, 425 and 429. Only a repeatable change has it, since a status alone may answer the second copy of a change that arrived."
                       }
                     },
                     "required": [
@@ -857,33 +1057,51 @@
                   }
                 },
                 "condition": {
-                  "type": "object",
-                  "properties": {
-                    "provider": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "mismatch": {
-                      "anyOf": [
-                        {
-                          "type": "integer",
-                          "minimum": 100,
-                          "maximum": 599
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "provider": {
+                          "type": "string",
+                          "minLength": 1
                         },
-                        {
-                          "type": "number",
-                          "enum": [
-                            999
+                        "mismatch": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 100,
+                              "maximum": 599
+                            },
+                            {
+                              "type": "number",
+                              "enum": [
+                                999
+                              ]
+                            }
                           ]
                         }
-                      ]
+                      },
+                      "required": [
+                        "provider",
+                        "mismatch"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "exclusive_session"
+                      ],
+                      "description": "The site has no status for a change by another account. The engine sends the change only in a browser that no other program signs in to, right after it has checked the account."
                     }
-                  },
-                  "required": [
-                    "provider",
-                    "mismatch"
+                  ]
+                },
+                "repeatable": {
+                  "type": "boolean",
+                  "enum": [
+                    true
                   ],
-                  "additionalProperties": false
+                  "description": "A second equal change leaves the site as the first one did, so an equal call is sent again at once."
                 },
                 "evidence": {
                   "type": "object",
@@ -960,6 +1178,1886 @@
                 "projection",
                 "output",
                 "effect",
+                "class",
+                "weight",
+                "route"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "pages": {
+          "type": "object",
+          "patternProperties": {
+            "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+              "type": "object",
+              "properties": {
+                "origin": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "input": {},
+                "request": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "tuple": {
+                                "type": "object",
+                                "patternProperties": {
+                                  "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+                                    "$ref": "#/$defs/TupleValue"
+                                  }
+                                },
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "tuple"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "slots": {
+                      "type": "object",
+                      "patternProperties": {
+                        "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "enum": [
+                                    "input"
+                                  ]
+                                },
+                                "field": {
+                                  "type": "string"
+                                },
+                                "map": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  },
+                                  "description": "The text that the site expects for each value of the input. An enum has an entry for every value. A value without an entry is left out."
+                                },
+                                "as": {
+                                  "type": "string",
+                                  "enum": [
+                                    "list",
+                                    "commas"
+                                  ],
+                                  "description": "list writes one value or an array as a JSON array, commas joins the values with commas."
+                                },
+                                "otherwise": {
+                                  "type": "string",
+                                  "description": "The text that is sent when the input is left out. Without it, the query entry is left out."
+                                }
+                              },
+                              "required": [
+                                "from",
+                                "field"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "enum": [
+                                    "lookup"
+                                  ]
+                                },
+                                "field": {
+                                  "type": "string"
+                                },
+                                "without": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "description": "The start of the value that is cut off, such as urn:li:person:."
+                                },
+                                "as": {
+                                  "type": "string",
+                                  "enum": [
+                                    "list",
+                                    "commas"
+                                  ],
+                                  "description": "list writes one value or an array as a JSON array, commas joins the values with commas."
+                                }
+                              },
+                              "required": [
+                                "from",
+                                "field"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "page": {
+                  "type": "object",
+                  "properties": {
+                    "press": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The one element that is pressed after the page has loaded, such as Show all. The landing path and the regions count after the press."
+                    },
+                    "regions": {
+                      "type": "object",
+                      "patternProperties": {
+                        "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+                          "type": "object",
+                          "properties": {
+                            "select": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "omit": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              ],
+                              "minItems": 1,
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "description": "Text that changes inside an omitted element still keeps the page from becoming quiet."
+                            },
+                            "characters": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "select",
+                            "characters"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "fields": {
+                      "type": "object",
+                      "patternProperties": {
+                        "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "links": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                },
+                                "select": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "path": {
+                                  "type": "string"
+                                },
+                                "query": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "path"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                },
+                                "select": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "outside": {
+                                  "type": "object",
+                                  "properties": {
+                                    "unwrap": {
+                                      "type": "array",
+                                      "prefixItems": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "path": {
+                                              "type": "string"
+                                            },
+                                            "query": {
+                                              "type": "string",
+                                              "minLength": 1
+                                            }
+                                          },
+                                          "required": [
+                                            "path",
+                                            "query"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ],
+                                      "minItems": 1,
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "path": {
+                                            "type": "string"
+                                          },
+                                          "query": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        },
+                                        "required": [
+                                          "path",
+                                          "query"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "select",
+                                "outside"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                },
+                                "replies": {
+                                  "type": "array",
+                                  "prefixItems": [
+                                    {
+                                      "type": "string",
+                                      "pattern": "^urn:[a-z]+:[A-Za-z]+:$"
+                                    }
+                                  ],
+                                  "minItems": 1,
+                                  "items": {
+                                    "type": "string",
+                                    "pattern": "^urn:[a-z]+:[A-Za-z]+:$"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "replies"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                },
+                                "select": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "attributes": {
+                                  "type": "array",
+                                  "prefixItems": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string",
+                                          "pattern": "^[a-z][a-z0-9-]*$"
+                                        },
+                                        "after": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      },
+                                      "required": [
+                                        "name"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ],
+                                  "minItems": 1,
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9-]*$"
+                                      },
+                                      "after": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    },
+                                    "required": [
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "select",
+                                "attributes"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      ],
+                      "minItems": 1,
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                              },
+                              "select": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "query": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "path"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                              },
+                              "select": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "outside": {
+                                "type": "object",
+                                "properties": {
+                                  "unwrap": {
+                                    "type": "array",
+                                    "prefixItems": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "path": {
+                                            "type": "string"
+                                          },
+                                          "query": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        },
+                                        "required": [
+                                          "path",
+                                          "query"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    ],
+                                    "minItems": 1,
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "path": {
+                                          "type": "string"
+                                        },
+                                        "query": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      },
+                                      "required": [
+                                        "path",
+                                        "query"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "select",
+                              "outside"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                              },
+                              "replies": {
+                                "type": "array",
+                                "prefixItems": [
+                                  {
+                                    "type": "string",
+                                    "pattern": "^urn:[a-z]+:[A-Za-z]+:$"
+                                  }
+                                ],
+                                "minItems": 1,
+                                "items": {
+                                  "type": "string",
+                                  "pattern": "^urn:[a-z]+:[A-Za-z]+:$"
+                                }
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "replies"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                              },
+                              "select": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "attributes": {
+                                "type": "array",
+                                "prefixItems": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9-]*$"
+                                      },
+                                      "after": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    },
+                                    "required": [
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ],
+                                "minItems": 1,
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9-]*$"
+                                    },
+                                    "after": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "required": [
+                                    "name"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "select",
+                              "attributes"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "landing": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string"
+                        }
+                      ],
+                      "minItems": 1,
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The paths a page may end on, where * stands for one segment. Without them, only the path of its own address counts."
+                    },
+                    "absent": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "select": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "select"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "landing": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "landing"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      ],
+                      "minItems": 1,
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "select": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "select"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "landing": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "landing"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "entries": {
+                      "type": "object",
+                      "properties": {
+                        "select": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "A first entry that changes its text sets unsettled."
+                        },
+                        "within": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "The element that scrolls and holds the list and the button, or the window if it does not scroll. It stands on every version of the page, an empty one too: if missing, unsettled is set."
+                        },
+                        "button": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "A list with a button that was never there counts as unfinished."
+                        },
+                        "perLoad": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "limit": {
+                          "type": "string"
+                        },
+                        "most": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "select",
+                        "perLoad",
+                        "most"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "kept": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      ],
+                      "minItems": 1,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Query names that the site keeps in its address if it applies them. The answer names the input of one that is gone."
+                    },
+                    "quiet": {
+                      "type": "object",
+                      "properties": {
+                        "forMs": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "withinMs": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "forMs",
+                        "withinMs"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "scroll": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The element that scrolls to load more, or the window if it does not scroll. It stands on every version of the page, an empty one too: if missing, unsettled is set. Scrolled once, at most 20 screens. Only for pages that keep what they have shown: rows that are reused or emptied need entries, or are lost without a sign."
+                    },
+                    "needed": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string"
+                        }
+                      ],
+                      "minItems": 1,
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The paths of the requests to the page's own origin that bring the content, * for one whole segment. A redirected request counts by its first address. Only these hold the page, besides scripts until loaded, and only their failure sets unsettled. Without them, all fetches of the page's own origin count."
+                    }
+                  },
+                  "required": [
+                    "regions"
+                  ],
+                  "additionalProperties": false,
+                  "description": "The reader does exactly what is declared here. Declare needed, scroll, and entries for a list that grows, with its button for more and within if a part of the page scrolls. An answer without unsettled may still miss text: undeclared loading on scroll, a part that loads only after scrolling rests for over about 150 ms, frames and shadow roots, text below a list whose limit is reached, columns that grow, entries with display: contents, a worker, a request the page itself gives up or one that starts after the quiet time without any sign. A dialog that opens while scrolling ends the read, and a Next disabled only by a class counts as a further page."
+                },
+                "paging": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "pageNumber"
+                          ]
+                        },
+                        "page": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                        },
+                        "first": {
+                          "type": "number",
+                          "enum": [
+                            0,
+                            1
+                          ]
+                        },
+                        "step": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "page",
+                        "first"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "pager"
+                          ]
+                        },
+                        "within": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "within"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "class": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                },
+                "furtherClasses": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                    }
+                  ],
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                  }
+                },
+                "weight": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "route": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                },
+                "cache": {
+                  "type": "object",
+                  "properties": {
+                    "maxAge": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "entity": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                    },
+                    "key": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "maxAge",
+                    "entity",
+                    "key"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "origin",
+                "path",
+                "input",
+                "page",
+                "class",
+                "weight",
+                "route"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "presses": {
+          "type": "object",
+          "patternProperties": {
+            "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+              "type": "object",
+              "properties": {
+                "origin": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "input": {},
+                "request": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "tuple": {
+                                "type": "object",
+                                "patternProperties": {
+                                  "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+                                    "$ref": "#/$defs/TupleValue"
+                                  }
+                                },
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "tuple"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "slots": {
+                      "type": "object",
+                      "patternProperties": {
+                        "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "enum": [
+                                    "input"
+                                  ]
+                                },
+                                "field": {
+                                  "type": "string"
+                                },
+                                "map": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  },
+                                  "description": "The text that the site expects for each value of the input. An enum has an entry for every value. A value without an entry is left out."
+                                },
+                                "as": {
+                                  "type": "string",
+                                  "enum": [
+                                    "list",
+                                    "commas"
+                                  ],
+                                  "description": "list writes one value or an array as a JSON array, commas joins the values with commas."
+                                },
+                                "otherwise": {
+                                  "type": "string",
+                                  "description": "The text that is sent when the input is left out. Without it, the query entry is left out."
+                                }
+                              },
+                              "required": [
+                                "from",
+                                "field"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "enum": [
+                                    "lookup"
+                                  ]
+                                },
+                                "field": {
+                                  "type": "string"
+                                },
+                                "without": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "description": "The start of the value that is cut off, such as urn:li:person:."
+                                },
+                                "as": {
+                                  "type": "string",
+                                  "enum": [
+                                    "list",
+                                    "commas"
+                                  ],
+                                  "description": "list writes one value or an array as a JSON array, commas joins the values with commas."
+                                }
+                              },
+                              "required": [
+                                "from",
+                                "field"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "language": {
+                  "type": "string",
+                  "pattern": "^[a-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$",
+                  "description": "The language of the texts that are pressed, such as en. It takes a page in en and in each kind of it, such as en-US. On a page in another language the call ends before the first press."
+                },
+                "effect": {
+                  "type": "string",
+                  "enum": [
+                    "read",
+                    "write"
+                  ]
+                },
+                "repeatable": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                "row": {
+                  "type": "object",
+                  "properties": {
+                    "select": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "link": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "select",
+                    "link"
+                  ],
+                  "additionalProperties": false
+                },
+                "compare": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "select": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "input": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "select",
+                        "input"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "select": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "input": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "select",
+                      "input"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "ends": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "select": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "text": {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          ],
+                          "minItems": 1,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "state": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                        }
+                      },
+                      "required": [
+                        "select",
+                        "state"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "select": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "text": {
+                        "type": "array",
+                        "prefixItems": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        ],
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "state": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                      }
+                    },
+                    "required": [
+                      "select",
+                      "state"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "open": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "select": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "text": {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          ],
+                          "minItems": 1,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      },
+                      "required": [
+                        "select"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "select": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "text": {
+                        "type": "array",
+                        "prefixItems": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        ],
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    },
+                    "required": [
+                      "select"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "form": {
+                  "type": "object",
+                  "properties": {
+                    "answers": {
+                      "type": "string"
+                    },
+                    "dialogs": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "shadow": {
+                              "type": "string",
+                              "minLength": 1,
+                              "description": "The element whose open shadow root holds the form."
+                            },
+                            "form": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "question": {
+                              "type": "string",
+                              "minLength": 1,
+                              "description": "The element around one question. A visible field of the form outside every question is a question too, with its own label."
+                            },
+                            "label": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              ],
+                              "minItems": 1,
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "suggestion": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "next": {
+                              "type": "object",
+                              "properties": {
+                                "select": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "text": {
+                                  "type": "array",
+                                  "prefixItems": [
+                                    {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  ],
+                                  "minItems": 1,
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                }
+                              },
+                              "required": [
+                                "select"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "submit": {
+                              "type": "object",
+                              "properties": {
+                                "select": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "text": {
+                                  "type": "array",
+                                  "prefixItems": [
+                                    {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  ],
+                                  "minItems": 1,
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                }
+                              },
+                              "required": [
+                                "select"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "discard": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "select": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "text": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "string",
+                                              "minLength": 1
+                                            }
+                                          ],
+                                          "minItems": 1,
+                                          "items": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "select"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "key": {
+                                          "type": "string",
+                                          "enum": [
+                                            "Escape"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "key"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                }
+                              ],
+                              "minItems": 1,
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "select": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "text": {
+                                        "type": "array",
+                                        "prefixItems": [
+                                          {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        ],
+                                        "minItems": 1,
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "select"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "key": {
+                                        "type": "string",
+                                        "enum": [
+                                          "Escape"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "key"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ]
+                              },
+                              "description": "The steps that close the form without a change: an element that is pressed, or the key Escape."
+                            },
+                            "uncheck": {
+                              "type": "object",
+                              "properties": {
+                                "select": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "unless": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "select",
+                                "unless"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "form",
+                            "question",
+                            "suggestion",
+                            "next",
+                            "submit",
+                            "discard"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ],
+                      "minItems": 1,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "shadow": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "The element whose open shadow root holds the form."
+                          },
+                          "form": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "question": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "The element around one question. A visible field of the form outside every question is a question too, with its own label."
+                          },
+                          "label": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            ],
+                            "minItems": 1,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "suggestion": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "next": {
+                            "type": "object",
+                            "properties": {
+                              "select": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "text": {
+                                "type": "array",
+                                "prefixItems": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                ],
+                                "minItems": 1,
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              }
+                            },
+                            "required": [
+                              "select"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "submit": {
+                            "type": "object",
+                            "properties": {
+                              "select": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "text": {
+                                "type": "array",
+                                "prefixItems": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                ],
+                                "minItems": 1,
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              }
+                            },
+                            "required": [
+                              "select"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "discard": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "select": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "text": {
+                                        "type": "array",
+                                        "prefixItems": [
+                                          {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        ],
+                                        "minItems": 1,
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "select"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "key": {
+                                        "type": "string",
+                                        "enum": [
+                                          "Escape"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "key"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ]
+                              }
+                            ],
+                            "minItems": 1,
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "select": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "text": {
+                                      "type": "array",
+                                      "prefixItems": [
+                                        {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      ],
+                                      "minItems": 1,
+                                      "items": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "select"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "enum": [
+                                        "Escape"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "key"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            },
+                            "description": "The steps that close the form without a change: an element that is pressed, or the key Escape."
+                          },
+                          "uncheck": {
+                            "type": "object",
+                            "properties": {
+                              "select": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "unless": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "select",
+                              "unless"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "form",
+                          "question",
+                          "suggestion",
+                          "next",
+                          "submit",
+                          "discard"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "dialogs"
+                  ],
+                  "additionalProperties": false
+                },
+                "submit": {
+                  "type": "object",
+                  "properties": {
+                    "select": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "text": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      ],
+                      "minItems": 1,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  "required": [
+                    "select"
+                  ],
+                  "additionalProperties": false
+                },
+                "invalidates": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "entity": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                      },
+                      "key": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "entity",
+                      "key"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "What the change makes stale in the store: an entity and the input field with its key. It counts from the moment the change is sent, so an unclear outcome makes it stale too."
+                },
+                "proof": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "query": {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "tuple": {
+                                "type": "object",
+                                "patternProperties": {
+                                  "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+                                    "$ref": "#/$defs/TupleValue"
+                                  }
+                                },
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "tuple"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "shows": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "select": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "text": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              ],
+                              "minItems": 1,
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            }
+                          },
+                          "required": [
+                            "select"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "row": {
+                              "type": "object",
+                              "properties": {
+                                "select": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "link": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "select",
+                                "link"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "row"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "shows"
+                  ],
+                  "additionalProperties": false
+                },
+                "class": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                },
+                "furtherClasses": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                    }
+                  ],
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                  }
+                },
+                "weight": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "route": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                }
+              },
+              "required": [
+                "origin",
+                "path",
+                "input",
+                "language",
+                "effect",
+                "open",
                 "class",
                 "weight",
                 "route"
@@ -1110,8 +3208,1276 @@
                         "write"
                       ],
                       "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "page"
+                          ]
+                        },
+                        "page": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                        },
+                        "region": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                        },
+                        "lookup": {
+                          "type": "object",
+                          "properties": {
+                            "operation": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            },
+                            "when": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "operation",
+                            "when"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "page"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "sections"
+                          ]
+                        },
+                        "head": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "as": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                },
+                                "input": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                }
+                              },
+                              "required": [
+                                "as",
+                                "input"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "as": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                },
+                                "input": {
+                                  "type": "string"
+                                },
+                                "operation": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                },
+                                "id": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "as",
+                                "input",
+                                "operation",
+                                "id"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        "sections": {
+                          "type": "object",
+                          "patternProperties": {
+                            "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+                              "type": "object",
+                              "properties": {
+                                "description": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "page": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                },
+                                "region": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                }
+                              },
+                              "required": [
+                                "description",
+                                "page"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "default": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                          }
+                        },
+                        "class": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "head",
+                        "sections",
+                        "default"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "write"
+                          ]
+                        },
+                        "live": {
+                          "type": "object",
+                          "properties": {
+                            "operation": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            },
+                            "row": {
+                              "type": "object",
+                              "properties": {
+                                "field": {
+                                  "type": "string"
+                                },
+                                "input": {
+                                  "type": "string"
+                                },
+                                "none": {
+                                  "type": "string",
+                                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                                }
+                              },
+                              "required": [
+                                "field",
+                                "input",
+                                "none"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "others": {
+                              "type": "object",
+                              "properties": {
+                                "list": {
+                                  "type": "string"
+                                },
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "list",
+                                "id",
+                                "name"
+                              ],
+                              "additionalProperties": false,
+                              "description": "The live field with everybody in a conversation. The engine takes out the signed-in person by id and adds the live fields others, the names of the rest, and othersCount. With one person left, it adds otherId and otherName. Without the signed-in person in the list, nothing is sent."
+                            },
+                            "targets": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "compare": {
+                                      "type": "array",
+                                      "prefixItems": [
+                                        {
+                                          "anyOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "field": {
+                                                  "type": "string"
+                                                },
+                                                "input": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "field",
+                                                "input"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "field": {
+                                                  "type": "string"
+                                                },
+                                                "equal": {}
+                                              },
+                                              "required": [
+                                                "field",
+                                                "equal"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          ]
+                                        }
+                                      ],
+                                      "minItems": 1,
+                                      "items": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string"
+                                              },
+                                              "input": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "field",
+                                              "input"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string"
+                                              },
+                                              "equal": {}
+                                            },
+                                            "required": [
+                                              "field",
+                                              "equal"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "to": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "compare"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ],
+                              "minItems": 1,
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "compare": {
+                                    "type": "array",
+                                    "prefixItems": [
+                                      {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string"
+                                              },
+                                              "input": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "field",
+                                              "input"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string"
+                                              },
+                                              "equal": {}
+                                            },
+                                            "required": [
+                                              "field",
+                                              "equal"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        ]
+                                      }
+                                    ],
+                                    "minItems": 1,
+                                    "items": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "field": {
+                                              "type": "string"
+                                            },
+                                            "input": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "field",
+                                            "input"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "field": {
+                                              "type": "string"
+                                            },
+                                            "equal": {}
+                                          },
+                                          "required": [
+                                            "field",
+                                            "equal"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "to": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "compare"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "description": "The ways to name who or what the change reaches. The change is sent only if every comparison of one of them holds. Texts are compared without letter case and surrounding space. An array of the input holds if the live value has each of its entries."
+                            },
+                            "ends": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "field": {
+                                          "type": "string"
+                                        },
+                                        "equal": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {}
+                                          ],
+                                          "minItems": 1
+                                        },
+                                        "state": {
+                                          "type": "string",
+                                          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                                        }
+                                      },
+                                      "required": [
+                                        "field",
+                                        "equal",
+                                        "state"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "field": {
+                                          "type": "string"
+                                        },
+                                        "present": {
+                                          "type": "boolean",
+                                          "enum": [
+                                            true
+                                          ]
+                                        },
+                                        "state": {
+                                          "type": "string",
+                                          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                                        }
+                                      },
+                                      "required": [
+                                        "field",
+                                        "present",
+                                        "state"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                }
+                              ],
+                              "minItems": 1,
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "field": {
+                                        "type": "string"
+                                      },
+                                      "equal": {
+                                        "type": "array",
+                                        "prefixItems": [
+                                          {}
+                                        ],
+                                        "minItems": 1
+                                      },
+                                      "state": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "field",
+                                      "equal",
+                                      "state"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "field": {
+                                        "type": "string"
+                                      },
+                                      "present": {
+                                        "type": "boolean",
+                                        "enum": [
+                                          true
+                                        ]
+                                      },
+                                      "state": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "field",
+                                      "present",
+                                      "state"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ]
+                              },
+                              "description": "Values of the live read that end the call with a state of its own, and the change is not sent."
+                            }
+                          },
+                          "required": [
+                            "operation",
+                            "targets"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "write": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                        },
+                        "message": {
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "type": "string"
+                            },
+                            "read": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "text",
+                            "read"
+                          ],
+                          "additionalProperties": false,
+                          "description": "text is the input field with the message, and read is the tool that shows the conversation. Each target names in to the live field with the recipient."
+                        },
+                        "undo": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "write"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "press"
+                          ]
+                        },
+                        "press": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                        },
+                        "undo": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "press"
+                      ],
+                      "additionalProperties": false
                     }
                   ]
+                },
+                "given": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "task": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "single"
+                              ]
+                            },
+                            "operation": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "operation"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "lookupThenRead"
+                              ]
+                            },
+                            "lookup": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            },
+                            "read": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "lookup",
+                            "read"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "listPaged"
+                              ]
+                            },
+                            "list": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "list"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "listThenDetail"
+                              ]
+                            },
+                            "list": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            },
+                            "detail": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            },
+                            "cap": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "list",
+                            "detail",
+                            "cap"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "tokenThenWrite"
+                              ]
+                            },
+                            "live": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            },
+                            "token": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            },
+                            "write": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "live",
+                            "token",
+                            "write"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "page"
+                              ]
+                            },
+                            "page": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            },
+                            "region": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            },
+                            "lookup": {
+                              "type": "object",
+                              "properties": {
+                                "operation": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                },
+                                "when": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "operation",
+                                "when"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "page"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "sections"
+                              ]
+                            },
+                            "head": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "as": {
+                                      "type": "string",
+                                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                    },
+                                    "input": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string",
+                                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "as",
+                                    "input"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "as": {
+                                      "type": "string",
+                                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                    },
+                                    "input": {
+                                      "type": "string"
+                                    },
+                                    "operation": {
+                                      "type": "string",
+                                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "as",
+                                    "input",
+                                    "operation",
+                                    "id"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            },
+                            "sections": {
+                              "type": "object",
+                              "patternProperties": {
+                                "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+                                  "type": "object",
+                                  "properties": {
+                                    "description": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "page": {
+                                      "type": "string",
+                                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                    },
+                                    "region": {
+                                      "type": "string",
+                                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "description",
+                                    "page"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "default": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                              }
+                            },
+                            "class": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "head",
+                            "sections",
+                            "default"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "write"
+                              ]
+                            },
+                            "live": {
+                              "type": "object",
+                              "properties": {
+                                "operation": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                                },
+                                "row": {
+                                  "type": "object",
+                                  "properties": {
+                                    "field": {
+                                      "type": "string"
+                                    },
+                                    "input": {
+                                      "type": "string"
+                                    },
+                                    "none": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "field",
+                                    "input",
+                                    "none"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "others": {
+                                  "type": "object",
+                                  "properties": {
+                                    "list": {
+                                      "type": "string"
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "list",
+                                    "id",
+                                    "name"
+                                  ],
+                                  "additionalProperties": false,
+                                  "description": "The live field with everybody in a conversation. The engine takes out the signed-in person by id and adds the live fields others, the names of the rest, and othersCount. With one person left, it adds otherId and otherName. Without the signed-in person in the list, nothing is sent."
+                                },
+                                "targets": {
+                                  "type": "array",
+                                  "prefixItems": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "compare": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "anyOf": [
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "field": {
+                                                      "type": "string"
+                                                    },
+                                                    "input": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "field",
+                                                    "input"
+                                                  ],
+                                                  "additionalProperties": false
+                                                },
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "field": {
+                                                      "type": "string"
+                                                    },
+                                                    "equal": {}
+                                                  },
+                                                  "required": [
+                                                    "field",
+                                                    "equal"
+                                                  ],
+                                                  "additionalProperties": false
+                                                }
+                                              ]
+                                            }
+                                          ],
+                                          "minItems": 1,
+                                          "items": {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "field": {
+                                                    "type": "string"
+                                                  },
+                                                  "input": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "field",
+                                                  "input"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "field": {
+                                                    "type": "string"
+                                                  },
+                                                  "equal": {}
+                                                },
+                                                "required": [
+                                                  "field",
+                                                  "equal"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "to": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "compare"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ],
+                                  "minItems": 1,
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "compare": {
+                                        "type": "array",
+                                        "prefixItems": [
+                                          {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "field": {
+                                                    "type": "string"
+                                                  },
+                                                  "input": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "field",
+                                                  "input"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "field": {
+                                                    "type": "string"
+                                                  },
+                                                  "equal": {}
+                                                },
+                                                "required": [
+                                                  "field",
+                                                  "equal"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            ]
+                                          }
+                                        ],
+                                        "minItems": 1,
+                                        "items": {
+                                          "anyOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "field": {
+                                                  "type": "string"
+                                                },
+                                                "input": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "field",
+                                                "input"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "field": {
+                                                  "type": "string"
+                                                },
+                                                "equal": {}
+                                              },
+                                              "required": [
+                                                "field",
+                                                "equal"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "to": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "compare"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "description": "The ways to name who or what the change reaches. The change is sent only if every comparison of one of them holds. Texts are compared without letter case and surrounding space. An array of the input holds if the live value has each of its entries."
+                                },
+                                "ends": {
+                                  "type": "array",
+                                  "prefixItems": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "field": {
+                                              "type": "string"
+                                            },
+                                            "equal": {
+                                              "type": "array",
+                                              "prefixItems": [
+                                                {}
+                                              ],
+                                              "minItems": 1
+                                            },
+                                            "state": {
+                                              "type": "string",
+                                              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                                            }
+                                          },
+                                          "required": [
+                                            "field",
+                                            "equal",
+                                            "state"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "field": {
+                                              "type": "string"
+                                            },
+                                            "present": {
+                                              "type": "boolean",
+                                              "enum": [
+                                                true
+                                              ]
+                                            },
+                                            "state": {
+                                              "type": "string",
+                                              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                                            }
+                                          },
+                                          "required": [
+                                            "field",
+                                            "present",
+                                            "state"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ]
+                                    }
+                                  ],
+                                  "minItems": 1,
+                                  "items": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "field": {
+                                            "type": "string"
+                                          },
+                                          "equal": {
+                                            "type": "array",
+                                            "prefixItems": [
+                                              {}
+                                            ],
+                                            "minItems": 1
+                                          },
+                                          "state": {
+                                            "type": "string",
+                                            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                                          }
+                                        },
+                                        "required": [
+                                          "field",
+                                          "equal",
+                                          "state"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "field": {
+                                            "type": "string"
+                                          },
+                                          "present": {
+                                            "type": "boolean",
+                                            "enum": [
+                                              true
+                                            ]
+                                          },
+                                          "state": {
+                                            "type": "string",
+                                            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                                          }
+                                        },
+                                        "required": [
+                                          "field",
+                                          "present",
+                                          "state"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    ]
+                                  },
+                                  "description": "Values of the live read that end the call with a state of its own, and the change is not sent."
+                                }
+                              },
+                              "required": [
+                                "operation",
+                                "targets"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "write": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            },
+                            "message": {
+                              "type": "object",
+                              "properties": {
+                                "text": {
+                                  "type": "string"
+                                },
+                                "read": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "text",
+                                "read"
+                              ],
+                              "additionalProperties": false,
+                              "description": "text is the input field with the message, and read is the tool that shows the conversation. Each target names in to the live field with the recipient."
+                            },
+                            "undo": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "write"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "press"
+                              ]
+                            },
+                            "press": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            },
+                            "undo": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "press"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "task"
+                  ],
+                  "additionalProperties": false,
+                  "description": "The task that runs if the call sets this input field. Both tasks read, and the result of this one fits the result of the other."
                 },
                 "inputDependent": {
                   "type": "array",
@@ -1128,6 +4494,14 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "addresses": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:\\/[^/?#{}\\\\\\s]+)*\\/\\{id\\}$"
+                  },
+                  "description": "Input fields that also take a web address, such as example.com/people/{id}. The address of the host or of a subdomain is replaced by its id."
                 }
               },
               "required": [
@@ -1689,6 +5063,36 @@
             }
           ]
         },
+        "notFound": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "object",
+              "properties": {
+                "location": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "location"
+              ],
+              "additionalProperties": false
+            }
+          ],
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "location": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "location"
+            ],
+            "additionalProperties": false
+          }
+        },
         "limits": {
           "type": "object",
           "properties": {
@@ -1715,6 +5119,11 @@
                       "maximum": 9007199254740991
                     },
                     "maximum": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "apartSeconds": {
                       "type": "integer",
                       "minimum": 1,
                       "maximum": 9007199254740991

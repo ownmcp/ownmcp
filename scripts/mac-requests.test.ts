@@ -26,23 +26,25 @@ const leaves = (conclusion: string): Step => ["Leave the test to the first Mac",
 
 const takes = (conclusion: string): Step => ["Take the browser suites", conclusion];
 const asks = (conclusion: string): Step => ["Leave the browser suites to the Mac that took them", conclusion];
-type Suites = readonly [supervisor: string, executor: string, fixture: string];
-const suites = ([supervisor, executor, fixture]: Suites): readonly Step[] => [
+type Suites = readonly [supervisor: string, executor: string, reader: string, fixture: string];
+const suites = ([supervisor, executor, reader, fixture]: Suites): readonly Step[] => [
   ["Test the browser supervisor against Google Chrome Stable", supervisor],
   ["Compare the Chrome build with the one at the job start", "success"],
   ["Test the Chrome executor against the fixture site", executor],
   ["Compare the Chrome build with the one at the job start", "success"],
+  ["Test the page reader against the fixture site", reader],
+  ["Compare the Chrome build with the one at the job start", "success"],
   ["Test one Chrome per account against the fixture site", fixture],
 ];
-const green: Suites = ["success", "success", "success"];
-const none: Suites = ["skipped", "skipped", "skipped"];
+const green: Suites = ["success", "success", "success", "success"];
+const none: Suites = ["skipped", "skipped", "skipped", "skipped"];
 
 const firstSteps = (shell: string, ran: Suites): readonly Step[] => [setUp, leaves("success"), takes("skipped"), ["Run actions/checkout", "success"], ["Test the shell", shell], asks(shell === "success" ? "success" : "skipped"), ...suites(ran), ["Record the tested candidate", "success"], done];
 const secondSteps = (ran: Suites): readonly Step[] => [setUp, leaves("success"), takes("success"), ["Run actions/checkout", "success"], ["Test the shell", "skipped"], asks("skipped"), ...suites(ran), ["Record the tested candidate", "success"], done];
 
 const tester = (name: string, conclusion = "success", started = after): Listed => ({ name, conclusion, started, steps: firstSteps(conclusion, conclusion === "success" ? green : none) });
 const withoutSuites = (name: string, started = after): Listed => ({ name, conclusion: "success", started, steps: firstSteps("success", none) });
-const ofSuites = (name: string, fixture = "success", started = after): Listed => ({ name, conclusion: fixture, started, steps: secondSteps(["success", "success", fixture]) });
+const ofSuites = (name: string, fixture = "success", started = after): Listed => ({ name, conclusion: fixture, started, steps: secondSteps(["success", "success", "success", fixture]) });
 const left = (name: string, record = "skipped", leave = leaves("failure")): Listed => ({ name, conclusion: "failure", started: after, steps: [setUp, leave, takes("skipped"), ["Run actions/checkout", "skipped"], ["Test the shell", "skipped"], ["Record the tested candidate", record], done] });
 const lost = (name: string): Listed => ({ name, conclusion: "cancelled", started: attemptStart, steps: [] });
 type Noted = Listed & { readonly notes?: readonly string[] };
@@ -122,11 +124,12 @@ describe("the verdict on a train that asked for several Macs", () => {
     ["GitHub has no Mac", [lost(first), lost(second), lost(third)], nobody],
     ["one Mac leaves and GitHub has no other", [lost(first), left(second), lost(third)], nobody],
     ["the second Mac is red after the first is done", [withoutSuites(first), ofSuites(second, "failure"), left(third)], `${first} ended with failure.`],
-    ["the second Mac is lost halfway", [withoutSuites(first), { ...ofSuites(second), conclusion: "cancelled", steps: secondSteps(["success", "cancelled", "skipped"]) }, left(third)], `${first} ended with cancelled.`],
+    ["the second Mac is lost halfway", [withoutSuites(first), { ...ofSuites(second), conclusion: "cancelled", steps: secondSteps(["success", "cancelled", "skipped", "skipped"]) }, left(third)], `${first} ended with cancelled.`],
     ["the second Mac is cancelled before it starts again", [withoutSuites(first, before), lost(second), left(third)], nobody],
     ["the browser suites are red on the second Mac and green on the first", [tester(first), ofSuites(second, "failure"), left(third)], `${first} ended with failure.`],
     ["the second Mac takes the browser suites and runs none", [withoutSuites(first), { ...ofSuites(second), steps: secondSteps(none) }, left(third)], nobody],
-    ["the second Mac takes the browser suites and skips the executor", [withoutSuites(first), { ...ofSuites(second), steps: secondSteps(["success", "skipped", "success"]) }, left(third)], nobody],
+    ["the second Mac takes the browser suites and skips the executor", [withoutSuites(first), { ...ofSuites(second), steps: secondSteps(["success", "skipped", "success", "success"]) }, left(third)], nobody],
+    ["the second Mac takes the browser suites and skips the page reader", [withoutSuites(first), { ...ofSuites(second), steps: secondSteps(["success", "success", "skipped", "success"]) }, left(third)], nobody],
     ["the first Mac left the browser suites and nobody took them", [withoutSuites(first), left(second), lost(third)], nobody],
     ["two Macs left the browser suites", [withoutSuites(first), withoutSuites(second), lost(third)], nobody],
     ["only the browser suites ran", [lost(first), ofSuites(second), lost(third)], nobody],
