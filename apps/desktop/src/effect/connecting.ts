@@ -46,7 +46,7 @@ export const Known = Schema.Struct({
   sites: Schema.NullOr(Sites),
   registry: Schema.NullOr(Schema.toType(RegistryShown)),
   version: Schema.NullOr(Schema.String),
-  checking: Schema.NullOr(Schema.Struct({ starts: Schema.NullOr(Target) })),
+  checking: Schema.Boolean,
   checked: Schema.NullOr(Schema.Struct({ at: Schema.Number, same: Schema.Boolean })),
   unread: Schema.NullOr(Schema.Union([Schema.Literal("stopped"), CatalogError])),
   signIns: Schema.Array(SignIn),
@@ -63,7 +63,7 @@ export type Listed = { readonly accounts: typeof Accounts.Type; readonly asked: 
 
 export type FollowEnd = { readonly _tag: "Answer"; readonly answer: AccountConnectState } | { readonly _tag: "Failure"; readonly error: CatalogError };
 
-export const nothingKnown: Known = { accounts: null, asked: firstTurn, sites: null, registry: null, version: null, checking: null, checked: null, unread: null, signIns: [], over: [], begins: 0, behind: false, screen: null, left: { opener: "", account: null } };
+export const nothingKnown: Known = { accounts: null, asked: firstTurn, sites: null, registry: null, version: null, checking: false, checked: null, unread: null, signIns: [], over: [], begins: 0, behind: false, screen: null, left: { opener: "", account: null } };
 
 export type Started = Target & { readonly began: number };
 
@@ -141,7 +141,7 @@ export const rested = (known: Known, until: number): Known => ({
   }),
 });
 
-const closed = (known: Known, account: string | null): Known => (known.screen === null ? known : { ...known, screen: null, checking: known.checking === null ? null : { starts: null }, checked: null, left: { opener: known.screen.opener, account } });
+const closed = (known: Known, account: string | null): Known => (known.screen === null ? known : { ...known, screen: null, checked: null, left: { opener: known.screen.opener, account } });
 
 const without = (known: Known, held: SignIn, account = held.account): Known => {
   const left = { ...known, signIns: known.signIns.filter((other) => other !== held) };
@@ -220,18 +220,16 @@ export const told = (known: Known, { version, registry }: { readonly version: st
   checked: registry?.failure === known.registry?.failure ? known.checked : null,
 });
 
-export const checkBegun = (known: Known, starts: Target | null): Known => (known.checking === null ? { ...known, checking: { starts }, checked: null } : known);
+export const checkBegun = (known: Known): Known => (known.checking ? known : { ...known, checking: true, checked: null });
 
-export const checkEnded = (known: Known, { at, before }: { readonly at: number; readonly before: RegistryShown["failure"] }): Known => {
-  const ended = { ...known, checking: null, checked: { at, same: known.registry?.failure === before } };
+type Tried = { readonly at: number; readonly before: RegistryShown["failure"] };
+
+export const tried = (known: Known, { at, before }: Tried): Known => ({ ...known, checked: { at, same: known.registry?.failure === before } });
+
+export const checkEnded = (known: Known, outcome: Tried): Known => {
+  const ended = tried({ ...known, checking: false }, outcome);
   const held = shownSignIn(ended);
   return held === null || lackBehind(ended, held) === null ? ended : askingAgain(ended, held);
-};
-
-export const startsAfterCheck = (before: Known, after: Known): Target | null => {
-  const wanted = before.checking?.starts ?? null;
-  if (wanted === null || after.checking !== null || after.screen === null || after.screen.of === "sites") return null;
-  return after.screen.of.asks && same(after.screen.of, wanted) && lackOf(after, wanted.integration) === null ? wanted : null;
 };
 
 export const inNeed = ({ accounts, unread }: Known) =>
