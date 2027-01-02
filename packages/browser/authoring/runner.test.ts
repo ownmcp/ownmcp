@@ -91,7 +91,7 @@ const makePage = Effect.gen(function* () {
       case "paintedInPage":
         return answered(true);
       case "readInPage":
-        return answered({ nodes: page.nodes, cut: false });
+        return answered({ nodes: page.nodes, cut: false, isDone: true, isChanging: false });
       case "Page.navigate":
         return Effect.as(Effect.andThen(Effect.sync(() => void (page.loader = "l2")), feed.publish([navigated("l2")])), { frameId: page.frame, loaderId: "l2" });
       default:
