@@ -25,6 +25,7 @@
     "./log": "./log.ts",
     "./mirror-answers": "./mirror-answers.ts",
     "./mirror-pages": "./mirror-pages.ts",
+    "./paced": "./paced.ts",
     "./recipe": "./recipe.ts",
     "./recipe-check": "./recipe-check.ts",
     "./redact": "./redact.ts",

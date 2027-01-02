@@ -1,4 +1,5 @@
-import { isList, type Node, NumberText, parsed, textOf } from "@ownmcp.dev/core/json-text";
+import { isList, type Node, NumberText, parsed, parsing, textOf } from "@ownmcp.dev/core/json-text";
+import { atOnce, inSteps, makeBeat, type Steps } from "@ownmcp.dev/core/paced";
 import { clip, type CustodianUnavailable, type Established, type Marker, redact, type RedactedJson, type RedactedText } from "@ownmcp.dev/core/redact";
 import { Effect } from "effect";
 import type { Evidence } from "./attribution.ts";
@@ -7,9 +8,9 @@ import { type Headers, keptAnswers, keptHeaders, typeOf } from "./headers.ts";
 import type { CookieChange, CookieChanger, CookieTold } from "./cookies.ts";
 import { cookieIn, type CookieSent, isSimple } from "./header-values.ts";
 import type { Failure, Hop } from "./hops.ts";
-import { isUnmarked, type Marks, valueMark, withMarks } from "./marks.ts";
+import { isUnmarked, marking, type Marks, valueMark, withMarks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
-import { isApart, isApartIn, isApartText, isProtectedFields, isProtectedText, protectedMark, withoutProtected } from "./protected.ts";
+import { areProtected, isApart, isApartIn, isApartText, isProtectedFields, isProtectedText, protectedMark, withoutProtected } from "./protected.ts";
 import { longestShown, outlining } from "./outline.ts";
 import { type Part, partsIn, scalar } from "./parts.ts";
 import { isReleasedHeader } from "./released.ts";
@@ -85,7 +86,32 @@ const methodOf = (method: string) => marked(/^[A-Z]{1,16}$/u.test(method) ? meth
 
 const partsOf = (address: string): ReadonlyArray<string> => /^([^?#]*)(\?[^#]*)?(#.*)?$/su.exec(address)?.slice(1).filter((part) => part !== undefined) ?? [];
 
+const formPiece = 65_536;
+
+const formFields = function* (form: string): Steps<ReadonlyArray<readonly [string, string]>> {
+  const fields: Array<readonly [string, string]> = [];
+  for (let start = 0; start < form.length; ) {
+    const next = form.indexOf("&", start + formPiece);
+    const end = next < 0 ? form.length : next;
+    for (const field of fieldsOf(form.slice(start, end))) fields.push(field);
+    start = end;
+    yield;
+  }
+  return fields;
+};
+
 const fieldsOf = (form: string) => [...new URLSearchParams(form)].map(([name, value]) => [name.split(/[.[\]]/u).findLast((part) => part !== "") ?? name, value] as const);
+
+const areProtectedIn = function* (form: string): Steps<boolean> {
+  return yield* areProtected(yield* formFields(form));
+};
+
+const isProtectedIn = function* (text: string, nodes: ReadonlyArray<Node>): Steps<boolean> {
+  if ((yield* isProtectedText(text)) || (yield* isApartText(text)) || (yield* isApartIn(nodes))) return true;
+  const isDue = makeBeat(256);
+  for (const node of nodes) if ((yield* withoutProtected(node, isDue)) !== node) return true;
+  return false;
+};
 
 const withheld = (state: Exclude<ObservedBody["state"], "complete" | "cut" | "outline">): ObservedBody => ({ state });
 
@@ -125,16 +151,16 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
 
   const inJson = (text: string, node: Node) =>
     Effect.gen(function* () {
-      if (isApart(node)) return protectedMark;
-      const kept = withoutProtected(node);
+      if (yield* inSteps(() => isApart(node))) return protectedMark;
+      const kept = yield* inSteps(() => withoutProtected(node));
       const copy: string = yield* redacted(kept === node ? text : textOf(kept));
-      const read = parsed(copy);
+      const read = yield* inSteps(() => parsing(copy));
       if (read === undefined) return undefined;
-      const last = typed.inJson(read);
+      const last = yield* inSteps(() => typed.inJson(read));
       return last === read ? copy : textOf(last);
     });
 
-  const inPlain = (text: string, isProtected: boolean) => (isProtected ? Effect.succeed(protectedMark) : Effect.map(redacted(text), typed.inText));
+  const inPlain = (text: string, isProtected: boolean) => (isProtected ? Effect.succeed(protectedMark) : Effect.flatMap(redacted(text), (copy) => inSteps(() => typed.inText(copy))));
 
   const inHeader = (name: string, value: string) => {
     const cut = [/[?#<>]/gu, /[?#<>"'\s]/gu].flatMap((ends) => fieldsOf(value.replaceAll(ends, "&")));
@@ -142,31 +168,35 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
     return Effect.map(inPlain(value, isProtectedFields(fields)), (copy) => (copy === undefined ? typedMark : isReleasedHeader(name, copy) ? copy : (withMarks(copy, marks) ?? unreadMark)));
   };
 
+  const typedIn = function* (text: string, parts: ReadonlyArray<Part>): Steps<string | undefined> {
+    const copies: Array<string> = [];
+    let at = 0;
+    for (const { start, end, node } of parts) {
+      const written = text.slice(start, end);
+      const last = node === undefined ? yield* typed.inText(written) : yield* typed.inJson(node);
+      if (last === undefined) return undefined;
+      copies.push(text.slice(at, start), node === undefined ? String(last) : last === node ? written : textOf(last));
+      at = end;
+    }
+    return copies.join("") + text.slice(at);
+  };
+
   const inParts = (split: string, type: string | undefined) =>
     Effect.gen(function* () {
-      const text = rejoined(split);
-      const parts = partsIn(text, type);
+      const text = yield* inSteps(() => rejoined(split));
+      const parts = yield* inSteps(() => partsIn(text, type));
       if (parts === undefined) return undefined;
-      if (isProtectedText(text) || isApartText(text) || isApartIn(parts.flatMap(({ node }) => (node === undefined ? [] : [node]))) || parts.some(({ node }) => node !== undefined && withoutProtected(node) !== node)) return protectedMark;
+      if (yield* inSteps(() => isProtectedIn(text, parts.flatMap(({ node }) => (node === undefined ? [] : [node]))))) return protectedMark;
       const copy: string = yield* redacted(text);
-      const read = partsIn(copy, type);
-      if (read === undefined || read.length === 0) return read === undefined ? undefined : typed.inText(copy);
-      const copies: Array<string> = [];
-      let at = 0;
-      for (const { start, end, node } of read) {
-        const written = copy.slice(start, end);
-        const last = node === undefined ? typed.inText(written) : typed.inJson(node);
-        if (last === undefined) return undefined;
-        copies.push(copy.slice(at, start), node === undefined ? String(last) : last === node ? written : textOf(last));
-        at = end;
-      }
-      return copies.join("") + copy.slice(at);
+      const read = yield* inSteps(() => partsIn(copy, type));
+      if (read === undefined) return undefined;
+      return yield* inSteps(() => (read.length === 0 ? typed.inText(copy) : typedIn(copy, read)));
     });
 
   const isReadable = ({ text, node }: Argument) =>
     Effect.gen(function* () {
-      if (isApart(node) || withoutProtected(node) !== node) return false;
-      if (typed.inText(text) !== text || typed.inJson(node) !== node || !isUnmarked(text)) return false;
+      if (atOnce(isApart(node)) || atOnce(withoutProtected(node)) !== node) return false;
+      if (atOnce(typed.inText(text)) !== text || atOnce(typed.inJson(node)) !== node || !isUnmarked(text)) return false;
       const probe = textOf(Object.fromEntries(namesIn(node).map((name) => [name, longValue])));
       return (yield* redacted(text)) === text && (yield* redacted(probe)) === probe;
     });
@@ -175,11 +205,11 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
     Effect.gen(function* () {
       const [place = "", ...parts] = partsOf(address);
       const kept = parts.map((part) => (isProtectedFields([...fieldsOf(part.slice(1)), ...fieldsOf(part.slice(part.indexOf("?") + 1))]) ? `${part.slice(0, 1)}${protectedMark}` : part));
-      const copy = typed.inText(yield* redacted([place, ...kept].join("")));
+      const copy = atOnce(typed.inText(yield* redacted([place, ...kept].join(""))));
       const found = copy === undefined ? undefined : argumentIn(copy);
       const argument = found !== undefined && (yield* isReadable(found)) ? found : undefined;
       const whole = copy === undefined || !isRemote(address) ? copy : withoutArgumentsInAddress(copy, argument, markOf);
-      return { address: marked(whole === undefined ? typedMark : (withMarks(whole, marks, argument === undefined ? [] : [argument.inAddress]) ?? unreadMark)), argument };
+      return { address: marked(whole === undefined ? typedMark : (atOnce(marking(whole, marks, argument === undefined ? [] : [argument.inAddress])) ?? unreadMark)), argument };
     });
 
   const bodyOf = (body: HeldBody, type: string | undefined, isOfRemote: boolean, argument?: Argument): Effect.Effect<ObservedBody, CustodianUnavailable> =>
@@ -187,14 +217,14 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
       if (body.state !== "held") return withheld(body.state);
       const kind = kindOf(type);
       if (kind === undefined || (kind === "bytes" && isBinary(body.text))) return withheld("unsupported");
-      const read = parsed(body.text);
+      const read = yield* inSteps(() => parsing(body.text));
       const node = kind === "form" && (typeof read !== "object" || read === null || read instanceof NumberText) ? undefined : read;
       const isForm = kind === "form" && !/\s/u.test(body.text.trim());
-      const parts = node !== undefined || isForm ? [] : kind === "form" ? undefined : partsIn(body.text, type);
+      const parts = node !== undefined || isForm ? [] : kind === "form" ? undefined : yield* inSteps(() => partsIn(body.text, type));
       if (parts === undefined || (kind === "json" && node === undefined && parts.length === 0 && !scalar.test(body.text.trim()))) return withheld("invalid");
-      const copy = yield* node !== undefined ? inJson(body.text, node) : isForm ? inPlain(body.text, isProtectedFields(fieldsOf(body.text))) : inParts(body.text, type);
+      const copy = yield* node !== undefined ? inJson(body.text, node) : isForm ? inPlain(body.text, yield* inSteps(() => areProtectedIn(body.text))) : inParts(body.text, type);
       const whole = copy === undefined || !isOfRemote ? copy : withoutArgumentsInBody(copy, argument, markOf);
-      const last = whole === undefined ? undefined : withMarks(whole, marks, argument === undefined ? [] : [argument.inAnswer]);
+      const last = whole === undefined ? undefined : yield* inSteps(() => marking(whole, marks, argument === undefined ? [] : [argument.inAnswer]));
       if (last === undefined) return withheld("invalid");
       const text = clip(marked(last), bodyLimits.retained);
       const observed: ObservedBody = { state: text.length === last.length ? "complete" : "cut", text };
@@ -205,7 +235,7 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
     Effect.gen(function* () {
       const values = cookies.values();
       if (values === undefined || !isSimple(name, value, values)) return maskedHeader;
-      return typed.inText(value) === value && (yield* redacted(value)) === value ? value : maskedHeader;
+      return atOnce(typed.inText(value)) === value && (yield* redacted(value)) === value ? value : maskedHeader;
     });
 
   const linksIn = (hop: Hop) =>
@@ -229,7 +259,7 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
     );
 
   const inName = (text: string): Effect.Effect<RedactedText, CustodianUnavailable> =>
-    text.length > longestName ? Effect.succeed(marked(unreadMark)) : Effect.map(redacted(text), (copy) => marked(typed.inText(copy) ?? typedMark));
+    text.length > longestName ? Effect.succeed(marked(unreadMark)) : Effect.map(redacted(text), (copy) => marked(atOnce(typed.inText(copy)) ?? typedMark));
 
   const inPlace = (text: string) => Effect.map(inName(text), (copy) => marked(withMarks(copy, marks) ?? unreadMark));
 
@@ -296,7 +326,7 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
       if (body.state !== "held") return withheld(body.state);
       const text = yield* outline.ofBody(body.text, type);
       if (text === undefined) return withheld("unsupported");
-      const shown: ObservedBody = Buffer.byteLength(text) > bodyLimits.retained ? withheld("overLimit") : { state: "outline", text: marked(text) };
+      const shown: ObservedBody = { state: "outline", text: marked(text) };
       return shown;
     });
 

@@ -1,9 +1,10 @@
+import { atOnce, makeBeat, type Steps } from "@ownmcp.dev/core/paced";
 import { type Marker, type Range, withoutGaps } from "@ownmcp.dev/core/redact";
 import { createHmac, randomBytes, randomInt } from "node:crypto";
 import { isScattered, isTangled } from "./letters.ts";
 import { isWord } from "./plain.ts";
 import { releasedIn } from "./released.ts";
-import { decodings } from "./typed.ts";
+import { decoding, decodings } from "./typed.ts";
 
 export interface Marks {
   readonly of: (value: string) => string;
@@ -151,13 +152,23 @@ const isControl = (run: string, text: string, start: number, end: number) => {
   return control.test(run) && (joinsBefore.test(text.slice(Math.max(0, start - 32), start)) || joinsAfter.test(text));
 };
 
-const candidatesIn = (text: string) =>
-  [...text.matchAll(words)].flatMap(({ 1: word, index }) => {
-    if (word === undefined || word.length < floor) return [];
-    return runsIn(word)
-      .map(({ text: run, at }) => ({ run, start: index + at, end: index + at + run.length }))
-      .filter(({ run, start, end }) => isRandomName(run, word) || (!isControl(run, text, start, end) && (isLongName(run) || !isName(text, start, end))));
-  });
+interface Found extends Range {
+  readonly run: string;
+}
+
+const often = 256;
+
+const candidatesIn = function* (text: string): Generator<Found | undefined> {
+  const isDue = makeBeat(often);
+  for (const { 1: word, index } of text.matchAll(words)) {
+    if (isDue()) yield undefined;
+    if (word === undefined || word.length < floor) continue;
+    for (const { text: run, at } of runsIn(word)) {
+      const [start, end] = [index + at, index + at + run.length];
+      if (isRandomName(run, word) || (!isControl(run, text, start, end) && (isLongName(run) || !isName(text, start, end)))) yield { run, start, end };
+    }
+  }
+};
 
 const base64 = /(?<![\w+/=.:%-])(?!\/)[A-Za-z\d+/]{8,}={0,2}(?![\w+/=-])/gu;
 
@@ -169,40 +180,52 @@ const isBase64 = (run: string) => {
   return (run.endsWith("=") && run.length % 4 === 0) || pieces.every((piece) => piece.length < pieceFloor || isOpaque(piece));
 };
 
-const base64In = (text: string) =>
-  [...text.matchAll(base64)].flatMap(({ 0: whole, index }) => {
+const base64In = function* (text: string): Generator<Found | undefined> {
+  const isDue = makeBeat(often);
+  for (const { 0: whole, index } of text.matchAll(base64)) {
+    if (isDue()) yield undefined;
     const run = whole.replace(/=+$/u, "");
-    return isBase64(whole) && (whole !== run || !isName(text, index, index + run.length)) ? [{ run, start: index, end: index + run.length }] : [];
-  });
-
-interface Found extends Range {
-  readonly run: string;
-}
+    if (isBase64(whole) && (whole !== run || !isName(text, index, index + run.length))) yield { run, start: index, end: index + run.length };
+  }
+};
 
 const byPlace = (left: Range, right: Range) => left.start - right.start || right.end - left.end;
 
-const foundIn = (text: string, also: ReadonlyArray<RegExp>): ReadonlyArray<Found> | undefined => {
-  const read = decodings(text);
+const foundIn = function* (text: string, also: ReadonlyArray<RegExp>): Steps<ReadonlyArray<Found> | undefined> {
+  const read = yield* decoding(text);
   if (read === undefined) return undefined;
-  const released = read.flatMap(({ text: level, original }) => releasedIn(level, also).map(original)).toSorted(byPlace);
-  const found = read.flatMap(({ text: level, original }) => [...candidatesIn(level), ...base64In(level)].map(({ run, start, end }) => ({ run, ...original({ start, end }) }))).toSorted(byPlace);
+  const released: Array<Range> = [];
+  const found: Array<Found> = [];
+  for (const { text: level, original } of read) {
+    released.push(...releasedIn(level, also).map(original));
+    yield;
+    for (const candidates of [candidatesIn(level), base64In(level)]) for (const one of candidates) {
+      if (one === undefined) yield;
+      else found.push({ run: one.run, ...original(one) });
+    }
+  }
+  released.sort(byPlace);
   let [next, reach] = [0, 0];
-  return found.filter(({ start, end }) => {
+  return found.toSorted(byPlace).filter(({ start, end }) => {
     for (; (released[next]?.start ?? Infinity) <= start; next += 1) reach = Math.max(reach, released[next]?.end ?? 0);
     return end > reach;
   });
 };
 
-export const isUnmarked = (text: string) => foundIn(text, [])?.length === 0;
+export const isUnmarked = (text: string) => atOnce(foundIn(text, []))?.length === 0;
 
-export const withMarks = (text: string, marks: Marks, also: ReadonlyArray<RegExp> = []): string | undefined => {
-  const found = foundIn(text, also);
+export const marking = function* (text: string, marks: Marks, also: ReadonlyArray<RegExp> = []): Steps<string | undefined> {
+  const found = yield* foundIn(text, also);
   if (found === undefined) return undefined;
+  const isDue = makeBeat(often);
   const copies: Array<string> = [];
   let at = 0;
   for (const { run, start, end } of found) {
+    if (isDue()) yield;
     if (start >= at) copies.push(text.slice(at, start), `[value:${marks.of(run)}]`);
     at = Math.max(at, end);
   }
   return copies.join("") + text.slice(at);
 };
+
+export const withMarks = (text: string, marks: Marks): string | undefined => atOnce(marking(text, marks));

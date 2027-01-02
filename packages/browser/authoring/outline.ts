@@ -1,9 +1,10 @@
-import { isList, type Node, NumberText, parsed, textOf } from "@ownmcp.dev/core/json-text";
-import type { CustodianUnavailable } from "@ownmcp.dev/core/redact";
+import { isList, type Node, NumberText, numberIn, parsing } from "@ownmcp.dev/core/json-text";
+import { asked, makeBeat, type Paced, paced, type Steps } from "@ownmcp.dev/core/paced";
+import { clip, type CustodianUnavailable, type RedactedText } from "@ownmcp.dev/core/redact";
 import { Effect } from "effect";
-import { kindOf } from "./body.ts";
+import { bodyLimits, kindOf } from "./body.ts";
 import { isUnmarked, makeMarks } from "./marks.ts";
-import { type Part, partsIn } from "./parts.ts";
+import { partsIn } from "./parts.ts";
 
 export interface Outlining {
   readonly nameOf: (name: string) => Effect.Effect<string, CustodianUnavailable>;
@@ -24,20 +25,24 @@ const decoded = (text: string) => {
   }
 };
 
-const fieldsIn = (form: string): ReadonlyArray<readonly [name: string | undefined, value: string]> => {
+const often = 64;
+
+const fieldsIn = function* (form: string): Steps<ReadonlyArray<readonly [name: string | undefined, value: string]>> {
+  const isDue = makeBeat(often);
   const written = form.replace(/^\?/u, "").split("&").filter((part) => part !== "");
-  return written.map((part) => {
+  const fields: Array<readonly [name: string | undefined, value: string]> = [];
+  for (const part of written) {
+    if (isDue()) yield;
     const [[name = "", value = ""] = []] = new URLSearchParams(part);
     const isNamed = part.includes("=") && !/^=+$/u.test(value) && (value !== "" || (written.length > 1 && isUnmarked(`${name}=`)));
-    return isNamed ? [name, value] : [undefined, name + value];
-  });
+    fields.push(isNamed ? [name, value] : [undefined, name + value]);
+  }
+  return fields;
 };
 
-const namesIn = (node: Node, found = new Set<string>()): ReadonlySet<string> => {
-  if (isList(node)) for (const entry of node) namesIn(entry, found);
-  else if (isFields(node)) for (const [name, value] of Object.entries(node)) namesIn(value, found.add(name));
-  return found;
-};
+export const cutMark = "[cut]";
+
+const withinLimit = (text: string) => (Buffer.byteLength(text) > bodyLimits.retained ? `${clip(text as RedactedText, bodyLimits.retained - cutMark.length)}${cutMark}` : text);
 
 export const outlining = ({ nameOf, markOf }: Outlining) => {
   const names = new Map<string, string>();
@@ -52,44 +57,81 @@ export const outlining = ({ nameOf, markOf }: Outlining) => {
       return Effect.tap(name.length > longestShown ? Effect.succeed(valued(name)) : nameOf(name), (read) => Effect.sync(() => void names.set(name, read)));
     });
 
-  const shown = (node: Node): Node => {
-    if (node === null) return node;
-    if (typeof node === "string") return valued(node);
-    if (node instanceof NumberText) return valued(node.source);
-    if (typeof node === "boolean") return valued(String(node));
-    if (isList(node)) return node.map(shown);
-    const taken = new Map<string, Node>();
-    for (const [index, [name, value]] of Object.entries(node).entries()) {
-      const copy = names.get(name) ?? valued(name);
-      taken.set(taken.has(copy) ? `${copy}:${index}` : copy, shown(value));
-    }
-    return Object.fromEntries(taken);
+  const nameIn = function* (name: string): Paced<string, CustodianUnavailable> {
+    return names.get(name) ?? (yield* asked(named(name)));
   };
 
-  const ofNode = (node: Node) => Effect.map(Effect.forEach(namesIn(node), named, { discard: true }), () => shown(node));
+  const inNode = function* (node: Node): Paced<string, CustodianUnavailable> {
+    const isDue = makeBeat(often);
+    const written: Array<string> = [];
+    let left: number = bodyLimits.retained;
+    const write = (text: string) => {
+      if (left >= 0) written.push(text);
+      left -= text.length;
+    };
+    const walk = function* (at: Node): Paced<void, CustodianUnavailable> {
+      if (isDue()) yield;
+      if (isList(at)) {
+        for (const [index, item] of at.entries()) {
+          if (left < 0) return;
+          write(index === 0 ? "[" : ",");
+          yield* walk(item);
+        }
+        return write(at.length === 0 ? "[]" : "]");
+      }
+      if (!isFields(at)) return write(at === null ? "null" : JSON.stringify(valued(typeof at === "string" ? at : (numberIn(at) ?? String(at)))));
+      const taken = new Map<string, Node>();
+      for (const [index, [name, value]] of Object.entries(at).entries()) {
+        const copy = yield* nameIn(name);
+        taken.set(taken.has(copy) ? `${copy}:${index}` : copy, value);
+      }
+      for (const [index, [name, value]] of Object.entries(Object.fromEntries(taken)).entries()) {
+        if (left < 0) return;
+        write(`${index === 0 ? "{" : ","}${JSON.stringify(name)}:`);
+        yield* walk(value);
+      }
+      write(taken.size === 0 ? "{}" : "}");
+    };
+    yield* walk(node);
+    return written.join("");
+  };
 
-  const ofFields = (form: string) =>
-    Effect.map(
-      Effect.forEach(fieldsIn(form), ([name, value]) => (name === undefined ? Effect.succeed(valued(value)) : Effect.map(named(name), (copy) => `${copy}=${valued(value)}`))),
-      (fields) => fields.join("&"),
-    );
+  const ofNode = (node: Node) => paced(() => inNode(node));
 
-  const ofParts = (text: string, parts: ReadonlyArray<Part>) =>
-    Effect.map(
-      Effect.forEach(parts, ({ start, end, node }) => (node === undefined ? Effect.succeed(valued(text.slice(start, end))) : Effect.map(ofNode(node), textOf))),
-      (lines) => lines.join("\n"),
-    );
+  const upToLimit = function* <A>(given: ReadonlyArray<A>, between: string, write: (one: A) => Paced<string, CustodianUnavailable>): Paced<string, CustodianUnavailable> {
+    const isDue = makeBeat(often);
+    const written: Array<string> = [];
+    let left: number = bodyLimits.retained;
+    for (const one of given) {
+      if (left < 0) break;
+      if (isDue()) yield;
+      const text = yield* write(one);
+      written.push(text);
+      left -= text.length + between.length;
+    }
+    return written.join(between);
+  };
 
-  const ofBody = (text: string, type: string | undefined): Effect.Effect<string | undefined, CustodianUnavailable> =>
-    Effect.suspend(() => {
-      const kind = kindOf(type);
-      if (kind === undefined) return Effect.succeed(undefined);
-      const node = parsed(text);
-      if (node !== undefined) return Effect.map(ofNode(node), textOf);
-      if (kind === "form") return /\s/u.test(text.trim()) ? Effect.succeed(valued(text)) : ofFields(text);
-      const parts = partsIn(text, type) ?? [];
-      return parts.length === 0 ? Effect.succeed(valued(text)) : ofParts(text, parts);
+  const inFields = function* (form: string): Paced<string, CustodianUnavailable> {
+    return yield* upToLimit(yield* fieldsIn(form), "&", function* ([name, value]) {
+      return name === undefined ? valued(value) : `${yield* nameIn(name)}=${valued(value)}`;
     });
+  };
+
+  const inBody = function* (text: string, type: string | undefined): Paced<string | undefined, CustodianUnavailable> {
+    const kind = kindOf(type);
+    if (kind === undefined) return undefined;
+    const node = yield* parsing(text);
+    if (node !== undefined) return yield* inNode(node);
+    if (kind === "form") return /\s/u.test(text.trim()) ? valued(text) : yield* inFields(text);
+    const parts = (yield* partsIn(text, type)) ?? [];
+    if (parts.length === 0) return valued(text);
+    return yield* upToLimit(parts, "\n", function* ({ start, end, node: part }) {
+      return part === undefined ? valued(text.slice(start, end)) : yield* inNode(part);
+    });
+  };
+
+  const ofBody = (text: string, type: string | undefined): Effect.Effect<string | undefined, CustodianUnavailable> => Effect.map(paced(() => inBody(text, type)), (copy) => (copy === undefined ? undefined : withinLimit(copy)));
 
   const ofPath = (path: string) => path.split("/").map((part) => (part === "" ? "" : `[${parts.of(decoded(part))}]`)).join("/");
 
@@ -98,7 +140,7 @@ export const outlining = ({ nameOf, markOf }: Outlining) => {
       if (!URL.canParse(address)) return undefined;
       const { protocol, host, pathname, search, hash } = new URL(address);
       if (!/^(?:https?|wss?):$/u.test(protocol)) return undefined;
-      const query = search === "" ? "" : `?${yield* ofFields(search)}`;
+      const query = search === "" ? "" : `?${yield* paced(() => inFields(search))}`;
       return `${protocol}//${yield* nameOf(host)}${ofPath(pathname)}${query}${hash === "" ? "" : `#${valued(decoded(hash.slice(1)))}`}`;
     });
 

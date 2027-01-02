@@ -206,11 +206,13 @@ export const makeEntered = (): Entered => {
       const mark = (text: string) => marker("known", known.has(text) ? text : (long.find((value) => value.startsWith(text)) ?? text));
       const beginnings = typedText(long.map((text) => [text]), 1, { mark, rows: long });
       return {
-        inText: (text) => {
-          const copy = typed.inText(text);
-          return copy === undefined ? undefined : beginnings.inText(copy);
+        inText: function* (text) {
+          const copy = yield* typed.inText(text);
+          return copy === undefined ? undefined : yield* beginnings.inText(copy);
         },
-        inJson: (node) => beginnings.inJson(typed.inJson(node)),
+        inJson: function* (node) {
+          return yield* beginnings.inJson(yield* typed.inJson(node));
+        },
       };
     },
   };

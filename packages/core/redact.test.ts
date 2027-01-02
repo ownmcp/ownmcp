@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { inspect } from "node:util";
 import { Effect, Exit, type Schema } from "effect";
-import { clip, type Credential, type Custodian, CustodianUnavailable, establish, type Established, fromMaskedHeader, fromSetCookie, memoryCustodian, redact, serialized, spellings } from "./redact.ts";
+import { atOnce } from "./paced.ts";
+import { clip, type Credential, type Custodian, CustodianUnavailable, establish, type Established, fromMaskedHeader, fromSetCookie, memoryCustodian, redact, type RedactedText, searching, serialized, spellings, withoutBeginning } from "./redact.ts";
 import { canaries, canary, leaks } from "./test/redact-canaries.ts";
 
 type Json = Schema.Json;
@@ -657,4 +658,36 @@ test("the search for many credentials takes a time that grows with the text alon
   const texts = Array.from({ length: 4000 }, (_, index) => `a text of the page with the number ${index}`);
   const found = await Effect.runPromise(Effect.forEach([...texts, "it is credential-number-3999-of-many here"], custodian.find));
   expect(found.flat()).toEqual([{ start: 6, end: 36 }]);
+});
+
+test("a credential written in escapes goes at each place of a text with thousands of them", async () => {
+  const written = Array.from(secret, (letter) => `%${letter.charCodeAt(0).toString(16)}`).join("");
+  const between = "%41".repeat(1500);
+  expect(await copied([written, between, written, between, written].join(" "), [secret])).toBe(["[redacted:known]", between, "[redacted:known]", between, "[redacted:known]"].join(" "));
+});
+
+test("a value goes under the name of a credential, also when the same value stood under an ordinary name before", async () => {
+  const body = { note: "blue-harbor-lantern", login: { password: "blue-harbor-lantern" }, last: "blue-harbor-lantern" };
+  expect(await copied(body)).toEqual({ ...body, login: { password: "[redacted:name]" } });
+});
+
+test("a long word is searched in many short steps, and a credential at its end is found", async () => {
+  const word = `${"a".repeat(5 * 1024 * 1024)} ${secret}`;
+  const steps = [...searching([secret])(word)];
+  expect([steps.length > 4, steps.at(-1)]).toEqual([true, { start: word.length - secret.length, end: word.length }]);
+  const found = await Effect.runPromise(memoryCustodian("account", [identified(secret), { ...identified("4711"), isCode: true }]).find(`${word}\n4711\n47 11`));
+  expect(new Set(found.map(({ end }) => end))).toEqual(new Set([word.length, word.length + 5, word.length + 11]));
+});
+
+test("a number that is a credential goes at each of its places", async () => {
+  expect(await copied({ first: 4938170026, all: [4938170026, 7, 4938170026], last: 4938170026 }, ["4938170026"])).toEqual({ first: "[redacted:known]", all: ["[redacted:known]", 7, "[redacted:known]"], last: "[redacted:known]" });
+});
+
+test("thousands of credentials are read in short steps, and the beginning of each goes at the end of a cut text", () => {
+  const all = Array.from({ length: 5000 }, (_, index) => `${secret}-${index}`);
+  const steps = withoutBeginning(all);
+  const pauses = [...steps].length;
+  const cut = atOnce(withoutBeginning(all));
+  const ends = [all[0], all[2048], all[4999]].map((value = "") => atOnce(cut(`Hello ${value.slice(0, -1)}` as RedactedText)));
+  expect([pauses > all.length, ends.map(String)]).toEqual([true, ["Hello ", "Hello ", "Hello "]]);
 });

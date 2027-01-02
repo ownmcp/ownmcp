@@ -91,14 +91,17 @@ describe("a value that a reply teaches", () => {
   ])("leaves no beginning at the end of a stored text that was cut: %s", async (_, value, spelled) => {
     const mask = await Effect.runPromise(maskingOf([{ value: code, identified: true }, { value, identified: true }], makeMarks("s")));
     const [before, secret] = ["Hello anyone. ".repeat(3_000), spelled(value)];
-    const shown = async (state: "cut" | "complete", length: number) => {
-      const { received } = await Effect.runPromise(mask({ kind: "request", detail: {}, received: { state, text: `${before}${secret.slice(0, length)}` as RedactedText } }));
+    const shown = async (state: "cut" | "complete" | "outline", length: number, end = ""): Promise<string> => {
+      const { received } = await Effect.runPromise(mask({ kind: "request", detail: {}, received: { state, text: `${before}${secret.slice(0, length)}${end}` as RedactedText } }));
       return received !== undefined && "text" in received ? received.text : "";
     };
     const ends = await Promise.all([3, 4, Math.floor(secret.length / 2), secret.length - 1].map((length) => shown("cut", length)));
     expect(ends.map((text) => [before.startsWith(text), text.length > 0])).toEqual(ends.map(() => [true, true]));
     expect((await shown("cut", secret.length)).replace(/\[redacted:known(?::s:1)?\]$/u, "")).toBe(before);
     expect(await shown("complete", 4)).toBe(`${before}${secret.slice(0, 4)}`);
+    const outline = await shown("outline", 4, "[cut]");
+    expect([before.startsWith(outline.slice(0, -5)), outline.length > 5, outline.slice(-5)]).toEqual([true, true, "[cut]"]);
+    expect(await Promise.all([4, 9].map((length) => shown("outline", length)))).toEqual([4, 9].map((length) => `${before}${secret.slice(0, length)}`));
   });
 
   test.each([
@@ -142,6 +145,29 @@ describe("a value that a reply teaches", () => {
     taught.settles(late);
     await recorded({ taught }, [teaches("again")]);
     expect([late.map(({ value }) => value).toSorted(), taught.late(), taught.learnt()?.credentials.length]).toEqual([[random, words].toSorted(), [], 2]);
+  });
+
+  test("is read once, in short steps, also among thousands of others", async () => {
+    const taught = makeTaught();
+    const all = Array.from({ length: 5_000 }, (_, index) => `${words}-${index}`);
+    const turnsIn = async <A>(work: () => Promise<A>) => {
+      let [turns, isOpen] = [0, true];
+      const turn = () => {
+        turns += 1;
+        if (isOpen) setImmediate(turn);
+      };
+      setImmediate(turn);
+      const done = await work();
+      isOpen = false;
+      return { done, turns };
+    };
+    const teach = (values: ReadonlyArray<string>) => taught.add({ credentials: values.map((value) => ({ value, identified: true })), isNamed: () => true });
+    teach(all);
+    const late = taught.late();
+    const [first, second] = [await turnsIn(() => listed(taught, [`Hello ${all[0]}`])), await turnsIn(() => listed(taught, [`Hello ${all[4_999]}`]))];
+    teach([code]);
+    const masking = await turnsIn(() => Effect.runPromise(maskingOf(late, makeMarks("s"))));
+    expect([first.done, second.done, await listed(taught, [code]), first.turns >= 5, second.turns <= 3, masking.turns >= 6]).toEqual([["Hello [redacted:known:s:1]"], ["Hello [redacted:known:s:1]"], ["[redacted:known:s:1]"], true, true, true]);
   });
 
   test("is known after an action whose cookies Chrome did not list, and no text is shown until Chrome lists them again", async () => {
