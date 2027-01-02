@@ -1,6 +1,6 @@
 import { pointerOf, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import type { Attribution, RowAttribution } from "@ownmcp.dev/contracts/result";
-import { authorshipOf, changes, type CompiledOperation, type CompiledPage, type CompiledPress, type CompiledRecipe, type Entity, type Operand, pagesOfTask, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, signInMayHaveChanged, statusErrorOf, type Tool, translateInput } from "@ownmcp.dev/format/document";
+import { authorshipOf, changes, type CompiledOperation, type CompiledPage, type CompiledPress, type CompiledRecipe, type Entity, mayChange, type Operand, pagesOfTask, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, signInMayHaveChanged, statusErrorOf, type Tool, translateInput } from "@ownmcp.dev/format/document";
 import { pageOf } from "@ownmcp.dev/format/evidence";
 import type { Invalidates } from "@ownmcp.dev/format/page";
 import { endOf, rowsOf as matchingRows, sentInput, targetOf, withOthers } from "@ownmcp.dev/format/change";
@@ -850,7 +850,9 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     }
     const described = { name, description: tool.description, input: input.codec, output: output.codec };
     return Result.succeed(
-      changes(recipe.document, tool.task) ? { ...described, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, journaled: true } : { ...described, annotations: { readOnlyHint: true } },
+      mayChange(recipe, tool)
+        ? { ...described, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, ...(changes(recipe.document, tool.task) ? { journaled: true as const } : {}) }
+        : { ...described, annotations: { readOnlyHint: true } },
     );
   };
 

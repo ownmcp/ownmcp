@@ -18,6 +18,7 @@
     "./evidence": "./evidence.ts",
     "./input": "./input.ts",
     "./json": "./json.ts",
+    "./limits": "./limits.ts",
     "./outcome": "./outcome.ts",
     "./page": "./page.ts",
     "./parts": "./parts.ts",

@@ -11,7 +11,8 @@ import type { DeviceStores, FenceStore } from "./platform.ts";
 export class RecipeChanges extends Context.Service<
   RecipeChanges,
   {
-    readonly replace: <E, R>(integration: string, decide: Effect.Effect<Option.Option<Integration>, E, R>) => Effect.Effect<void, E | CatalogError, R>;
+    readonly replace: <E, R>(integration: string, decide: Effect.Effect<Option.Option<Integration>, E, R>, whileOpen?: Effect.Effect<never, E>) => Effect.Effect<void, E | CatalogError, R>;
+    readonly offer: <E, R>(integration: string, change: Effect.Effect<void, E, R>) => Effect.Effect<void, E, R>;
     readonly withdraw: (recipes: ReadonlyArray<CompiledRecipe>, bridges?: ReadonlyArray<string>) => Effect.Effect<void>;
   }
 >()("ownmcp/engine/RecipeChanges") {}
@@ -44,14 +45,17 @@ export const layerRecipeChanges = (follow: RecipeFollower) =>
           yield* recipes.announced;
         });
       const changes: RecipeChanges["Service"] = {
-        replace: (integration, decide) =>
+        replace: (integration, decide, whileOpen) =>
           connects.between(
             integration,
             Effect.suspend(() => {
               const begun = ++turn;
               return Effect.flatMap(decide, Option.match({ onNone: () => Effect.void, onSome: (next) => Effect.uninterruptible(installed(integration, next, begun)) }));
             }),
+            whileOpen,
           ),
+        offer: <E, R>(integration: string, change: Effect.Effect<void, E, R>) =>
+          Effect.uninterruptible(Effect.andThen(authority.change<void, E>("every", (exit) => (Exit.isSuccess(exit) ? toolsOf([integration]) : []))(change), recipes.announced)),
         withdraw: (withdrawn, bridges = []) =>
           Effect.uninterruptible(
             Effect.gen(function* () {

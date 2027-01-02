@@ -61,5 +61,7 @@ const written = async (file: string, text: string) => {
   }
 };
 
-export const writeCopy = (installation: string, copy: RecipeCopy): Effect.Effect<void, CatalogError> =>
-  Effect.uninterruptible(Effect.tryPromise({ try: () => written(recipeFileIn(installation), encode(copy)), catch: (error): CatalogError => fullOf("the list of integrations", installation, error) ?? { _tag: "NotSaved" } }));
+export const writeWhole = (file: string, what: string, text: string): Effect.Effect<void, CatalogError> =>
+  Effect.uninterruptible(Effect.tryPromise({ try: () => written(file, text), catch: (error): CatalogError => fullOf(what, path.dirname(file), error) ?? { _tag: "NotSaved" } }));
+
+export const writeCopy = (installation: string, copy: RecipeCopy) => writeWhole(recipeFileIn(installation), "the list of integrations", encode(copy));

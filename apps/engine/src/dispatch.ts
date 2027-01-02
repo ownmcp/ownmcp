@@ -203,7 +203,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         const enrolled = (yield* source.current).find((held) => held.account === account);
         const offer = (yield* offered.current).find(({ provider }) => provider.id === enrolled?.integration);
         const effect = offer?.provider.tools.find(({ name }) => name === tool)?.effect;
-        if (enrolled === undefined || offer === undefined || Result.isFailure(offer.tools) || effect === undefined) return yield* Effect.fail(grantDenied);
+        if (enrolled === undefined || offer === undefined || effect === undefined || !definitionsIn([offer]).some(({ name }) => name === tool)) return yield* Effect.fail(grantDenied);
         return { enrolled, offer, reads: effect === "read" };
       });
 
@@ -338,9 +338,10 @@ export const withoutAccount = <T extends ToolDefinition>(definition: T) => Effec
 export const platformDefinitions = Effect.gen(function* () {
   const offers = yield* (yield* Offered).current;
   const refused = offers.flatMap(({ provider, tools }) => (Result.isFailure(tools) ? [{ integration: provider.id, reason: tools.failure }] : []));
+  const taken = offers.flatMap(({ provider, tools, taken }) => (Result.isFailure(tools) ? [] : taken.map((one) => ({ integration: provider.id, ...one }))));
   const served = offers.filter(({ tools }) => Result.isSuccess(tools));
   const published = served.flatMap((offer) => definitionsIn([offer]).map((definition) => ({ provider: offer.provider, definition: offer.provider.withView(definition) })));
   const refusedViews = served.flatMap(({ provider }) => provider.refusedViews().map((view) => ({ integration: provider.id, ...view })));
   const tools = yield* Effect.forEach(published, ({ provider, definition }) => Effect.map(selectable(definition), (definition) => ({ provider, definition })));
-  return { tools, refused, refusedViews };
+  return { tools, refused, taken, refusedViews };
 });

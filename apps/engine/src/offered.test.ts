@@ -6,10 +6,11 @@ import { layerDispatch, settingsOf } from "@ownmcp.dev/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
 import { type Authorities, scopeOf } from "@ownmcp.dev/core/grant";
 import { compileRecipe } from "@ownmcp.dev/core/recipe";
-import { Effect, Exit, Option, Result } from "effect";
+import { Effect, Exit, Option, Result, Stream } from "effect";
 import { enrolled, fixtureLogo, fixtureRecipe, fixtureSite, integration, withJournal } from "../test/platform-engine.ts";
 import { described } from "../test/recipe-changes.ts";
-import { providerIn, recipeProvider } from "./offered.ts";
+import { layerNoRecipes, Recipes } from "./accounts.ts";
+import { makeOffered, providerIn, recipeProvider } from "./offered.ts";
 
 const roots: Array<string> = [];
 afterEach(() => {
@@ -53,4 +54,12 @@ test("a session of recipes answers for a recipe and sends nothing for a provider
     }).pipe(Effect.scoped, Effect.provideService(ExecutorLease, fixedLease(site.executor)), Effect.provide(layerDispatch)),
   );
   expect(seen).toEqual({ answer: { id: "a" }, sent: 1, other: true, more: 0 });
+});
+
+test.each([["the private one first", "a-own-site"], ["the public one first", "z-own-site"]])("a name that a private and a public integration share is the public one's from the first look on, with %s", async (_, own) => {
+  const held = new Map([[own, { ...fixtureRecipe, isPrivate: true as const }], [integration, fixtureRecipe]]);
+  const recipes = { ...Effect.runSync(Effect.provide(Recipes, layerNoRecipes)), of: (id: string) => Option.fromUndefinedOr(held.get(id)), logoOf: () => Option.some(fixtureLogo) };
+  const accounts = [own, integration].toSorted().map((id) => ({ ...enrolled(id), integration: id }));
+  const offers = await Effect.runPromise(makeOffered({ device: "device-1", known: Effect.succeed([]), current: Effect.succeed(accounts), changes: Stream.empty }, recipes, new Map()).current);
+  expect(Object.fromEntries(offers.map(({ provider, tools }) => [provider.id, Result.isSuccess(tools) && tools.success.some(({ name }) => name === "whoami")]))).toEqual({ [own]: false, [integration]: true });
 });

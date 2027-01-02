@@ -117,7 +117,14 @@ export const resourceLevel = (grant: Grant, resource: Resource): Level =>
 
 const covers = (grant: Grant, resource: Resource) => entryOf(grant, resource) !== undefined || (grant.selection.kind === "allAccounts" && resource.kind === "account");
 
-const excepts = (grant: Grant, resource: Resource, tool: CurrentTool) => (grant.newTools === "off" && !grant.known.includes(tool.name)) || entryOf(grant, resource)?.exceptions.includes(tool.name) === true;
+const becameWrite = ({ knownReads = [] }: Grant, { name, effect }: Pick<CurrentTool, "name" | "effect">) => effect === "write" && knownReads.includes(name);
+
+export const withoutNewWrites = (grant: Grant, tools: ReadonlyArray<CurrentTool>): Grant => {
+  const changed = new Set(tools.filter((tool) => becameWrite(grant, tool)).map(({ name }) => name));
+  return changed.size === 0 ? grant : { ...grant, known: grant.known.filter((name) => !changed.has(name)), knownReads: grant.knownReads?.filter((name) => !changed.has(name)) ?? [] };
+};
+
+const excepts = (grant: Grant, resource: Resource, tool: CurrentTool) => (grant.newTools === "off" && (!grant.known.includes(tool.name) || becameWrite(grant, tool))) || entryOf(grant, resource)?.exceptions.includes(tool.name) === true;
 
 const holderOf = (grant: Grant, resources: ReadonlyArray<Resource>, id: string, tool: CurrentTool) => {
   const held = resources.filter((candidate) => idOf(candidate) === id && candidate.integration === tool.integration);
