@@ -37,6 +37,7 @@ const viewSentences: Sentences = {
   OutcomeUnknown: assistantKnows,
   AnswerUnreadable: assistantKnows,
   AttemptRejected: assistantKnows,
+  CallerLeft: assistantKnows,
   AttemptOpen: assistantKnows,
   AttemptHeld: assistantKnows,
   RecipientMismatch: assistantKnows,

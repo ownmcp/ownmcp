@@ -217,11 +217,15 @@ export class NotDispatchable extends Schema.TaggedError<NotDispatchable>()("NotD
 export class LimitsGone extends Schema.TaggedError<LimitsGone>()("LimitsGone", { claim: Schema.String }) {}
 export class NotSettleable extends Schema.TaggedError<NotSettleable>()("NotSettleable", { claim: Schema.String, state: Schema.String }) {}
 
-export class Admitted extends Context.Service<Admitted, { readonly claim: string; readonly account: string; readonly unique?: string; readonly sentBefore?: number }>()("ownmcp/core/Admitted") {}
+export type Unique = { readonly [slot: string]: string };
+
+const decodeUnique = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
+
+export class Admitted extends Context.Service<Admitted, { readonly claim: string; readonly account: string; readonly unique?: Unique; readonly sentBefore?: number }>()("ownmcp/core/Admitted") {}
 
 export interface Content {
   readonly key: string;
-  readonly unique: string;
+  readonly unique: Unique;
   readonly request: SendRequest;
 }
 
@@ -750,8 +754,9 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
         case "AskPerson":
           return yield* new RepeatOpen({ repeatOf: ruling.attempt, ...(ruling.until === undefined ? {} : { until: ruling.until }) });
         case "Send": {
-          const granted = earlier.find(({ id }) => id === ruling.continues)?.unique_values ?? unique;
-          yield* sql`UPDATE claim SET content = ${seals.content}, request = ${seals.request}, unique_values = ${granted}, sent_order = (SELECT COALESCE(MAX(sent_order), 0) + 1 FROM claim WHERE sent_order IS NOT NULL) WHERE id = ${claim}`;
+          const former = earlier.find(({ id }) => id === ruling.continues)?.unique_values ?? "{}";
+          const granted = { ...unique, ...(yield* Effect.orDie(decodeUnique(former))) };
+          yield* sql`UPDATE claim SET content = ${seals.content}, request = ${seals.request}, unique_values = ${JSON.stringify(granted)}, sent_order = (SELECT COALESCE(MAX(sent_order), 0) + 1 FROM claim WHERE sent_order IS NOT NULL) WHERE id = ${claim}`;
           return { unique: granted, ...(ruling.sentBefore === undefined ? {} : { sentBefore: ruling.sentBefore }) };
         }
       }

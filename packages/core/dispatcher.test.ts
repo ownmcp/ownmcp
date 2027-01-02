@@ -1900,7 +1900,7 @@ describe("a pause of the account during a dispatch", () => {
       }),
     );
     expect(observed).toEqual({
-      left: { outcome: expect.objectContaining({ error: expect.objectContaining({ class: "NetworkUnavailable" }) }), mutations: 0, claims: [["released", "not_sent"]] },
+      left: { outcome: expect.objectContaining({ error: expect.objectContaining({ class: "CallerLeft" }) }), mutations: 0, claims: [["released", "not_sent"]] },
       later: { result: { text: "sent" } },
       mutations: 1,
     });

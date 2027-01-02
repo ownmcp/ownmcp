@@ -328,6 +328,10 @@ describe("a message after a restart of the engine", () => {
     [["operations", "send", "request", "body", "value", "token"], "{fresh}"],
     [["operations", "send", "outcomes", 1, "equal", "#/token", "slot"], "fresh"],
   ];
+  const added: ReadonlyArray<Edit> = [
+    [["operations", "send", "request", "slots", "fresh"], { from: "unique", as: "uuid" }],
+    [["operations", "send", "request", "body", "value", "fresh"], "{fresh}"],
+  ];
   const restarted = (steps: ReadonlyArray<{ readonly intentId?: string; readonly reply?: Reply; readonly wait?: number; readonly edits?: ReadonlyArray<Edit> }>) =>
     scratch((file) => {
       const site = makeSite();
@@ -345,7 +349,7 @@ describe("a message after a restart of the engine", () => {
           const result = yield* called;
           outcomes.push(Result.isSuccess(result) ? "sent" : result.failure._tag);
         }
-        return { outcomes, tokens: tokens(site) };
+        return { outcomes, tokens: tokens(site), drawn: site.sent.map(({ body }) => [body["token"], body["fresh"]]) };
       }).pipe(Effect.provideService(ExecutorLease, fixedLease(site.executor)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones))));
     });
   const wait = 61 * second;
@@ -355,9 +359,13 @@ describe("a message after a restart of the engine", () => {
     expect({ outcomes, sent: seen.length, different: new Set(seen).size }).toEqual({ outcomes: ["OutcomeUnknown", "AttemptOpen", "AttemptOpen", "sent"], sent: 2, different: 1 });
   });
 
-  test("sends no second copy if the new version names the one value of a message another way", async () => {
-    const { outcomes, tokens: seen } = await restarted([{ reply: "arrives unseen" }, { wait, edits: fresh }, { intentId: "yes", edits: fresh }]);
-    expect({ outcomes, sent: seen.length }).toEqual({ outcomes: ["OutcomeUnknown", "AttemptOpen", "AttemptRejected"], sent: 1 });
+  test.each<readonly [string, ReadonlyArray<Edit>, Array<Array<number | undefined>>]>([
+    ["names the one value of a message another way", fresh, [[0, undefined], [1, undefined], [1, undefined]]],
+    ["adds a second one", added, [[0, undefined], [0, 1], [0, 1]]],
+  ])("goes out after a yes if the new version %s, and a further copy has the values of the last one", async (_, edits, values) => {
+    const { outcomes, drawn } = await restarted([{ reply: "arrives unseen" }, { wait, edits }, { intentId: "yes", edits, reply: "arrives unseen" }, { wait, edits }, { intentId: "again", edits }]);
+    const known = [...new Set(drawn.flat())].filter((value) => value !== undefined);
+    expect({ outcomes, values: drawn.map((one) => one.map((value) => (value === undefined ? undefined : known.indexOf(value)))) }).toEqual({ outcomes: ["OutcomeUnknown", "AttemptOpen", "OutcomeUnknown", "AttemptOpen", "sent"], values });
   });
 });
 
@@ -438,7 +446,7 @@ describe("a class with a smallest distance", () => {
       waits(true);
       return { left, next: tagOf(yield* first("send_message", { ...hello, text: "Next" })), texts: site.sent.flatMap(({ body }) => ("text" in body ? [body["text"]] : [])) };
     }), spaced(20), [["limits", "routes", "api", "perMinute"], 3], [["operations", "dismiss", "route"], "page"]);
-    expect(seen).toEqual({ left: { outcome: "NetworkUnavailable", reads: 0 }, next: "sent", texts: ["Next"] });
+    expect(seen).toEqual({ left: { outcome: "CallerLeft", reads: 0 }, next: "sent", texts: ["Next"] });
   });
 
   test.each([5 * minute, 8 * hour])("names the time after 30 s of pauses if the clock was set back by %d ms", async (back) => {

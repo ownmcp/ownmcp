@@ -151,7 +151,7 @@ describe("a press that changes something", () => {
       outcomes.push(yield* first("apply", application));
       return { outcomes: outcomes.map(stateOf), left, submitted: page.submitted.length };
     }));
-    expect(seen).toEqual({ outcomes: ["NetworkUnavailable", "done"], left: { submitted: 0, claims: [claim] }, submitted: 1 });
+    expect(seen).toEqual({ outcomes: ["CallerLeft", "done"], left: { submitted: 0, claims: [claim] }, submitted: 1 });
   });
 
   test("says that a job is not in the list if its row is missing", async () => {

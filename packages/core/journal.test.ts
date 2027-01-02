@@ -543,7 +543,7 @@ describe("the record of a deleted account", () => {
   const messaged = (journal: Journal, account: string, name: string, settlement: Settlement) =>
     Effect.gen(function* () {
       const { claim } = yield* journal.admit(budgetOf(), write(`${name}-${account}`, { account }));
-      const answer = yield* Effect.exit(journal.handoff(claim.id, Effect.void, { rules: { content: { key: mark(name), unique: `unique-${name}`, request: { control: "none" } } } }));
+      const answer = yield* Effect.exit(journal.handoff(claim.id, Effect.void, { rules: { content: { key: mark(name), unique: { own: `unique-${name}` }, request: { control: "none" } } } }));
       yield* Exit.isSuccess(answer) ? journal.settle(claim.id, settlement, "succeeded") : journal.release(claim.id, "platformRefused");
       return Exit.isSuccess(answer);
     });

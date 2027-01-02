@@ -49,7 +49,7 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
     case "Redirected":
       return { _tag: "Redirected" };
     case "Unwanted":
-      return { _tag: "NetworkUnavailable" };
+      return { _tag: "CallerLeft" };
     case "UpstreamChanged":
       return failure.derived === undefined ? { _tag: "UpstreamChanged" } : { _tag: "UpstreamChanged", derived: failure.derived };
     case "ProofFailed":

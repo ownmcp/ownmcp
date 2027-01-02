@@ -19,6 +19,7 @@ export type Duplex = {
 export type Session = {
   readonly streams: ByteStreams;
   readonly sent: () => number;
+  readonly asks: () => boolean;
   readonly gone: Promise<void>;
   readonly endInput: () => void;
   readonly forceEnd: () => void;
@@ -47,7 +48,12 @@ const finished = { done: true, value: undefined } as const;
 
 export const openSession = (duplex: Duplex, grace: number, sleep = defaultSleep): Session => {
   const source = duplex.readable.getReader();
-  const read = () => source.read().catch(() => finished);
+  let asking = true;
+  const read = async () => {
+    const result = await source.read().catch(() => finished);
+    if (result.done || result.value.includes(endMarker)) asking = false;
+    return result;
+  };
   const stopped = Promise.withResolvers<typeof finished>();
   const peerClosed = Promise.withResolvers<void>();
   let next = read();
@@ -138,12 +144,13 @@ export const openSession = (duplex: Duplex, grace: number, sleep = defaultSleep)
     abort: forceEnd,
   });
 
-  return { streams: { readable, writable }, sent: () => sent, gone: peerClosed.promise, endInput, forceEnd };
+  return { streams: { readable, writable }, sent: () => sent, asks: () => asking, gone: peerClosed.promise, endInput, forceEnd };
 };
 
 export type SessionHandle = {
   readonly streams: ByteStreams;
   readonly sent: () => number;
+  readonly asks: Effect.Effect<boolean>;
   readonly gone: Effect.Effect<void>;
   readonly endInput: Effect.Effect<void>;
   readonly forceEnd: Effect.Effect<void>;
@@ -155,7 +162,7 @@ export class SessionTransport extends Context.Service<SessionTransport, { readon
       open: (duplex) =>
         Effect.context<never>().pipe(
           Effect.flatMap((context) => Effect.acquireRelease(Effect.sync(() => openSession(duplex, grace, sleepOn(context))), (session) => Effect.sync(session.endInput))),
-          Effect.map((session) => ({ streams: session.streams, sent: session.sent, gone: Effect.promise(() => session.gone), endInput: Effect.sync(session.endInput), forceEnd: Effect.sync(session.forceEnd) })),
+          Effect.map((session) => ({ streams: session.streams, sent: session.sent, asks: Effect.sync(session.asks), gone: Effect.promise(() => session.gone), endInput: Effect.sync(session.endInput), forceEnd: Effect.sync(session.forceEnd) })),
         ),
     });
 }
