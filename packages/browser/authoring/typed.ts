@@ -1,5 +1,5 @@
 import { isList, type Node, NumberText, parsed, textOf } from "@ownmcp.dev/core/json-text";
-import { decodedFurther, type Decoded, type Range, searching, spellings } from "@ownmcp.dev/core/redact";
+import { decodedFurther, type Decoded, type Range, searching, spellings, undivided } from "@ownmcp.dev/core/redact";
 
 export const typedMark = "[typed]";
 
@@ -99,22 +99,40 @@ const rowsIn = (group: ReadonlyArray<string>) => {
   return rows.filter((row) => row.length >= rowFrom);
 };
 
-const carrying = (rows: ReadonlyArray<string>) => (texts: ReadonlyArray<string>): ReadonlySet<number> => {
-  const found = new Set<number>();
-  if (rows.length === 0) return found;
-  const ones = texts.map((text) => (isOne(text.trim()) ? text.trim() : undefined));
-  for (let step = 1; step <= widestStep; step += 1) {
-    for (let from = 0; from + (rowFrom - 1) * step < ones.length; from += 1) {
-      let row = "";
-      for (let at = from, next = ones[at]; next !== undefined && rows.some((typed) => typed.includes(row + next)); next = ones[at]) {
-        row += next;
-        at += step;
+interface Row {
+  readonly value: string;
+  readonly ones: ReadonlyArray<string>;
+  readonly isWhole: boolean;
+}
+
+const headOf = (ones: ReadonlyArray<string | undefined>) => ones.slice(0, rowFrom).join("");
+
+const carrying = (rows: ReadonlyArray<Row>) => {
+  const heads = Map.groupBy(
+    rows.flatMap((row) => (row.isWhole ? [row] : row.ones.map((_, from) => ({ ...row, ones: row.ones.slice(from) })))).filter(({ ones }) => ones.length >= rowFrom && ones.every(isOne)),
+    ({ ones }) => headOf(ones),
+  );
+  return (texts: ReadonlyArray<string>): ReadonlyMap<number, string> => {
+    const found = new Map<number, string>();
+    if (heads.size === 0) return found;
+    const shown = texts.map((text) => (isOne(text.trim()) ? text.trim() : undefined));
+    for (let step = 1; step <= widestStep; step += 1) {
+      for (let from = 0; from + (rowFrom - 1) * step < shown.length; from += 1) {
+        if (shown[from] === undefined) continue;
+        const near = Array.from({ length: rowFrom }, (_, index) => shown[from + index * step]);
+        if (near.includes(undefined)) continue;
+        for (const { value, ones, isWhole } of heads.get(headOf(near)) ?? []) {
+          const other = ones.findIndex((one, index) => shown[from + index * step] !== one);
+          const length = other < 0 ? ones.length : isWhole ? 0 : other;
+          for (let index = 0; index < length; index += 1) found.set(from + index * step, isWhole ? value : (ones[index] ?? value));
+        }
       }
-      if (row.length >= rowFrom) for (let index = 0; index < row.length; index += 1) found.add(from + index * step);
     }
-  }
-  return found;
+    return found;
+  };
 };
+
+export const inRows = (values: ReadonlyArray<string>) => carrying(values.map((value) => ({ value, ones: Array.from(undivided(value) ?? value), isWhole: true })));
 
 const leavesOf = (node: Node): ReadonlyArray<string> => {
   const leaves: Array<string> = [];
@@ -152,7 +170,7 @@ const numbersOf = (turns: ReadonlyArray<Turn>) => {
   };
 };
 
-export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>, current: number | undefined, { mark, rows = [] }: { readonly mark?: string; readonly rows?: ReadonlyArray<string> } = {}): Typed => {
+export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>, current: number | undefined, { mark, rows = [] }: { readonly mark?: (text: string) => string; readonly rows?: ReadonlyArray<string> } = {}): Typed => {
   const groups = given.map((group) => group.map(spaced));
   const isKept = ({ text, number }: Turn) => number === current || text.trim().length >= laterFrom;
   const alone = groups.flatMap((group) => turnsOf(group).filter(isKept));
@@ -160,12 +178,12 @@ export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>, current: 
   const inARow = groups.filter(({ length }) => length > 1).flatMap((group) => [group, group.map((text) => text.trim())].flatMap((turns, index) => turnsOf(suffixesOf(turns, index === 0 ? "" : " ")).filter((turn) => current !== undefined || isKept(turn))));
   const joined = inARow.map(({ text }) => text);
   const numberOf = numbersOf([...alone, ...inARow, ...groups.flatMap(turnsOf)]);
-  const markOf = (text: string) => mark ?? `[typed:${numberOf(text)}]`;
+  const markOf = (text: string) => mark?.(text) ?? `[typed:${numberOf(text)}]`;
   const plain = new Set(asShown([...texts, ...texts.map((text) => text.trim()), ...joined]));
   const values = [...new Set(asShown([...texts, ...groups.flatMap((group) => [group.join(""), group.map((text) => text.trim()).join(" ")])]).flatMap(spellings))];
   const longestAt = longestIn([...plain]);
   const wholeAt = wholeIn([...plain, ...values]);
-  const inFields = carrying([...rows, ...groups.flatMap(rowsIn)].filter((row) => row.length >= rowFrom));
+  const inFields = mark === undefined ? carrying(groups.flatMap(rowsIn).map((value) => ({ value, ones: Array.from(value), isWhole: false }))) : inRows(rows);
   const long = searching(values.filter((value) => value.trim().length >= inside));
 
   const isValue = (text: string) => plain.has(text) || (text.length >= beginning && longestAt(text, 0) === text.length);
@@ -183,15 +201,15 @@ export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>, current: 
 
   const marksIn = ({ text: written, original }: Decoded): ReadonlyArray<Range & { readonly mark: string }> => {
     const text = spaced(written);
-    const found: Array<Range> = [];
+    const found: Array<Range & { readonly value?: string }> = [];
     for (const { 0: opening, index } of text.matchAll(start)) {
       const at = index + opening.length;
       for (const length of [...beginningAt(text, at), ...wholeAt(text, at).filter((whole) => endsAt(text, at + whole))]) found.push({ start: at, end: at + length });
     }
     found.push(...long(text));
     const all = [...text.matchAll(words)];
-    for (const at of inFields(all.map(([word]) => word))) found.push({ start: all[at]?.index ?? 0, end: (all[at]?.index ?? 0) + 1 });
-    return found.map((range) => ({ ...original(range), mark: markOf(text.slice(range.start, range.end)) }));
+    for (const [at, value] of inFields(all.map(([word]) => word))) found.push({ start: all[at]?.index ?? 0, end: (all[at]?.index ?? 0) + (all[at]?.[0].length ?? 0), value });
+    return found.map((range) => ({ ...original(range), mark: markOf(range.value ?? text.slice(range.start, range.end)) }));
   };
 
   const inText = (text: string): string | undefined => {
@@ -218,13 +236,14 @@ export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>, current: 
   const inName = (name: string) => (fieldName.test(name) ? name : (inText(name) ?? typedMark));
 
   const withoutRows = (node: Node): Node => {
-    const hidden = typeof node === "object" ? inFields(leavesOf(node)) : new Set<number>();
+    const hidden = typeof node === "object" ? inFields(leavesOf(node)) : new Map<number, string>();
     if (hidden.size === 0) return node;
     let leaf = -1;
     const copied = (at: Node): Node => {
       if (at !== null && typeof at === "object" && !(at instanceof NumberText)) return isList(at) ? at.map(copied) : Object.fromEntries(Object.entries(at).map(([name, value]) => [name, copied(value)]));
       leaf += 1;
-      return hidden.has(leaf) ? markOf(at instanceof NumberText ? at.source : String(at)) : at;
+      const value = hidden.get(leaf);
+      return value === undefined ? at : markOf(value);
     };
     return copied(node);
   };

@@ -29,7 +29,38 @@ const go = () => ask("/words?pin=" + secrets.code + "&password=" + encodeURIComp
     return ask("/nowhere/" + encodeURIComponent(secrets.words) + "?again=" + secrets.bearer, { "x-note": secrets.code + " " + secrets.csrf });
   });`;
 
+const six = (attributes: string, wraps: (input: string) => string, more = "") => `<h1>Morgenlatte</h1><main>${"123456".replace(/\d/gu, (digit) => wraps(`<input ${attributes.replace("$", digit)}>`))}</main>${sixSent}${more}`;
+
+const sixSent = `<script>
+  const start = (root, fields) => {
+    const done = () => {
+      const token = fields.map(({ value }) => value).join("");
+      if (token.length === 6) void fetch("/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ word: "${person.word}", value: token }) }).then(() => {
+        for (const field of fields) field.value = "";
+        document.querySelector("h1").textContent = "Welcome";
+      });
+    };
+    root.addEventListener("input", ({ target }) => { target.value = target.value.slice(-1); fields[fields.indexOf(target) + 1]?.focus(); done(); });
+    root.addEventListener("paste", (event) => { event.preventDefault(); [...event.clipboardData.getData("text/plain")].forEach((digit, at) => { fields[at].value = digit; }); done(); });
+    document.addEventListener("go", () => fields[0].focus());
+  };
+  const inputs = [...document.querySelectorAll("input")];
+  if (inputs.length > 0) start(document, inputs);
+</script>`;
+
+const closedFields = { tick: `<label><input type="checkbox"> I am human</label>`, slider: `<input type="range" value="0">`, card: `<form><input autocomplete="cc-number"><input autocomplete="cc-exp-month"><input autocomplete="cc-exp-year"><input autocomplete="cc-csc"></form>` };
+
+const closedPage = (name: keyof typeof closedFields) => `<h1>Morgenlatte</h1><x-box id="box" style="display:block;width:400px;height:60px"></x-box><script>
+  const root = document.querySelector("#box").attachShadow({ mode: "closed", delegatesFocus: true });
+  root.innerHTML = ${JSON.stringify(closedFields[name])};
+  root.firstChild.style.cssText = "display:block;width:400px;height:60px";
+  window.first = root.querySelector("input");
+  root.addEventListener("input", () => fetch("/keep").then(() => document.querySelector("h1").textContent = "Welcome"));
+</script>`;
+
 const html = (body: string) => new Response(`<!doctype html><title>Morgenlatte</title>${body}`, { headers: { "content-type": "text/html", "set-cookie": `li_at=${secrets.cookie}; Path=/; HttpOnly` } });
+
+const tone = Buffer.concat([Buffer.from("52494646a4d4030057415645666d74201000000001000100401f0000401f00000100080064617461"+"80d40300", "hex"), Buffer.alloc(250_000, 128)]);
 
 const answers: { readonly [path: string]: () => Response } = {
   "/": () => new Response(""),
@@ -47,6 +78,27 @@ const answers: { readonly [path: string]: () => Response } = {
       else target.nextElementSibling.focus();
     });</script>`),
   "/check": () => Response.json({ isRight: true }),
+  "/six/plain": () => html(six(`inputmode="numeric" aria-label="Please enter OTP character $"`, (input) => input)),
+  "/six/deep": () => html(six(`maxlength="1" aria-label="Digit $"`, (input) => `<div><div>${input}</div></div>`)),
+  "/six/side": () => html(six(`maxlength="1" aria-label="Digit $"`, (input) => input)),
+  "/six/shadow": () => html(`<h1>Morgenlatte</h1><one-time-code></one-time-code>${sixSent}<script>
+    const root = document.querySelector("one-time-code").attachShadow({ mode: "open" });
+    root.innerHTML = "<div>" + "<input maxlength=1>".repeat(6) + "</div>";
+    start(root, [...root.querySelectorAll("input")]);
+  </script>`),
+  "/drawn": () => html(`<h1>Morgenlatte</h1><input autocomplete="one-time-code"><div id="cells">${"<div></div>".repeat(6)}</div><script>
+    addEventListener("input", ({ target: { value } }) => {
+      [...document.querySelector("#cells").children].forEach((cell, at) => cell.textContent = value[at] ?? "");
+      if (value.length === 6) document.querySelector("h1").textContent = "Welcome";
+    });
+  </script>`),
+  "/closed/tick": () => html(closedPage("tick")),
+  "/closed/slider": () => html(closedPage("slider")),
+  "/closed/card": () => html(closedPage("card")),
+  "/player": () => html(`<h1>Morgenlatte</h1><audio id="box" controls src="/tone" style="width:400px"></audio><script>addEventListener("input", () => document.querySelector("h1").textContent = "Welcome");</script>`),
+  "/tone": () => new Response(tone, { headers: { "content-type": "audio/wav" } }),
+  "/settings": () => html(`<h1>Welcome</h1><form><label><input type="checkbox" name="save_password" value="true" checked> Keep me</label><input type="radio" name="otp_channel" value="email"><input type="submit" id="password-submit" value="Change password"></form><p>Change password every year</p>
+    <script>void fetch("/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "ada@shop.example", isNew: true }) });</script>`),
   "/beside": () => html(`<main><h1>Morgenlatte</h1></main><script>document.body.append(Object.assign(document.createElement("iframe"), { src: location.href.replace("127.0.0.1", "localhost").replace("beside", "sign-in") }));</script>`),
   "/pay": () => html(`<form><input name="n1"><input name="n3" autocomplete="cc-number"><input name="k2" autocomplete="cc-csc"><input name="word"></form>
     <script>addEventListener("input", () => parent.postMessage([...document.querySelectorAll("input")].map(({ value }) => value), "*"));</script>`),
@@ -100,14 +152,16 @@ type Beside = (browser: Effect.Success<ReturnType<typeof started>>, page: Effect
 interface Person {
   readonly acts: Beside;
   readonly when: "during" | "before";
+  readonly earlier?: string;
 }
 
-const played = (address: string, inputs: (after: string) => ReadonlyArray<AuthorInput | ((after: string) => AuthorInput)>, masksEarlier: (found: Masking) => Effect.Effect<void, unknown>, { acts, when }: Person = { acts: () => Effect.void, when: "during" }) =>
+const played = (address: string, inputs: (after: string) => ReadonlyArray<AuthorInput | ((after: string) => AuthorInput)>, masksEarlier: (found: Masking) => Effect.Effect<void, unknown>, { acts, when, earlier = "" }: Person = { acts: () => Effect.void, when: "during" }) =>
   Effect.gen(function* () {
     const server = yield* served;
     const origin = `http://127.0.0.1:${server.port}`;
     const browser = yield* started(yield* data);
     const page = yield* opened(browser, origin);
+    yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(earlier)}`);
     const tab: Tab = { generation: browser, current: Effect.succeed(Option.some(browser)), target: page.targetId, origin };
     return yield* seated(tab, { root: yield* data }, (post) =>
       Effect.gen(function* () {
@@ -232,6 +286,13 @@ describe("what a person types into a password or code field", () => {
     expect(steps.map(({ names }) => names.filter((name) => name.startsWith("Signed in with")))).toEqual([[], [expect.stringMatching(/^Signed in with \[redacted:known/u)]]);
   }, 120_000);
 
+  test("and that stood in the page before the first action is known, whatever names the elements of that page have", async () => {
+    const earlier = `${["enteredBefore", "enteredSeen", "enteredClosed"].map((id) => `<p id="${id}"></p>`).join("")}<input type="password" value="${person.password}">`;
+    const { steps } = await run(played("/welcome", () => [shown], () => Effect.void, { acts: () => Effect.void, when: "during", earlier }));
+    expect(steps.at(-1)?.names).toEqual(expect.arrayContaining(["Welcome", expect.stringMatching(/^\[redacted:known.* harbor$/u)]));
+    expect(JSON.stringify(steps)).not.toContain(person.password);
+  }, 120_000);
+
   test("leaves no text in the recording when the page keeps the field closed", async () => {
     const { steps, entries } = await run(played("/closed", () => [{ action: "wait", upTo: 6000, target: { role: "heading", name: "Welcome" } }], () => Effect.void, { acts: (browser, { sessionId }) => typesIn(sessionId, browser, false, signsIn.slice(0, 1)), when: "during" }));
     expect(steps.map(({ disposition }) => disposition)).toEqual(["complete", "lost"]);
@@ -248,13 +309,77 @@ describe("what a person types into a password or code field", () => {
     const { steps, entries } = await run(played("/long", () => [welcomed], () => Effect.void, { acts: (browser, { evaluate, sessionId }) => Effect.all([Effect.sleep(Duration.millis(700)), evaluate(`document.querySelector("input").focus()`), browser.call("Input.insertText", { text: typed }, sessionId)]), when: "during" }));
     expect(steps.at(-1)?.disposition).toBe(disposition);
     const all = JSON.stringify([steps, entries]);
-    expect([all.includes(typed.slice(0, 20)), all.includes(typed.slice(-12)), all.includes("isKept")]).toEqual([false, false, disposition === "complete"]);
+    expect([all.includes(typed.slice(0, 20)), all.includes(typed.slice(-12)), /isKept[\\"]*:true/u.test(all)]).toEqual([false, false, disposition === "complete"]);
   }, 120_000);
 
   test("stands in no role of a field that an assistant types into, not even its beginning", async () => {
     const { entries } = await run(played("/named", () => [(after) => ({ action: "type", after, target: { selector: "#note" }, text: "harbor" })], () => Effect.void));
     const all = JSON.stringify(entries);
     expect([all.includes(secrets.words.slice(0, 8)), entries.length]).toEqual([false, 2]);
+  }, 120_000);
+
+  const sentTo = (entries: ReadonlyArray<ReadonlyArray<StoredEntry>>, path: string) =>
+    entries.flat().flatMap(({ kind, detail, sent: body }) => (kind === "request" && String(Reflect.get(Object(detail), "address")).endsWith(path) && body !== undefined && "text" in body ? [String(body.text)] : []));
+
+  const sixIn = (way: "typed" | "pasted"): Beside => (browser, { sessionId }) =>
+    Effect.gen(function* () {
+      const runs = (expression: string) => browser.call("Runtime.evaluate", { expression, userGesture: true }, sessionId);
+      yield* Effect.sleep(Duration.millis(700));
+      yield* runs(`document.dispatchEvent(new Event("go"))`);
+      if (way === "typed") for (const text of person.code) yield* Effect.andThen(browser.call("Input.insertText", { text }, sessionId), Effect.sleep(Duration.millis(60)));
+      else yield* runs(`(() => { const clipboardData = new DataTransfer(); clipboardData.setData("text/plain", ${JSON.stringify(person.code)}); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true, composed: true })); })()`);
+    });
+
+  test.each([
+    ["fields that name no length", "/six/plain", "typed"],
+    ["fields in two elements of their own", "/six/deep", "typed"],
+    ["fields of an open component", "/six/shadow", "typed"],
+    ["fields that the page fills after a paste", "/six/side", "pasted"],
+  ] as const)("in %s is one code, in the request and in the list", async (_, address, way) => {
+    const { steps, entries } = await run(played(address, () => [welcomed, shown], () => Effect.void, { acts: sixIn(way), when: "during" }));
+    expect(sentTo(entries, "/check")).toEqual([expect.stringMatching(/^\{"word":"harbor","value":"\[redacted:known[^"]*"\}$/u)]);
+    expect([steps.at(-1)?.names.includes("Welcome"), JSON.stringify([steps, entries]).includes(person.code)]).toEqual([true, false]);
+  }, 120_000);
+
+  test("stands in no list when the page draws each digit in an element of its own", async () => {
+    const acts: Beside = (browser, { sessionId }) => Effect.andThen(Effect.sleep(Duration.millis(700)), Effect.andThen(browser.call("Runtime.evaluate", { expression: `document.querySelector("input").focus()` }, sessionId), browser.call("Input.insertText", { text: person.code }, sessionId)));
+    const { steps } = await run(played("/drawn", () => [welcomed, shown], () => Effect.void, { acts, when: "during" }));
+    const names = steps.at(-1)?.names ?? [];
+    expect([names.filter((name) => /^\d$/u.test(name)), names.filter((name) => name.startsWith("[redacted:known")).length]).toEqual([[], 6]);
+  }, 120_000);
+
+  test.each([
+    ["a tick in a closed component", "/closed/tick"],
+    ["a slider in a closed component", "/closed/slider"],
+    ["the time line of a player", "/player"],
+  ])("is not meant by %s, so the recording and the list stay", async (_, address) => {
+    const { steps } = await run(played(address, () => [(after) => ({ action: "click", after, target: { selector: "#box" } }), welcomed, shown], () => Effect.void));
+    expect(steps.map(({ action, disposition }) => [action, disposition])).toEqual(["navigate", "click", "wait", "snapshot"].map((action) => [action, "complete"]));
+    expect(steps.at(-1)?.names).toContain("Welcome");
+  }, 120_000);
+
+  const Remote = Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ objectId: Schema.String }) }));
+  const Node = Schema.decodeUnknownEffect(Schema.Struct({ node: Schema.Struct({ backendNodeId: Schema.Number }) }));
+  const Frames = Schema.decodeUnknownEffect(Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ id: Schema.String }) }) }));
+
+  test("is meant when Chrome fills a field of a closed component, so no text stays", async () => {
+    const acts: Beside = (browser, { sessionId }) =>
+      Effect.gen(function* () {
+        yield* Effect.sleep(Duration.millis(700));
+        const { result } = yield* Effect.flatMap(browser.call("Runtime.evaluate", { expression: "window.first" }, sessionId), Remote);
+        const { node } = yield* Effect.flatMap(browser.call("DOM.describeNode", { objectId: result.objectId }, sessionId), Node);
+        const { frameTree } = yield* Effect.flatMap(browser.call("Page.getFrameTree", {}, sessionId), Frames);
+        yield* browser.call("Autofill.trigger", { fieldId: node.backendNodeId, frameId: frameTree.frame.id, card: { number: payer.card.replaceAll(" ", ""), name: "Ada", expiryMonth: "04", expiryYear: "2031", cvc: payer.check } }, sessionId);
+      });
+    const { steps } = await run(played("/closed/card", () => [welcomed, shown], () => Effect.void, { acts, when: "during" }));
+    expect(steps.map(({ disposition, names }) => [disposition, names.length])).toEqual([["complete", 0], ["lost", 0], ["lost", 0]]);
+  }, 120_000);
+
+  test("is not the value of a box, a choice or a button, so these stay readable", async () => {
+    const { steps, entries } = await run(played("/settings", () => [shown], () => Effect.void));
+    expect(sentTo(entries, "/check")).toEqual([`{"email":"ada@shop.example","isNew":true}`]);
+    expect(steps.at(-1)?.names).toEqual(expect.arrayContaining(["Change password", "Change password every year"]));
+    expect(JSON.stringify(entries)).toContain(`{\\"isRight\\":true}`);
   }, 120_000);
 
   const typesEach = Array.from(person.code, (text, at) => (after: string): AuthorInput => ({ action: "type", after, target: { selector: `#d${at}` }, text }));

@@ -262,7 +262,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
     return isMasked && taught.learnt() !== undefined;
   });
 
-  const shows = (read: PageRead) => Effect.suspend(() => (taught.late().length > 0 ? Effect.succeed(undefined) : Effect.flatMap(redacting, ({ page }) => structureOf(read, page))));
+  const shows = (read: PageRead) => Effect.suspend(() => (taught.late().length > 0 ? Effect.succeed(undefined) : Effect.flatMap(redacting, (redacted) => structureOf(read, redacted))));
 
   const recording = (input: AuthorInput, bound: Bound, restore: Restore) =>
     Effect.gen(function* () {
@@ -282,6 +282,13 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
       let navigation: { readonly loader: string; readonly address: string } | undefined;
       const begins = Effect.flatMap(Clock.currentTimeMillis, (at) => Effect.sync(() => void (startedAt ??= at)));
 
+      let isMasked = true;
+      const observes = (observed: Observed) =>
+        Effect.flatMap(masks, (done) => {
+          isMasked = done;
+          return opened.observed(done ? observed : { ...observed, closed: "lost" });
+        });
+
       const recorder = yield* record({
         generation: tab.generation,
         target: tab.target,
@@ -292,16 +299,15 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
         custodians,
         marks,
         taught,
-        sink: { request: opened.request, cookie: opened.cookie, observed: opened.observed, stopped: opened.stopped },
+        sink: { request: opened.request, cookie: opened.cookie, observed: observes, stopped: opened.stopped },
       }).pipe(restore, Effect.exit);
 
       const stops = Effect.gen(function* () {
         const at = startedAt ?? (yield* Clock.currentTimeMillis);
-        const held = yield* Effect.exit(Exit.isFailure(recorder) ? Effect.succeed<Kept>({ disposition: "complete" }) : Effect.map(recorder.value.end({ startedAt: at, listeners: [], ...(navigation === undefined ? {} : { navigation }) }), keptOf));
+        const held = yield* Effect.exit(Exit.isFailure(recorder) ? Effect.map(masks, (done): Kept => ({ disposition: done ? "complete" : "lost" })) : Effect.map(recorder.value.end({ startedAt: at, listeners: [], ...(navigation === undefined ? {} : { navigation }) }), (receipt): Kept => (isMasked ? keptOf(receipt) : { disposition: "lost" })));
         return (ending: Ending) =>
           opened.outcome(ending).pipe(
             Effect.andThen(held),
-            Effect.flatMap((kept) => Effect.map(masks, (isMasked): Kept => (isMasked ? kept : { disposition: "lost" }))),
             Effect.tap(() => opened.end),
             Effect.match({
               onFailure: ({ cause }): Kept => ({ disposition: cause === "unreadable" || cause === "diskFull" ? "pending" : "lost" }),

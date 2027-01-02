@@ -341,7 +341,9 @@ const redirectCodes = (text: string): ReadonlyArray<Mark> =>
     });
   });
 
-const spokenCode = /(?:code|(?<![\p{L}\p{N}])(?:pin|otp|tan))(?![\p{L}\p{N}])[^\p{N}\r\n"]{0,24}(?<![\p{N}.,])(\p{N}{3}[ -]?\p{N}{3}|\p{N}{7,8})(?![\p{N}])/giu;
+const ordinaryCode = String.raw`(?:post|postal|zip|bar|(?<!\p{L})(?:qr|hs)|product|country|area|error|status)[ _-]?`;
+
+const spokenCode = new RegExp(String.raw`(?:(?<!${ordinaryCode})code|(?<![\p{L}\p{N}])(?:pin|otp|tan))(?![\p{L}\p{N}])[^\p{N}\r\n"]{0,24}(?<![\p{N}.,])(\p{N}{3}[ -]?\p{N}{3}|\p{N}{7,8})(?![\p{N}])`, "giu");
 
 const spokenCodes = (text: string): ReadonlyArray<Mark> =>
   [...text.matchAll(spokenCode)].map(({ 0: whole, 1: code = "", index }): Mark => ({ start: index + whole.length - code.length, end: index + whole.length, rule: "shape" }));
@@ -864,8 +866,6 @@ export const serialized = (copy: RedactedJson) => JSON.stringify(copy) as Redact
 
 export const clip = (text: RedactedText, maxBytes: number) => text.slice(0, new TextEncoder().encodeInto(text, new Uint8Array(maxBytes)).read) as RedactedText;
 
-export const withoutEnd = (text: RedactedText, characters: number) => text.slice(0, Math.max(0, text.length - characters)) as RedactedText;
-
 export type Credential = { readonly value: string; readonly identified: boolean; readonly isCode?: true };
 
 const base64 = (bytes: Uint8Array) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
@@ -963,6 +963,56 @@ const opensInList = /(?:(?:["']\s*:|=|\[)\s*|,)$/u;
 
 const closesInList = /^\s*[,;}\]]/u;
 
+const stands = (text: string, start: number, end: number, isInside: boolean) => {
+  const [before, after] = [text.slice(Math.max(0, start - around), start), text.slice(end, end + around)];
+  return (opens.test(before) && closes.test(after)) || (opensInList.test(before) && closesInList.test(after)) || (isInside && !/[\p{L}\p{N}]$/u.test(before) && !/^[\p{L}\p{N}]/u.test(after));
+};
+
+const between = /[ \u00a0\u2007\u202f\u2011-]/gu;
+
+const codeEnd = 10;
+
+const isOfWord = (text: string, at: number) => /^[\p{L}\p{N}]$/u.test(text.charAt(at));
+
+export const withoutGaps = (value: string) => value.replace(between, "");
+
+export const undivided = (value: string): string | undefined => {
+  const code = withoutGaps(value);
+  return /^[\p{L}\p{N}]+$/u.test(code) && code.length >= codeSeed && code.length <= codeEnd ? code : undefined;
+};
+
+const codesOf = (values: ReadonlyArray<string>) => new Set(values.flatMap((value) => undivided(value) ?? []));
+
+const dividedFrom = (text: string, start: number, isWanted: (code: string, end: number, isDivided: boolean) => boolean) => {
+  let [code, isDivided] = ["", false];
+  for (let at = start; at < text.length && code.length <= codeEnd; at += 1) {
+    if (isOfWord(text, at)) {
+      code += text[at];
+      if (!isOfWord(text, at + 1) && isWanted(code, at + 1, isDivided)) return at + 1;
+    } else if (withoutGaps(text.charAt(at)) === "" && isOfWord(text, at + 1)) isDivided = true;
+    else return undefined;
+  }
+  return undefined;
+};
+
+const startingWith = (codes: ReadonlySet<string>) => {
+  const firsts = new Uint8Array(0x10000);
+  for (const code of codes) firsts[code.charCodeAt(0)] = 1;
+  return (text: string, start: number) => firsts[text.charCodeAt(start)] === 1 && !isOfWord(text, start - 1);
+};
+
+const dividing = (values: ReadonlyArray<string>) => {
+  const codes = codesOf(values);
+  const isStart = startingWith(codes);
+  return function* (text: string): Generator<Range> {
+    if (codes.size === 0) return;
+    for (let start = 0; start <= text.length - codeSeed; start += 1) {
+      const end = isStart(text, start) ? dividedFrom(text, start, (code, at, isDivided) => isDivided && codes.has(code) && stands(text, start, at, code.length >= insideFrom)) : undefined;
+      if (end !== undefined) yield { start, end };
+    }
+  };
+};
+
 const standingAlone = (codes: ReadonlyArray<string>) => {
   const [inside, lengths, starts] = [new Map<string, boolean>(), new Map<string, Set<number>>(), new Uint8Array(0x10000)];
   for (const code of codes) for (const written of spellings(code)) {
@@ -971,10 +1021,6 @@ const standingAlone = (codes: ReadonlyArray<string>) => {
     lengths.set(key, (lengths.get(key) ?? new Set()).add(written.length));
     starts[firstTwo(written, 0)] = 1;
   }
-  const stands = (text: string, start: number, end: number, isInside: boolean) => {
-    const [before, after] = [text.slice(Math.max(0, start - around), start), text.slice(end, end + around)];
-    return (opens.test(before) && closes.test(after)) || (opensInList.test(before) && closesInList.test(after)) || (isInside && !/[\p{L}\p{N}]$/u.test(before) && !/^[\p{L}\p{N}]/u.test(after));
-  };
   return function* (text: string): Generator<Range> {
     if (inside.size === 0) return;
     for (let start = 0; start <= text.length - codeSeed; start += 1) {
@@ -1001,8 +1047,56 @@ export const memoryCustodian = (id: string, credentials: ReadonlyArray<Credentia
   ];
   const written = searching([...new Set(values.flatMap(spellings))]);
   const holding = holdingOne([...new Set([...values, ...codes].filter((value) => value.length >= runFloor).flatMap(bytesOf))]);
-  const find = (text: string) => readings(text).flatMap(({ text: read, original }) => [...written(read), ...holding(read), ...alone(read)].map(original));
+  const divided = dividing([...values, ...codes]);
+  const find = (text: string) => readings(text).flatMap(({ text: read, original }) => [...written(read), ...holding(read), ...alone(read), ...divided(read)].map(original));
   return { id, find: (text) => Effect.sync(() => (credentials.length === 0 ? [] : find(text))) };
+};
+
+const widestSpelling = 12;
+
+const beginning = 3;
+
+const unfinished = [/(?:%(?:25)*[\da-f]?|\\+(?:u[\da-f]{0,3}|x[\da-f]?)?|&[#\w]{0,8})$/iu, /(?:%(?:25)*[\da-f]{2}){1,3}(?:%(?:25)*[\da-f]?)?$/iu];
+
+const endings = (text: string) => {
+  const once = unfinished.map((end) => text.replace(end, ""));
+  return [...new Set([text, ...once, ...once.flatMap((rest) => unfinished.map((end) => rest.replace(end, "")))])];
+};
+
+const isAscending = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
+
+const beginningOne = (values: ReadonlyArray<string>) => {
+  const sorted = [...new Set(values)].toSorted(isAscending);
+  return (text: string) => {
+    let [low, high] = [0, sorted.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if ((sorted[middle] ?? "") < text) low = middle + 1;
+      else high = middle;
+    }
+    return sorted[low]?.startsWith(text) === true;
+  };
+};
+
+export const withoutBeginning = (values: ReadonlyArray<string>) => {
+  const all = [...new Set(values.flatMap((value) => [value, unquoted(value), ...bytesOf(value).flatMap(coresOf)]))].filter((value) => value !== "");
+  const codes = codesOf(values);
+  const longest = all.reduce((most, { length }) => Math.max(most, length), 0);
+  const [firsts, begins, isStart] = [new Set(all.map(([first]) => first)), beginningOne(all), startingWith(codes)];
+  const beginsCode = beginningOne([...codes]);
+  const startIn = (text: string) => {
+    for (let at = Math.max(0, text.length - longest); at <= text.length - beginning; at += 1) if ((firsts.has(text[at]) && begins(text.slice(at))) || (isStart(text, at) && dividedFrom(text, at, (code, end) => end === text.length && code.length >= beginning && beginsCode(code)) !== undefined)) return at;
+    return undefined;
+  };
+  return (text: RedactedText): RedactedText => {
+    const from = Math.max(0, text.length - widestSpelling * longest);
+    const tail = text.slice(from);
+    const starts = endings(tail).flatMap(readings).flatMap(({ text: read, original }) => {
+      const found = endings(read).flatMap((whole) => startIn(whole) ?? []);
+      return found.length === 0 ? [] : [original({ start: Math.min(...found), end: read.length }).start];
+    });
+    return starts.length === 0 ? text : (text.slice(0, from + Math.min(...starts)) as RedactedText);
+  };
 };
 
 const cookieFloor = 8;

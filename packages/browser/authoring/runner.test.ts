@@ -1367,6 +1367,26 @@ describe("the binding of an action", () => {
     expect(seen).toEqual({ open: [true], late: [], after: false });
   });
 
+  test.each([
+    ["the earlier actions cannot be masked", () => {}, { masksEarlier: () => Effect.fail("no") }, "lost"],
+    ["its memory is full", (taught: ReturnType<typeof makeTaught>) => taught.misses(), {}, "lost"],
+    ["nothing was missed", () => {}, {}, "complete"],
+  ] as const)("stores the same word as its receipt when %s", async (_, misses, options, word) => {
+    const seen = await run(
+      at({}, ({ runner, session: own, entries }) =>
+        Effect.gen(function* () {
+          const taught = makeTaught();
+          taught.add({ credentials: [{ value: "a name of this shop", identified: true }], isNamed: () => false });
+          misses(taught);
+          const act = yield* runner({ taught, ...options });
+          const { capture } = yield* act(changing.click(own));
+          return [capture.disposition, closedOf(yield* entries(capture.id))];
+        }),
+      ),
+    );
+    expect(seen).toEqual([word, word === "lost" ? "lost" : "ended"]);
+  });
+
   const refused = (method: string) => Effect.fail(new Refused({ method, detail: "" }));
   const asksForCookies = "Storage.getCookies undefined";
   const hearsInFrame = "Runtime.addBinding of a frame";

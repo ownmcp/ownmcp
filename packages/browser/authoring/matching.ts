@@ -3,11 +3,10 @@ import { Effect } from "effect";
 import { credentialNames } from "./names.ts";
 import { NoPicture } from "./no-picture.ts";
 import type { Pause } from "./pause.ts";
-import type { Copied } from "./snapshot.ts";
+import type { Shown } from "./snapshot.ts";
 
-export interface Compared {
+export interface Compared extends Shown {
   readonly comparison: Comparison;
-  readonly page: Copied;
 }
 
 const unavailable = new NoPicture({ reason: "comparison" });
@@ -20,7 +19,7 @@ const invisible = /[\s\p{Default_Ignorable_Code_Point}]+/gu;
 
 const withoutSpaces = (text: string) => text.replace(invisible, "");
 
-export const makeMatching = ({ comparison, page }: Compared, pause: Pause) =>
+export const makeMatching = ({ comparison, page, rows }: Compared, pause: Pause) =>
   Effect.gen(function* () {
     if (comparison._tag === "Unavailable") return yield* unavailable;
     const known = new Map<string, string>();
@@ -46,6 +45,10 @@ export const makeMatching = ({ comparison, page }: Compared, pause: Pause) =>
           return found;
         });
       });
+    const rowsAmong = (texts: ReadonlyArray<string>) => {
+      const shown = [...texts.entries()].filter(([, text]) => withoutSpaces(text) !== "");
+      return [...rows(shown.map(([, text]) => text)).keys()].flatMap((at) => shown[at]?.[0] ?? []);
+    };
     const copyOf = (read: string) =>
       Effect.gen(function* () {
         const before = read === "" ? "" : known.get(read);
@@ -62,7 +65,7 @@ export const makeMatching = ({ comparison, page }: Compared, pause: Pause) =>
         const read = text.replace(/\s+/gu, " ").trim();
         return Effect.map(copyOf(read), (copy) => copy !== read);
       },
-      inNeighbours: (texts: ReadonlyArray<string>) => Effect.map(Effect.all([overlapped(texts), overlapped(texts.map(withoutSpaces))]), (found) => new Set(found.flat())),
+      inNeighbours: (texts: ReadonlyArray<string>) => Effect.map(Effect.all([overlapped(texts), overlapped(texts.map(withoutSpaces))]), (found) => new Set([...found.flat(), ...rowsAmong(texts)])),
       isSecretName: (name: string, value: string) =>
         Effect.gen(function* () {
           if (name === "") return false;

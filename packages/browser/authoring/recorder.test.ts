@@ -2186,16 +2186,16 @@ describe("a credential in a recording", () => {
     expect(textOf(requests[0]?.received)).toBe(`{"sid":"[redacted:known]","theme":"dark"}`);
   });
 
-  test("leaves method and status alone when there are too many to compare", async () => {
+  test("keeps the names alone and is lost when there are too many to compare", async () => {
     const large = Array.from({ length: 9 }, (_, index) => ({ id: `${index}`, frame: "child", headers: { "x-handle": `${index}${"k".repeat(mebibyte)}` } }));
-    const { requests } = await recorded({}, [{ id: "r", body: `{"a":1}` }, ...large]);
-    expect(requests.map(({ address, received: { state } }) => [address, state])).toEqual([[null, "unavailable"]]);
+    const { requests, receipt, observed } = await recorded({}, [{ id: "r", body: `{"a":1}` }, ...large]);
+    expect([receipt.closed, observed?.closed, requests.map(({ received: body }) => textOf(body)?.replace(/:[a-z]{5}:/u, ":"))]).toEqual(["lost", "lost", [`{"a":"[value:short]"}`]]);
   });
 
-  test("leaves method and status alone when a cookie has more levels of encoding than are read", async () => {
+  test("keeps the names alone and is lost when a cookie has more levels of encoding than are read", async () => {
     const deep = Array.from({ length: 8 }).reduce<string>((text) => encodeURIComponent(text), "a b");
-    const { requests } = await recorded({}, [{ id: "r", headers: { Cookie: `state=${deep}` }, body: `{"a":1}` }]);
-    expect(requests.map(({ address, received: { state } }) => [address, state])).toEqual([[null, "unavailable"]]);
+    const { requests, receipt, observed } = await recorded({}, [{ id: "r", headers: { Cookie: `state=${deep}` }, body: `{"a":1}` }]);
+    expect([receipt.closed, observed?.closed, requests.map(({ received: body }) => textOf(body)?.replace(/:[a-z]{5}:/u, ":"))]).toEqual(["lost", "lost", [`{"a":"[value:short]"}`]]);
   });
 
   test("leaves method and status alone from the request on where the comparison stops", async () => {

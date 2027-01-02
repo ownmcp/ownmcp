@@ -8,7 +8,7 @@ import { bodyLimits, kindOf, textIn } from "./body.ts";
 import { type Candidate, candidateOf } from "./candidates.ts";
 import { makeCompared } from "./compared.ts";
 import { type Asking, makeCookies } from "./cookies.ts";
-import { answering, hearing } from "./entered.ts";
+import { answering, hearing, looksInside } from "./entered.ts";
 import { declaresBody, typeOf } from "./headers.ts";
 import { heldIn, type Hop, makeHops } from "./hops.ts";
 import { makeMarks, markerOf, type Marks } from "./marks.ts";
@@ -207,7 +207,8 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const followsFields = (event: Event) =>
       Effect.suspend(() => {
         if (!scope.hears(event)) return Effect.void;
-        taught.entered.see(event);
+        const doubt = taught.entered.see(event);
+        if (doubt !== undefined) return FiberSet.run(work, looksInside(generation.call, doubt));
         return event.method === "Page.frameNavigated" && event.sessionId !== undefined ? FiberSet.run(work, hearsAgain(event.sessionId)) : Effect.void;
       });
     const lane = yield* Semaphore.make(atOnce);
@@ -320,7 +321,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
 
     let [isLeft, missing] = [false, 0];
     const lastWord = (of: string) =>
-      inTime(of, Effect.andThen(Effect.catchTag(joining(of, true, false), "Refused", () => Effect.void), Effect.andThen(generation.call("Runtime.evaluate", { expression: "0" }, of), documentOf(of)))).pipe(
+      inTime(of, Effect.andThen(Effect.catchTag(joining(of, true, false), "Refused", () => Effect.void), Effect.andThen(Effect.andThen(proofs.hasDocument(of) ? generation.call(hearing.method, hearing.params, of) : Effect.void, generation.call("Runtime.evaluate", { expression: "0" }, of)), documentOf(of)))).pipe(
         Effect.map((document) => proofs.ends(of, document)),
         Effect.ignore,
       );
@@ -385,24 +386,25 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       return missing + posted.missing() + tabs.unheard() + skipped + (isCaughtUp ? 0 : 1) + (cookies.isRead() ? 0 : 1);
     });
 
-    const established = (isLost: boolean) => Effect.gen(function* () {
+    const learns = Effect.gen(function* () {
       const learnt = yield* compared.credentials(hops.list());
       taught.reads(!isForgotten && cookies.isRead());
-      const guarded = cookies.guarded();
-      if (learnt === undefined || guarded === undefined) {
-        if (!isForgotten) taught.misses();
-        return undefined;
-      }
+      const guarded = cookies.guarded() ?? [];
+      if (!isForgotten && (!learnt.isWhole || cookies.guarded() === undefined)) taught.misses();
       const held = new Set(guarded);
-      taught.add({ credentials: [...learnt.credentials, ...guarded.map((value) => ({ value, identified: true }))], isNamed: (value) => held.has(value) || learnt.isNamed(value) });
-      const known = taught.learnt(isLost);
-      if (known === undefined) return undefined;
+      if (!isForgotten) taught.add({ credentials: [...learnt.credentials, ...guarded.map((value) => ({ value, identified: true }))], isNamed: (value) => held.has(value) || learnt.isNamed(value) });
+      return taught.learnt() !== undefined;
+    });
+
+    const established = (isLost: boolean) => Effect.gen(function* () {
+      if (isForgotten) return undefined;
+      const known = taught.known();
       const comparison = yield* establish([own, ...required], [memoryCustodian(own, known.credentials), ...(yield* custodians)]);
       if (comparison._tag === "Unavailable") return undefined;
       const marks = isLost ? makeMarks() : options.marks;
       const marker = markerOf(marks, known.isNamed);
       const masked = yield* Effect.orElseSucceed(Effect.forEach(typed, (text) => redact(text, comparison, credentialNames, marker)), () => undefined);
-      return masked === undefined ? undefined : observing({ comparison, marker, marks, typed: taught.entered.hides(typedText([typed, masked], types ? typed.length : undefined)), cookies });
+      return masked === undefined ? undefined : observing({ comparison, marker, marks, typed: taught.entered.hides(typedText([typed, masked], types ? typed.length : undefined), marker), cookies });
     });
 
     const isBefore = ({ source, loader, document }: Hop) => scope.document() !== frame.loaderId && (source === "page" ? loader : document) !== scope.document();
@@ -413,7 +415,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         const list = [...hops.list()];
         const positions = batchesIn(list);
         const { evidence, proposed } = attribute(list, positions, { ...action, frame: frame.id, loader: frame.loaderId }, automatic);
-        const isLost = missed > 0;
+        const isLost = !(yield* learns) || missed > 0;
         if (isLost) cookies.misses();
         const observe = yield* established(isLost);
         const placeOf = ({ session, request, occurrence }: Asking) => JSON.stringify([session, request, occurrence]);

@@ -6,6 +6,7 @@ import { markerOf, type Marks, withMarks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { isProtectedText, protectedMark } from "./protected.ts";
 import type { Taught } from "./taught.ts";
+import { inRows } from "./typed.ts";
 
 export type Copied = (text: string) => Effect.Effect<string | undefined>;
 
@@ -16,6 +17,11 @@ const withheld = "[withheld]";
 const comparing = (required: ReadonlyArray<string>, custodians: ReadonlyArray<Custodian>, known: ReadonlyArray<Credential> = []) => establish([own, ...required], [memoryCustodian(own, known), ...custodians]);
 
 const empty: Effect.Effect<Established> = Effect.flatMap(comparing([], []), (comparison) => (comparison._tag === "Established" ? Effect.succeed(comparison) : Effect.die(new Error("A comparison without credentials is always established."))));
+
+export interface Shown {
+  readonly page: Copied;
+  readonly rows: (texts: ReadonlyArray<string>) => ReadonlyMap<number, string>;
+}
 
 export interface Redaction {
   readonly required: ReadonlyArray<string>;
@@ -35,11 +41,14 @@ export const makeRedacted = ({ required, custodians, marks, taught }: Redaction)
       if (isProtectedText(text)) return Effect.succeed(protectedMark);
       return Effect.match(redact(text, comparison, credentialNames, marker), { onFailure: () => undefined, onSuccess: (copy) => withMarks(copy, marks) });
     };
+    const hidden = inRows(learnt?.credentials.map(({ value }) => value) ?? []);
+    const rows: Shown["rows"] = (texts) => new Map([...hidden(texts)].map(([at, value]) => [at, marker("known", value)]));
     const text = (written: string) => Effect.flatMap(page(written), (copy) => (copy === undefined ? nothing : Effect.succeed(copy as RedactedText)));
     return {
       text,
       fields: (fields: Readonly<Record<string, string>>) => Effect.map(Effect.all(Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, text(value)]))), (copies: Schema.Json) => copies as RedactedJson),
       page,
+      rows,
     };
   });
 
@@ -203,12 +212,15 @@ export type PageRead = typeof Read.Type;
 
 export const readPage = (world: World) => Effect.andThen(world.named, world.ask(readInPage, Read, [{ value: structureLimits }, { value: null }, { value: true }]));
 
-export const structureOf = (read: PageRead, copied: Copied) =>
+export const structureOf = (read: PageRead, { page, rows }: Shown) =>
   Effect.gen(function* () {
+    const named = read.nodes.filter(({ name }) => name !== "");
+    const hidden = new Map([...rows(named.map(({ name }) => name))].map(([at, mark]) => [named[at], mark]));
     const elements: Array<PageStructure["elements"][number]> = [];
     let characters = 0;
-    for (const { depth, role, name } of read.nodes) {
-      const copy = name === "" ? "" : yield* copied(name);
+    for (const node of read.nodes) {
+      const { depth, role, name } = node;
+      const copy = name === "" ? "" : (hidden.get(node) ?? (yield* page(name)));
       if (copy === undefined) return undefined;
       const short = copy.length > structureLimits.name ? `${copy.slice(0, structureLimits.name)}…` : copy;
       characters += role.length + short.length;

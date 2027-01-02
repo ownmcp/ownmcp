@@ -7,7 +7,7 @@ import { makeMatching } from "./matching.ts";
 
 test("20,000 equal credentials are found in less than 3 times the work of as many in parts of 2,500", async () => {
   const comparison = await Effect.runPromise(establish(["accounts"], [memoryCustodian("accounts", [{ value: pictureSecret, identified: true }])]));
-  const { inNeighbours } = await Effect.runPromise(makeMatching({ comparison, page: Effect.succeed }, Effect.void));
+  const { inNeighbours } = await Effect.runPromise(makeMatching({ comparison, page: Effect.succeed, rows: () => new Map() }, Effect.void));
   const found = async (count: number) => (await Effect.runPromise(inNeighbours(Array.from({ length: count }, () => pictureSecret)))).size;
   const [part, whole, repeats] = [2_500, 20_000, 8];
   const foundIn = async (count: number) => {

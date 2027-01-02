@@ -17,12 +17,16 @@ export interface Learnt {
   readonly isNamed: (value: string) => boolean;
 }
 
+interface Found extends Learnt {
+  readonly isWhole: boolean;
+}
+
 export interface Compared {
   readonly learn: (event: Event) => void;
   readonly cookie: (name: string, value: string) => void;
   readonly passing: (event: Event) => void;
   readonly posted: (text: string) => Effect.Effect<void>;
-  readonly credentials: (hops: ReadonlyArray<Hop>) => Effect.Effect<Learnt | undefined>;
+  readonly credentials: (hops: ReadonlyArray<Hop>) => Effect.Effect<Found>;
   readonly used: () => number;
   readonly clear: () => void;
 }
@@ -38,6 +42,8 @@ const Extra = Schema.decodeUnknownOption(Schema.Struct({ headers: HeaderFields }
 export const usedFrom = 8;
 
 const issuedFrom = 16;
+
+const unset = /^(?:undefined|\[object \w+\])$/iu;
 
 const setByBrowser = (name: string) =>
   /^(?:sec-(?!websocket-protocol$)|if-)/u.test(name) || ["accept-encoding", "cache-control", "connection", "content-length", "dnt", "host", "origin", "pragma", "priority", "purpose", "range", "referer", "te", "upgrade-insecure-requests", "user-agent"].includes(name);
@@ -102,7 +108,7 @@ export const makeCompared = (): Compared => {
 
   const authorization = (key: string, value: string) => {
     for (const { value: found } of fromMaskedHeader(key, value)) {
-      teach(found, 1, true);
+      if (!unset.test(found)) teach(found, usedFrom, true);
       if (!/^basic\s/iu.test(value)) continue;
       const pair = Buffer.from(found, "base64").toString();
       const at = pair.indexOf(":");
@@ -187,7 +193,7 @@ export const makeCompared = (): Compared => {
           if (sent.state === "held") yield* named(sent.text, usedFrom);
           if (received.state === "held") yield* named(rejoined(received.text), issuedFrom);
         }
-        return complete ? { credentials: [...known.values()], isNamed: (value) => known.has(value) && !sent.has(value) } : undefined;
+        return { credentials: [...known.values()], isNamed: (value) => known.has(value) && !sent.has(value), isWhole: complete };
       }),
     used: room.used,
     clear: () => {

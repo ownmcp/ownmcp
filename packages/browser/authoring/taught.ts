@@ -1,4 +1,4 @@
-import { type Credential, type CustodianUnavailable, establish, holdsKnown, memoryCustodian, redact, withoutEnd } from "@ownmcp.dev/core/redact";
+import { type Credential, type CustodianUnavailable, establish, holdsKnown, memoryCustodian, redact, withoutBeginning } from "@ownmcp.dev/core/redact";
 import { Effect, type Schema } from "effect";
 import { bodyLimits, type ObservedBody } from "./body.ts";
 import { isHeld, type Learnt } from "./compared.ts";
@@ -23,7 +23,8 @@ export interface Taught {
   readonly reads: (isRead: boolean) => void;
   readonly misses: () => void;
   readonly isLost: () => boolean;
-  readonly learnt: (forNames?: boolean) => Learnt | undefined;
+  readonly known: () => Learnt;
+  readonly learnt: () => Learnt | undefined;
   readonly late: () => ReadonlyArray<Credential>;
   readonly settles: (late: ReadonlyArray<Credential>) => void;
   readonly types: (text: string) => void;
@@ -49,7 +50,8 @@ export const makeTaught = (size: number = bodyLimits.compared): Taught => {
       open.set(value, found);
     }
   };
-  const hears = () => add({ credentials: entered.credentials(), isNamed: () => false });
+  const hears = () => add({ credentials: entered.credentials(), isNamed: () => true });
+  const all = (): Learnt => ({ credentials: [...known.values()], isNamed: (value) => named.has(value) });
   return {
     entered,
     types: (text) => void typed.push(text),
@@ -62,9 +64,13 @@ export const makeTaught = (size: number = bodyLimits.compared): Taught => {
       isWhole = false;
     },
     isLost: () => !isWhole || entered.isLost(),
-    learnt: (forNames = false) => {
+    known: () => {
       hears();
-      return isWhole && (forNames || (isRead && entered.isWhole())) ? { credentials: [...known.values()], isNamed: (value) => named.has(value) } : undefined;
+      return all();
+    },
+    learnt: () => {
+      hears();
+      return isWhole && isRead && entered.isWhole() ? all() : undefined;
     },
     late: () => {
       hears();
@@ -78,8 +84,6 @@ export const makeTaught = (size: number = bodyLimits.compared): Taught => {
 
 const own = "taught";
 
-const widestSpelling = 12;
-
 export const maskingOf = (credentials: ReadonlyArray<Credential>, marks: Marks): Effect.Effect<Masking> =>
   Effect.gen(function* () {
     const comparison = yield* establish([own], [memoryCustodian(own, credentials)]);
@@ -87,13 +91,15 @@ export const maskingOf = (credentials: ReadonlyArray<Credential>, marks: Marks):
     const anywhere = yield* establish([own], [memoryCustodian(own, credentials.map(({ value, identified }) => ({ value, identified })))]);
     if (anywhere._tag === "Unavailable") return yield* Effect.die(new Error("A comparison with its own custodian is always established."));
     const values = new Set(credentials.map(({ value }) => value));
-    const divided = widestSpelling * credentials.reduce((longest, { value }) => Math.max(longest, value.length), 0);
+    const wholeOf = withoutBeginning([...values]);
     const marker = markerOf(marks, (value) => values.has(value));
     const bodyOf = (body: ObservedBody): Effect.Effect<ObservedBody, CustodianUnavailable> =>
       Effect.gen(function* () {
         if (!("text" in body) || body.text === "") return body;
         const whole = (yield* holdsKnown(body.text, anywhere)) ? { ...body, text: yield* redact(body.text, comparison, [], marker) } : body;
-        return body.state === "cut" ? { ...whole, text: withoutEnd(whole.text, divided) } : whole;
+        if (body.state !== "cut" || !("text" in whole)) return whole;
+        const text = wholeOf(whole.text);
+        return text === whole.text ? whole : { ...whole, text };
       });
     return (entry) =>
       Effect.gen(function* () {

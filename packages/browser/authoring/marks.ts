@@ -1,4 +1,4 @@
-import type { Marker, Range } from "@ownmcp.dev/core/redact";
+import { type Marker, type Range, withoutGaps } from "@ownmcp.dev/core/redact";
 import { createHmac, randomBytes, randomInt } from "node:crypto";
 import { isScattered, isTangled } from "./letters.ts";
 import { isWord } from "./plain.ts";
@@ -54,8 +54,9 @@ export const markerOf = (marks: Marks, isNamed: (value: string) => boolean): Mar
   if (own.test(written)) return written;
   if (rule === "header" || rule === "shape" || written.length > longest) return `[redacted:${rule}]`;
   const read = readOf(written);
-  const value = /^".*"$/su.test(read) ? read.slice(1, -1) : read;
-  const named = isNamed(value);
+  const bare = /^".*"$/su.test(read) ? read.slice(1, -1) : read;
+  const learnt = [withoutGaps(bare), bare.trim(), bare].find(isNamed);
+  const [value, named] = [learnt ?? bare, learnt !== undefined];
   return value.length < (named ? namedFloor : floor) || (rule === "known" && !named) ? `[redacted:${rule}]` : `[redacted:${rule}:${marks.of(value)}]`;
 };
 

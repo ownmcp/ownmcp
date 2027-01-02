@@ -50,8 +50,8 @@ const agreeing = ({ metrics, snapshot }: Answers, textsAt: Given["textsAt"] = (l
 
 const read = (answers: Answers, { comparison, given = custodian, page: other, textsAt }: Given = {}) =>
   Effect.gen(function* () {
-    const { page } = yield* makeRedacted({ required: ["accounts"], custodians: Effect.succeed([custodian]), marks: makeMarks("s"), taught: makeTaught() });
-    return yield* readingOf(answers, { comparison: comparison ?? (yield* establish(["accounts"], [given])), page }, { ...(yield* agreeing(answers, textsAt)), ...other });
+    const { page, rows } = yield* makeRedacted({ required: ["accounts"], custodians: Effect.succeed([custodian]), marks: makeMarks("s"), taught: makeTaught() });
+    return yield* readingOf(answers, { comparison: comparison ?? (yield* establish(["accounts"], [given])), page, rows }, { ...(yield* agreeing(answers, textsAt)), ...other });
   });
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);

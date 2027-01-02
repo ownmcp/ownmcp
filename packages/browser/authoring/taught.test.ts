@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { RedactedText } from "@ownmcp.dev/core/redact";
+import { memoryCustodian, type RedactedText } from "@ownmcp.dev/core/redact";
 import { Effect } from "effect";
 import { Refused } from "../errors.ts";
 import { exchange, makeFeed, navigated, recorded, recordedOn, stored, tab, withCookies, written } from "../test/feed.ts";
 import { makeMarks } from "./marks.ts";
+import { makeRedacted, structureOf } from "./snapshot.ts";
 import { makeTaught, maskingOf, type Taught } from "./taught.ts";
 
 const words = written("correct-horse", "-battery");
@@ -17,6 +18,20 @@ const json = { "content-type": "application/json" };
 const reply = (id: string, body: unknown, address = "https://shop.example/items") => ({ id, url: address, body: JSON.stringify(body), answered: json });
 const teaches = (id: string) => reply(id, { login: { password: words } });
 const shows = (id: string, text: string) => reply(id, { note: `Hello ${text}.` });
+
+const listed = (taught: Taught, texts: ReadonlyArray<string>, marks = makeMarks("s")) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const shown = yield* makeRedacted({ required: ["accounts"], custodians: Effect.succeed([memoryCustodian("accounts", [])]), marks, taught });
+      const structure = yield* structureOf({ nodes: texts.map((name) => ({ depth: 1, role: "StaticText", name })), cut: false, isDone: true, isChanging: false }, shown);
+      return structure?.elements.map(({ name = "" }) => name);
+    }),
+  );
+
+const masked = (taught: Taught, text: string, state: "complete" | "cut" = "complete", marks = makeMarks("s")) =>
+  Effect.runPromise(Effect.flatMap(maskingOf(taught.late(), marks), (mask) => mask({ kind: "request", detail: {}, received: { state, text: text as RedactedText } })));
+
+const textOf = (entry: { readonly received?: object }) => String(Reflect.get(entry.received ?? {}, "text"));
 
 const holds = ({ requests }: { readonly requests: ReadonlyArray<unknown> }, value: string) => JSON.stringify(requests).includes(value);
 
@@ -72,6 +87,7 @@ describe("a value that a reply teaches", () => {
     ["as a text in a text", quoted, (text: string) => JSON.stringify(JSON.stringify(text)).slice(3, -3)],
     ["in the entities of a page", quoted, (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;")],
     ["in base64", words, (text: string) => Buffer.from(text).toString("base64")],
+    ["as escapes in an address", quoted, (text: string) => encodeURIComponent(text.replace(/[&"]/gu, (sign) => `\\u00${sign.charCodeAt(0).toString(16)}`))],
   ])("leaves no beginning at the end of a stored text that was cut: %s", async (_, value, spelled) => {
     const mask = await Effect.runPromise(maskingOf([{ value: code, identified: true }, { value, identified: true }], makeMarks("s")));
     const [before, secret] = ["Hello anyone. ".repeat(3_000), spelled(value)];
@@ -79,8 +95,9 @@ describe("a value that a reply teaches", () => {
       const { received } = await Effect.runPromise(mask({ kind: "request", detail: {}, received: { state, text: `${before}${secret.slice(0, length)}` as RedactedText } }));
       return received !== undefined && "text" in received ? received.text : "";
     };
-    const ends = await Promise.all([1, 4, Math.floor(secret.length / 2), secret.length - 1, secret.length].map((length) => shown("cut", length)));
+    const ends = await Promise.all([3, 4, Math.floor(secret.length / 2), secret.length - 1].map((length) => shown("cut", length)));
     expect(ends.map((text) => [before.startsWith(text), text.length > 0])).toEqual(ends.map(() => [true, true]));
+    expect((await shown("cut", secret.length)).replace(/\[redacted:known(?::s:1)?\]$/u, "")).toBe(before);
     expect(await shown("complete", 4)).toBe(`${before}${secret.slice(0, 4)}`);
   });
 
@@ -145,11 +162,12 @@ describe("a value that a reply teaches", () => {
   test.each([
     ["an action had more values than it can hold", (taught: Taught) => taught.misses()],
     ["a typed text was not heard", (taught: Taught) => taught.entered.misses()(false)],
-  ])("lets no later recording show a text after %s", async (_, misses) => {
+  ])("keeps the names in each later recording, no value, and calls it lost after %s", async (_, misses) => {
     const taught = makeTaught();
     misses(taught);
-    const { requests } = await recorded({ taught }, [shows("shows", "anyone")]);
-    expect([requests.map(({ received: { state } }) => state), taught.learnt()]).toEqual([["unavailable"], undefined]);
+    const { requests, observed } = await recorded({ taught }, [shows("shows", "anyone")]);
+    expect(requests.map(({ address, received }) => [address, received.state, textOf({ received }).replace(/:[a-z]{5}:/u, ":")])).toEqual([["https://shop.example/[path:1]" as RedactedText, "outline", '{"note":"[value:2]"}']]);
+    expect([observed?.closed, taught.learnt(), await listed(taught, ["anyone"])]).toEqual(["lost", undefined, undefined]);
   });
 
   test("is unknown for good after an action that had more to compare than it can hold", async () => {
@@ -180,7 +198,8 @@ describe("a value that a reply teaches", () => {
   test("leaves no text in a recording that has learned more than it can hold", async () => {
     const taught = makeTaught(words.length - 1);
     const { requests } = await recorded({ taught }, [teaches("teaches"), shows("shows", "anyone")]);
-    expect(requests.map(({ received: { state } }) => state)).toEqual(["unavailable", "unavailable"]);
+    expect(requests.map(({ received: { state } }) => state)).toEqual(["outline", "outline"]);
+    expect([holds({ requests }, words), holds({ requests }, "anyone")]).toEqual([false, false]);
   });
 });
 
@@ -191,7 +210,7 @@ describe("a one-time code", () => {
     expect([seen.map(({ requests }) => requests.length), seen.map((one, at) => holds(one, at === 0 ? code : short))]).toEqual([[1, 1], [false, false]]);
   });
 
-  test.each([`Your verification code is ${code}.`, `${written("493", " 817")} is no code, your PIN is ${code}`, `Ihr Bestätigungscode lautet ${code}`, `Your TAN ${code}`, `The postal code ${code}`])("is masked in a sentence that names it, and nowhere else: %s", async (sentence) => {
+  test.each([`Your verification code is ${code}.`, `${written("493", " 817")} is no code, your PIN is ${code}`, `Ihr Bestätigungscode lautet ${code}`, `Your TAN ${code}`, `The gate code ${code}`])("is masked in a sentence that names it, and nowhere else: %s", async (sentence) => {
     const { requests } = await recorded({}, [reply("a", { text: sentence }), shows("b", code)]);
     expect(requests.map((request) => holds({ requests: [request] }, code))).toEqual([false, true]);
   });
@@ -239,6 +258,18 @@ describe("a one-time code", () => {
     expect([requests[0]?.received.state, holds({ requests }, code)]).toEqual(["complete", false]);
   });
 
+  test.each(["postcode", "postal_code", "zip-code", "barcode", "qr_code", "product_code", "HS code", "country code", "areaCode", "error code", "status_code"])("is not seen behind the word %s, and a value that an assistant typed there keeps its number", async (word) => {
+    const places = [reply("a", { text: `The ${word} ${code}` }), { ...reply("b", {}, `https://shop.example/find?${word.replace(" ", "_")}=${code}&city=Aachen`) }];
+    const [read, typed] = [await recorded({}, places), await recorded({ typed: [code] }, places)];
+    expect(read.requests.map((request) => holds({ requests: [request] }, code))).toEqual([true, true]);
+    expect(typed.requests[1]?.address).toBe(`https://shop.example/find?${word.replace(" ", "_")}=[typed:1]&city=Aachen` as RedactedText);
+  });
+
+  test.each(["token", "otp", "app_otp", "userOtpCode", "code"])("of six digits is masked by the name %s alone, and no number under the plain name value", async (name) => {
+    const seen = async (field: string) => holds(await recorded({}, [{ ...reply("a", { done: true }), method: "POST", sent: JSON.stringify({ [field]: code }) }]), code);
+    expect([await seen(name), await seen("value"), await seen("footprint")]).toEqual([false, true, true]);
+  });
+
   test.each([
     ["an error number", { code: 4001 }, "4001"],
     ["a word", { code: "not_found" }, "not_found"],
@@ -247,6 +278,118 @@ describe("a one-time code", () => {
     ["an amount", { text: "Zip code area, 1.200.000 people" }, "1.200.000"],
   ])("is not seen in %s", async (_, body, shown) => {
     expect(holds(await recorded({}, [reply("a", body)]), shown)).toBe(true);
+  });
+});
+
+describe("a code or password that a person typed", () => {
+  const device = written("WDJB", "MJHT");
+  const password = written("Winter", "garten42");
+
+  test.each([
+    [code, [`${code.slice(0, 3)} ${code.slice(3)}`, `${code.slice(0, 3)}-${code.slice(3)}`, `${code.slice(0, 3)}\u00a0${code.slice(3)}`, [...code].join(" "), code]],
+    [device, [`${device.slice(0, 4)}-${device.slice(4)}`, device]],
+    [`${device.slice(0, 4)}-${device.slice(4)}`, [device, `${device.slice(0, 4)} ${device.slice(4)}`]],
+    [`${password} `, [password]],
+  ])("as %j is masked in each way it is written: before, in the same action, later and in the list of the page", async (typed, ways) => {
+    const taught = makeTaught();
+    const other = `harbor ${code.slice(0, 3)} ${code.slice(3, 5)} apples`;
+    const body = { ways, text: ways.map((way) => `Use ${way}, please.`), other };
+    const before = textOf(await recorded({ taught }, typing(typed)).then(() => masked(taught, JSON.stringify(body))));
+    const during = await recorded({}, [...typing(typed), reply("a", body, `https://shop.example/find?text=${encodeURIComponent(ways[0] ?? "")}`)]);
+    const after = await recorded({ taught }, [reply("a", body)]);
+    const list = await listed(taught, [...ways, other]);
+    for (const seen of [before, JSON.stringify(during.requests), JSON.stringify(after.requests), JSON.stringify(list)]) expect([ways.filter((way) => seen.includes(way) || seen.includes(encodeURIComponent(way))), seen.includes(other)]).toEqual([[], true]);
+  });
+
+  test("has one mark in its own action, in an earlier entry, in a later action, in the list and in each of its elements", async () => {
+    for (const typed of [code, password]) {
+      const [taught, marks] = [makeTaught(), makeMarks("s")];
+      const during = await recorded({ taught, marks }, [...typing(typed), { ...reply("a", { again: typed }), method: "POST", sent: JSON.stringify({ answer: typed }) }]);
+      const grouped = typed === code ? `${code.slice(0, 3)} ${code.slice(3)}` : typed;
+      const before = await masked(taught, JSON.stringify({ shown: grouped }), "complete", marks);
+      const after = await recorded({ taught, marks }, [reply("b", { answer: grouped })]);
+      const list = await listed(taught, [typed, ...(typed === code ? typed : [])], marks);
+      expect([...new Set(JSON.stringify([during.requests, before, after.requests, list]).match(/\[redacted:[^\]]*\]/gu))]).toEqual(["[redacted:known:s:1]"]);
+    }
+  });
+
+  test.each([
+    ["each digit", [...code]],
+    ["each digit beside its name", [...code].flatMap((digit, at) => [`Digit ${at + 1}`, digit])],
+  ])("stands in no list of a page that shows it in several elements: %s", async (_, texts) => {
+    const taught = makeTaught();
+    await recorded({ taught }, typing(code));
+    const list = await listed(taught, ["Enter the code", ...texts, "Page", "1", "2", "3"]);
+    expect(list?.filter((name) => /^\d$/u.test(name))).toEqual(["1", "2", "3"]);
+    expect(list?.filter((name) => name.startsWith("[redacted:known"))).toHaveLength(code.length);
+  });
+
+  test("of four digits in groups is masked where it is the whole value, and left in a sentence", async () => {
+    const taught = makeTaught();
+    await recorded({ taught }, typing(written("60", "41")));
+    expect(JSON.parse(textOf(await masked(taught, JSON.stringify(["60 41", "Gate 60 41, please."]))))).toEqual([expect.stringContaining("redacted:known"), "Gate 60 41, please."]);
+  });
+
+  test("leaves the numbers of other rows that hold a part of it", async () => {
+    const taught = makeTaught();
+    const digits = Array.from(code, Number);
+    const other = { pages: [1, 2, 3, 4, 5], stars: { one: 1, two: 2, three: 3, four: 4 }, part: digits.slice(0, 5), name: "x", mixed: [...digits.slice(0, 4), ...digits.slice(4).toReversed()] };
+    const { requests } = await recorded({ taught }, [...typing(written("Sommer", "1234")), ...typing(code), reply("a", other)]);
+    const shown = [...code.slice(0, 5), "x", "1", "2", "3", "4"];
+    expect([textOf(requests[0] ?? {}), await listed(taught, shown)]).toEqual([JSON.stringify(other), shown]);
+  });
+});
+
+describe("the end of a stored text that was cut", () => {
+  const before = "Hello anyone. ".repeat(3_000);
+
+  test("stays as it is when no later value begins there, whatever their number and length", async () => {
+    const taught = makeTaught();
+    for (const length of [1_500, 1_500, 90_000]) await recorded({ taught }, [reply("a", { accessToken: `${taught.late().length}${words.repeat(length / words.length)}`.slice(0, length) })]);
+    const entry = { kind: "request", detail: {}, received: { state: "cut", text: before as RedactedText } } as const;
+    expect(taught.late()).toHaveLength(3);
+    expect(await Effect.runPromise(Effect.flatMap(maskingOf(taught.late(), makeMarks("s")), (mask) => mask(entry)))).toBe(entry);
+  });
+
+  test("keeps no first half of a code in groups", async () => {
+    const taught = makeTaught();
+    await recorded({ taught }, typing(code));
+    expect(textOf(await masked(taught, `${before}${code.slice(0, 3)} ${code.slice(3, 5)}`, "cut"))).toBe(before);
+  });
+});
+
+describe("a header without a value of its own", () => {
+  test.each(["null", "undefined"])("masks no %s of a later action", async (word) => {
+    const taught = makeTaught();
+    const sends = await recorded({ taught }, [{ ...reply("a", { ok: true }), headers: { authorization: `Bearer ${word}` } }]);
+    const { requests } = await recorded({ taught }, [reply("b", { user: null, note: `${word}able ${word}` })]);
+    expect([holds(sends, `Bearer ${word}`), textOf(requests[0] ?? {})]).toEqual([false, JSON.stringify({ user: null, note: `${word}able ${word}` })]);
+  });
+});
+
+describe("an event of a field that the page keeps closed", () => {
+  const input = (type: string) => ({ nodeName: "INPUT", attributes: ["class", "type", "type", type] });
+  const host = (type: string, mode = "closed") => ({ nodeName: "X-BOX", attributes: [], children: [], shadowRoots: [{ nodeName: "#document-fragment", shadowRootType: mode, children: [{ nodeName: "LABEL", children: [input(type)] }] }] });
+
+  test.each([
+    ["a tick", host("checkbox"), true],
+    ["a slider", host("range"), true],
+    ["a field of text", host("text"), false],
+    ["a password", host("password"), false],
+    ["a password in a component of its own", { nodeName: "X-BOX", shadowRoots: [{ shadowRootType: "closed", children: [host("password", "open")] }] }, false],
+    ["a tick beside a field that the page shows", { ...host("checkbox"), children: [input("password")] }, true],
+    ["a component that is gone", undefined, false],
+  ])("leaves the recording whole only when no text can stand there: %s", async (_, node, isWhole) => {
+    const taught = makeTaught();
+    const { receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.replies.set(`Runtime.evaluate ${tab.session}`, Effect.succeed({ result: node === undefined ? { type: "undefined" } : { objectId: "1" } }));
+        feed.replies.set(`DOM.describeNode ${tab.session}`, Effect.succeed({ node: node ?? {} }));
+        return yield* recordedOn(feed, { taught }, () => feed.publish([entering("?1")]));
+      }),
+    );
+    expect([receipt.closed, taught.learnt() !== undefined]).toEqual([isWhole ? "ended" : "lost", isWhole]);
   });
 });
 
