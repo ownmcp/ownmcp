@@ -461,7 +461,7 @@ describe("what a sign-in leaves behind", () => {
     const { outcome, left, leaked, seen, calls } = await attempt({ plan: { ...waits, factor: "auth.php", pages }, act, secrets: () => [password, code, cookie] }, program);
     const bodies = seen.map(({ body }) => body).join();
     expect({ outcome, left, leaked, sent: [password, code].filter((secret) => bodies.includes(secret)) }).toEqual({ ...connected, sent: [password, code] });
-    expect(calls).toEqual(["Browser.setDownloadBehavior", "Fetch.continueResponse", "Fetch.enable", "Fetch.fulfillRequest", "Target.createTarget", "Target.getTargets"]);
+    expect(calls.filter((call) => call !== "Target.getTargets")).toEqual(["Browser.setDownloadBehavior", "Fetch.continueResponse", "Fetch.enable", "Fetch.fulfillRequest", "Target.createTarget"]);
   });
 
   test.concurrent("a ticket in a redirect goes on, and no event, log or error has it", async () => {

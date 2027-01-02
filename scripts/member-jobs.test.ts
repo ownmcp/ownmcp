@@ -10,7 +10,7 @@ const jobsOf = async (file: string) => {
   return Object.entries(jobs);
 };
 type Pull = { readonly repository: string; readonly branch: string };
-type Needed = { readonly result: string; readonly outputs: { readonly macos?: string } };
+type Needed = { readonly result: string; readonly outputs: { readonly macos?: string; readonly caches?: string } };
 const changed: Needed = { result: "success", outputs: { macos: "true" } };
 const runs = (condition: unknown, event: string, pull: Pull | undefined, needed: Needed, platform?: boolean, request?: number): boolean => {
   if (condition === undefined) return true;
@@ -63,7 +63,7 @@ test.each<[string, string, Pull | undefined]>([
   expect(await started("ci.yml", event, pull, changed, true, 1)).toEqual(["platform macos-latest", "recorder macos-latest"]);
 });
 
-test.each([2, 3])("request %d for a Mac starts no second recorder", async (request) => {
+test.each([0, 2, 3])("request %d for a Mac starts no second recorder", async (request) => {
   expect(await started("ci.yml", "pull_request", { repository: here, branch: `${trainPrefix}1` }, changed, true, request)).toEqual(["platform macos-latest"]);
 });
 
@@ -74,6 +74,8 @@ test.each<[string, string, Pull | undefined, Needed, readonly string[]]>([
   ["another branch", "pull_request", { repository: here, branch: "fix/log" }, changed, []],
   ["a push of an untested tree", "push", undefined, changed, ["tested tree", "platform"]],
   ["a push of a tested tree", "push", undefined, { result: "success", outputs: { macos: "false" } }, ["tested tree"]],
+  ["a push of a tested tree without its caches", "push", undefined, { result: "success", outputs: { macos: "false", caches: "true" } }, ["tested tree", "platform / caches"]],
+  ["a train that asks for caches", "pull_request", { repository: here, branch: `${trainPrefix}1` }, { result: "success", outputs: { macos: "true", caches: "true" } }, ["tested tree", "platform", "platform 2", "platform 3"]],
   ["a push without a decision", "push", undefined, { result: "failure", outputs: {} }, ["tested tree", "platform"]],
   ["the nightly run", "schedule", undefined, changed, ["tested tree", "platform"]],
 ])("%s starts its jobs of platform.yml", async (_, event, pull, needed, expected) => {

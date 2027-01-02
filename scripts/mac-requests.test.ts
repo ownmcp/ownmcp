@@ -8,7 +8,7 @@ import { field, type Get } from "./github.ts";
 import { testedOnce } from "./mac-requests.ts";
 import { decide, macosTests, readCommits } from "./main-packages.ts";
 import { ci, dependencyReview, packages, platform, report } from "./required.ts";
-import { cacheRequest, trainRunOn } from "./tested-trees.ts";
+import { cacheRequest, testedBy } from "./tested-trees.ts";
 
 type Step = readonly [name: string, conclusion: string];
 type Listed = { readonly name: string; readonly conclusion: string; readonly started?: string; readonly attempt?: number; readonly completed?: string; readonly steps?: readonly Step[] };
@@ -26,25 +26,23 @@ const leaves = (conclusion: string): Step => ["Leave the test to the first Mac",
 
 const takes = (conclusion: string): Step => ["Take the browser suites", conclusion];
 const asks = (conclusion: string): Step => ["Leave the browser suites to the Mac that took them", conclusion];
-type Suites = readonly [supervisor: string, executor: string, reader: string, fixture: string];
-const suites = ([supervisor, executor, reader, fixture]: Suites): readonly Step[] => [
+type Suites = readonly [supervisor: string, reader: string, fixture: string];
+const suites = ([supervisor, reader, fixture]: Suites): readonly Step[] => [
   ["Test the browser supervisor against Google Chrome Stable", supervisor],
-  ["Compare the Chrome build with the one at the job start", "success"],
-  ["Test the Chrome executor against the fixture site", executor],
   ["Compare the Chrome build with the one at the job start", "success"],
   ["Test the page reader against the fixture site", reader],
   ["Compare the Chrome build with the one at the job start", "success"],
   ["Test one Chrome per account against the fixture site", fixture],
 ];
-const green: Suites = ["success", "success", "success", "success"];
-const none: Suites = ["skipped", "skipped", "skipped", "skipped"];
+const green: Suites = ["success", "success", "success"];
+const none: Suites = ["skipped", "skipped", "skipped"];
 
 const firstSteps = (shell: string, ran: Suites): readonly Step[] => [setUp, leaves("success"), takes("skipped"), ["Run actions/checkout", "success"], ["Test the shell", shell], asks(shell === "success" ? "success" : "skipped"), ...suites(ran), ["Record the tested candidate", "success"], done];
 const secondSteps = (ran: Suites): readonly Step[] => [setUp, leaves("success"), takes("success"), ["Run actions/checkout", "success"], ["Test the shell", "skipped"], asks("skipped"), ...suites(ran), ["Record the tested candidate", "success"], done];
 
 const tester = (name: string, conclusion = "success", started = after): Listed => ({ name, conclusion, started, steps: firstSteps(conclusion, conclusion === "success" ? green : none) });
 const withoutSuites = (name: string, started = after): Listed => ({ name, conclusion: "success", started, steps: firstSteps("success", none) });
-const ofSuites = (name: string, fixture = "success", started = after): Listed => ({ name, conclusion: fixture, started, steps: secondSteps(["success", "success", "success", fixture]) });
+const ofSuites = (name: string, fixture = "success", started = after): Listed => ({ name, conclusion: fixture, started, steps: secondSteps(["success", "success", fixture]) });
 const left = (name: string, record = "skipped", leave = leaves("failure")): Listed => ({ name, conclusion: "failure", started: after, steps: [setUp, leave, takes("skipped"), ["Run actions/checkout", "skipped"], ["Test the shell", "skipped"], ["Record the tested candidate", record], done] });
 const lost = (name: string): Listed => ({ name, conclusion: "cancelled", started: attemptStart, steps: [] });
 type Noted = Listed & { readonly notes?: readonly string[] };
@@ -70,7 +68,7 @@ describe("the verdict on a train that asked for several Macs", () => {
       [ci.workflow, ci.jobs.map((name) => ({ name, conclusion: name === "platform macos-latest" || name === "recorder macos-latest" ? "skipped" : "success" }))],
       [dependencyReview.workflow, succeeded(dependencyReview.jobs)],
       [packages.workflow, succeeded(packages.jobs)],
-      [platform.workflow, [...succeeded(requests.some(({ name }) => name === "platform" || name === recorder) ? ["tested tree"] : ["tested tree", recorder]), ...requests]],
+      [platform.workflow, [...succeeded(requests.some(({ name }) => name === "platform") ? ["tested tree"] : ["tested tree", recorder]), ...requests]],
     ] as const;
     const get: Get = async (url) => {
       const [, file, sha] = /^repos\/ownmcp\/ownmcp\/actions\/workflows\/([a-z-]+\.yml)\/runs\?head_sha=([0-9a-f]{40})&per_page=100$/u.exec(url) ?? [];
@@ -124,12 +122,11 @@ describe("the verdict on a train that asked for several Macs", () => {
     ["GitHub has no Mac", [lost(first), lost(second), lost(third)], nobody],
     ["one Mac leaves and GitHub has no other", [lost(first), left(second), lost(third)], nobody],
     ["the second Mac is red after the first is done", [withoutSuites(first), ofSuites(second, "failure"), left(third)], `${first} ended with failure.`],
-    ["the second Mac is lost halfway", [withoutSuites(first), { ...ofSuites(second), conclusion: "cancelled", steps: secondSteps(["success", "cancelled", "skipped", "skipped"]) }, left(third)], `${first} ended with cancelled.`],
+    ["the second Mac is lost halfway", [withoutSuites(first), { ...ofSuites(second), conclusion: "cancelled", steps: secondSteps(["success", "cancelled", "skipped"]) }, left(third)], `${first} ended with cancelled.`],
     ["the second Mac is cancelled before it starts again", [withoutSuites(first, before), lost(second), left(third)], nobody],
     ["the browser suites are red on the second Mac and green on the first", [tester(first), ofSuites(second, "failure"), left(third)], `${first} ended with failure.`],
     ["the second Mac takes the browser suites and runs none", [withoutSuites(first), { ...ofSuites(second), steps: secondSteps(none) }, left(third)], nobody],
-    ["the second Mac takes the browser suites and skips the executor", [withoutSuites(first), { ...ofSuites(second), steps: secondSteps(["success", "skipped", "success", "success"]) }, left(third)], nobody],
-    ["the second Mac takes the browser suites and skips the page reader", [withoutSuites(first), { ...ofSuites(second), steps: secondSteps(["success", "success", "skipped", "success"]) }, left(third)], nobody],
+    ["the second Mac takes the browser suites and skips the page reader", [withoutSuites(first), { ...ofSuites(second), steps: secondSteps(["success", "skipped", "success"]) }, left(third)], nobody],
     ["the first Mac left the browser suites and nobody took them", [withoutSuites(first), left(second), lost(third)], nobody],
     ["two Macs left the browser suites", [withoutSuites(first), withoutSuites(second), lost(third)], nobody],
     ["only the browser suites ran", [lost(first), ofSuites(second), lost(third)], nobody],
@@ -161,34 +158,6 @@ describe("the verdict on a train that asked for several Macs", () => {
     const { state, summary } = await judged([...requests, ...besides]);
     expect(state).toBe("failure");
     expect(summary).toContain(reason);
-  });
-
-  describe.each<[string, readonly Listed[], string]>([
-    ["one Mac", [tester(first), left(second), lost(third)], first],
-    ["two Macs", [withoutSuites(first), ofSuites(second), left(third)], second],
-  ])("with the executor in one of two jobs and %s for the rest", (_, macs, tested) => {
-    const suite = "Test the Chrome executor against the fixture site";
-    const without = macs.map(({ steps = [], ...job }) => ({ ...job, steps: steps.filter(([name]) => name !== suite) }));
-    const red = macs.map(({ steps = [], ...job }) => (job.name === tested ? { ...job, conclusion: "failure", steps: steps.map(([name, conclusion]): Step => [name, name === suite ? "failure" : conclusion]) } : { ...job, steps }));
-    const beside = (executor: string, conclusion = executor): Listed => ({ name: recorder, conclusion, started: after, steps: [setUp, [suite, executor], done] });
-    const plain: Listed = { ...beside("success"), steps: [setUp, done] };
-    const redRecorder = `${recorder} ended with failure.`;
-
-    test.each<[string, readonly Listed[], readonly string[]]>([
-      ["passes when it is green in the job of the recorder", [...without, beside("success")], []],
-      ["passes when it is green in the platform job", [...macs, plain], []],
-      ["passes when it is green in both", [...macs, beside("success")], []],
-      ["fails when neither job has it", [...without, plain], [nobody]],
-      ["fails when the job of the recorder skipped the step", [...without, beside("skipped", "success")], [nobody]],
-      ["fails when the job of the recorder was skipped", [...without, { name: recorder, conclusion: "skipped", steps: [] }], [nobody, `${recorder} ended with skipped.`]],
-      ["fails when another job has the step", [...without, plain, { ...beside("success"), name: "platform 2 / recorder macos-latest" }], [nobody]],
-      ["fails when it is red in the job of the recorder", [...without, beside("failure")], [redRecorder]],
-      ["fails when it is red in the job of the recorder and green in the platform job", [...macs, beside("failure")], [redRecorder]],
-      ["fails when it is red in the platform job and green in the job of the recorder", [...red, beside("success")], [`${first} ended with failure.`]],
-    ])("%s", async (__, requests, reasons) => {
-      const { state, summary } = await judged([...requests, ...besides]);
-      expect([state, [...(summary.match(/platform \/ (?:platform|recorder) macos-latest (?:did not run|ended with [a-z]+)\./gu) ?? [])].sort()]).toEqual([reasons.length === 0 ? "success" : "failure", reasons.toSorted()]);
-    });
   });
 });
 
@@ -288,7 +257,7 @@ describe.each(["failure", "cancelled"])("a tree on main that a train had tested 
       throw new Error(`unexpected request ${url}`);
     }) satisfies Get,
   });
-  const withoutCache: Listed = { ...tester(second), steps: [setUp, leaves("success"), [cacheRequest, "success"], done] };
+  const withoutCache: Listed = { ...tester(second), steps: [...firstSteps("success", green), [cacheRequest, "success"]] };
 
   test.each<[string, readonly Listed[], boolean, string]>([
     ["the second Mac tested it", [left(first), tester(second), left(third)], true, "clear"],
@@ -304,15 +273,16 @@ describe.each(["failure", "cancelled"])("a tree on main that a train had tested 
     ["the test broke off and GitHub had no other Mac", [lost(first), lost(second), tester(third, "cancelled")], false, "untested"],
     ["every Mac left", [left(first), left(second), left(third)], false, "untested"],
     ["GitHub had no Mac", [lost(first), lost(second), lost(third)], false, "untested"],
-    ["the second Mac found an empty cache", [left(first), withoutCache, left(third)], false, "untested"],
+    ["the second Mac found an empty cache", [left(first), withoutCache, left(third)], true, "clear"],
   ])("gets its answer when %s", async (_, requests, skips, state) => {
-    expect((await trainRunOn({ ...source(requests), workflow: macosTests.workflow, jobs: macosTests.jobs }, tree)) !== undefined).toBe(skips);
+    const train = await testedBy({ ...source(requests), workflow: macosTests.workflow, jobs: macosTests.jobs }, tree);
+    expect([train !== undefined, train?.asksForCaches ?? false]).toEqual([skips, requests.includes(withoutCache)]);
     expect(decide(await readCommits({ ...source(requests), watched: macosTests }), now, macosTests).name).toBe(state as "clear");
   });
 
   test("needs its own Mac when another job of the train is red", async () => {
     const requests = [left(first), tester(second), left(third)];
-    expect(await trainRunOn({ ...source(requests, [{ name: "tested tree", conclusion: "failure" }, ...succeeded([recorder])]), workflow: macosTests.workflow, jobs: macosTests.jobs }, tree)).toBeUndefined();
+    expect(await testedBy({ ...source(requests, [{ name: "tested tree", conclusion: "failure" }, ...succeeded([recorder])]), workflow: macosTests.workflow, jobs: macosTests.jobs }, tree)).toBeUndefined();
   });
 });
 
@@ -456,16 +426,16 @@ describe("the question of the first Mac before its browser suites", () => {
 });
 
 describe("the steps of the macOS job", () => {
-  const listed = async (share: Share): Promise<readonly Step[]> => {
-    const env = Object.fromEntries(Object.entries(noted).flatMap(([line, name]) => (name === share && line !== "" ? [line.trim().split("=")] : []))) as Readonly<Record<string, string>>;
-    const github = { event_name: "pull_request", repository: "ownmcp/ownmcp", head_ref: "train/1", event: { pull_request: { head: { repo: { full_name: "ownmcp/ownmcp" } } } } };
-    const cached = new Proxy({}, { get: () => ({ outcome: "success", outputs: { "cache-hit": "true" } }) });
+  const onTrain = { event_name: "pull_request", repository: "ownmcp/ownmcp", head_ref: "train/1", event: { pull_request: { head: { repo: { full_name: "ownmcp/ownmcp" } } } } };
+  const variables = (share: Share): Readonly<Record<string, string>> => Object.fromEntries(Object.entries(noted).flatMap(([line, name]) => (name === share && line !== "" ? [line.trim().split("=")] : [])));
+  const listed = async (share: Share, env = variables(share), github: object = onTrain, hit = "true", inputs: object = { platform: true, request: 1, caches: false }): Promise<readonly Step[]> => {
+    const cached = new Proxy({}, { get: () => ({ outcome: "success", outputs: { "cache-hit": hit } }) });
     const runs = (condition: unknown): boolean => {
       if (condition === undefined) return true;
       const source = String(condition)
         .replace(/^\$\{\{|\}\}$/gu, "")
         .replace(/\.([a-z]+(?:-[a-z]+)+)/gu, '["$1"]');
-      return Boolean(new Function("github", "runner", "env", "steps", "always", "cancelled", "failure", "startsWith", `return (${source});`)(github, { os: "macOS" }, env, cached, () => true, () => false, () => false, (text: string, prefix: string) => text.startsWith(prefix)));
+      return Boolean(new Function("github", "inputs", "runner", "env", "steps", "always", "cancelled", "failure", "startsWith", `return (${source});`)(github, inputs, { os: "macOS" }, env, cached, () => true, () => false, () => false, (text: string, prefix: string) => text.startsWith(prefix)));
     };
     return [setUp, ...(await macSteps()).map((step): Step => [stepName(step), runs(field(step, "if")) ? "success" : "skipped"]), done];
   };
@@ -492,6 +462,49 @@ describe("the steps of the macOS job", () => {
   test("let the first Mac ask after all its other tests and right before the browser suites", async () => {
     const steps = await ran("everything");
     expect(steps.slice(steps.indexOf(asks("success")[0]))).toEqual([asks("success")[0], ...browser, "Record the tested candidate", "Complete job"]);
+  });
+
+  const onMain = { event_name: "push", repository: "ownmcp/ownmcp", head_ref: "" };
+  const saves = /^Run actions\/cache\/save@/u;
+  const commandOf = async () => new Map((await macSteps()).map((step) => [stepName(step), String(field(step, "run"))]));
+
+  test.each([
+    ["an empty cache", "false", 6, ["Fetch the crates of the lockfile", "Compile the debug dependencies for the cache", "Remove the workspace crates from the compiled debug dependencies"]],
+    ["every cache", "true", 2, []],
+  ])("fill the caches without a test on main when the Mac finds %s", async (_, hit, saved, more) => {
+    const step = (await macSteps()).find((known) => field(known, "name") === "Leave every test to the train");
+    expect(field(step, "if")).toBe("inputs.caches");
+    const folder = await mkdtemp(join(tmpdir(), "mac-step-"));
+    try {
+      const file = join(folder, "env");
+      await $`bash --noprofile --norc -eo pipefail -c ${String(field(step, "run"))}`.env({ ...process.env, GITHUB_ENV: file }).quiet();
+      const env = Object.fromEntries((await Bun.file(file).text()).trim().split("\n").map((line) => line.split("=")));
+      const steps = (await listed("nothing", env, onMain, hit, { platform: true, request: 0, caches: true })).flatMap(([name, conclusion]) => (conclusion === "success" ? [name] : []));
+      const commands = await commandOf();
+      const tests = /check:|e2e:|bun run test|cargo test(?!.*--no-run)|cargo fmt/u;
+      expect(steps.filter((name) => tests.test(commands.get(name) ?? ""))).toEqual([]);
+      expect(steps).not.toContain("Record the tested candidate");
+      expect(steps.filter((name) => saves.test(name) || name === "Save the compiled debug dependencies")).toHaveLength(saved);
+      expect(steps.filter((name) => /crates|Compile the debug/u.test(name))).toEqual(more);
+      expect(steps).toContain("Restore the compiled debug dependencies");
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  test("compile for the cache on no Mac that runs the tests", async () => {
+    const steps = await listed("everything", {}, onMain, "false", { platform: true, request: 1, caches: false });
+    expect(new Map(steps.map(([name, conclusion]) => [name, conclusion])).get("Compile the debug dependencies for the cache")).toBe("skipped");
+  });
+
+  test("save the packages of Bun and Cargo on main before the first test", async () => {
+    const steps = await macSteps();
+    const command = (pattern: RegExp) => steps.findIndex((step) => pattern.test(String(field(step, "run"))));
+    const save = (key: string) => steps.findIndex((step) => saves.test(stepName(step)) && String(field(field(step, "with"), "key")).startsWith(key));
+    const inOrder = (...places: readonly number[]) => places.every((place, index) => place > (places[index - 1] ?? 0));
+    const firstTest = command(/check:|e2e:|cargo (?:test|clippy|build)/u);
+    expect(inOrder(command(/^bun install /u), save("bun-"), firstTest)).toBe(true);
+    expect(inOrder(command(/^cargo fetch --locked /u), save("cargo-"), firstTest)).toBe(true);
   });
 
   test("have the names that the verdict and both questions know", async () => {

@@ -78,6 +78,7 @@ const recorder = ["recorder ubuntu-latest", "recorder macos-latest", "recorder w
 const leftToTrain = conclude(conclude(passing, "platform macos-latest", "skipped"), "recorder macos-latest", "skipped");
 const inPlatform = "platform / platform macos-latest";
 const ranApart = [...succeeded(platform.jobs), ...expected.filter((name) => !platform.jobs.includes(`platform / ${name}`)).map((name) => ({ name: `platform / ${name}`, conclusion: "skipped" }))];
+const cacheJob = "platform / caches / platform macos-latest";
 const testedBefore: readonly Job[] = [{ name: "tested tree", conclusion: "success" }, { name: "platform", conclusion: "skipped" }];
 
 const sessionsJob = ["desktop_sessions", "desktop sessions ubuntu-24.04"] as const;
@@ -315,6 +316,9 @@ describe("the status required on the head commit", () => {
   test.each<[string, readonly Job[], string, string]>([
     ["passes a main commit after macOS passed in its own workflow", ranApart, "success", "The 13 jobs of .github/workflows/ci.yml succeeded."],
     ["passes a main commit whose tree a train had tested", testedBefore, "success", "The 13 jobs of .github/workflows/ci.yml succeeded."],
+    ["passes a main commit whose Mac filled the caches after a tested tree", [...testedBefore, ...succeeded([cacheJob]), { name: "platform / caches / recorder macos-latest", conclusion: "skipped" }], "success", "The 13 jobs of .github/workflows/ci.yml succeeded."],
+    ["fails a main commit whose Mac could not fill the caches", [...testedBefore, { name: cacheJob, conclusion: "failure" }], "failure", `.github/workflows/platform.yml holds the job ${cacheJob}, which the verdict does not expect.`],
+    ["fails a main commit whose Mac filled the caches without a tested tree", succeeded(["tested tree", cacheJob]), "failure", `${inPlatform} did not run. platform / recorder macos-latest did not run.`],
     ["fails a main commit with a red Mac in its own workflow", conclude(ranApart, inPlatform, "failure"), "failure", `${inPlatform} ended with failure.`],
     ["fails a main commit whose macOS workflow was cancelled", conclude(testedBefore, "platform", "cancelled"), "failure", `${inPlatform} did not run. platform / recorder macos-latest did not run. .github/workflows/platform.yml holds the job ...`],
     ["fails a main commit whose recorder on macOS is red", conclude(ranApart, "platform / recorder macos-latest", "failure"), "failure", "platform / recorder macos-latest ended with failure."],
@@ -605,6 +609,7 @@ describe("the status required on a head that leaves macOS to a train", () => {
     ["is red", apart(conclude(ranApart, inPlatform, "failure")), "failure", `${inPlatform} ended with failure.`],
     ["got no runner", apart(conclude(ranApart, inPlatform, "cancelled")), "failure", `${inPlatform} ended with cancelled.`],
     ["was skipped", apart(conclude(ranApart, inPlatform, "skipped")), "failure", `${inPlatform} ended with skipped.`],
+    ["filled the caches alone", apart([...testedBefore, ...succeeded([cacheJob])]), "failure", `${inPlatform} did not run. platform / recorder macos-latest did not run. .github/workflows/platform.yml holds the job platform, which the verdict does not expect.`],
     ["was left out as on main", apart(testedBefore), "failure", `${inPlatform} did not run. platform / recorder macos-latest did not run. .github/workflows/platform.yml holds the job platform, which the verdict does not expect.`],
     ["ran beside a red comparison of the tree", apart(conclude(ranApart, "tested tree", "failure")), "failure", "tested tree ended with failure."],
     ["ran beside a job that it should skip", apart(conclude(ranApart, "platform / workflow lint", "success")), "failure", ".github/workflows/platform.yml holds the job platform / workflow lint, which the verdict does not expect."],

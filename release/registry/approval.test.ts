@@ -41,7 +41,7 @@ const history = async () => {
   const version = (text: string, withdrawn: readonly string[] = [], place = registry) =>
     writeFile(
       path.join(place, "registry.json"),
-      JSON.stringify({ recipes: [{ id, version: text, source: { repository: "ownmcp-integrations/fixture", commit: "a".repeat(40) }, sameId: [] }], withdrawn: withdrawn.map((span) => ({ id, from: span.split(" ")[0], through: span.split(" ").at(-1), reason: "Synthetic." })) }),
+      JSON.stringify({ publishers: [{ id: "ownmcp", name: "OwnMCP" }], recipes: [{ id, version: text, publisher: "ownmcp", source: { repository: "ownmcp-integrations/fixture", repositoryId: 7, commit: "a".repeat(40) }, sameId: [] }], withdrawn: withdrawn.map((span) => ({ id, from: span.split(" ")[0], through: span.split(" ").at(-1), reason: "Synthetic." })) }),
     );
   await $`git init -q -b main`.cwd(registry).env(env);
   const ring = ringOf();

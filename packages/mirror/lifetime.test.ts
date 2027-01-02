@@ -1149,7 +1149,7 @@ describe("the erasure seam", () => {
   });
 
   test("an erase during a proof that outlasts the end of its store leaves no file, at once or with the next try once the proof is over", async () => {
-    const { worker, proving, release, gone } = outlasting();
+    const { worker, holding, release, gone } = outlasting();
     const { result } = await scenario(
       ab,
       (handles, { fence, root, vault }) =>
@@ -1157,7 +1157,7 @@ describe("the erasure seam", () => {
           Effect.gen(function* () {
             const eraser = eraserAt(handles, fence, root, vault);
             yield* read(handles, "a");
-            yield* Effect.promise(() => proving);
+            yield* Effect.promise(() => holding);
             const first = yield* eraser.erase("a", [mirrorClass]);
             const held = openFilesOf(path.join(root, "a"));
             release();
@@ -1291,5 +1291,28 @@ describe("the erasure seam", () => {
       recovered: [[{ name: "store", _tag: "Erased", removed: 0 }, { name: "credential", _tag: "Erased", removed: 1 }]],
       key: false,
     });
+  });
+
+  test("work that waits for the store and fails there is tried again after a while, until it is done", async () => {
+    const tries = await scratch((root) =>
+      runLifetime(
+        makeLog(),
+        vaultOf([["a", "g1"]]),
+        Effect.gen(function* () {
+          yield* seeded(root, [["a", "g1"]]);
+          const seen: Array<number> = [];
+          let count = 0;
+          const finishes = () => Effect.suspend(() => ((count += 1) < 3 ? Effect.fail("the disk is full") : Effect.void));
+          yield* mirrorAcquire((account, generation) => storeFile(root, account, generation), mirrorMigrations, undefined, undefined, undefined, finishes)({ account: "a", generation: "g1", epoch: 1 });
+          for (let day = 0; day < 3; day += 1) {
+            for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+            seen.push(count);
+            yield* TestClock.adjust("1 day");
+          }
+          return seen;
+        }).pipe(Effect.provide(TestClock.layer())),
+      ),
+    );
+    expect(tries).toEqual([1, 3, 3]);
   });
 });

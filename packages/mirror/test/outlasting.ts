@@ -1,6 +1,6 @@
 import { readdirSync, readlinkSync } from "node:fs";
 import { storeWorker } from "../store-thread.ts";
-import type { Request } from "../store-worker.ts";
+import type { Reply, Request } from "../store-worker.ts";
 
 export const openFilesOf = (file: string) =>
   process.platform === "linux"
@@ -15,11 +15,15 @@ export const openFilesOf = (file: string) =>
 
 export const outlasting = () => {
   const proving = Promise.withResolvers<void>();
+  const holding = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const gone = Promise.withResolvers<void>();
   const worker = () => {
     const own = storeWorker();
     own.addEventListener("close", () => gone.resolve());
+    own.addEventListener("message", ({ data }: MessageEvent<Reply>) => {
+      if (data.isOpen) holding.resolve();
+    });
     const send = own.postMessage.bind(own);
     return Object.assign(own, {
       postMessage: (request: Request, transfer: Array<Bun.Transferable>) => {
@@ -29,5 +33,5 @@ export const outlasting = () => {
       },
     });
   };
-  return { worker, proving: proving.promise, release: release.resolve, gone: gone.promise };
+  return { worker, proving: proving.promise, holding: holding.promise, release: release.resolve, gone: gone.promise };
 };

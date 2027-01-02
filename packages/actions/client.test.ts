@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CatalogError } from "@ownmcp.dev/contracts/errors";
-import { Cause, Effect, Exit, Fiber, Latch, Logger, Option, Queue, Result, Schema, type Scope, Stream } from "effect";
+import { Cause, Effect, Exit, Fiber, Latch, Logger, Option, Queue, Result, Schema, type Scope, Semaphore, Stream } from "effect";
 import { RpcGroup } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
@@ -30,7 +30,7 @@ export type AHandlerWithTheDeclaredReturnTypeIsAccepted = Holds<[() => Effect.Ef
 
 type Sent = { readonly id: string | number; readonly action: string; readonly input: unknown };
 
-const RequestLine = Schema.fromJsonString(Schema.Struct({ _tag: Schema.String, id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])), tag: Schema.optionalKey(Schema.String), payload: Schema.optionalKey(Schema.Unknown) }));
+const RequestLine = Schema.fromJsonString(Schema.Struct({ _tag: Schema.String, id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])), tag: Schema.optionalKey(Schema.String), payload: Schema.optionalKey(Schema.Unknown), requestId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])) }));
 
 const encoder = new TextEncoder();
 
@@ -46,12 +46,14 @@ const standInOf = <C>(open: (socket: Socket.Socket) => Effect.Effect<C, never, S
     const running = Latch.makeUnsafe(true);
     const pong = Effect.promise(() => writer.write(encoder.encode('{"_tag":"Pong"}\n')));
     const arrivals = yield* Queue.unbounded<Sent>();
+    const ends = yield* Queue.unbounded<string | number>();
     yield* Stream.fromReadableStream({ evaluate: () => up.readable, onError: (error) => error }).pipe(
       Stream.decodeText,
       Stream.splitLines,
       Stream.runForEach((line) =>
         Effect.flatMap(Schema.decodeUnknownEffect(RequestLine)(line), (message) => {
           if (message._tag === "Ping") return Effect.asVoid(Effect.forkScoped(running.whenOpen(pong)));
+          if (message._tag === "Interrupt" && message.requestId !== undefined) return Queue.offer(ends, message.requestId);
           if (message._tag !== "Request" || message.id === undefined || message.tag === undefined) return Effect.void;
           const request = { id: message.id, action: message.tag, input: message.payload };
           sent.push(request);
@@ -66,6 +68,7 @@ const standInOf = <C>(open: (socket: Socket.Socket) => Effect.Effect<C, never, S
       client: yield* open(socket),
       sent,
       arrived: Queue.take(arrivals),
+      ended: Queue.take(ends),
       answer: (request: Sent, exit: object) => line(`${JSON.stringify({ _tag: "Exit", requestId: request.id, exit })}\n`),
       line,
       cut: Effect.promise(() => writer.close()),
@@ -356,6 +359,43 @@ describe("an interrupt", () => {
       }),
     );
     expect(seen).toEqual({ interrupted: true, next: { state: "old" } });
+  });
+
+  test.each([
+    ["read", (client: Client): Effect.Effect<unknown, CatalogError> => client["settings show"]({})],
+    ["write", (client: Client): Effect.Effect<unknown, CatalogError> => client["settings set"]({ autostart: true })],
+  ] as const)("of the caller of a %s reaches the engine before the caller frees its permit", async (_, call) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const steps: string[] = [];
+        const reachesLate = (socket: Socket.Socket): Socket.Socket => ({
+          ...socket,
+          writer: Effect.map(socket.writer, (writer) => ({
+            ...writer,
+            write: (chunk) => (String(chunk).includes('"Interrupt"') ? Effect.andThen(Effect.sleep("50 millis"), Effect.andThen(writer.write(chunk), Effect.sync(() => steps.push("engine told")))) : writer.write(chunk)),
+          })),
+        });
+        const engine = yield* standInOf((socket) => connect(reachesLate(socket)));
+        const permit = yield* Semaphore.make(1);
+        const caller = yield* Effect.forkChild(permit.withPermit(call(engine.client)));
+        const request = yield* engine.arrived;
+        const next = yield* Effect.forkChild(permit.withPermit(Effect.sync(() => steps.push("next caller"))));
+        yield* Fiber.interrupt(caller);
+        yield* Fiber.join(next);
+        return { steps, ended: (yield* engine.ended) === request.id };
+      }),
+    );
+    expect(seen).toEqual({ steps: ["engine told", "next caller"], ended: true });
+  });
+
+  test("inside a call, after the connection has closed, stays an interrupt for the caller", async () => {
+    const exit = await run(
+      Effect.gen(function* () {
+        const { client } = yield* Effect.scoped(standIn);
+        return yield* Effect.exit(client["settings show"]({}));
+      }),
+    );
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
   });
 });
 

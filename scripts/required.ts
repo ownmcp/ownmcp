@@ -1,7 +1,7 @@
 import { appendFile } from "node:fs/promises";
 import { client, field, type Get, GitHubError, isObject, pages, type Post, readEvent, workflowText } from "./github.ts";
 import { testedOnce } from "./mac-requests.ts";
-import { inRepository, isMember, isTrain, type Members, readMembers } from "./train-merges.ts";
+import { greenVerdict, inRepository, isMember, isTrain, type Members, readMembers } from "./train-merges.ts";
 
 export type Check = { readonly workflow: string; readonly jobs: readonly string[] };
 
@@ -12,6 +12,7 @@ export const ci: Check = {
   jobs: ["check ubuntu-latest", "browser ubuntu-latest", "desktop ubuntu-latest", "recorder ubuntu-latest", ...macos, "check windows-latest", "browser windows-latest", "desktop windows-latest", "recorder windows-latest", "desktop sessions ubuntu-24.04", "workflow lint", "test:bridge-conformance"],
 };
 const inPlatform = ({ jobs }: Check): readonly string[] => macos.filter((name) => jobs.includes(name)).map((name) => `platform / ${name}`);
+const cacheFiller = "platform / caches / platform macos-latest";
 const platformFor = (check: Check): Check => ({ workflow: ".github/workflows/platform.yml", jobs: ["tested tree", ...inPlatform(check)] });
 export const platform = platformFor(ci);
 export const dependencyReview: Check = { workflow: ".github/workflows/dependency-review.yml", jobs: ["dependency review"] };
@@ -111,7 +112,7 @@ const evaluateCheck = async (get: Get, repo: string, head: string, check: Check)
   return evaluateRun(check.workflow, run, () => verdict(check, jobs));
 };
 
-const besidesPlatform = (job: Job, { jobs }: Check): boolean => /^platform( [23]$|( [23])? \/ )/u.test(job.name) && !jobs.includes(job.name) && skipped(job);
+const besidesPlatform = (job: Job, { jobs }: Check): boolean => /^platform( [23]$|( [23])? \/ )/u.test(job.name) && !jobs.includes(job.name) && (skipped(job) || (job.name === cacheFiller && job.conclusion === "success"));
 
 const passedOn = (job: Job): Job => ({ ...job, conclusion: "success" });
 
@@ -207,12 +208,9 @@ export const evaluateOwn = async (source: Source, head: string): Promise<{ reado
   return { verdict: { ...ciVerdict, summary: `${ci.workflow} and ${dependencyReview.workflow} succeeded.` }, waits };
 };
 
-const verdictAuthor = "github-actions[bot]";
-
 const passedBefore = async ({ get, repo }: Source, head: string): Promise<Verdict | undefined> => {
-  const { body: newestFirst } = await get(`repos/${repo}/commits/${head}/statuses?per_page=100`);
-  const latest: unknown = Array.isArray(newestFirst) ? newestFirst.find((status) => field(status, "context") === "required") : undefined;
-  if (field(latest, "state") !== "success" || field(field(latest, "creator"), "login") !== verdictAuthor) return undefined;
+  const latest = await greenVerdict(get, repo, head);
+  if (latest === undefined) return undefined;
   const url = field(latest, "target_url");
   return { state: "success", summary: String(field(latest, "description")), ...(typeof url === "string" ? { url } : {}) };
 };
