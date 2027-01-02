@@ -9,11 +9,13 @@ import { Effect, FileSystem, Layer, Result } from "effect";
 import { connected } from "../../test/actions-client.ts";
 import { layerNoPlatform } from "../../test/admission-seams.ts";
 import { scratch } from "../../test/harness.ts";
+import { driveAt } from "../../test/silent-drive.ts";
 import { actionTools, layerActionsFor } from "../actions.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner } from "../profiles.ts";
 import { system } from "../system.ts";
 import { type Checks, detect } from "./detect.ts";
 import { destinationOf, resolve, type Surroundings, surroundingsOf } from "./places.ts";
+import { Reached } from "./reach.ts";
 
 const fixture = (label: string): Surroundings => {
   const root = scratch(label);
@@ -109,6 +111,21 @@ describe("client detect on this system", () => {
       }),
     );
     expect(seen).toEqual(cases.map(({ client, signal }) => [{ client: client.id, status: "found", signal: signal.kind }]));
+  });
+
+  test.skipIf(system === "win32")("answers unknown for a program on a folder that does not answer, and still finds the others", async () => {
+    const surroundings = fixture("detect-silent");
+    for (const signal of localClients.flatMap(signalsHere)) if (signal.kind === "loginPath" && signal.name !== "claude") install(surroundings, signal);
+    const drive = driveAt(path.join(surroundings.roots.home ?? "", ".local"));
+    await Effect.runPromise(drive.stop);
+    const claude = localClients.filter(({ id }) => id === "claude-code").map((client): LocalClient => ({ ...client, systems: { ...client.systems, [system]: { ...client.systems[system], signals: signalsHere(client).filter(({ kind }) => kind === "executable") } } }));
+    const codex = localClients.filter(({ id }) => id === "codex-cli");
+    const calls: string[] = [];
+    const through = (clients: ReadonlyArray<LocalClient>) => Effect.runPromise(detect(clients, system, surroundings, everyCheck).pipe(Effect.provideService(Reached, drive.reach()), Effect.provide(spied(calls))));
+    const silent = await Promise.all([through(claude), through(codex)]);
+    await Effect.runPromise(drive.answer);
+    expect(await through(claude)).toEqual([{ client: "claude-code", status: "not found" }]);
+    expect(silent).toEqual([[{ client: "claude-code", status: "unknown" }], [{ client: "codex-cli", status: "found", signal: "loginPath" }]]);
   });
 
   test("returns not found for settings alone, a directory at an executable place, a file at a bundle place, a file without execute permission and a dangling link", async () => {
