@@ -40,7 +40,7 @@ const open = async (page: Page, { registry, accounts = [], integrations = {}, pa
   const dialog = page.getByRole("dialog");
   return {
     dialog,
-    add: () => page.getByRole("button", { name: "Add account", exact: true }).first().click(),
+    add: () => page.getByRole("button", { name: "Add integration", exact: true }).first().click(),
     press: (name: string) => dialog.locator("[data-slot=dialog-footer]").getByRole("button", { name, exact: true }),
     site: (name: string) => dialog.getByRole("listitem").filter({ hasText: name }),
     row: (label: string) => page.locator("[data-location]").getByRole("listitem").filter({ has: page.getByText(label, { exact: true }) }),
@@ -91,7 +91,7 @@ for (const { failure, title, text, short, main } of failures) {
   test(`a check that ended with ${failure} says why at each place, and offers ${main}`, async ({ page }) => {
     const { dialog, add, press, site, note } = await open(page, { registry: { integrations: [], failure } });
     await add();
-    await expect(dialog).toHaveAccessibleName("Add an account");
+    await expect(dialog).toHaveAccessibleName("Add an integration");
     await expect(dialog.getByRole("alert")).toHaveText(`${title}${text}`);
     await expect(dialog).toHaveAccessibleDescription(text);
     await expect(press(main)).toBeEnabled();
@@ -187,7 +187,7 @@ test("a new device waits for its list, and shows it without a press", async ({ p
   await expect(dialog.getByRole("listitem")).toHaveText(["LinkedInOpens a browser window", "XOpens a browser window"]);
 });
 
-test("the Accounts page of a new device names its only site without a press", async ({ page }) => {
+test("the Integrations page of a new device names its only site without a press", async ({ page }) => {
   await open(page, { registry: { integrations: [] } });
   await expect(page.getByText("Sign in to a site once to connect your account.")).toBeVisible();
   await enroll(page, [], { linkedin });
@@ -327,7 +327,7 @@ test.describe("Settings", () => {
     await page.clock.setFixedTime(new Date("2026-12-28T15:00:00.000Z"));
     await open(page, { registry, path: "/settings" });
     await expect(page.getByText("OwnMCP 0.1.0", { exact: true })).toBeVisible();
-    const row = page.locator("[data-location] div").filter({ has: page.getByText("Integrations", { exact: true }) }).last().locator("..");
+    const row = page.locator("[data-location] div").filter({ has: page.getByText("Integration updates", { exact: true }) }).last().locator("..");
     return { row, line: row.getByRole("status"), button: row.getByRole("button") };
   };
 
@@ -447,6 +447,6 @@ test.describe("Settings", () => {
   test("leaves the row out in a version without a list", async ({ page }) => {
     await at(page, null);
     await settle(page);
-    await expect(page.getByText("Integrations", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Integration updates", { exact: true })).toHaveCount(0);
   });
 });

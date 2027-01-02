@@ -488,7 +488,7 @@ test.describe("a folder that cannot be reached", () => {
     await set(page, { deletion: { state: "deleting", classes: erased, files: folderHeld }, holding: ["account delete"] });
     await confirm.click();
     await expect.poll(() => heldReplies(page)).toBe(1);
-    await page.locator("header").getByRole("link", { name: "Accounts" }).click();
+    await page.locator("header").getByRole("link", { name: "Integrations" }).click();
     await release(page);
     await page.getByRole("link", { name: /alex-morgan/ }).click();
     await expect(show).toBeVisible();
@@ -710,7 +710,7 @@ test.describe("the notice after the deletion", () => {
     await page.keyboard.press(next);
     await expect(notice.getByRole("button", { name: "Close", exact: true })).toBeFocused();
     await page.keyboard.press(next);
-    await expect(page.getByRole("button", { name: "Add account", exact: true })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Add integration", exact: true })).toBeFocused();
     expect(await sent(page)).toEqual([request("keep")]);
   });
 

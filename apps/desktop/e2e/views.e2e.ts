@@ -142,11 +142,11 @@ for (const path of ["/nowhere", "/tool/mail/send?to=%GG"]) {
     expect(await page.evaluate(() => history.length)).toBe(entries + 1);
   });
 
-  test(`${path} opens Accounts while no page is remembered`, async ({ page }) => {
+  test(`${path} opens Integrations while no page is remembered`, async ({ page }) => {
     await page.addInitScript(() => localStorage.clear());
     await page.goto(path);
     await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accounts");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Integrations");
   });
 }
 
@@ -619,7 +619,7 @@ test("Settings opens the access page of the desktop, and its saves write the des
 });
 
 const pages = [
-  { name: "Accounts", path: "/accounts", tags: ["account list", "integration list", "limit show", "schedule show"], content: (page: Page) => page.locator("[data-location]").getByText("alex-morgan", { exact: true }) },
+  { name: "Integrations", path: "/accounts", tags: ["account list", "integration list", "limit show", "schedule show"], content: (page: Page) => page.locator("[data-location]").getByText("alex-morgan", { exact: true }) },
   { name: "an account", path: "/accounts/alex-morgan", tags: ["account list", "integration list", "limit show", "schedule show"], content: (page: Page) => page.getByRole("region", { name: "Limits" }) },
   { name: "Assistants", path: "/assistants", tags: ["client list", "account list", "integration list", "client access", "limit show", "schedule show"], content: (page: Page) => page.getByRole("listitem").filter({ has: page.getByRole("link", { name: /Claude/ }) }).getByRole("img", { name: "LinkedIn" }) },
   { name: "an assistant", path: "/assistant/claude-desktop", tags: ["client list", "client access", "limit show", "schedule show"], content: (page: Page) => accountRow(page, "alex-morgan") },

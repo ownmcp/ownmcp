@@ -5,7 +5,7 @@ import { expect, resize, running, settle, test } from "./fixture.ts";
 const pages = [
   { path: "/inbox", name: "Inbox" },
   { path: "/activity", name: "Activity" },
-  { path: "/accounts", name: "Accounts" },
+  { path: "/accounts", name: "Integrations" },
   { path: "/accounts/alex-morgan", name: "Account" },
   { path: "/assistants", name: "Assistants" },
   { path: "/assistants/abcdefghijklmnopqrstuv", name: "Assistant" },
@@ -24,9 +24,9 @@ const visibleNames = (page: Page, name: string) =>
     name,
   );
 
-test("/ opens Accounts", async ({ page }) => {
+test("/ opens Integrations", async ({ page }) => {
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accounts");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Integrations");
 });
 
 for (const { path, name } of pages) {
@@ -46,7 +46,7 @@ test("a sidebar link moves focus to the heading of the page it opens", async ({ 
   await expect(page.getByRole("heading", { level: 1, name: "Assistants" })).toBeFocused();
 });
 
-for (const to of ["Accounts", "Settings"]) {
+for (const to of ["Integrations", "Settings"]) {
   test(`a person who leaves an account for ${to} and moves the focus at once keeps it there`, async ({ page }) => {
     await page.goto("/accounts/linkedin-1");
     await enroll(page, [account("linkedin-1", "alex-morgan", "linkedin", "active")]);
@@ -135,7 +135,7 @@ test("the heading of the first page leaves focus on a link that the user reaches
   await page.goto("/settings");
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings");
   await settle(page);
-  await expect(page.getByRole("link", { name: "Accounts", exact: true })).toBeFocused();
+  await expect(page.getByRole("link", { name: "Integrations", exact: true })).toBeFocused();
 });
 
 test("a page the shell opens at launch takes focus on its heading, as every launch does", async ({ page }) => {
