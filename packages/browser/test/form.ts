@@ -388,7 +388,7 @@ describe("a form of another make", () => {
 
   test.each([
     ["keeps another text than was typed", `<label>Name<input id="n" oninput="this.value = this.value.slice(0, 3)"></label>`, { Name: "Ada Brook" }],
-    ["has a box to follow that nobody sees", `<div><input type="checkbox" id="f" checked style="display:none"><div role="img" aria-label="Follow"></div></div>`, {}],
+    ["has a box to follow that nobody sees", `<div role="checkbox" aria-label="Follow the harbour office" style="display:none"><input type="checkbox" id="f" checked></div>`, {}],
     ["takes a choice back", `<label>Level<select id="l" onchange="this.value = ''"><option value="">Choose</option><option value="1">One</option></select></label>`, { Level: "One" }],
   ])("is never sent if it %s", async (_, fields, sent) => {
     expect(await shownForm(fields, applies, { answers: sent })).toEqual({ label: "changed", fields: [], sent: [] });
