@@ -8,7 +8,7 @@ import { digestOf } from "./document.ts";
 export type Observed =
   | { readonly _tag: "Absent"; readonly directory: boolean }
   | { readonly _tag: "Present"; readonly bytes: Uint8Array; readonly generation: string | undefined }
-  | { readonly _tag: "Unreadable" };
+  | { readonly _tag: "Unreadable"; readonly isForbidden: boolean };
 
 const codeOf = (error: unknown) => (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : undefined);
 
@@ -16,6 +16,8 @@ export const generationOf = (file: string | number, bytes: Uint8Array) => {
   const { dev, ino } = typeof file === "number" ? fs.fstatSync(file, { bigint: true }) : fs.statSync(file, { bigint: true });
   return `${dev}:${ino}:${bytes.length}:${digestOf(bytes)}`;
 };
+
+const unreadableBy = (error: unknown): Observed => ({ _tag: "Unreadable", isForbidden: ["EACCES", "EPERM"].includes(codeOf(error) ?? "") });
 
 const directoryExists = (file: string) => fs.statSync(path.dirname(file), { throwIfNoEntry: false })?.isDirectory() === true;
 
@@ -26,14 +28,14 @@ const read = (file: string): Observed => {
   try {
     descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
   } catch (error) {
-    return codeOf(error) === "ENOENT" ? { _tag: "Absent", directory: directoryExists(file) } : { _tag: "Unreadable" };
+    return codeOf(error) === "ENOENT" ? { _tag: "Absent", directory: directoryExists(file) } : unreadableBy(error);
   }
   try {
-    if (!fs.fstatSync(descriptor).isFile()) return { _tag: "Unreadable" };
+    if (!fs.fstatSync(descriptor).isFile()) return { _tag: "Unreadable", isForbidden: false };
     const bytes = new Uint8Array(fs.readFileSync(descriptor));
     return { _tag: "Present", bytes, generation: isLink(file) ? undefined : generationOf(descriptor, bytes) };
-  } catch {
-    return { _tag: "Unreadable" };
+  } catch (error) {
+    return unreadableBy(error);
   } finally {
     fs.closeSync(descriptor);
   }

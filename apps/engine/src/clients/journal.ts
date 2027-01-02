@@ -23,9 +23,10 @@ export type Planned = Target & {
   readonly fingerprint: string;
   readonly target: string;
   readonly receipt: string | undefined;
+  readonly undoWanted?: UndoWanted;
 };
 
-export type Operation = Planned & { readonly id: string; readonly phase: Phase; readonly outcome: string | undefined; readonly generation: string | undefined };
+export type Operation = Omit<Planned, "undoWanted"> & { readonly id: string; readonly phase: Phase; readonly outcome: string | undefined; readonly generation: string | undefined };
 
 export type ReceiptState = "applied" | "removed" | "absent";
 
@@ -227,7 +228,7 @@ export const openJournal = (file: string, osUser: string): Effect.Effect<Journal
 
     const claimed = db.query<{ operation: string }, [string, string, string, string]>("SELECT operation FROM claim WHERE os_user = ? AND scope = ? AND path = ? AND alias = ?");
     const insertOperation = db.query(
-      "INSERT INTO operation (id, kind, os_user, scope, path, alias, program, installation, fingerprint, target, receipt, phase, at) VALUES ($id, $kind, $osUser, $scope, $path, $alias, $program, $installation, $fingerprint, $target, $receipt, 'intent', $at)",
+      "INSERT INTO operation (id, kind, os_user, scope, path, alias, program, installation, fingerprint, target, receipt, phase, outcome, at) VALUES ($id, $kind, $osUser, $scope, $path, $alias, $program, $installation, $fingerprint, $target, $receipt, 'intent', $outcome, $at)",
     );
     const insertClaim = db.query("INSERT INTO claim (os_user, scope, path, alias, operation, program) VALUES (?, ?, ?, ?, ?, ?)");
     const claimTransaction = db.transaction((planned: Planned, id: string): string => {
@@ -245,6 +246,7 @@ export const openJournal = (file: string, osUser: string): Effect.Effect<Journal
         fingerprint: planned.fingerprint,
         target: planned.target,
         receipt: planned.receipt ?? null,
+        outcome: planned.undoWanted === undefined ? null : outcomeOf(planned.undoWanted),
         at: Date.now(),
       });
       insertClaim.run(planned.osUser, planned.scope, planned.path, planned.alias, id, planned.program);

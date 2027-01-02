@@ -121,6 +121,8 @@ const reconnected = ({ disconnected: _, ...profile }: Profile): Profile => profi
 
 const connectedTo = (state: Held, program: string): ReadonlyArray<string> => state.connected?.[program] ?? [chosenIn(state, program)];
 
+const chosenFor = (state: Held, id: string) => Object.entries(state.chosen ?? {}).flatMap(([program, chosen]) => (chosen === id ? [program] : []));
+
 const usersIn = (state: Held, id: string, entries: Entries = {}) => [
   ...new Set([
     ...Object.entries(state.chosen ?? {}).flatMap(([program, chosen]) => (chosen === id && connectedTo(state, program).includes(id) ? [program] : [])),
@@ -517,7 +519,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
           return { open, during: (refused) => during(turn, open, refused) };
         });
       }),
-    programsOf: Effect.map(SubscriptionRef.get(held), (state) => (id) => usersIn(state, id)),
+    programsOf: Effect.map(SubscriptionRef.get(held), (state) => (id) => (isDisconnected(state, id) ? chosenFor(state, id) : usersIn(state, id))),
     returningWith: (id, program, entries, unread) =>
       Effect.map(SubscriptionRef.get(held), (state) => {
         if (!isDisconnected(state, id)) return { returning: [], unread: [] };
