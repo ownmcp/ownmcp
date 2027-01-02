@@ -469,6 +469,7 @@ describe("a form of another make", () => {
   test.each([
     ["is a key no more", keyed(token, "abcdefghij") + spoils(`document.querySelector('#${token}').value = 'weekly'`)],
     ["is gone", keyed(token, "abcdefghij") + spoils(`document.querySelector('#${token}')?.remove()`)],
+    ["is gone a moment", keyed(token, "abcdefghij") + spoils(`setTimeout(() => document.querySelector('#${token}')?.remove(), 800)`)],
     ["is empty", keyed(token, "abcdefghij") + spoils(`document.querySelector('#${token}').value = ''`)],
     ["comes anew", keyed(token, "") + spoils(`document.querySelector('#${token}').value = 'abcdefghij'`)],
   ])("is never sent if a key %s after the answer to another question", async (_, fields) => {
