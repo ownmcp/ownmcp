@@ -17,8 +17,12 @@ const account = (selector: string, state: AccountState) => ({ selector, label: s
 
 const runs = (attempt: string, state: ConnectPhase, repaired?: string) => ({ attempt, integration: "site", state, ...(repaired === undefined ? {} : { account: repaired }) });
 
-const listed = (known: Known, states: Readonly<Record<string, AccountState>>, ...attempts: ReadonlyArray<ReturnType<typeof runs>>) =>
-  read(known, { accounts: Object.entries(states).map(([selector, state]) => account(selector, state)), asked: firstTurn, attempts, sites: [{ integration: "site", label: "Site", logo: "<svg/>", auth: "browserSession" }] });
+const listedWith = (accounts: "one" | "several") => (known: Known, states: Readonly<Record<string, AccountState>>, ...attempts: ReadonlyArray<ReturnType<typeof runs>>) =>
+  read(known, { accounts: Object.entries(states).map(([selector, state]) => account(selector, state)), asked: firstTurn, attempts, sites: [{ integration: "site", label: "Site", logo: "<svg/>", auth: "browserSession", accounts }] });
+
+const listed = listedWith("one");
+
+const listedBeside = listedWith("several");
 
 const seen = (known: Known) => known.signIns.map(({ account, attempt, step }) => [account, attempt, step._tag]);
 
@@ -101,6 +105,21 @@ describe("the sign-ins that the app knows", () => {
     expect(seen(followed(signedOut, first, gone))).toEqual([["ann", first, "Failed"]]);
     const active = listed(nothingKnown, { ann: "active" }, runs(first, "waiting", "ann"));
     expect(seen(followed(active, first, gone))).toEqual([["ann", first, "Failed"]]);
+  });
+
+  test("a failed sign-in of another account stays beside the accounts from before it, and leaves once a further one is there", () => {
+    const failed = answer(listedBeside(nothingKnown, { ann: "active" }, runs(first, "waiting")), { state: "cancelled", attempt: first, by: "window" });
+    expect(seen(listedBeside(failed, { ann: "active" }))).toEqual([[null, first, "Closed"]]);
+    expect(seen(listedBeside(failed, { ann: "active", bob: "active" }))).toEqual([]);
+  });
+
+  test("a result of another account that the engine no longer has counts as connected only when a further account is there", () => {
+    const lost = { _tag: "Failure", error: { _tag: "ReceiptUnavailable" } } as const;
+    const { next, started } = pressed(listedBeside(nothingKnown, { ann: "active" }), added);
+    const running = answered(next, started, { state: "opening", attempt: first });
+    expect(seen(followed(running, first, lost))).toEqual([[null, first, "Failed"]]);
+    const arrived = followed(listedBeside(running, { ann: "active", bob: "active" }, runs(first, "checking")), first, lost);
+    expect({ seen: seen(arrived), left: arrived.left.account }).toEqual({ seen: [], left: "bob" });
   });
 
   test("a site that slowed OwnMCP down is not asked again before its time, whatever a person presses", () => {

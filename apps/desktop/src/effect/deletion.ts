@@ -12,18 +12,14 @@ import { removable, type ShownState } from "./account-state.ts";
 import { failureText } from "./catalog.ts";
 import { choiceFor, FilesBox, heldReason, IgnoreSecondPress, namesFiles } from "./deletion-files.ts";
 import type { Deletion, FilesRead, FolderNote } from "./deletion-run.ts";
-import { CircleMinusIcon, HistoryIcon } from "./icons.ts";
 import { Logo } from "./logo.ts";
-import { type RemovalStep, signInItem } from "./removal.ts";
 import { sizeText } from "./storage.ts";
+import { areOpen } from "./stores.ts";
 import { Button } from "./ui/button.ts";
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle, LeaveButton } from "./ui/dialog.ts";
-import { DropdownMenu } from "./ui/dropdown-menu.ts";
 import { Icon } from "./ui/icon.ts";
-import { MoreHorizontalIcon, Trash2Icon } from "./ui/icons.ts";
 
 const copy = {
-  entry: "Delete data on this device",
   title: { connected: "Remove this account and delete its data?", removed: "Delete the data of this account?" },
   endsText: "Assistants and apps can no longer use it.",
   deleted: "Deleted",
@@ -87,30 +83,11 @@ export const Offer = Schema.Literals(["activity", ...Entry.literals]);
 
 export type Offer = typeof Offer.Type;
 
-export const entriesFor = (state: ShownState | null): ReadonlyArray<Entry> => (state === null ? [] : removable(state) ? ["remove", "removeAndDelete"] : state === "disconnected" ? ["delete"] : []);
+const entriesOf = (state: ShownState | null): ReadonlyArray<Entry> => (state === null ? [] : removable(state) ? ["remove", "removeAndDelete"] : state === "disconnected" ? ["delete"] : []);
+
+export const entriesFor = (state: ShownState | null, stores: Parameters<typeof areOpen>[0]) => entriesOf(state).filter((entry) => entry === "remove" || areOpen(stores, "accounts"));
 
 export const withActivity = (offered: ReadonlyArray<Entry>): ReadonlyArray<Offer> => (offered.length === 0 ? [] : ["activity", ...offered]);
-
-const entries = {
-  activity: { value: "activity", label: accountCopy.activity, icon: HistoryIcon },
-  remove: { value: "remove", label: accountCopy.remove, icon: CircleMinusIcon },
-  removeAndDelete: { value: "removeAndDelete", label: copy.entry, icon: Trash2Icon, destructive: true },
-  delete: { value: "delete", label: copy.entry, icon: Trash2Icon, destructive: true },
-} as const;
-
-export const AccountPageMenu = <Msg>(
-  h: Html.H<Msg>,
-  { offers, step, onOpenChange, onSignIn, onPick }: { readonly offers: ReadonlyArray<Offer>; readonly step: RemovalStep; readonly onOpenChange: (open: boolean) => NoInfer<Msg>; readonly onSignIn: NoInfer<Msg> | null; readonly onPick: (offer: Offer) => NoInfer<Msg> },
-) =>
-  DropdownMenu(h, {
-    key: "account-menu",
-    props: { open: step === "menu", items: offers.flatMap((offer) => [entries[offer], ...(offer === "activity" && onSignIn !== null ? [signInItem] : [])]) },
-    align: "end",
-    class: "w-auto whitespace-nowrap",
-    trigger: (element) => Button(h, { variant: "ghost", size: "icon-sm", element }).attr("aria-label", accountCopy.more).children(Icon(h, MoreHorizontalIcon)),
-    onOpenChange,
-    onPick: (value) => (value === "signIn" ? (onSignIn ?? undefined) : onPick(value)),
-  });
 
 const filesBoxHeight = 210;
 
@@ -268,7 +245,7 @@ export const stoppedLine = ({ account, state, deletion }: Seen) => {
   if (during === "deleting") return error._tag === "InputInvalid" ? `Deleting the data of ${account.label} did not finish. The account was connected again in the meantime, so nothing was deleted.` : null;
   return failureText(error, {
     failed: `Removing ${account.label} did not finish, so nothing was deleted.`,
-    again: `You can select "${copy.entry}" to try again.`,
+    again: `You can select "${accountCopy.deleteData}" to try again.`,
     look: "The account may already be removed. This page shows its real state within a minute.",
   });
 };

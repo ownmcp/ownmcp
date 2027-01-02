@@ -27,6 +27,8 @@ export const siteIn = (known: Read, integration: string): Site | null => known.s
 export const asksInSteps = ({ sites, registry }: Read, integration: string) =>
   (sites?.find((held) => held.integration === integration) ?? registry?.integrations.find((held) => held.integration === integration))?.auth === "steps";
 
+export const takesSeveral = ({ sites }: Pick<Read, "sites">, integration: string) => sites?.find((held) => held.integration === integration)?.accounts === "several";
+
 export const lackOf = ({ sites, registry }: Read, integration: string): Lack | null => {
   const entry = registry?.integrations.find((held) => held.integration === integration);
   if (registry === null || entry?.version !== undefined || sites?.some((held) => held.integration === integration) === true) return null;

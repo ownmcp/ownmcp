@@ -5,7 +5,7 @@ import { needsPerson } from "@ownmcp.dev/contracts/need";
 import { DateTime, Schema } from "effect";
 import { firstTurn, Turn } from "$lib/turn.ts";
 import { removable } from "./account-state.ts";
-import { asksInSteps, type Lack, lackOf, listState, onlySite } from "./integration-state.ts";
+import { asksInSteps, type Lack, lackOf, listState, onlySite, takesSeveral } from "./integration-state.ts";
 
 const Attempt = Schema.NullOr(ConnectAttemptId);
 
@@ -34,7 +34,7 @@ export type Target = typeof Target.Type;
 
 const Unsent = Schema.NullOr(Schema.Literals(["cancel", "present"]));
 
-export const SignIn = Schema.Struct({ ...target, attempt: Attempt, step: Step, began: Schema.NullOr(Schema.Number), cancelling: Schema.Boolean, unsent: Unsent, dismissed: Schema.Boolean, before: Schema.NullOr(AccountState), coded: Schema.NullOr(Schema.String), used: Schema.Boolean, renewals: Schema.Number, chosenAt: Schema.NullOr(StepId), site: Schema.optionalKey(Schema.NullOr(Schema.String)) });
+export const SignIn = Schema.Struct({ ...target, attempt: Attempt, step: Step, began: Schema.NullOr(Schema.Number), cancelling: Schema.Boolean, unsent: Unsent, dismissed: Schema.Boolean, before: Schema.NullOr(AccountState), beside: Schema.Array(Schema.String), coded: Schema.NullOr(Schema.String), used: Schema.Boolean, renewals: Schema.Number, chosenAt: Schema.NullOr(StepId), site: Schema.optionalKey(Schema.NullOr(Schema.String)) });
 
 export type SignIn = typeof SignIn.Type;
 
@@ -96,6 +96,10 @@ export const signInFor = (known: Known, wanted: Target) => {
 };
 
 export const holderOf = ({ accounts }: Known, integration: string) => accounts?.find((held) => held.integration === integration && removable(held.state)) ?? null;
+
+const besideNew = (known: Known, integration: string) => (takesSeveral(known, integration) ? (known.accounts ?? []).filter((held) => held.integration === integration && removable(held.state)).map(({ selector }) => selector) : []);
+
+export const newcomerOf = ({ accounts }: Known, { integration, beside }: SignIn) => accounts?.find((held) => held.integration === integration && removable(held.state) && !beside.includes(held.selector)) ?? null;
 
 export const shownSignIn = (known: Known) => (known.screen === null || known.screen.of === "sites" || known.screen.of.asks ? null : signInOf(known, known.screen.of));
 
@@ -163,7 +167,7 @@ const without = (known: Known, held: SignIn, account = held.account): Known => {
 
 const changed = (known: Known, held: SignIn, change: Partial<SignIn>): Known => ({ ...known, signIns: known.signIns.map((other) => (other === held ? { ...held, ...change } : other)) });
 
-const isOutdated = (known: Known, held: SignIn) => !isRunning(held) && !isShown(known, held) && (held.account === null ? holderOf(known, held.integration) !== null : stateOf(known, held.account) !== held.before);
+const isOutdated = (known: Known, held: SignIn) => !isRunning(held) && !isShown(known, held) && (held.account === null ? newcomerOf(known, held) !== null : stateOf(known, held.account) !== held.before);
 
 const settled = (known: Known): Known => ({
   ...known,
@@ -199,7 +203,7 @@ const adopted = (known: Known, { attempt, integration, account: repaired, state,
   }
   const starts = known.signIns.some((one) => one.step._tag === "Starting" && one.integration === integration && (one.account === account || one.account === null || account === null));
   if (starts) return known;
-  const added: SignIn = { integration, account, attempt, step: stepAt(state), began: null, cancelling: false, unsent: null, dismissed: false, before: stateOf(known, account), coded: showedCode ?? null, used: false, renewals: 0, chosenAt: null };
+  const added: SignIn = { integration, account, attempt, step: stepAt(state), began: null, cancelling: false, unsent: null, dismissed: false, before: stateOf(known, account), beside: besideNew(known, integration), coded: showedCode ?? null, used: false, renewals: 0, chosenAt: null };
   return { ...known, signIns: [...known.signIns.filter((one) => !same(one, added)), added] };
 };
 
@@ -214,7 +218,7 @@ const placed = (known: Known, attempts: Listed["attempts"]): Known => ({
 export const lacksPlace = (known: Known, attempt: string) => known.signIns.some((held) => held.attempt === attempt && held.site === undefined);
 
 const arrivedAt = (known: Known, held: SignIn) => {
-  if (held.account === null) return holderOf(known, held.integration)?.selector;
+  if (held.account === null) return newcomerOf(known, held)?.selector;
   return usable(stateOf(known, held.account)) && !usable(held.before) ? held.account : undefined;
 };
 
@@ -280,7 +284,7 @@ export const begun = (known: Known, wanted: Target, opener: string | null): Know
   const held = signInOf(known, wanted);
   if (held !== null && (isRunning(held) || coolsUntil(held) !== null)) return { ...known, screen };
   const began = known.begins + 1;
-  const started: SignIn = { ...targetOf(wanted), attempt: null, step: { _tag: "Starting" }, began, cancelling: false, unsent: null, dismissed: false, before: stateOf(known, wanted.account), coded: null, used: false, renewals: 0, chosenAt: null };
+  const started: SignIn = { ...targetOf(wanted), attempt: null, step: { _tag: "Starting" }, began, cancelling: false, unsent: null, dismissed: false, before: stateOf(known, wanted.account), beside: besideNew(known, wanted.integration), coded: null, used: false, renewals: 0, chosenAt: null };
   return { ...known, begins: began, screen, signIns: [...known.signIns.filter((one) => one !== held), started] };
 };
 

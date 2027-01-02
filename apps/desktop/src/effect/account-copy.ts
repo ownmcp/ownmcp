@@ -15,6 +15,7 @@ export const accountCopy = {
   more: "More",
   moreFor: (label: string) => `More for ${label}`,
   activity: "Show activity",
+  deleteData: "Delete data on this device",
   remove: "Remove account",
   removeTitle: "Remove this account?",
   removeWhich: (label: string, site: string) => `${label} on ${site}`,

@@ -6,20 +6,22 @@ import { Html, HtmlCommand } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 import { changeAccount } from "../access/contract.ts";
 import { accountCopy, changing } from "../account-copy.ts";
+import { AccountMenu } from "../account-menu.ts";
 import { LackBadge, nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
 import { known as knowns, note, now, readAccounts, readAgain } from "../accounts.ts";
 import { failureText, places, resuming } from "../catalog.ts";
 import { connectCopy, rowText, stepWord } from "../connect-copy.ts";
-import { accountLack, canTryAgain, holderOf, isRunning, Known, type SignIn, signInFor, Target, targetOf } from "../connecting.ts";
+import { accountLack, canTryAgain, isRunning, Known, newcomerOf, type SignIn, signInFor, Target, targetOf } from "../connecting.ts";
+import { entriesFor, Offer, withActivity } from "../deletion.ts";
 import { FolderButton, keptText } from "../deletion-files.ts";
 import { Deleted, deletedLast, FolderNote, forgetDeleted, OpenFolder } from "../deletion-run.ts";
 import { Halted, halted } from "../halts.ts";
 import { followHalts } from "../halts-run.ts";
 import { AtSignIcon } from "../icons.ts";
-import { type Lack, onlySite, siteIn } from "../integration-state.ts";
+import { type Lack, onlySite, siteIn, takesSeveral } from "../integration-state.ts";
 import { DoneNotice } from "../locked.ts";
 import { Logo } from "../logo.ts";
-import { AccountMenu, menuStep, RemovalContent, RemovalStep } from "../removal.ts";
+import { menuStep, RemovalContent, RemovalStep } from "../removal.ts";
 import { AppRoute } from "../routes.ts";
 import { AddAccount, AskSignIn, DismissSignIn, FocusAfterSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
 import { StoresNotice } from "../stores-notice.ts";
@@ -48,7 +50,7 @@ const AccountsMessage = UiSchema.TaggedEnum({
   ClickedTryAgain: { target: Target, opener: Schema.String },
   ClickedForget: { target: Target },
   ChangedMenu: { account: Schema.String, open: Schema.Boolean },
-  PickedRemove: {},
+  PickedOffer: { account: Schema.String, offer: Offer },
   Dismissed: {},
   ClickedRemove: { account: Schema.String, label: Schema.String },
   Removed: { account: Schema.String, failure: Schema.NullOr(Schema.String), known: Known },
@@ -60,6 +62,8 @@ const AccountsMessage = UiSchema.TaggedEnum({
   ClickedOpenFolder: { account: Schema.String },
   OpenedFolder: { account: Schema.String, result: OpenFolder.success },
 });
+
+const AccountsEvents = UiSchema.TaggedEnum({ PickedOffer: { account: Schema.String, offer: Offer } });
 
 const Model = Schema.Struct({
   known: Schema.NullOr(Known),
@@ -157,7 +161,7 @@ const lines = (known: Known): ReadonlyArray<Line> => {
     return { target, account, signIn: signInFor(known, target), lack: accountLack(known, account) };
   });
   for (const signIn of known.signIns) {
-    const isListed = isRunning(signIn) && holderOf(known, signIn.integration) !== null;
+    const isListed = isRunning(signIn) && newcomerOf(known, signIn) !== null;
     if (signIn.account !== null || signIn.dismissed || isListed) continue;
     const before = shown.findLastIndex(({ target }) => target.integration <= signIn.integration) + 1;
     shown.splice(before, 0, { target: targetOf(signIn), account: null, signIn, lack: null });
@@ -196,6 +200,7 @@ export const AccountsNoDeps = Html.component({
   props: Schema.Struct({ waiting: Schema.NullOr(Schema.String) }),
   model: Model,
   message: AccountsMessage,
+  events: AccountsEvents,
 }).make({
   init: () => ({ known: null, refusal: null, pending: [], asked: null, step: "closed" as const, removing: [], stores: null, halted: {}, deleted: null, folder: null }),
   update: ($, message) => {
@@ -208,8 +213,10 @@ export const AccountsNoDeps = Html.component({
         refusal: known.accounts === null ? refusal : standing(change.refusal ?? refusal, known),
         step: accounts.some(({ selector, state }) => selector === asked && removable(state)) ? step : "closed",
       });
-      const left = focused !== null && !lines(known).some(({ target }) => rowName(target) === focused.account);
-      const next = accounts.find((held) => left && removable(held.state) && rowName({ integration: held.integration, account: null }) === focused?.account);
+      const shows = (held: Known | null) => held !== null && lines(held).some(({ target }) => rowName(target) === focused?.account);
+      const left = focused !== null && shows($.model.known) && !shows(known);
+      const added = accounts.filter((held) => left && removable(held.state) && rowName({ integration: held.integration, account: null }) === focused?.account);
+      const next = added.find(({ selector }) => $.model.known?.accounts?.some((held) => held.selector === selector) !== true) ?? added[0];
       const row = next ?? accounts.find((held) => held.selector === focused?.account && ((focused.part === "step" && !hasStep(known, held)) || (focused.part === "more" && !removable(held.state)) || (focused.part === "about" && signInFor(known, { integration: held.integration, account: held.selector }) === null)));
       if (row !== undefined) return evolved.run(HtmlCommand.focus(Row.at(row.selector), () => AccountsMessage.FocusedRow()));
       return left ? evolved.run(FocusAfterSignIn.make({ opener: openers.add, account: null }).pipe(Command.asNoop)) : evolved;
@@ -225,7 +232,7 @@ export const AccountsNoDeps = Html.component({
       ClickedTryAgain: (aim) => $.evolve({}).run(StartSignIn.make(aim).pipe(Command.asNoop)),
       ClickedForget: ({ target }) => $.evolve({}).run(DismissSignIn.make({ target }).pipe(Command.asNoop)),
       ChangedMenu: ({ account, open }) => (open || account === asked ? $.evolve({ asked: account, step: menuStep(step, open) }) : $),
-      PickedRemove: () => $.evolve({ step: "dialog" }),
+      PickedOffer: ({ account, offer }) => (offer === "remove" ? $.evolve({ step: "dialog" }) : $.evolve({ step: "closed" }).emit(AccountsEvents.PickedOffer({ account, offer }))),
       Dismissed: () => $.evolve({ step: "closed" }),
       ClickedRemove: ({ account, label }) =>
         step !== "dialog" || removing.includes(account) ? $ : $.evolve({ step: "closed", removing: [...removing, account], refusal: null }).run(RemoveAccount.make({ account, label })),
@@ -302,10 +309,13 @@ export const AccountsNoDeps = Html.component({
                   label: accountCopy.moreFor(held.label),
                   step: held.selector === asked ? step : "closed",
                   onOpenChange: (open) => AccountsMessage.ChangedMenu({ account: held.selector, open }),
-                  onSignIn: held.state === "active" && lack === null && signIn === null && waiting === null && accountsOpen(stores) ? AccountsMessage.ClickedSignIn({ target, opener: openers.more(held.selector) }) : null,
-                  onRemove: AccountsMessage.PickedRemove(),
+                  offers: withActivity(entriesFor(held.state, stores)),
+                  onSignIn: held.state === "active" && signIn === null && canStart ? AccountsMessage.ClickedSignIn({ target, opener: openers.more(held.selector) }) : null,
+                  onAnother: canStart && takesSeveral(known, held.integration) ? AccountsMessage.ClickedSignIn({ target: { integration: held.integration, account: null }, opener: openers.more(held.selector) }) : null,
+                  onPick: (offer) => AccountsMessage.PickedOffer({ account: held.selector, offer }),
                 })
               : null;
+          const canStart = lack === null && waiting === null && accountsOpen(stores);
           const over = signIn !== null && !isRunning(signIn);
           const cross = (size: "icon-sm" | "icon-xs", label: string) =>
             Button(h, { variant: "ghost", size, onPress: AccountsMessage.ClickedForget({ target }) }).attr("aria-label", label).children(Icon(h, XIcon));

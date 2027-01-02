@@ -216,7 +216,7 @@ const targetOf = ({ selector, integration }: NonNullable<Found["account"]>): Tar
 
 const asksForFiles = (model: Pick<Model, "found" | "pending" | "deletion" | "files">) => engineDeletes(seenBy(model)) && isUndecided(model.files);
 
-const offersOf = (model: Pick<Model, "found" | "pending" | "deletion" | "files" | "stores">) => entriesFor(asksForFiles(model) ? "disconnected" : seenBy(model).state).filter((entry) => entry === "remove" || areOpen(model.stores, "accounts"));
+const offersOf = (model: Pick<Model, "found" | "pending" | "deletion" | "files" | "stores">) => entriesFor(asksForFiles(model) ? "disconnected" : seenBy(model).state, model.stores);
 
 const named = (model: Pick<Model, "found" | "known" | "pending" | "deletion" | "files" | "stores">) => {
   const { account, state } = seenBy(model);

@@ -19,7 +19,6 @@ const list = {
   part: (page: Page) => page.locator("[data-location]").getByRole("listitem").filter({ hasText: "alex-morgan" }),
   kept: (page: Page) => page.getByRole("link", { name: /alex-morgan/ }),
   keepsMenu: false,
-  above: 1,
 };
 
 const own = {
@@ -29,7 +28,6 @@ const own = {
   part: (page: Page) => page.locator("[data-location]"),
   kept: (page: Page) => page.locator("[data-part=use]"),
   keepsMenu: true,
-  above: 2,
 };
 
 type Place = typeof list | typeof own;
@@ -57,7 +55,7 @@ const open = async (page: Page, place: Place, state: AccountState = "active") =>
 
 const reached = async (page: Page, place: Place) => {
   await expect(page.getByRole("menuitem").first()).toBeFocused();
-  for (let step = 0; step < place.above; step += 1) await page.keyboard.press("ArrowDown");
+  for (let step = 0; step < 2; step += 1) await page.keyboard.press("ArrowDown");
   await expect(view(page, place).entry).toBeFocused();
 };
 

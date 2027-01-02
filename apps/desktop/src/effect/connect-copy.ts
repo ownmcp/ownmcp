@@ -11,7 +11,9 @@ type Named = { readonly site: string; readonly label: string | null; readonly ho
 
 export const connectCopy = {
   add: "Add integration",
+  addParts: ["Add", " integration"],
   addTitle: "Add an integration",
+  another: "Add another account",
   addText: "Choose what you want to add.",
   onlyText: (site: string) => `${site} is the only site so far. ${integrationCopy.emptyText}`,
   opensWindow: "Opens a browser window",

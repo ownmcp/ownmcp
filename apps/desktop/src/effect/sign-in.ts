@@ -12,7 +12,7 @@ import { CopyText } from "./copy.ts";
 import { againId, againWord, askingIn, Entry, entryIn, EntryWell, focusIn, isShort, repeated, shortTile, submitted, turned, typed, unsent, type Values } from "./entry.ts";
 import { frame } from "./frame.ts";
 import { failures, integrationCopy, lackSentence, lackWords, missingSites, newestLink, noteOf } from "./integration-copy.ts";
-import { asksInSteps, isLoading, type Lack, lackOf, listedSites, listState, onlySite, siteIn } from "./integration-state.ts";
+import { asksInSteps, isLoading, type Lack, lackOf, listedSites, listState, onlySite, siteIn, takesSeveral } from "./integration-state.ts";
 import { Notice } from "./locked.ts";
 import { Logo } from "./logo.ts";
 import { timeOf } from "./catalog.ts";
@@ -333,12 +333,12 @@ export const SignInNoDeps = Html.component({
             const badge = lack === null ? null : LackBadge(h, lack);
             const words = (text: string) => h.span.class("flex min-w-0 grow flex-col text-left").children(h.span.class("truncate text-sm leading-5 font-medium").children(label), h.span.class("text-muted-foreground truncate text-sm leading-5").children(text));
             return h.li.key(integration).children(
-              holder === null
+              holder === null || takesSeveral(drawn, integration)
                 ? h.button
                     .attr("type", "button")
                     .class("hover:bg-muted/50 focus-visible:ring-ring/50 flex w-full items-center gap-3 px-4 py-3 outline-none focus-visible:ring-3 focus-visible:ring-inset")
                     .on("click", Message.PickedSite({ integration }))
-                    .children(tile(h, logo), words(asksInSteps(drawn, integration) ? connectCopy.opensHere : connectCopy.opensWindow), badge, Icon(h, ChevronRightIcon, { class: "text-muted-foreground -mr-1 -ml-1.5 size-4 shrink-0" }))
+                    .children(tile(h, logo), words(holder !== null ? connectCopy.another : asksInSteps(drawn, integration) ? connectCopy.opensHere : connectCopy.opensWindow), badge, Icon(h, ChevronRightIcon, { class: "text-muted-foreground -mr-1 -ml-1.5 size-4 shrink-0" }))
                 : h.div.class("text-muted-foreground flex items-center gap-3 px-4 py-3").children(tile(h, logo, { class: "opacity-50" }), words(holder.label), badge ?? StateBadge(h, holder.state)),
             );
           }),
@@ -510,6 +510,6 @@ export const AddButton = Html.component({
   subscriptions: () => [Subscription.make("known", Stream.map(knowns, (known) => AddMessage.Changed({ shown: known.accounts !== null && known.accounts.length + known.signIns.filter(({ dismissed }) => !dismissed).length > 0 })))],
   view: (h, { shown }) =>
     h.div.attr("data-part", "add").class("ml-auto shrink-0").children(
-      shown ? Button(h, { variant: "outline", size: "sm", props: { disabled: h.props.waiting, focusableWhenDisabled: true }, onPress: AddMessage.Clicked() }).children(Icon(h, PlusIcon), connectCopy.add) : null,
+      shown ? Button(h, { variant: "outline", size: "sm", props: { disabled: h.props.waiting, focusableWhenDisabled: true }, onPress: AddMessage.Clicked() }).children(Icon(h, PlusIcon), h.span.children(connectCopy.addParts[0], h.span.class("max-[30rem]:sr-only").children(connectCopy.addParts[1]))) : null,
     ),
 });

@@ -34,7 +34,7 @@ type SignInMove = SignInAnswer | Refused;
 
 type SignInCalls = { readonly starts: SignInTarget[]; readonly presents: string[]; readonly cancels: string[]; readonly replies: { readonly step: unknown; readonly way?: unknown; readonly values?: unknown }[] };
 
-type Offering = { readonly auth?: "browserSession" | "anonymous" | "steps"; readonly label: string; readonly logo: string; readonly actions: readonly Offered[] };
+type Offering = { readonly auth?: "browserSession" | "anonymous" | "steps"; readonly accounts?: "one" | "several"; readonly label: string; readonly logo: string; readonly actions: readonly Offered[] };
 
 type Row = { readonly grant: Grant; readonly revision: string };
 
@@ -660,9 +660,9 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return {
         integrations: Object.entries(access.integrations)
           .filter(([integration]) => !window.ownmcpShell.unreadableSites.includes(integration))
-          .map(([integration, { label, logo, auth = "browserSession" }]) => {
+          .map(([integration, { label, logo, auth = "browserSession", accounts = "one" }]) => {
             const newerVersion = window.ownmcpShell.newerVersions[integration];
-            return { integration, label, logo, auth, ...(newerVersion === undefined ? {} : { newerVersion }) };
+            return { integration, label, logo, auth, accounts, ...(newerVersion === undefined ? {} : { newerVersion }) };
           }),
       };
     case "account resume":

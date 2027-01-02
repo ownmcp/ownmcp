@@ -134,6 +134,13 @@ test.describe("the notice", () => {
     await expect(page.locator("[data-location]").getByRole("alert")).toHaveCount(1);
   });
 
+  test("offers no deletion in the list while the register is missing", async ({ page }) => {
+    const { notice } = await open(page, { accounts: { state: "missing" } });
+    await expect(notice).toBeVisible();
+    await page.getByRole("button", { name: "More for alex-morgan", exact: true }).click();
+    await expect(page.getByRole("menuitem")).toHaveText(["Show activity", "Remove account"]);
+  });
+
   test("leaves no new sign-in in the list while a store is not open", async ({ page }) => {
     const { notice } = await open(page, {});
     const more = page.getByRole("button", { name: "More for alex-morgan", exact: true });
