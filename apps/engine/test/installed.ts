@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
 import { guides } from "./guides.ts";
 import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
 import { version } from "../src/version.ts";
@@ -983,7 +984,7 @@ const longFolderCase = async (target: Target, setup: string) => {
   });
   const uninstaller = path.join(fits, "uninstall.exe");
   if (fs.existsSync(uninstaller)) await run([uninstaller, "/S", `_?=${fits}`], { timeoutMs: long });
-  for (const folder of [fits, refused]) fs.rmSync(folder, { recursive: true, force: true });
+  for (const folder of [fits, refused]) await removeOnceReleased(folder);
   const installed = await run([setup, "/S", `/D=${usual}`], { timeoutMs: long });
   if (installed.exitCode !== 0) throw new Error(`The install into the usual folder failed: ${shown(installed)}`);
 };

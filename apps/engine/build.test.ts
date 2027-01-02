@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { removeOnceReleased } from "../../packages/browser/test/removal.ts";
 import { compiled, developmentInputs, engineEntry, executable, hostBuild } from "./build.ts";
 import { productToolNames } from "./src/product.ts";
 import { inherited, isolatedEnvironment, run } from "./test/harness.ts";
@@ -43,7 +44,7 @@ describe("the compiled engine", () => {
     } finally {
       if (before === undefined) delete process.env.OWNMCP_BUILD_ID;
       else process.env.OWNMCP_BUILD_ID = before;
-      rmSync(directory, { recursive: true, force: true });
+      await removeOnceReleased(directory);
     }
   });
 });
@@ -62,7 +63,7 @@ describe("the launchers", () => {
         isElsewhereUsed: false,
       });
     } finally {
-      rmSync(directory, { recursive: true, force: true });
+      await removeOnceReleased(directory);
     }
   }, 130_000);
 });
