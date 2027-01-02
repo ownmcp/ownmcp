@@ -20,7 +20,7 @@ const bindingOf = (payload: Payload): Pick<Build, "bridges" | "binding"> => {
   if (member === undefined || entry?.type !== "file") return { bridges: [], binding: { _tag: "Absent", reason: "The package has no bridge." } };
   const decoded = decodeLock(Buffer.from(entry.bytes).toString("utf8"));
   if (Result.isFailure(decoded)) throw new Error(`${member} is no bridge lock: ${decoded.failure.message}`);
-  const [first, ...more] = decoded.success.mappings.map(({ placements: _, ...mapping }) => ({ ...mapping, member: path.posix.join(path.posix.dirname(member), mapping.member) }));
+  const [first, ...more] = decoded.success.mappings.map(({ library: _library, placements: _placements, ...mapping }) => ({ ...mapping, member: path.posix.join(path.posix.dirname(member), mapping.member) }));
   if (first === undefined) throw new Error(`${member} names no bridge.`);
   return { bridges: [first, ...more].map(({ id }) => id), binding: { _tag: "Bound", lock: { member, sha256: sha256(entry.bytes) }, mappings: [first, ...more] } };
 };

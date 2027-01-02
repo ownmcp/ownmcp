@@ -120,13 +120,18 @@ describe("a bridge that may not run", () => {
     expect({ next: await failureOf(use("a", read("echo"))), pids: pids(), health: await healthOf("a") }).toEqual({ next: "SessionUnavailable", pids: [], health: { state, isDue: false } });
   }, 30_000);
 
+  test("whose word on its library differs from the lock starts no more by itself", async () => {
+    const { use, starts, pids, healthOf } = await pooled({}, (account) => account, { bridge: "own" });
+    expect({ first: await failureOf(use("a", read("echo"))), health: await healthOf("a"), pids: pids().length, connected: starts("a") }).toEqual({ first: "SessionUnavailable", health: { state: "incompatible", isDue: false }, pids: 1, connected: 0 });
+  }, 30_000);
+
   test("is in no list of the engine", () => {
     expect(Object.keys(bridges).filter((id) => !isAdmitted(id))).toEqual([]);
   });
 
-  test("from a folder runs with the switch", async () => {
+  test("from a folder runs with the switch, also when it names a library", async () => {
     const folder = scratch("folder-bridge");
-    writeFileSync(path.join(folder, "bridge.ts"), `import { probeBridge } from ${JSON.stringify(path.join(import.meta.dir, "../../test/bridge/probe-bridge.ts"))};\nexport default probeBridge("");\n`);
+    writeFileSync(path.join(folder, "bridge.ts"), `import { probeBridge } from ${JSON.stringify(path.join(import.meta.dir, "../../test/bridge/probe-bridge.ts"))};\nconst probe = probeBridge("");\nexport default { ...probe, capabilities: { ...probe.capabilities, library: { name: "app", version: "1.0.0", source: "https://registry.npmjs.org/app" } } };\n`);
     const { use } = await pooled({ isDevelopment: true }, (account) => ({ ...account, development: folder }));
     expect(await Effect.runPromise(use("a", read("echo", 7)))).toBe(7);
   }, 30_000);
