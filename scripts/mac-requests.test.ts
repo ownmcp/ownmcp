@@ -70,7 +70,7 @@ describe("the verdict on a train that asked for several Macs", () => {
       [ci.workflow, ci.jobs.map((name) => ({ name, conclusion: name === "platform macos-latest" || name === "recorder macos-latest" ? "skipped" : "success" }))],
       [dependencyReview.workflow, succeeded(dependencyReview.jobs)],
       [packages.workflow, succeeded(packages.jobs)],
-      [platform.workflow, [...succeeded(requests.some(({ name }) => name === "platform") ? ["tested tree"] : ["tested tree", recorder]), ...requests]],
+      [platform.workflow, [...succeeded(requests.some(({ name }) => name === "platform" || name === recorder) ? ["tested tree"] : ["tested tree", recorder]), ...requests]],
     ] as const;
     const get: Get = async (url) => {
       const [, file, sha] = /^repos\/ownmcp\/ownmcp\/actions\/workflows\/([a-z-]+\.yml)\/runs\?head_sha=([0-9a-f]{40})&per_page=100$/u.exec(url) ?? [];
@@ -161,6 +161,34 @@ describe("the verdict on a train that asked for several Macs", () => {
     const { state, summary } = await judged([...requests, ...besides]);
     expect(state).toBe("failure");
     expect(summary).toContain(reason);
+  });
+
+  describe.each<[string, readonly Listed[], string]>([
+    ["one Mac", [tester(first), left(second), lost(third)], first],
+    ["two Macs", [withoutSuites(first), ofSuites(second), left(third)], second],
+  ])("with the executor in one of two jobs and %s for the rest", (_, macs, tested) => {
+    const suite = "Test the Chrome executor against the fixture site";
+    const without = macs.map(({ steps = [], ...job }) => ({ ...job, steps: steps.filter(([name]) => name !== suite) }));
+    const red = macs.map(({ steps = [], ...job }) => (job.name === tested ? { ...job, conclusion: "failure", steps: steps.map(([name, conclusion]): Step => [name, name === suite ? "failure" : conclusion]) } : { ...job, steps }));
+    const beside = (executor: string, conclusion = executor): Listed => ({ name: recorder, conclusion, started: after, steps: [setUp, [suite, executor], done] });
+    const plain: Listed = { ...beside("success"), steps: [setUp, done] };
+    const redRecorder = `${recorder} ended with failure.`;
+
+    test.each<[string, readonly Listed[], readonly string[]]>([
+      ["passes when it is green in the job of the recorder", [...without, beside("success")], []],
+      ["passes when it is green in the platform job", [...macs, plain], []],
+      ["passes when it is green in both", [...macs, beside("success")], []],
+      ["fails when neither job has it", [...without, plain], [nobody]],
+      ["fails when the job of the recorder skipped the step", [...without, beside("skipped", "success")], [nobody]],
+      ["fails when the job of the recorder was skipped", [...without, { name: recorder, conclusion: "skipped", steps: [] }], [nobody, `${recorder} ended with skipped.`]],
+      ["fails when another job has the step", [...without, plain, { ...beside("success"), name: "platform 2 / recorder macos-latest" }], [nobody]],
+      ["fails when it is red in the job of the recorder", [...without, beside("failure")], [redRecorder]],
+      ["fails when it is red in the job of the recorder and green in the platform job", [...macs, beside("failure")], [redRecorder]],
+      ["fails when it is red in the platform job and green in the job of the recorder", [...red, beside("success")], [`${first} ended with failure.`]],
+    ])("%s", async (__, requests, reasons) => {
+      const { state, summary } = await judged([...requests, ...besides]);
+      expect([state, [...(summary.match(/platform \/ (?:platform|recorder) macos-latest (?:did not run|ended with [a-z]+)\./gu) ?? [])].sort()]).toEqual([reasons.length === 0 ? "success" : "failure", reasons.toSorted()]);
+    });
   });
 });
 
