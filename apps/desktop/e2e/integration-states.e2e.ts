@@ -324,6 +324,37 @@ for (const [works, label, note] of [
   });
 }
 
+test("a page asked for once is opened once, and the button waits for the answer", async ({ page }) => {
+  const { press, note } = await connectStep(page, told(absent.needsUpdate));
+  await set(page, { opensPlaces: false, holding: ["place_open"] });
+  await press("Open page").click();
+  await expect.poll(() => heldReplies(page)).toBe(1);
+  await expect(press("Open page")).toBeDisabled();
+  await expect(press("Open page")).toBeFocused();
+  await press("Open page").press("Enter");
+  await release(page);
+  await expect(note).toHaveText("Your browser did not open. Copy the link instead.");
+  await expect(press("Copy link")).toBeEnabled();
+  expect(await placesOpened(page)).toEqual(["newestVersion"]);
+});
+
+test("a late answer for one site leaves the next one as it is", async ({ page }) => {
+  const other = { ...absent.switchedOff, integration: "y", label: "Y" };
+  const { dialog, add, site, press, note } = await connectStep(page, { ...told(absent.needsUpdate), integrations: [linkedinEntry, absent.needsUpdate, other] });
+  await set(page, { opensPlaces: false, holding: ["place_open"] });
+  await press("Open page").click();
+  await expect.poll(() => heldReplies(page)).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await add();
+  await site("Y").getByRole("button").click();
+  await expect(press("Check now")).toBeVisible();
+  const before = await note.textContent();
+  await release(page);
+  await settle(page);
+  await expect(note).toHaveText(before ?? "");
+});
+
 test("Open page opens the page with the newest version", async ({ page }) => {
   const { press, note } = await connectStep(page, told(absent.needsUpdate));
   await press("Open page").click();

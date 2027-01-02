@@ -98,8 +98,11 @@ fn show(folder: &Path, until: Instant, read: impl FnOnce(&Path) -> bool, open: i
 
 #[cfg(target_os = "linux")]
 pub mod system {
+    use gtk::gio::prelude::*;
     use gtk::gio::{AppInfo, AppLaunchContext};
+    use std::ffi::OsString;
     use std::path::Path;
+    use std::sync::OnceLock;
     use std::time::Instant;
     use tauri::Url;
     use zbus::blocking::Connection;
@@ -107,6 +110,12 @@ pub mod system {
 
     pub const SERVICE: &str = "org.freedesktop.FileManager1";
     pub const OBJECT: &str = "/org/freedesktop/FileManager1";
+
+    static USERS: OnceLock<Vec<(&'static str, Option<OsString>)>> = OnceLock::new();
+
+    pub fn keep_for_others(names: &[&'static str]) {
+        USERS.get_or_init(|| names.iter().map(|name| (*name, std::env::var_os(name))).collect());
+    }
 
     pub fn open(folder: &Path, until: Instant) -> bool {
         Builder::session().is_ok_and(|bus| open_over(bus, folder, until))
@@ -125,7 +134,18 @@ pub mod system {
         } else {
             Url::parse(address).ok()
         };
-        address.is_some_and(|address| AppInfo::launch_default_for_uri(address.as_str(), AppLaunchContext::NONE).is_ok())
+        address.is_some_and(|address| AppInfo::launch_default_for_uri(address.as_str(), Some(&as_the_user_started())).is_ok())
+    }
+
+    fn as_the_user_started() -> AppLaunchContext {
+        let context = AppLaunchContext::new();
+        for (name, value) in USERS.get().into_iter().flatten() {
+            match value {
+                Some(value) => context.setenv(name, value),
+                None => context.unsetenv(name),
+            }
+        }
+        context
     }
 
     fn show(bus: &Connection, folder: &Path) -> zbus::Result<()> {
@@ -619,6 +639,25 @@ mod tests {
             let script = "$found = @((New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.Document.Folder.Self.Path -eq $env:OWNMCP_TEST_FOLDER }); $found | ForEach-Object { $_.Quit() }; $found.Count";
             while powershell(script, &folder) != "1" {
                 assert!(Instant::now() < deadline, "no window shows the folder");
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+
+        #[test]
+        fn a_text_file_opens_in_its_editor_from_the_long_form_of_its_path() {
+            if std::env::var_os("CI").is_none() {
+                return;
+            }
+            let (_root, folder) = made("Guides, 100% new & a");
+            let plain = shell_path(&folder).join("start-fresh.txt");
+            std::fs::write(&plain, "guide").expect("the guide");
+            let long = format!(r"\\?\{}", plain.display());
+            assert!(!system::start(&long, Instant::now()));
+            assert!(system::start(&long, Instant::now() + SOON));
+            let deadline = Instant::now() + SOON;
+            let script = "$found = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'notepad.exe' -and $_.CommandLine -and $_.CommandLine.EndsWith(' ' + $env:OWNMCP_TEST_FOLDER) }); $found | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; $found.Count";
+            while powershell(script, &plain) != "1" {
+                assert!(Instant::now() < deadline, "no editor shows the file");
                 std::thread::sleep(Duration::from_millis(200));
             }
         }

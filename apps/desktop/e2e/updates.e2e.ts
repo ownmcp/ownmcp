@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { Update } from "../src/lib/shell.ts";
 import { clipboard, copiedTexts, expect, placesOpened, running, settle, test } from "./fixture.ts";
 
@@ -87,6 +87,40 @@ for (const [works, label, text] of [
     expect(await placesOpened(page)).toEqual(["newestVersion"]);
   });
 }
+
+for (const [how, press] of [
+  [
+    "a double click",
+    async (button: Locator) => {
+      await button.click();
+      await expect(button.page().locator("[data-part=version]")).toContainText("Your browser did not open.");
+      await button.page().mouse.down({ clickCount: 2 });
+      await button.page().mouse.up({ clickCount: 2 });
+    },
+  ],
+  [
+    "a held Enter",
+    async (button: Locator) => {
+      await button.focus();
+      for (const _ of [1, 2, 3]) {
+        await button.page().keyboard.down("Enter");
+        await settle(button.page());
+      }
+      await button.page().keyboard.up("Enter");
+    },
+  ],
+] as const)
+  test(`${how} on Open page copies nothing when the page does not open`, async ({ page }) => {
+    const { row, button } = await settings(page, { kind: "byHand", version });
+    await page.evaluate(() => (window.ownmcpShell.opensPlaces = false));
+    await clipboard(page, true);
+    await press(button("Open page"));
+    await expect(row).toContainText("Your browser did not open. Copy the link instead.");
+    await settle(page);
+    await expect(button("Copy link")).toBeEnabled();
+    expect(await copiedTexts(page)).toEqual([]);
+    expect(await placesOpened(page)).toEqual(["newestVersion"]);
+  });
 
 test("Open page opens the page of the new version and keeps its words", async ({ page }) => {
   const { row, button } = await settings(page, { kind: "byHand", version });

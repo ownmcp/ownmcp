@@ -28,7 +28,7 @@ import { Logo } from "../logo.ts";
 import { panel, row, status, texts } from "../panel.ts";
 import { RemovalContent } from "../removal.ts";
 import { AppRoute } from "../routes.ts";
-import { Reached } from "../places.ts";
+import { anew, begun, Reach, replied, Reply, untried } from "../places.ts";
 import { AskSignIn, CheckIntegrations, DismissSignIn, namedIn, openers, reachNewest, ShowSignIn, StartSignIn } from "../sign-in.ts";
 import { StoresNotice } from "../stores-notice.ts";
 import { sharedStores } from "../stores-run.ts";
@@ -80,7 +80,7 @@ const AccountMessage = UiSchema.TaggedEnum({
   ClickedDismiss: { target: Target },
   ClickedCheck: {},
   ClickedNewest: {},
-  ReachedNewest: { reached: Reached },
+  ReachedNewest: { reply: Reply },
   Focused: {},
   SawHalts: { halted: Halted },
   SawStores: { stores: Schema.NullOr(Schema.Array(CheckedStore)), focused: Part },
@@ -109,7 +109,7 @@ const Model = Schema.Struct({
   leaves: Schema.Boolean,
   armed: Schema.Boolean,
   unchecked: Schema.Boolean,
-  reached: Reached,
+  reach: Reach,
   stores: Schema.NullOr(Schema.Array(CheckedStore)),
   halted: Halted,
 });
@@ -251,12 +251,12 @@ const signInRow = (h: Html.H<typeof AccountMessage.Type>, known: Known, account:
   );
 };
 
-const lackRow = (h: Html.H<typeof AccountMessage.Type>, lack: Lack, site: string, { known, reached, waits }: { readonly known: Known; readonly reached: Reached; readonly waits: boolean }) => {
+const lackRow = (h: Html.H<typeof AccountMessage.Type>, lack: Lack, site: string, { known, reach, waits }: { readonly known: Known; readonly reach: Reach; readonly waits: boolean }) => {
   const { title, text } = lackWords(lack, site, known.version);
-  const note = noteOf(known, reached, lack._tag === "SwitchedOff" ? "switchedOff" : "failure");
+  const note = noteOf(known, reach.reached, lack._tag === "SwitchedOff" ? "switchedOff" : "failure");
   return row(h).key("lack").children(
     texts(h).attr("role", "status").children(h.p.class("text-sm leading-5 font-medium").children(title), h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children([text, note].filter((part) => part !== null).join(" "))),
-    ...WayButtons(h, waysOf(lack), { trying: waits || known.checking, reached, onCheck: AccountMessage.ClickedCheck(), onNewest: AccountMessage.ClickedNewest() }),
+    ...WayButtons(h, waysOf(lack), { trying: waits || known.checking, reach, onCheck: AccountMessage.ClickedCheck(), onNewest: AccountMessage.ClickedNewest() }),
   );
 };
 
@@ -273,7 +273,7 @@ export const AccountNoDeps = Html.component({
   message: AccountMessage,
   events: AccountEvents,
 }).make({
-  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, reached: null, deletion: null, bytes: null, recordings: null, files: { step: "reading" as const }, keeps: false, folder: null, shows: false, leaves: false, armed: true, unchecked: false, stores: null, halted: {} }),
+  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, reach: untried, deletion: null, bytes: null, recordings: null, files: { step: "reading" as const }, keeps: false, folder: null, shows: false, leaves: false, armed: true, unchecked: false, stores: null, halted: {} }),
   update: ($, message) => {
     const { found: before, unread, refusal, pending } = $.model;
     const refocused = (focused: string | null, change: Partial<Model>) => {
@@ -369,9 +369,9 @@ export const AccountNoDeps = Html.component({
       ClickedContinue: ({ target }) => $.evolve({}).run(ShowSignIn.make({ target, opener: openers.step(target.account, target.integration) }).pipe(Command.asNoop)),
       ClickedTryAgain: ({ target }) => $.evolve({}).run(StartSignIn.make({ target, opener: openers.step(target.account, target.integration) }).pipe(Command.asNoop)),
       ClickedDismiss: ({ target }) => $.evolve({}).run(DismissSignIn.make({ target }).pipe(Command.asNoop), HtmlCommand.focus(Use, () => AccountMessage.Focused())),
-      ClickedCheck: () => $.evolve({ reached: null }).run(CheckIntegrations.make({}).pipe(Command.asNoop)),
-      ClickedNewest: () => $.run(reachNewest($.model.reached).pipe(Command.map((reached) => AccountMessage.ReachedNewest({ reached })))),
-      ReachedNewest: ({ reached }) => $.evolve({ reached }),
+      ClickedCheck: () => $.evolve({ reach: anew($.model.reach) }).run(CheckIntegrations.make({}).pipe(Command.asNoop)),
+      ClickedNewest: () => ($.model.reach.waits ? $ : $.evolve({ reach: begun($.model.reach) }).run(reachNewest($.model.reach).pipe(Command.map((reply) => AccountMessage.ReachedNewest({ reply }))))),
+      ReachedNewest: ({ reply }) => $.evolve({ reach: replied($.model.reach, reply) }),
       Focused: () => $,
       SawHalts: ({ halted }) => $.evolve({ halted }),
       SawStores: ({ stores, focused }) => refocused(focused, { stores }),
@@ -394,7 +394,7 @@ export const AccountNoDeps = Html.component({
     ...(model.pending === "disconnect" && !model.late ? [Subscription.make("late", Stream.fromEffect(Effect.as(Effect.sleep("10 seconds"), AccountMessage.Waited())))] : []),
   ],
   view: (h, model) => {
-    const { found, known, unread, refusal, pending, late, deletion, reached, bytes, recordings, files, keeps, folder, shows, leaves, armed, unchecked, stores } = model;
+    const { found, known, unread, refusal, pending, late, deletion, reach, bytes, recordings, files, keeps, folder, shows, leaves, armed, unchecked, stores } = model;
     const { waiting, asking, entry } = h.props;
     const seen = seenBy(model);
     const { account, state } = seen;
@@ -431,7 +431,7 @@ export const AccountNoDeps = Html.component({
               told !== null || (connecting !== null && state === "disconnected")
                 ? null
                 : lack !== null && known !== null
-                ? lackRow(h, lack, site?.label ?? account.integration, { known, reached, waits: waiting !== null })
+                ? lackRow(h, lack, site?.label ?? account.integration, { known, reach, waits: waiting !== null })
                 : state === "removing"
                 ? row(h).key("removing").children(texts(h).children(h.p.class("text-sm leading-5 font-medium").children(accountCopy.removing), status(h).children(late ? accountCopy.removingLate : accountCopy.removingSoon)))
                 : connecting !== null && isStopped(model)

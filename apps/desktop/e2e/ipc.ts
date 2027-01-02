@@ -962,7 +962,10 @@ mockIPC((command, payload) => {
       return window.ownmcpShell.opensClaude;
     case "place_open":
       window.ownmcpShell.placesOpened.push((payload as { readonly place: string }).place);
-      return window.ownmcpShell.opensPlaces;
+      if (!window.ownmcpShell.holding.includes(command)) return window.ownmcpShell.opensPlaces;
+      return new Promise<boolean>((resolve) => {
+        held = [...held, { tag: command, send: () => resolve(window.ownmcpShell.opensPlaces) }];
+      });
     case "rpc_close":
       connections.delete(Number(channelOf(payload, "id")));
       return null;
