@@ -1,4 +1,5 @@
-import { isList, type Node, NumberText, parsed, textOf } from "@ownmcp.dev/core/json-text";
+import { isList, type Node, NumberText, numberIn, parsing, textOf } from "@ownmcp.dev/core/json-text";
+import { atOnce, makeBeat, type Steps } from "@ownmcp.dev/core/paced";
 import { isPasswordName } from "@ownmcp.dev/core/redact";
 import { partsIn } from "./parts.ts";
 
@@ -57,8 +58,9 @@ const signOf = (name: string, word: string | undefined): Sign | undefined => {
 
 const wordOf = (node: Node): string | undefined => {
   if (typeof node === "string") return node;
-  if (node === null || typeof node === "boolean") return String(node);
-  if (node instanceof NumberText) return Number(node.source) === 0 ? "0" : node.source;
+  const number = numberIn(node);
+  if (number !== undefined) return Number(number) === 0 ? "0" : number;
+  if (node === null || typeof node !== "object") return String(node);
   return Object.keys(node).length === 0 ? "" : undefined;
 };
 
@@ -76,10 +78,24 @@ const bareWords: Readonly<Record<string, string>> = { "!0": "true", "!1": "false
 
 const element = /<(?:[\w-]+:)?([A-Za-z][\w-]{1,40})(?:\s[^<>]{0,1024})?>\s*([^<>]{0,64})/gu;
 
-export const isProtectedText = (text: string): boolean => {
-  for (const [, name = "", word = ""] of text.matchAll(element)) if (signOf(name, word) === "message") return true;
+const often = 256;
+
+const speaks = /[<:=\\]/u;
+
+export const isProtectedText = function* (text: string): Steps<boolean> {
+  if (!speaks.test(text)) return false;
+  const isDue = makeBeat(often);
+  for (const [, name = "", word = ""] of text.matchAll(element)) {
+    if (isDue()) yield;
+    if (signOf(name, word) === "message") return true;
+  }
+  const quotes = unescaped(text);
+  yield;
+  const attributes = quotes.replace(entity, '"');
+  yield;
   const frames: Array<Set<Sign>> = [new Set()];
-  for (const [whole, name, quoted, bare, opened] of unescaped(text).replace(entity, '"').replace(jsonAttribute, "= ").matchAll(token)) {
+  for (const [whole, name, quoted, bare, opened] of attributes.replace(jsonAttribute, "= ").matchAll(token)) {
+    if (isDue()) yield;
     if (name !== undefined) {
       const sign = signOf(name, quoted ?? (bare !== undefined && Number(bare) === 0 ? "0" : (bareWords[bare ?? ""] ?? bare)));
       if (sign === "message") return true;
@@ -105,22 +121,31 @@ const signsOf = (entries: ReadonlyArray<readonly [string, Node]>) => new Set(ent
 
 const isProtected = (signs: ReadonlySet<Sign | undefined>) => signs.has("message") || (signs.has("expiry") && signs.has("content"));
 
-const keptIn = (node: Node, depth: number): Kept => {
+const keptIn = function* (node: Node, depth: number, isDue: () => boolean): Steps<Kept> {
+  if (isDue()) yield;
   if (typeof node === "string") {
-    const inner = depth < parseDepth ? parsed(node) : undefined;
-    if (inner === undefined || typeof inner === "string") return { node: isProtectedText(node) ? protectedMark : node, reach: "none" };
-    const kept = keptIn(inner, depth + 1);
+    const inner = depth < parseDepth ? yield* parsing(node) : undefined;
+    if (inner === undefined || typeof inner === "string") return { node: (yield* isProtectedText(node)) ? protectedMark : node, reach: "none" };
+    const kept = yield* keptIn(inner, depth + 1, isDue);
     return { node: kept.node === inner ? node : textOf(kept.node), reach: kept.reach };
   }
-  if (node === null || typeof node === "boolean" || node instanceof NumberText) return { node, reach: "none" };
+  if (node === null || typeof node !== "object" || node instanceof NumberText) return { node, reach: "none" };
   if (isList(node)) {
-    const items = node.map((item) => keptIn(item, depth));
-    return { node: items.every(({ node: item }, index) => item === node[index]) ? node : items.map(({ node: item }) => item), reach: further(items.map(({ reach }) => (reach === "list" ? reach : "none"))) };
+    const items: Array<Node> = [];
+    let [isSame, isReached] = [true, false];
+    for (const item of node) {
+      const kept = yield* keptIn(item, depth, isDue);
+      isSame &&= kept.node === item;
+      isReached ||= kept.reach === "list";
+      items.push(kept.node);
+    }
+    return { node: isSame ? node : items, reach: isReached ? "list" : "none" };
   }
   const entries = Object.entries(node);
   const signs = signsOf(entries);
   if (isProtected(signs)) return { node: protectedMark, reach: signs.has("content") ? "object" : "list" };
-  const inner = entries.map(([name, value]) => [name, keptIn(value, depth)] as const);
+  const inner: Array<readonly [string, Kept]> = [];
+  for (const [name, value] of entries) inner.push([name, yield* keptIn(value, depth, isDue)]);
   const reach = further(inner.map(([, kept]) => kept.reach));
   const holdsText = inner.some(([name, kept]) => signOf(name, wordOf(kept.node)) === "content" && kept.node !== protectedMark);
   if (reach !== "none" && holdsText) return { node: protectedMark, reach: "none" };
@@ -133,7 +158,8 @@ const serovalWords = ["null", "undefined", "true", "false"];
 const serovalValue = (node: Node | undefined): Node => {
   if (typeof node !== "object" || node === null || isList(node) || node instanceof NumberText) return null;
   const { t: type, s: value = null } = node;
-  if (type instanceof NumberText && type.source === "2" && value instanceof NumberText) return serovalWords[Number(value.source)] ?? null;
+  const word = numberIn(type) === "2" ? numberIn(value) : undefined;
+  if (word !== undefined) return serovalWords[Number(word)] ?? null;
   return value;
 };
 
@@ -148,7 +174,7 @@ const besideNames = ({ k, v, a: pair }: { readonly [name: string]: Node }) => {
 
 const inTurn = (list: ReadonlyArray<Node>, [kind, ...parts]: ReadonlyArray<Node>) => {
   if (kind !== "Map" && kind !== "null") return [];
-  const at = (part: Node | undefined) => (part instanceof NumberText ? (list[Number(part.source)] ?? null) : null);
+  const at = (part: Node | undefined) => (list[Number(numberIn(part))] ?? null);
   return parts.flatMap((part, index) => {
     const label = index % 2 === 1 ? undefined : kind === "Map" ? at(part) : part;
     return typeof label === "string" ? [[label, at(parts[index + 1])] as const] : [];
@@ -158,9 +184,10 @@ const inTurn = (list: ReadonlyArray<Node>, [kind, ...parts]: ReadonlyArray<Node>
 const resolved = (list: ReadonlyArray<Node>, object: { readonly [name: string]: Node }) => {
   const entries: Array<readonly [string, Node]> = [];
   for (const [name, index] of Object.entries(object)) {
-    if (!(index instanceof NumberText) || !/^-?\d+$/u.test(index.source)) return [];
+    const number = numberIn(index);
+    if (number === undefined || !/^-?\d+$/u.test(number)) return [];
     const label = /^_\d+$/u.test(name) ? list[Number(name.slice(1))] : name;
-    if (typeof label === "string") entries.push([label, list[Number(index.source)] ?? null]);
+    if (typeof label === "string") entries.push([label, list[Number(number)] ?? null]);
   }
   return entries;
 };
@@ -169,19 +196,23 @@ const isSecret = ([name, value]: readonly [string, Node]) => isPasswordName(name
 
 const isKept = (entries: ReadonlyArray<readonly [string, Node]>) => isProtected(signsOf(entries)) || entries.some(isSecret);
 
-export const isApart = (node: Node, depth = 0): boolean => {
+const apart = function* (node: Node, depth: number, isDue: () => boolean): Steps<boolean> {
   if (typeof node === "string") {
-    const inner = depth < parseDepth && /^\s*[[{]/u.test(node) ? parsed(node) : undefined;
-    return inner !== undefined && isApart(inner, depth + 1);
+    const inner = depth < parseDepth && /^\s*[[{]/u.test(node) ? yield* parsing(node) : undefined;
+    return inner !== undefined && (yield* apart(inner, depth + 1, isDue));
   }
-  if (node === null || typeof node === "boolean" || node instanceof NumberText) return false;
-  if (!isList(node)) return isKept(besideNames(node)) || Object.values(node).some((inner) => isApart(inner, depth));
-  const holdsValues = node.some((item) => typeof item !== "object" || item === null);
-  return node.some((item) => {
-    if (holdsValues && typeof item === "object" && item !== null && !(item instanceof NumberText) && isKept(isList(item) ? inTurn(node, item) : resolved(node, item))) return true;
-    return isApart(item, depth);
-  });
+  if (node === null || typeof node !== "object" || node instanceof NumberText) return false;
+  if (!isList(node) && isKept(besideNames(node))) return true;
+  const holdsValues = isList(node) && node.some((item) => typeof item !== "object" || item === null);
+  for (const item of isList(node) ? node : Object.values(node)) {
+    if (isDue()) yield;
+    if (isList(node) && holdsValues && typeof item === "object" && item !== null && !(item instanceof NumberText) && isKept(isList(item) ? inTurn(node, item) : resolved(node, item))) return true;
+    if ((typeof item === "string" || typeof item === "object") && (yield* apart(item, depth, isDue))) return true;
+  }
+  return false;
 };
+
+export const isApart = (node: Node): Steps<boolean> => apart(node, 0, makeBeat(often));
 
 const numberedNames = /\{\\*"_\d+\\*"\s*:\s*-?\d/u;
 
@@ -191,11 +222,24 @@ const closing = /<\/script/giu;
 
 const listScript = /<script\b[^<>]*>\s*(?=\[)/giu;
 
-const listsOf = (lines: string) => lines.split("\n").map((line) => parsed(line.replace(/^[PE]\d+:/u, ""))).filter((node) => node !== undefined);
+const listsOf = function* (lines: string): Steps<ReadonlyArray<Node>> {
+  const isDue = makeBeat(often);
+  const lists: Array<Node> = [];
+  for (const line of lines.split("\n")) {
+    if (isDue()) yield;
+    const node = yield* parsing(line.replace(/^[PE]\d+:/u, ""));
+    if (node !== undefined) lists.push(node);
+  }
+  return lists;
+};
 
-export const isApartIn = (nodes: ReadonlyArray<Node>): boolean => nodes.some((node) => isApart(node)) || (nodes.length > 1 && isApart(nodes.flatMap((node) => (isList(node) ? node : []))));
+export const isApartIn = function* (nodes: ReadonlyArray<Node>): Steps<boolean> {
+  const isDue = makeBeat(often);
+  for (const node of nodes) if (yield* apart(node, 0, isDue)) return true;
+  return nodes.length > 1 && (yield* isApart(nodes.flatMap((node) => (isList(node) ? node : []))));
+};
 
-const isApartScript = (text: string) => {
+const isApartScript = function* (text: string): Steps<boolean> {
   let closed = 0;
   for (const { 0: opening, index } of text.matchAll(listScript)) {
     const start = index + opening.length;
@@ -204,25 +248,54 @@ const isApartScript = (text: string) => {
     const end = closing.exec(text)?.index;
     if (end === undefined) return false;
     closed = end;
-    const node = parsed(text.slice(start, end));
-    if (node !== undefined && isApart(node)) return true;
+    const node = yield* parsing(text.slice(start, end));
+    if (node !== undefined && (yield* isApart(node))) return true;
+    yield;
   }
   return false;
 };
 
-export const isApartText = (text: string): boolean => {
-  if (isApartScript(text)) return true;
+export const isApartText = function* (text: string): Steps<boolean> {
+  if (yield* isApartScript(text)) return true;
+  yield;
   if (!numberedNames.test(text)) return false;
-  for (const [, name = ""] of text.matchAll(/"([A-Za-z][\w-]{0,40})\\*"/gu)) if (saying.has(plain(name)) || naming.has(plain(name)) || isPasswordName(name)) return true;
-  const written = [...text.matchAll(enqueued)].map(([, literal = ""]) => parsed(literal)).filter((part) => typeof part === "string");
-  return isApartIn(listsOf(written.join("")));
+  const isDue = makeBeat(often);
+  for (const [, name = ""] of text.matchAll(/"([A-Za-z][\w-]{0,40})\\*"/gu)) {
+    if (isDue()) yield;
+    if (saying.has(plain(name)) || naming.has(plain(name)) || isPasswordName(name)) return true;
+  }
+  const written: Array<string> = [];
+  for (const [, literal = ""] of text.matchAll(enqueued)) {
+    if (isDue()) yield;
+    const part = yield* parsing(literal);
+    if (typeof part === "string") written.push(part);
+  }
+  return yield* isApartIn(yield* listsOf(written.join("")));
 };
 
-export const withoutProtected = (node: Node): Node => keptIn(node, 0).node;
+export const withoutProtected = function* (node: Node, isDue = makeBeat(often)): Steps<Node> {
+  return (yield* keptIn(node, 0, isDue)).node;
+};
 
-export const isProtectedFields = (fields: ReadonlyArray<readonly [string, string]>): boolean =>
-  isProtected(signsOf(fields)) || fields.some(([, value]) => {
-    if (isApartIn((partsIn(value, undefined) ?? []).flatMap(({ node }) => (node === undefined ? [] : [node])))) return true;
-    const inner = parsed(value);
-    return inner === undefined || typeof inner === "string" ? isProtectedText(value) : withoutProtected(inner) !== inner;
-  });
+const isProtectedValue = function* (value: string): Steps<boolean> {
+  if (yield* isApartIn(((yield* partsIn(value, undefined)) ?? []).flatMap(({ node }) => (node === undefined ? [] : [node])))) return true;
+  const inner = yield* parsing(value);
+  return inner === undefined || typeof inner === "string" ? yield* isProtectedText(value) : (yield* withoutProtected(inner)) !== inner;
+};
+
+export const areProtected = function* (fields: ReadonlyArray<readonly [string, string]>): Steps<boolean> {
+  const isDue = makeBeat(often);
+  const signs = new Set<Sign | undefined>();
+  for (const [name, value] of fields) {
+    if (isDue()) yield;
+    signs.add(signOf(name, value));
+  }
+  if (isProtected(signs)) return true;
+  for (const [, value] of fields) {
+    yield;
+    if (yield* isProtectedValue(value)) return true;
+  }
+  return false;
+};
+
+export const isProtectedFields = (fields: ReadonlyArray<readonly [string, string]>): boolean => atOnce(areProtected(fields));

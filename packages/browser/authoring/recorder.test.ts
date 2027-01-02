@@ -544,6 +544,32 @@ describe("a request in a recording", () => {
     expect(unasked).toEqual(["unavailable", "overLimit", "unsupported", "absent"]);
   });
 
+  test.each([
+    ["a page", "text/html", "cut", [], (index: number) => `<p class="item" id="i${index}"><a href="/items/${index}?a=1">An ordinary line &amp; more</a></p>`],
+    ["a page whose recording is lost", "text/x-component", "outline", [skipped(tab.session)], (index: number) => `${index}:{"id":${index},"title":"An ordinary title ${index}"}`],
+  ] as const)("lets OwnMCP answer others while it masks %s with 2 MB", async (_, type, state, ends, line) => {
+    const body = Array.from({ length: 24_000 }, (_, index) => line(index).padEnd(80)).join("\n");
+    let [turns, isOpen] = [0, true];
+    const turn = () => {
+      turns += 1;
+      if (isOpen) setImmediate(turn);
+    };
+    setImmediate(turn);
+    const { requests } = await recorded({}, [{ id: "r", body, answered: { "content-type": type } }, ...ends]);
+    isOpen = false;
+    expect([requests[0]?.received.state, turns >= 12]).toEqual([state, true]);
+  });
+
+  test.each([
+    ["at its end", (fields: string) => `${fields}&text=two&viewOnce=true`],
+    ["at both ends", (fields: string) => `viewOnce=true&${fields}&text=two`],
+    ["nowhere", (fields: string) => `text=two&${fields}&viewOnce=false`],
+  ] as const)("reads a long form to its end, the protected message stands %s", async (place, form) => {
+    const sent = form(Array.from({ length: 12_000 }, (_, index) => `field${index}=ordinary`).join("&"));
+    const { requests } = await recorded({}, [{ id: "r", method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, sent, body: "{}" }]);
+    expect<unknown>(requests[0]?.sent).toEqual({ state: "complete", text: place === "nowhere" ? sent : "[protected]" });
+  });
+
   test("takes at most 32 MiB of bodies per action, and the memory is free at the end", async () => {
     const [requests, after] = await Effect.runPromise(
       Effect.scoped(
@@ -842,6 +868,17 @@ describe("a request in a recording that missed something", () => {
   const lost = async (exchanges: ReadonlyArray<Exchange | Event>, setup: Parameters<typeof recorded>[0] = {}) => await recorded(setup, [...exchanges, skipped(tab.session)]);
   const numbered = (text: unknown) => String(text).replace(/\[value:[a-z]+:\d+\]/gu, "[#]");
 
+  test.each([
+    ["a list", "application/json", (line: string, count: number) => JSON.stringify(Array.from({ length: count }, (_, index) => ({ [`field${index % 7}`]: `${line} ${index}` })))],
+    ["a form", "application/x-www-form-urlencoded", (line: string, count: number) => Array.from({ length: count }, (_, index) => `field${index % 7}=${encodeURIComponent(`${line} ${index}`)}`).join("&")],
+    ["lines", "application/x-ndjson", (line: string, count: number) => Array.from({ length: count }, (_, index) => JSON.stringify({ [`field${index % 7}`]: `${line} ${index}` })).join("\n")],
+  ])("keeps the beginning of %s whose names and marks are longer than 1 MiB, and says that it is cut", async (_, type, made) => {
+    const outlineOf = async (count: number) => textOf((await lost([{ id: "a", body: made(word, count), answered: { "content-type": type } }])).requests[0]?.received) ?? "";
+    const [whole, cut] = [await outlineOf(20), await outlineOf(40_000)];
+    expect([whole.endsWith("[cut]"), cut.endsWith("[cut]"), Buffer.byteLength(cut), cut.includes(word)]).toEqual([false, true, mebibyte, false]);
+    expect(numbered(cut).slice(0, numbered(whole).length - 1)).toBe(numbered(whole).slice(0, -1));
+  });
+
   test("names each cookie as a whole recording does", async () => {
     const names = [written("SSESS0a1b2c3d4e5f60", "718293a4b5c6d7e8f9"), ".AspNetCore.Session", "li_at"];
     const jar = [withCookies("a", { sets: [...names, word].map((name) => `${name}=1`) }), withCookies("a", { sends: [...names, word].map((name) => [name, "1"] as const) })];
@@ -995,6 +1032,7 @@ describe("a request in a recording that missed something", () => {
 
   test("keeps two fields apart whose names have the same mark", async () => {
     expect(await named(["493817", "493818"], [], { typed: ["493817", "493818"] })).toHaveLength(2);
+    expect(await named(["harbor light", "harbor%20light"], [], { typed: ["harbor light"] })).toEqual(["[typed:1]", "[typed:1]:1"]);
   });
 
   test("has the cookies of its replies, with the request, and no guess about a change without one", async () => {
@@ -2523,6 +2561,7 @@ describe("a protected message", () => {
     ["with its text in a list with a marked object goes", { content: [{ text: "one" }, { text: "two", viewOnce: true }], meta: { viewOnce: true } }, "[protected]"],
     ["in a text of JSON with the name of a text takes that text", { id: 1, message: JSON.stringify({ meta: { viewOnce: true }, note: "two" }) }, "[protected]"],
     ["in an object with the name of a text goes alone", { id: 1, message: { id: 2, viewOnce: true, text: "two" } }, { id: 1, message: "[protected]" }],
+    ["in a text whose signs are all script escapes goes", { data: String.raw`\x7b\x22text\x22\x3a\x22two\x22\x2c\x22viewOnce\x22\x3atrue\x7d` }, { data: "[protected]" }],
     ["inside a text of JSON goes", { data: JSON.stringify([{ text: "two", viewOnce: true }, { text: "one" }]) }, { data: JSON.stringify(["[protected]", { text: "one" }]) }],
   ];
 

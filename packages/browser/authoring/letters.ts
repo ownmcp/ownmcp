@@ -4,6 +4,8 @@ const shortest = 16;
 
 const usual = 5.1;
 
+const enough = 4096;
+
 const lettersPerTurn = 3;
 
 const shortestInParts = 14;
@@ -17,7 +19,7 @@ const turnsIn = (run: string) => run.match(/[A-Z]?[a-z]+|[A-Z]+|\d+/gu)?.length 
 const usualIn = (runs: ReadonlyArray<string>) => {
   let [sum, pairs] = [0, 0];
   for (const run of runs) {
-    for (let index = 1; index < run.length; index += 1) {
+    for (let index = 1; index < run.length && pairs < enough; index += 1) {
       const [first = "", second = ""] = [run[index - 1], run[index]];
       if (/[a-z]/u.test(first) && /[A-Z]/u.test(second)) continue;
       sum += Number(letterPairs[at(first)]?.[at(second)] ?? 0);

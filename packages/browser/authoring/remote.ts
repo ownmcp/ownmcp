@@ -72,7 +72,7 @@ export const namesIn = (node: Node, depth = 0): ReadonlyArray<string> => {
     const inner = depth < parseDepth ? parsed(node) : undefined;
     return inner === undefined || typeof inner === "string" ? [] : namesIn(inner, depth + 1);
   }
-  if (node === null || typeof node === "boolean" || node instanceof NumberText) return [];
+  if (node === null || typeof node !== "object" || node instanceof NumberText) return [];
   if (isList(node)) return node.flatMap((item) => namesIn(item, depth));
   return Object.entries(node).flatMap(([name, value]) => [name, ...namesIn(value, depth)]);
 };

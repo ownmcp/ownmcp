@@ -1,3 +1,4 @@
+import { inSteps } from "@ownmcp.dev/core/paced";
 import { type Credential, fromMaskedHeader, fromSetCookie, valuesUnderNames } from "@ownmcp.dev/core/redact";
 import { Effect, Option, Schema } from "effect";
 import type { Event } from "../supervisor.ts";
@@ -191,7 +192,7 @@ export const makeCompared = (): Compared => {
         for (const { address, sent, received } of hops) {
           yield* named(address, usedFrom);
           if (sent.state === "held") yield* named(sent.text, usedFrom);
-          if (received.state === "held") yield* named(rejoined(received.text), issuedFrom);
+          if (received.state === "held") yield* named(yield* inSteps(() => rejoined(received.text)), issuedFrom);
         }
         return { credentials: [...known.values()], isNamed: (value) => known.has(value) && !sent.has(value), isWhole: complete };
       }),

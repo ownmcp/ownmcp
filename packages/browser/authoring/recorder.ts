@@ -1,4 +1,4 @@
-import { type Custodian, establish, memoryCustodian, redact } from "@ownmcp.dev/core/redact";
+import { type Custodian, redact } from "@ownmcp.dev/core/redact";
 import { Clock, Deferred, Duration, Effect, Fiber, FiberSet, Option, PubSub, Result, Schema, type Scope as Lifetime, Semaphore } from "effect";
 import { type BrowserFailure, NoAnswer } from "../errors.ts";
 import { frameBudget } from "../framing.ts";
@@ -106,8 +106,6 @@ const lookAgain = Duration.millis(20);
 const escapedSize = 6;
 
 const envelope = 64 * 1024;
-
-const own = "recording";
 
 export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E>, BrowserFailure | Schema.SchemaError, Lifetime.Scope> =>
   Effect.gen(function* () {
@@ -399,7 +397,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const established = (isLost: boolean) => Effect.gen(function* () {
       if (isForgotten) return undefined;
       const known = taught.known();
-      const comparison = yield* establish([own, ...required], [memoryCustodian(own, known.credentials), ...(yield* custodians)]);
+      const comparison = yield* taught.comparison(required, custodians);
       if (comparison._tag === "Unavailable") return undefined;
       const marks = isLost ? makeMarks() : options.marks;
       const marker = markerOf(marks, known.isNamed);
