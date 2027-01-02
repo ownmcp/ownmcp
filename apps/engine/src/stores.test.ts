@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import path from "node:path";
 import { journalMigrations } from "@ownmcp.dev/core/journal";
 import { limitMigrations } from "@ownmcp.dev/core/limit-store";
+import { pointerMigrations } from "@ownmcp.dev/core/pointer-store";
 import { scheduleMigrations } from "@ownmcp.dev/core/schedule-store";
 import { captureMigrations } from "@ownmcp.dev/mirror/capture";
 import { fenceMigrations } from "@ownmcp.dev/mirror/fence";
@@ -11,7 +12,7 @@ import { issuerMigrations } from "./tailscale-route/issuer/migrations.ts";
 
 const root = path.join(import.meta.dir, "..", "..", "..");
 const stores = { captureMigrations, journalMigrations, fenceMigrations, mirrorMigrations, issuerMigrations, settingsMigrations };
-const parts = { limitMigrations, scheduleMigrations };
+const parts = { limitMigrations, pointerMigrations, scheduleMigrations };
 
 test("release/stores.json names every migration of each store, so a release can compare them", async () => {
   const names = { capture: stores.captureMigrations, dispatch: stores.journalMigrations, fence: stores.fenceMigrations, mirror: stores.mirrorMigrations, registrations: stores.issuerMigrations, settings: stores.settingsMigrations };

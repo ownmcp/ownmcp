@@ -17,6 +17,7 @@
     "./extension-executor": "./extension-executor.ts",
     "./job": "./job.ts",
     "./locator": "./locator.ts",
+    "./pointer": "./pointer/path.ts",
     "./processes": "./processes.ts",
     "./profile": "./profile.ts",
     "./sign-in-window": "./sign-in-window.ts",

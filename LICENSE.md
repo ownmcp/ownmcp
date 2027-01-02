@@ -32,4 +32,6 @@ The string in `apps/engine/src/bridge/public-suffix-list.ts` is the unchanged Pu
 
 The lists of public members in `fixtures/conformance/whatsapp/` hold signatures from two npm packages under the MIT licence. `fixtures/conformance/whatsapp/NOTICE.md` names each list with its package and has the licence text.
 
+The mouse movements in `packages/browser/pointer/movements.json` come from the AdSERP dataset under the Creative Commons Attribution 4.0 International licence (`CC-BY-4.0`). `packages/browser/pointer/NOTICE.md` names the authors, the source and the changes.
+
 The directories that authors build against (`packages/format`, `packages/contracts`, `packages/protocol`, `packages/bridge-sdk`, `packages/app-format`, `fixtures/` and `skills/`) import no directory that executes (`apps/*`, `packages/core`, `packages/actions`, `packages/front`, `packages/mirror`, `packages/browser` and `packages/views`). `bun run check:boundaries` fails when this rule breaks, when an author-facing package does not install on its own once packed, and when a directory, its `LICENSE` file, its manifest and this table disagree. In author-facing source, a file loads code through `import` with a literal path or through `require` with one string literal. No binding or property access there is named `require`, and no file there loads `node:module`.
