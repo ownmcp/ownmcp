@@ -432,13 +432,13 @@ describe("the engine opens its stores behind the fence", () => {
     const seen = await built(platformAt(root), (context) =>
       Effect.gen(function* () {
         const journal = Context.get(context, WriteJournal);
-        const found = yield* journal.find(sendAuthority(), "i-1");
+        const found = yield* journal.find(sendAuthority(), "i-1", scope);
         const resolved = yield* journal.resolve(scope, id);
         return {
           found: Option.map(found, ({ record, settledAt }) => ({ state: record.state, settled: typeof settledAt === "number" })),
           resolved: Option.map(resolved, ({ record, settledAt, tool, account }) => ({ state: record.state, same: Option.isSome(found) && settledAt === found.value.settledAt, tool, account })),
           otherScope: yield* journal.resolve(scopeOf(Result.getOrThrow(profileOf("work"))), id),
-          unused: yield* journal.find(sendAuthority(), "unused"),
+          unused: yield* journal.find(sendAuthority(), "unused", scope),
         };
       }),
     );
@@ -486,7 +486,7 @@ describe("the engine opens its stores behind the fence", () => {
     const seen = await built(platformAt(root), (context) =>
       Effect.gen(function* () {
         const journal = Context.get(context, WriteJournal);
-        return [(yield* Effect.flip(journal.find(sendAuthority(), "i-1")))._tag, (yield* Effect.flip(journal.resolve(scope, id)))._tag];
+        return [(yield* Effect.flip(journal.find(sendAuthority(), "i-1", scope)))._tag, (yield* Effect.flip(journal.resolve(scope, id)))._tag];
       }),
     );
     expect(seen).toEqual(["StoreRefused", "StoreRefused"]);
@@ -496,7 +496,7 @@ describe("the engine opens its stores behind the fence", () => {
     const root = installation();
     await seedClaim(root, true);
     const journal = await built(platformAt(root), (context) => Effect.succeed(Context.get(context, WriteJournal)));
-    const found = await Effect.runPromise(Effect.result(journal.find(sendAuthority(), "i-1")));
+    const found = await Effect.runPromise(Effect.result(journal.find(sendAuthority(), "i-1", scope)));
     expect(Result.isFailure(found) ? found.failure._tag : "found").toBe("OutcomeUnknown");
   });
 
@@ -561,7 +561,7 @@ describe("the device journal keeps its own failure classes", () => {
             readiness: status.readiness,
             cause: codeOf(status.cause),
             used: yield* usedOf(context),
-            find: (yield* Effect.flip(journal.find(sendAuthority(), "i-1")))._tag,
+            find: (yield* Effect.flip(journal.find(sendAuthority(), "i-1", scope)))._tag,
             resolve: (yield* Effect.flip(journal.resolve(scope, id)))._tag,
           };
         }),

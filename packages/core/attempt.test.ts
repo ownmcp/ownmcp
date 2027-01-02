@@ -223,6 +223,34 @@ describe("the attempt read under the current authority", () => {
     expect({ byIntent: read(request), byHandle: read({ attemptId: "h1" }) }).toEqual({ byIntent: written, byHandle: written });
   });
 
+  test("gives the owner the writes of the app as well, its own one first, and the app and an assistant neither", () => {
+    const written = (principal: Scope["principal"], intentId: string, attemptId: string): Scope => ({ principal, account: "a1", integration: "site", tool: send.name, intentId, attemptId });
+    const { journal } = journalOf([
+      [written({ _tag: "desktop" }, "k1", "h1"), { ...committed, receipt: "app" }],
+      [written({ _tag: "desktop" }, "k2", "h2"), { ...committed, receipt: "app" }],
+      [written(ownerPrincipal, "k2", "h3"), { ...committed, receipt: "owner" }],
+    ]);
+    const receipts = (by: Authorities) =>
+      [{ ...request, intentId: "k1" }, { ...request, intentId: "k2" }, { attemptId: "h1" }, { attemptId: "h3" }].map((attempt) => {
+        const state = outcome(run(readAttempt(reading(by), attempt, journal)));
+        return typeof state === "string" ? state : state.state === "committed" ? [state.receipt, state.principal.entry] : state.state;
+      });
+    expect({ owner: receipts(ownerHeld), app: receipts(current({ entry: "desktop" }, "readWrite")), assistant: receipts(current(owner, "readWrite")) }).toEqual({
+      owner: [["app", "desktop"], ["owner", "owner"], ["app", "desktop"], ["owner", "owner"]],
+      app: [["app", "desktop"], ["app", "desktop"], ["app", "desktop"], "absent"],
+      assistant: ["absent", "absent", "absent", "absent"],
+    });
+  });
+
+  test("tells the owner up to when a write of the app may be missing", () => {
+    const { journal } = journalOf([]);
+    const emptied = (scope: JournalScope): Journal => ({ ...journal, emptiedAt: (_, asked) => Effect.succeed(asked === scope ? 2000 : undefined) });
+    const read = (by: Authorities, scope: JournalScope) => outcome(run(readAttempt(reading(by), request, emptied(scope))));
+    const since = { state: "absent", journalSince: DateTime.makeUnsafe(2000) } as const;
+    const [app, own] = [scopeOf({ _tag: "desktop" }), scopeOf(ownerPrincipal)];
+    expect([read(ownerHeld, app), read(ownerHeld, own), read(current(owner, "readWrite"), app)]).toEqual([since, since, { state: "absent" }]);
+  });
+
   test("T2: refuses the record when the grant is revoked inside the lookup, by intent and by handle", () => {
     const read = (attempt: AttemptRequest) => {
       let live = current(owner, "readWrite");
