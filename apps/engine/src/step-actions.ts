@@ -9,7 +9,7 @@ export const FromTheApp = Context.Reference<Effect.Effect<boolean>>("ownmcp/engi
 const denied: CatalogError = { _tag: "GrantDenied" };
 
 export const layerSteps = steps.toLayer({
-  "step value": ({ attempt, step, values }) => Effect.flatMap(PersonSteps, ({ answer }) => answer(attempt, step, values)),
+  "step value": ({ attempt, step, values, way }) => Effect.flatMap(PersonSteps, ({ answer, choose }) => (way === undefined ? answer(attempt, step, values) : choose(attempt, step, way))),
   "step show": ({ attempt, step }) =>
     Effect.gen(function* () {
       if (yield* yield* FromTheApp) return yield* (yield* PersonSteps).show(attempt, step);

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { DateTime, Duration, Effect, Fiber, Redacted, References } from "effect";
 import { TestClock } from "effect/testing";
 import { integration } from "../test/platform-engine.ts";
-import { began, codeStep, pageStep, pinStep, scriptedBridge, type Seen, settled, stepOf, until, withBridges, wordOf } from "../test/scripted-steps.ts";
+import { began, codeStep, numberStep, pageStep, pinStep, scriptedBridge, type Seen, settled, stepOf, until, withBridges, withWays, wordOf } from "../test/scripted-steps.ts";
 
 const proven = (subject = "ann") => ({ _tag: "Proven" as const, identity: { authority: "relay.example", subject } });
 
@@ -87,6 +87,32 @@ describe("a person who signs in step by step", () => {
     );
   });
 
+  test("gives the bridge a phone number as a plus and digits alone, and a field of an unknown kind takes any text", () => {
+    const bridge = scriptedBridge();
+    return withBridges("steps-number", { relay: bridge }, ({ begins, step, answer, word }) =>
+      Effect.gen(function* () {
+        const { attempt, run } = yield* begins(bridge, { integration: "relay" });
+        run.offers(numberStep());
+        const asks = yield* step(attempt);
+        const refused = yield* Effect.forEach(["4155550132", "+1 415 555 0132", "0014155550132", "+1415x", "+", ""], (number) => Effect.map(answer(attempt, asks, { number }), wordOf));
+        const given = yield* Effect.forkChild(answer(attempt, asks, { number: "+14155550132" }));
+        yield* word(attempt, "checking");
+        run.offers(numberStep("extension"));
+        const unknown = stepOf(yield* Fiber.join(given));
+        yield* Effect.forkChild(answer(attempt, yield* step(attempt, asks), { number: "12 a" }));
+        yield* word(attempt, "checking");
+        expect({ refused, unknown, answers: run.answers }).toEqual({
+          refused: Array.from({ length: 6 }, () => "InputInvalid"),
+          unknown: expect.objectContaining({ fields: [{ name: "number", label: "Phone number", secret: false, kind: "extension" }] }),
+          answers: [
+            [0, { number: "+14155550132" }],
+            [1, { number: "12 a" }],
+          ],
+        });
+      }),
+    );
+  });
+
   test("who sends two values at once gives the bridge one of them, and the other one is refused", () => {
     const bridge = scriptedBridge();
     return withBridges("steps-twice", { relay: bridge }, ({ begins, step, answer }) =>
@@ -139,6 +165,70 @@ describe("a person who signs in step by step", () => {
         expect({ checking: stepOf(checking)?.id === asked, unknowing: stepOf(unknowing)?.id === asked, open, moved, withdrawn: stepOf(withdrawn)?.id === shown, rows: (yield* registry.known).length, running: yield* connects.running }).toEqual({ checking: true, unknowing: true, open: true, moved: "step", withdrawn: true, rows: 1, running: [] });
         expect(seen.at(-1)).toEqual(["connected", undefined]);
         expect(seen.slice(0, -1).every((state) => JSON.stringify(state) === JSON.stringify(["checking", undefined]))).toBe(true);
+      }),
+    );
+  });
+});
+
+describe("a person who picks another way to sign in", () => {
+  const cutoffIn = (seen: Seen) => ("state" in seen && seen.state === "step" ? DateTime.toEpochMillis(seen.cutoff.at) : undefined);
+
+  test("leaves the code behind, gets the first step of that way, and the time of the whole attempt stays", () => {
+    const bridge = scriptedBridge();
+    return withBridges("ways-picked", { relay: bridge }, ({ begins, follow, step, choose, code, word }) =>
+      Effect.gen(function* () {
+        const { attempt, run } = yield* begins(bridge, { integration: "relay" });
+        run.offers(withWays(codeStep("c-1"), "number"));
+        const shown = yield* step(attempt);
+        const before = yield* follow(attempt);
+        yield* TestClock.adjust(60_000);
+        const choosing = yield* Effect.forkChild(choose(attempt, shown, "number"));
+        yield* until(Effect.sync(() => run.answers.length > 0));
+        const between = { word: wordOf(yield* word(attempt, "checking")), code: yield* code(attempt, shown) };
+        run.offers(withWays(pinStep(), "code"));
+        const after = yield* Fiber.join(choosing);
+        expect({ ways: stepOf(before)?.ways, between, answers: run.answers, after: stepOf(after), cutoffs: new Set([cutoffIn(before), cutoffIn(after)]).size }).toEqual({
+          ways: [{ id: "number", label: "Use the number instead" }],
+          between: { word: "checking", code: "InputInvalid" },
+          answers: [[0, "way number"]],
+          after: expect.objectContaining({ kind: "input", ways: [{ id: "code", label: "Use the code instead" }] }),
+          cutoffs: 1,
+        });
+      }),
+    );
+  });
+
+  test("closes the page of the step before", () => {
+    const pages: Array<string> = [];
+    const opens = Effect.acquireRelease(Effect.sync(() => pages.push("open")), () => Effect.sync(() => pages.push("closed")));
+    const bridge = scriptedBridge({ handlers: { Browser: () => Effect.as(opens, { outcome: Effect.never }) } });
+    return withBridges("ways-page", { relay: bridge }, ({ begins, step, choose }) =>
+      Effect.gen(function* () {
+        const { attempt, run } = yield* begins(bridge, { integration: "relay" });
+        run.offers(withWays(pageStep(), "code"));
+        const page = yield* step(attempt);
+        yield* until(Effect.sync(() => pages.length === 1));
+        const choosing = yield* Effect.forkChild(choose(attempt, page, "code"));
+        yield* until(Effect.sync(() => pages.length === 2));
+        run.offers(codeStep("c-1"));
+        expect({ pages, after: stepOf(yield* Fiber.join(choosing))?.kind }).toEqual({ pages: ["open", "closed"], after: "display" });
+      }),
+    );
+  });
+
+  test("sees the present state after a choice that comes too late, and a way of another step is refused", () => {
+    const bridge = scriptedBridge();
+    return withBridges("ways-late", { relay: bridge }, ({ begins, step, choose, cancels }) =>
+      Effect.gen(function* () {
+        const { attempt, run } = yield* begins(bridge, { integration: "relay" });
+        run.offers(withWays(codeStep("c-1"), "number"));
+        const first = yield* step(attempt);
+        run.offers(withWays(codeStep("c-2"), "number"));
+        const second = yield* step(attempt, first);
+        const late = stepOf(yield* choose(attempt, first, "number"))?.id;
+        const other = wordOf(yield* choose(attempt, second, "code"));
+        yield* cancels(attempt);
+        expect({ late, other, ended: wordOf(yield* choose(attempt, second, "number")), answers: run.answers }).toEqual({ late: second, other: "InputInvalid", ended: "cancelled", answers: [] });
       }),
     );
   });

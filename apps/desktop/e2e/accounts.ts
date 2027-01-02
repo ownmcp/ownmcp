@@ -8,7 +8,7 @@ export const sites = { linkedin: { label: "LinkedIn", logo, actions: [] }, whats
 
 export const account = (selector: string, label: string, integration: keyof typeof sites, state: AccountState) => ({ selector, label, integration, state });
 
-export const set = (page: Page, change: Partial<Pick<MockedShell, "accountsFailing" | "unreadableSites" | "newerVersions" | "resume" | "pause" | "disconnect" | "deletion" | "files" | "filesFailing" | "folder" | "recorded" | "profiles" | "grants" | "limits" | "ownLimits" | "ownSchedules" | "stores" | "renewal" | "usedLimits" | "startFresh" | "registry" | "schedule" | "storage" | "holding" | "settings" | "settingRefusal" | "signInRefusal" | "signInOpens" | "savingSignIn" | "followsWithin">>) => page.evaluate((next) => void Object.assign(window.ownmcpShell, next), change);
+export const set = (page: Page, change: Partial<Pick<MockedShell, "accountsFailing" | "unreadableSites" | "newerVersions" | "resume" | "pause" | "disconnect" | "deletion" | "files" | "filesFailing" | "folder" | "recorded" | "profiles" | "grants" | "limits" | "ownLimits" | "ownSchedules" | "stores" | "renewal" | "usedLimits" | "startFresh" | "registry" | "schedule" | "storage" | "holding" | "settings" | "settingRefusal" | "signInRefusal" | "replyRefusal" | "signInOpens" | "codes" | "savingSignIn" | "followsWithin">>) => page.evaluate((next) => void Object.assign(window.ownmcpShell, next), change);
 
 export const enroll = (page: Page, accounts: MockedShell["access"]["accounts"], integrations: MockedShell["access"]["integrations"] = sites) =>
   page.evaluate(

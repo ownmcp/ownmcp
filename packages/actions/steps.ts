@@ -6,15 +6,20 @@ import { action, group } from "./registry.ts";
 
 const named = { attempt: ConnectAttemptId, step: StepId };
 
+const absent = Schema.optionalKey(Schema.Never);
+
 const Code = Schema.Union([Schema.Struct({ qr: Schema.NonEmptyString, text: Schema.optionalKey(Schema.NonEmptyString) }), Schema.Struct({ text: Schema.NonEmptyString })]);
 
 export const stepValue = action("step value", {
-  description: "Hands the values that the person typed to the step of a running sign-in, one for each field of the step. It returns the next state of the sign-in: the next step, the same fields with refused, or the end. After 25 seconds without one it returns checking. A sign-in that has ended takes no values and returns its end.",
+  description: "Hands the values that the person typed to the step of a running sign-in, one for each field of the step, or way, the id of another way to sign in that the person picked. It returns the next state of the sign-in: the next step, the same fields with refused, or the end. After 25 seconds without one it returns checking. A sign-in that has ended takes no values and returns its end.",
   effect: "write",
   audience: "owner",
   mcp: "none",
   cli: false,
-  payload: Schema.Struct({ ...named, values: Schema.Record(Schema.String, Schema.RedactedFromValue(Schema.String)) }),
+  payload: Schema.Union([
+    Schema.Struct({ ...named, values: Schema.Record(Schema.String, Schema.RedactedFromValue(Schema.String)), way: absent }),
+    Schema.Struct({ ...named, way: StepId, values: absent }),
+  ]),
   success: AccountConnectState,
   error: CatalogError,
 });

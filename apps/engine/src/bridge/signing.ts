@@ -1,4 +1,4 @@
-import { type KeyIn, keyOf, type LoginAttemptId, type Offer, type OfferedStep, type SignIn, StepId, WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
+import { ChosenWay, type KeyIn, keyOf, type LoginAttemptId, type Offer, type OfferedStep, type SignIn, StepId, WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
 import { KeyUnread, WriterRetired } from "@ownmcp.dev/bridge-sdk/session-store";
 import { Cause, Deferred, Duration, Effect, Latch, Option, Redacted } from "effect";
 import { ChatError } from "effect/chat";
@@ -10,6 +10,7 @@ const closedRedirect = "http://127.0.0.1:0/";
 type Waiting = { readonly offer: number; readonly step: OfferedStep; readonly answer: Deferred.Deferred<StepAnswer, WaitEnded> };
 
 const fits = (step: OfferedStep, answer: StepAnswer): boolean => {
+  if (answer._tag === "Way") return step.ways?.some(({ id }) => id === answer.way) === true;
   switch (step._tag) {
     case "Browser":
     case "OAuth":
@@ -61,18 +62,17 @@ export const makeSigning = (platform: string, attempt: LoginAttemptId, send: (fr
       return Effect.onInterrupt(Deferred.await(mine.answer), () => withdrawn);
     });
 
-  const addressOf = (step: OfferedStep): Effect.Effect<Redacted.Redacted<string>, WaitEnded> => Effect.flatMap(answered(step), (answer) => (answer._tag === "Address" ? Effect.succeed(answer.address) : Effect.never));
-
-  const offer = (step: OfferedStep, keyIn?: KeyIn<unknown>): Effect.Effect<unknown, WaitEnded | ChatError.ChatError> => {
-    switch (step._tag) {
-      case "Browser":
-        return Effect.flatMap(addressOf(step), (address) => keyOf(platform, address, keyIn));
-      case "OAuth":
-        return Effect.map(addressOf(step), (address) => ({ address }));
-      default:
-        return Effect.flatMap(answered(step), (answer) => (answer._tag === "Values" ? Effect.succeed(answer.values) : Effect.never));
-    }
-  };
+  const offer = (step: OfferedStep, keyIn?: KeyIn<unknown>): Effect.Effect<unknown, WaitEnded | ChatError.ChatError> =>
+    Effect.flatMap(answered(step), (answer) => {
+      switch (answer._tag) {
+        case "Way":
+          return Effect.succeed(ChosenWay.make({ id: answer.way }));
+        case "Values":
+          return Effect.succeed(answer.values);
+        case "Address":
+          return step._tag === "Browser" ? keyOf(platform, answer.address, keyIn) : Effect.succeed({ address: answer.address });
+      }
+    });
 
   const signIn: SignIn = { attempt, redirect: closedRedirect, offer: offer as Offer };
 

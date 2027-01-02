@@ -65,15 +65,15 @@ const slot = <A>(): Slot<A> => {
 };
 
 const shownAs = (id: string, step: Exclude<OfferedStep, { readonly _tag: "OAuth" }>): SignInStep => {
-  const { place } = step;
+  const shown = { id, place: step.place, ...(step.ways === undefined ? {} : { ways: step.ways }) };
   switch (step._tag) {
     case "Input":
     case "Unlock":
-      return { kind: step._tag === "Input" ? "input" : "unlock", id, place, fields: step.fields, ...(step.refused === undefined ? {} : { refused: step.refused }) };
+      return { kind: step._tag === "Input" ? "input" : "unlock", ...shown, fields: step.fields, ...(step.refused === undefined ? {} : { refused: step.refused }) };
     case "Display":
-      return { kind: "display", id, place };
+      return { kind: "display", ...shown };
     case "Browser":
-      return { kind: "browser", id, place, host: new URL(step.address).host, app: step.scheme };
+      return { kind: "browser", ...shown, host: new URL(step.address).host, app: step.scheme };
   }
 };
 
@@ -175,7 +175,7 @@ export const stepping = (source: SignInSource, signIn: RunningSignIn, { attempt,
     const at = (moment: number, event: Effect.Effect<Event>) => Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.as(Effect.sleep(Math.max(0, moment - now)), event));
 
     const ofStep = (open: ShownStep) => [
-      Effect.flatMap(open.step.answer.taken, (answer) => Effect.andThen(signIn.answer(open.step.offer.offer, answer), Effect.never)),
+      Effect.flatMap(open.step.answer.taken, (answer) => Effect.as(signIn.answer(open.step.offer.offer, answer), Effect.succeed<Event>({ _tag: "Taken" }))),
       ...(open.taken ? [] : [Effect.map(open.step.outcome.taken, (outcome) => heard(open, outcome))]),
       ...(open.taken || open.step.expiresAt === undefined ? [] : [at(open.step.expiresAt + renewedWithin, overWith({ _tag: "Expired", source: "provider" }, "expired"))]),
     ];

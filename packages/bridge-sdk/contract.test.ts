@@ -32,6 +32,8 @@ const update = (change: object) => ({ _tag: "Batch", source: "live", changes: [c
 
 const step = (data: object) => ({ attempt: "attempt-1", stepId: "step-1", step: data });
 
+const ways = [{ id: "number", label: "Use a phone number instead" }];
+
 const fields = [{ name: "password", label: "Password", secret: true }];
 
 describe("what crosses between the engine and a bridge comes back unchanged from JSON", () => {
@@ -42,7 +44,13 @@ describe("what crosses between the engine and a bridge comes back unchanged from
     ["a page whose site decides the app scheme", LoginAttempt, step({ _tag: "Browser", place, address: "https://school.example/launch", scheme: "site" })],
     ["a consent page", LoginAttempt, step({ _tag: "OAuth", place, address: "https://site.example/authorize" })],
     ["a code to scan, with the end that the provider gives and the one of the engine", LoginAttempt, { ...step({ _tag: "Display", place, code: { qr: "2@abc", text: "ABCD-1234" }, open: "tg://login?token=abc", expiresAt: at }), cutoff: at }],
+    ["the largest code to scan", LoginAttempt, step({ _tag: "Display", place, code: { qr: "a".repeat(2953) } })],
+    ["the longest code to type", LoginAttempt, step({ _tag: "Display", place, code: { text: "1".repeat(16) } })],
     ["a PIN to type on the phone", LoginAttempt, step({ _tag: "Display", place, code: { text: "123456" } })],
+    ["a code to scan with the other ways to sign in", LoginAttempt, step({ _tag: "Display", place, code: { qr: "2@abc" }, ways })],
+    ["a number to type with the way back to the code", LoginAttempt, step({ _tag: "Input", place, fields, ways })],
+    ["a phone number to type", LoginAttempt, step({ _tag: "Input", place, fields: [{ name: "number", label: "Phone number", secret: false, kind: "phone" }] })],
+    ["a field of a kind that only a later version knows", LoginAttempt, step({ _tag: "Input", place, fields: [{ name: "extension", label: "Extension", secret: false, kind: "extension" }] })],
     ["the end of a sign-in", LoginAttempt, step({ _tag: "Complete", identity: { authority: "fixture", subject: "person-1", displayName: "Zoë" } })],
     ["a page with its coverage", HistoryAnswer, { _tag: "Page", rows: [message], reached: "p-1", more: "unknown", coverage: { from: "p-1", to: "p-9", covered: ["text"] } }],
     ["a page whose coverage names a time", HistoryAnswer, covering({ since: at, until: later })],
@@ -113,12 +121,19 @@ describe("the contract refuses", () => {
     ["a rejection after a lost answer that is not to be repeated", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "Transport", retry: "denied" } }],
     ["a rejection after an answer that nobody can read", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "InvalidResponse" } }],
     ["a rejection without a known reason", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "Unknown" } }],
+    ["a code to scan of 2,954 bytes", LoginAttempt, step({ _tag: "Display", place, code: { qr: "a".repeat(2954) } })],
+    ["a code to scan of 1,477 letters with 2 bytes each", LoginAttempt, step({ _tag: "Display", place, code: { qr: "\u00e4".repeat(1477) } })],
+    ["a code to type of 17 characters", LoginAttempt, step({ _tag: "Display", place, code: { text: "1".repeat(17) } })],
+    ["a code to type of 17 characters beside one to scan", LoginAttempt, step({ _tag: "Display", place, code: { qr: "2@abc", text: "1".repeat(17) } })],
     ["a display with nothing to show", LoginAttempt, step({ _tag: "Display", place, code: { text: "" } })],
     ["a page that is no web address", LoginAttempt, step({ _tag: "Browser", place, address: "file:///etc/passwd", scheme: "moodlemobile" })],
     ["a page with a name and a password in its address", LoginAttempt, step({ _tag: "OAuth", place, address: "https://person:secret@site.example/authorize" })],
     ["a link that runs a script", LoginAttempt, step({ _tag: "Display", place, code: { text: "123456" }, open: "javascript:alert(1)" })],
     ["a link with the word that leaves the scheme to the site", LoginAttempt, step({ _tag: "Display", place, code: { text: "123456" }, open: "site:x" })],
     ["a checkpoint without the one before it", BridgeEvent, { _tag: "Batch", source: "live", changes: [], checkpoint: { scope: "account", epoch: "e1", value: "c2" } }],
+    ["a list of other ways without one", LoginAttempt, step({ _tag: "Display", place, code: { text: "123456" }, ways: [] })],
+    ["another way without words for the person", LoginAttempt, step({ _tag: "Display", place, code: { text: "123456" }, ways: [{ id: "number", label: "" }] })],
+    ["another way with an id of 65 characters", LoginAttempt, step({ _tag: "Display", place, code: { text: "123456" }, ways: [{ id: "n".repeat(65), label: "Use a phone number instead" }] })],
     ["a sign-in step without a field", LoginAttempt, step({ _tag: "Input", place, fields: [] })],
     ...["about", "blob", "data", "file", "ftp", "http", "https", "javascript", "ws", "wss", "https://school.example"].map((scheme) => [`the app scheme ${scheme}`, LoginAttempt, step({ _tag: "Browser", place, address: "https://school.example/launch", scheme })] as const),
     ["the rest of a file from byte 0 on", DownloadRequest, { source: { entity: "course", key: "42" }, attachment: { id: "file-1" }, maxBytes: 100, resume: { from: 0, version: "v1" } }],

@@ -27,7 +27,15 @@ export const codeStep = (qr: string, lasts?: number, open?: string): OfferedStep
 
 export const pinStep = (refused = false): OfferedStep => ({ _tag: "Input", place: place("PIN"), fields: [{ name: "pin", label: "PIN", secret: true }], ...(refused ? { refused: true as const } : {}) });
 
+export const numberStep = (kind = "phone"): OfferedStep => ({ _tag: "Input", place: place("Phone number"), fields: [{ name: "number", label: "Phone number", secret: false, kind }] });
+
 export const pageStep = (address = "https://school.example/login?passport=p-1"): OfferedStep => ({ _tag: "Browser", place: { ...place("Sign-in page"), device: "this_device" }, address, scheme: "schoolapp" });
+
+export const withWays = (step: OfferedStep, ...ids: readonly [string, ...Array<string>]): OfferedStep => {
+  const [first, ...others] = ids;
+  const way = (id: string) => ({ id, label: `Use the ${id} instead` });
+  return { ...step, ways: [way(first), ...others.map(way)] };
+};
 
 const openPlaces: SignInSource["places"] = { pages: ["https://school.example"], schemes: ["schoolapp"] };
 
@@ -91,7 +99,7 @@ export const scriptedBridge = ({ accounts = "one", places = openPlaces, handlers
         );
         return {
           next,
-          answer: (given, answer) => Effect.sync(() => void run.answers.push([given, answer._tag === "Address" ? Redacted.value(answer.address) : Object.fromEntries(Object.entries(answer.values).map(([name, value]) => [name, Redacted.value(value)]))])),
+          answer: (given, answer) => Effect.sync(() => void run.answers.push([given, answer._tag === "Way" ? `way ${answer.way}` : answer._tag === "Address" ? Redacted.value(answer.address) : Object.fromEntries(Object.entries(answer.values).map(([name, value]) => [name, Redacted.value(value)]))])),
           over: (given, cause) =>
             Effect.flatMap(sees(attempt), (seen) =>
               Effect.sync(() => {
@@ -196,6 +204,7 @@ const worldIn = (label: string, bridges: Readonly<Record<string, ScriptedBridge>
           (seen) => stepOf(seen)?.id ?? "",
         ),
       answer: (attempt: string, step: string, values: Readonly<Record<string, string>>) => seenOf(person.answer(attempt, step, Object.fromEntries(Object.entries(values).map(([name, value]) => [name, Redacted.make(value)])))),
+      choose: (attempt: string, step: string, way: string) => seenOf(person.choose(attempt, step, way)),
       code: (attempt: string, step: string) => Effect.map(Effect.result(person.show(attempt, step)), (shown) => (Result.isSuccess(shown) ? Redacted.value(shown.success) : shown.failure._tag)),
       accounts: Effect.map(Effect.orDie(registry.known), (rows) => rows.map(({ account }) => account)),
       connected,

@@ -5,7 +5,7 @@ import { Effect, Option, Redacted, Result } from "effect";
 import { type ConnectEngine, connectEngineAt, scriptedBrowser } from "../test/connect-engine.ts";
 import { scratch } from "../test/harness.ts";
 import { actionOver, childEnvironment, cliChild } from "../test/platform-engine.ts";
-import { codeStep, pinStep, scriptedBridge } from "../test/scripted-steps.ts";
+import { codeStep, pinStep, scriptedBridge, withWays } from "../test/scripted-steps.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { callerOver } from "./rpc.ts";
 import type { Duplex } from "./session.ts";
@@ -130,11 +130,20 @@ describe("the two private calls", () => {
   test("leave no value in a refusal, a log line or a reply", async () => {
     const { engine, bridge, begins } = await engineAt("value");
     const { attempt, step } = await begins(pinStep());
-    const payloads = [{ attempt, step, values: canary }, { attempt, step, values: { pin: [canary] } }, { attempt, step, values: { pin: 1, [canary]: canary } }, { attempt, step, values: { other: canary } }, { attempt, step, values: { pin: canary }, code: canary }, { attempt: canary, step, values: { pin: canary } }, canary];
+    const payloads = [{ attempt, step, values: canary }, { attempt, step, values: { pin: [canary] } }, { attempt, step, values: { pin: 1, [canary]: canary } }, { attempt, step, values: { other: canary } }, { attempt, step, values: { pin: canary }, way: canary }, { attempt, step, way: canary }, { attempt, step, values: { pin: canary }, code: canary }, { attempt: canary, step, values: { pin: canary } }, canary];
     const answers = [];
     for (const payload of payloads) answers.push(await answeredRaw(engine.target, "step value", payload));
     expect({ refused: answers.map((answer) => answer.includes('"InputInvalid"')), leaked: answers.filter((answer) => answer.includes(canary)), given: bridge.last().answers }).toEqual({ refused: payloads.map(() => true), leaked: [], given: [] });
     expect(engine.logs.filter((line) => line.includes(canary))).toEqual([]);
+  });
+
+  test("hand the way that the person picks to the bridge", async () => {
+    const { engine, bridge, begins } = await engineAt("way");
+    const { attempt, step } = await begins(withWays(codeStep(canary), "number"));
+    const choosing = answeredRaw(engine.target, "step value", { attempt, step, way: "number" });
+    for (const end = performance.now() + 20_000; bridge.last().answers.length === 0 && performance.now() < end; ) await Bun.sleep(20);
+    bridge.last().offers(pinStep());
+    expect({ next: (await choosing).includes('"kind":"input"'), given: bridge.last().answers }).toEqual({ next: true, given: [[0, "way number"]] });
   });
 
   test("are in no list of actions, no command and no schema", async () => {

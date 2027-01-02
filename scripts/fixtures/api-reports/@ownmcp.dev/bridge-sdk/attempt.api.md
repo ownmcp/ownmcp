@@ -15,10 +15,23 @@ import { YieldableError } from 'effect/Cause';
 export const allowsStep: (input: SignInPlaces, step: OfferedStep, site?: SiteAddress) => boolean;
 
 // @public (undocumented)
+export const ChosenWay: Schema.Struct<{
+    readonly _tag: Schema.tag<"ChosenWay">;
+    readonly id: Schema.NonEmptyString;
+}>;
+
+// @public (undocumented)
+export type ChosenWay = typeof ChosenWay.Type;
+
+// @public (undocumented)
+export const FieldKind: Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>;
+
+// @public (undocumented)
 export const InputField: Schema.Struct<{
     readonly name: Schema.NonEmptyString;
     readonly label: Schema.String;
     readonly secret: Schema.Boolean;
+    readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
 }>;
 
 // @public (undocumented)
@@ -36,59 +49,71 @@ export const LoginAttempt: Schema.Struct<{
     readonly stepId: Schema.brand<Schema.NonEmptyString, "StepId">;
     readonly step: Schema.TaggedUnion<{
         readonly Input: Schema.TaggedStruct<"Input", {
+            fields: Schema.NonEmptyArray<Schema.Struct<{
+                readonly name: Schema.NonEmptyString;
+                readonly label: Schema.String;
+                readonly secret: Schema.Boolean;
+                readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+            }>>;
+            refused: Schema.optionalKey<Schema.Literal<true>>;
             place: Schema.Struct<{
                 readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
                 readonly destination: Schema.String;
                 readonly action: Schema.String;
                 readonly outcome: Schema.String;
             }>;
-            fields: Schema.NonEmptyArray<Schema.Struct<{
-                readonly name: Schema.NonEmptyString;
-                readonly label: Schema.String;
-                readonly secret: Schema.Boolean;
-            }>>;
-            refused: Schema.optionalKey<Schema.Literal<true>>;
+            ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+                readonly id: Schema.NonEmptyString;
+                readonly label: Schema.NonEmptyString;
+            }>>>;
         }>;
         readonly Unlock: Schema.TaggedStruct<"Unlock", {
+            fields: Schema.NonEmptyArray<Schema.Struct<{
+                readonly name: Schema.NonEmptyString;
+                readonly label: Schema.String;
+                readonly secret: Schema.Boolean;
+                readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+            }>>;
+            refused: Schema.optionalKey<Schema.Literal<true>>;
             place: Schema.Struct<{
                 readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
                 readonly destination: Schema.String;
                 readonly action: Schema.String;
                 readonly outcome: Schema.String;
             }>;
-            fields: Schema.NonEmptyArray<Schema.Struct<{
-                readonly name: Schema.NonEmptyString;
-                readonly label: Schema.String;
-                readonly secret: Schema.Boolean;
-            }>>;
-            refused: Schema.optionalKey<Schema.Literal<true>>;
+            ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+                readonly id: Schema.NonEmptyString;
+                readonly label: Schema.NonEmptyString;
+            }>>>;
         }>;
         readonly Browser: Schema.TaggedStruct<"Browser", {
-            readonly place: Schema.Struct<{
-                readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
-                readonly destination: Schema.String;
-                readonly action: Schema.String;
-                readonly outcome: Schema.String;
-            }>;
             readonly address: Schema.String;
             readonly scheme: Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>;
+            readonly place: Schema.Struct<{
+                readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
+                readonly destination: Schema.String;
+                readonly action: Schema.String;
+                readonly outcome: Schema.String;
+            }>;
+            readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+                readonly id: Schema.NonEmptyString;
+                readonly label: Schema.NonEmptyString;
+            }>>>;
         }>;
         readonly OAuth: Schema.TaggedStruct<"OAuth", {
+            readonly address: Schema.String;
             readonly place: Schema.Struct<{
                 readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
                 readonly destination: Schema.String;
                 readonly action: Schema.String;
                 readonly outcome: Schema.String;
             }>;
-            readonly address: Schema.String;
+            readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+                readonly id: Schema.NonEmptyString;
+                readonly label: Schema.NonEmptyString;
+            }>>>;
         }>;
         readonly Display: Schema.TaggedStruct<"Display", {
-            readonly place: Schema.Struct<{
-                readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
-                readonly destination: Schema.String;
-                readonly action: Schema.String;
-                readonly outcome: Schema.String;
-            }>;
             readonly code: Schema.Union<readonly [Schema.Struct<{
                 readonly qr: Schema.NonEmptyString;
                 readonly text: Schema.optionalKey<Schema.NonEmptyString>;
@@ -97,6 +122,16 @@ export const LoginAttempt: Schema.Struct<{
             }>]>;
             readonly open: Schema.optionalKey<Schema.String>;
             readonly expiresAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+            readonly place: Schema.Struct<{
+                readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
+                readonly destination: Schema.String;
+                readonly action: Schema.String;
+                readonly outcome: Schema.String;
+            }>;
+            readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+                readonly id: Schema.NonEmptyString;
+                readonly label: Schema.NonEmptyString;
+            }>>>;
         }>;
         readonly Complete: Schema.TaggedStruct<"Complete", {
             readonly identity: Schema.Struct<{
@@ -121,59 +156,71 @@ export type LoginAttemptId = typeof LoginAttemptId.Type;
 // @public (undocumented)
 export const LoginStep: Schema.TaggedUnion<{
     readonly Input: Schema.TaggedStruct<"Input", {
+        fields: Schema.NonEmptyArray<Schema.Struct<{
+            readonly name: Schema.NonEmptyString;
+            readonly label: Schema.String;
+            readonly secret: Schema.Boolean;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+        }>>;
+        refused: Schema.optionalKey<Schema.Literal<true>>;
         place: Schema.Struct<{
             readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
-        fields: Schema.NonEmptyArray<Schema.Struct<{
-            readonly name: Schema.NonEmptyString;
-            readonly label: Schema.String;
-            readonly secret: Schema.Boolean;
-        }>>;
-        refused: Schema.optionalKey<Schema.Literal<true>>;
+        ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
     }>;
     readonly Unlock: Schema.TaggedStruct<"Unlock", {
+        fields: Schema.NonEmptyArray<Schema.Struct<{
+            readonly name: Schema.NonEmptyString;
+            readonly label: Schema.String;
+            readonly secret: Schema.Boolean;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+        }>>;
+        refused: Schema.optionalKey<Schema.Literal<true>>;
         place: Schema.Struct<{
             readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
-        fields: Schema.NonEmptyArray<Schema.Struct<{
-            readonly name: Schema.NonEmptyString;
-            readonly label: Schema.String;
-            readonly secret: Schema.Boolean;
-        }>>;
-        refused: Schema.optionalKey<Schema.Literal<true>>;
+        ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
     }>;
     readonly Browser: Schema.TaggedStruct<"Browser", {
-        readonly place: Schema.Struct<{
-            readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
-            readonly destination: Schema.String;
-            readonly action: Schema.String;
-            readonly outcome: Schema.String;
-        }>;
         readonly address: Schema.String;
         readonly scheme: Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>;
+        readonly place: Schema.Struct<{
+            readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
+            readonly destination: Schema.String;
+            readonly action: Schema.String;
+            readonly outcome: Schema.String;
+        }>;
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
     }>;
     readonly OAuth: Schema.TaggedStruct<"OAuth", {
+        readonly address: Schema.String;
         readonly place: Schema.Struct<{
             readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
-        readonly address: Schema.String;
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
     }>;
     readonly Display: Schema.TaggedStruct<"Display", {
-        readonly place: Schema.Struct<{
-            readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
-            readonly destination: Schema.String;
-            readonly action: Schema.String;
-            readonly outcome: Schema.String;
-        }>;
         readonly code: Schema.Union<readonly [Schema.Struct<{
             readonly qr: Schema.NonEmptyString;
             readonly text: Schema.optionalKey<Schema.NonEmptyString>;
@@ -182,6 +229,16 @@ export const LoginStep: Schema.TaggedUnion<{
         }>]>;
         readonly open: Schema.optionalKey<Schema.String>;
         readonly expiresAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+        readonly place: Schema.Struct<{
+            readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
+            readonly destination: Schema.String;
+            readonly action: Schema.String;
+            readonly outcome: Schema.String;
+        }>;
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
     }>;
     readonly Complete: Schema.TaggedStruct<"Complete", {
         readonly identity: Schema.Struct<{
@@ -198,73 +255,91 @@ export type LoginStep = typeof LoginStep.Type;
 // @public (undocumented)
 export interface Offer {
     // (undocumented)
-    <Key>(step: Offered<"Browser">, keyIn: KeyIn<Key>): Effect.Effect<Key, WaitEnded | ChatError.ChatError>;
+    <Key>(step: OneWay<"Browser">, keyIn: KeyIn<Key>): Effect.Effect<Key, WaitEnded | ChatError.ChatError>;
     // (undocumented)
-    (step: Offered<"Input" | "Unlock">): Effect.Effect<Readonly<Record<string, Redacted.Redacted<string>>>, WaitEnded>;
+    <Key>(step: Offered<"Browser">, keyIn: KeyIn<Key>): Effect.Effect<Key | ChosenWay, WaitEnded | ChatError.ChatError>;
     // (undocumented)
-    (step: Offered<"OAuth">): Effect.Effect<{
-        readonly address: Redacted.Redacted<string>;
-    }, WaitEnded>;
+    (step: OneWay<"Input" | "Unlock">): Effect.Effect<Values, WaitEnded>;
     // (undocumented)
-    (step: Offered<"Display">): Effect.Effect<never, WaitEnded>;
+    (step: Offered<"Input" | "Unlock">): Effect.Effect<Values | ChosenWay, WaitEnded>;
+    // (undocumented)
+    (step: OneWay<"OAuth">): Effect.Effect<Returned, WaitEnded>;
+    // (undocumented)
+    (step: Offered<"OAuth">): Effect.Effect<Returned | ChosenWay, WaitEnded>;
+    // (undocumented)
+    (step: OneWay<"Display">): Effect.Effect<never, WaitEnded>;
+    // (undocumented)
+    (step: Offered<"Display">): Effect.Effect<ChosenWay, WaitEnded>;
 }
 
 // @public (undocumented)
 export const OfferedStep: Schema.TaggedUnion<{
     readonly Input: Schema.TaggedStruct<"Input", {
+        fields: Schema.NonEmptyArray<Schema.Struct<{
+            readonly name: Schema.NonEmptyString;
+            readonly label: Schema.String;
+            readonly secret: Schema.Boolean;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+        }>>;
+        refused: Schema.optionalKey<Schema.Literal<true>>;
         place: Schema.Struct<{
             readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
-        fields: Schema.NonEmptyArray<Schema.Struct<{
-            readonly name: Schema.NonEmptyString;
-            readonly label: Schema.String;
-            readonly secret: Schema.Boolean;
-        }>>;
-        refused: Schema.optionalKey<Schema.Literal<true>>;
+        ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
     }>;
     readonly Unlock: Schema.TaggedStruct<"Unlock", {
+        fields: Schema.NonEmptyArray<Schema.Struct<{
+            readonly name: Schema.NonEmptyString;
+            readonly label: Schema.String;
+            readonly secret: Schema.Boolean;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+        }>>;
+        refused: Schema.optionalKey<Schema.Literal<true>>;
         place: Schema.Struct<{
             readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
-        fields: Schema.NonEmptyArray<Schema.Struct<{
-            readonly name: Schema.NonEmptyString;
-            readonly label: Schema.String;
-            readonly secret: Schema.Boolean;
-        }>>;
-        refused: Schema.optionalKey<Schema.Literal<true>>;
+        ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
     }>;
     readonly Browser: Schema.TaggedStruct<"Browser", {
-        readonly place: Schema.Struct<{
-            readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
-            readonly destination: Schema.String;
-            readonly action: Schema.String;
-            readonly outcome: Schema.String;
-        }>;
         readonly address: Schema.String;
         readonly scheme: Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>;
+        readonly place: Schema.Struct<{
+            readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
+            readonly destination: Schema.String;
+            readonly action: Schema.String;
+            readonly outcome: Schema.String;
+        }>;
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
     }>;
     readonly OAuth: Schema.TaggedStruct<"OAuth", {
+        readonly address: Schema.String;
         readonly place: Schema.Struct<{
             readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
-        readonly address: Schema.String;
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
     }>;
     readonly Display: Schema.TaggedStruct<"Display", {
-        readonly place: Schema.Struct<{
-            readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
-            readonly destination: Schema.String;
-            readonly action: Schema.String;
-            readonly outcome: Schema.String;
-        }>;
         readonly code: Schema.Union<readonly [Schema.Struct<{
             readonly qr: Schema.NonEmptyString;
             readonly text: Schema.optionalKey<Schema.NonEmptyString>;
@@ -273,6 +348,16 @@ export const OfferedStep: Schema.TaggedUnion<{
         }>]>;
         readonly open: Schema.optionalKey<Schema.String>;
         readonly expiresAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+        readonly place: Schema.Struct<{
+            readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
+            readonly destination: Schema.String;
+            readonly action: Schema.String;
+            readonly outcome: Schema.String;
+        }>;
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
     }>;
 }>;
 
@@ -316,6 +401,15 @@ export const StepPlace: Schema.Struct<{
 
 // @public (undocumented)
 export type StepPlace = typeof StepPlace.Type;
+
+// @public (undocumented)
+export const StepWay: Schema.Struct<{
+    readonly id: Schema.NonEmptyString;
+    readonly label: Schema.NonEmptyString;
+}>;
+
+// @public (undocumented)
+export type StepWay = typeof StepWay.Type;
 
 // @public (undocumented)
 export class WaitEnded extends WaitEnded_base {

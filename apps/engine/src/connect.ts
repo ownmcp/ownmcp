@@ -1,7 +1,7 @@
 import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import type { ProvenIdentity } from "@ownmcp.dev/bridge-sdk/identity";
 import { InstalledChromes, locate } from "@ownmcp.dev/browser/locator";
-import { type AccountConnectState, ConnectPhase, type RunningConnect } from "@ownmcp.dev/contracts/connect";
+import { type AccountConnectState, ConnectPhase, PhoneNumber, type RunningConnect, type StepField } from "@ownmcp.dev/contracts/connect";
 import { CatalogError, type InputInvalidReason } from "@ownmcp.dev/contracts/errors";
 import { markOf } from "@ownmcp.dev/core/account";
 import { type Attempt, type AttemptEvent, next } from "@ownmcp.dev/core/connect";
@@ -24,9 +24,9 @@ import { RecipeRegistry } from "./registry.ts";
 import { type Confirmed, forgottenOn, pauseNameOf, type Prepared, type Published, SavedAccounts, type Session, type SignedIn } from "./saved-accounts.ts";
 import { unknownAccount } from "./settings-actions.ts";
 import { besideSaved, foundIn, refusedWith, type Reports, type SignInEvidence, type SignInFinding, signInOrigin, strangerRemoved } from "./sign-in-finding.ts";
-import { type SignInSource, SignInSources, type StepCode } from "./sign-in-steps.ts";
+import { type SignInSource, SignInSources, type StepAnswer, type StepCode } from "./sign-in-steps.ts";
 import { argumentsOf, firstUse, idOf, issuedAt, keptFor, type StartReference, startsCleared, storedResult } from "./start-reference.ts";
-import { codeOf, cutoffOf, personOf, type ShownStep, stepping, type Stepping } from "./stepping.ts";
+import { codeOf, cutoffOf, type OpenStep, personOf, type ShownStep, stepping, type Stepping } from "./stepping.ts";
 
 type NewAccount = { readonly integration: string; readonly label?: string | undefined; readonly site?: SiteAddress | undefined };
 
@@ -53,6 +53,7 @@ export type Connects = {
 
 export type PersonSteps = {
   readonly answer: (attempt: string, step: string, values: Readonly<Record<string, Redacted.Redacted<string>>>) => Effect.Effect<AccountConnectState, CatalogError>;
+  readonly choose: (attempt: string, step: string, way: string) => Effect.Effect<AccountConnectState, CatalogError>;
   readonly show: (attempt: string, step: string) => Effect.Effect<Redacted.Redacted<StepCode>, CatalogError>;
 };
 
@@ -146,6 +147,14 @@ const notYetValid = refusedAt("/attempt", "The time in this attempt is more than
 
 const wrongValues = refusedAt("/values", "Give one value for each field of this step.");
 
+const wrongNumber = refusedAt("/values", "Give the phone number with its country code, as a plus and digits alone, such as +14155550132.");
+
+const isPhoneNumber = Schema.is(PhoneNumber);
+
+const wrongWay = refusedAt("/way", "This step does not offer this way. Follow the attempt to read the ways of its current step.");
+
+const isMisshapen = ({ name, kind }: StepField, values: Readonly<Record<string, Redacted.Redacted<string>>>) => kind === "phone" && values[name] !== undefined && !isPhoneNumber(Redacted.value(values[name]));
+
 const isSameSet = (one: ReadonlyArray<string>, other: ReadonlyArray<string>) => one.length === other.length && one.every((name) => other.includes(name));
 
 const absent = Effect.fail<CatalogError>({ _tag: "StoreLocked" });
@@ -154,7 +163,7 @@ export const Connects = Context.Reference<Connects>("ownmcp/engine/Connects", {
   defaultValue: () => ({ start: () => absent, follow: () => Effect.fail(receiptUnavailable), present: () => Effect.fail(receiptUnavailable), cancel: () => Effect.fail(receiptUnavailable), startFor: () => absent, followFor: () => Effect.fail(receiptUnavailable), givingUp: () => (change) => change, running: Effect.succeed([]), ended: () => Effect.void, repairs: () => Effect.succeed(false), between: (_, work) => work, removed: Effect.void }),
 });
 
-export const PersonSteps = Context.Reference<PersonSteps>("ownmcp/engine/PersonSteps", { defaultValue: () => ({ answer: () => Effect.fail(receiptUnavailable), show: () => Effect.fail(receiptUnavailable) }) });
+export const PersonSteps = Context.Reference<PersonSteps>("ownmcp/engine/PersonSteps", { defaultValue: () => ({ answer: () => Effect.fail(receiptUnavailable), choose: () => Effect.fail(receiptUnavailable), show: () => Effect.fail(receiptUnavailable) }) });
 
 const followWithin = Duration.seconds(25);
 
@@ -1003,26 +1012,35 @@ const make = Effect.gen(function* () {
       return yield* seen(held);
     });
 
-  const handedOver = (attempt: string, step: string, values: Parameters<PersonSteps["answer"]>[2]) =>
-    Effect.flatMap(heldOf(attempt), (kept) =>
-      Effect.uninterruptible(
-        Effect.gen(function* () {
-          if (isOver(kept)) return { held: kept, step: undefined };
-          const { open, fields } = yield* asking(kept, step);
-          const held = attempts.get(kept.attempt);
-          if (held === undefined) return yield* Effect.fail(wrongStep);
-          if (!isSameSet(Object.keys(values), fields.map(({ name }) => name))) return yield* Effect.fail(wrongValues);
-          if (!(yield* moved(held, { _tag: "Taken" }))) return isOver(held) ? { held, step: undefined } : yield* Effect.fail(wrongStep);
-          open.answer.put({ _tag: "Values", values });
-          return { held, step };
-        }),
-      ),
-    );
+  const handedOver = (kept: Kept, { shown: { id: step }, answer: taker }: OpenStep, answer: StepAnswer) =>
+    Effect.gen(function* () {
+      const held = attempts.get(kept.attempt);
+      if (held === undefined) return yield* Effect.fail(wrongStep);
+      if (!(yield* moved(held, { _tag: "Taken" }))) return isOver(held) ? { held, step: undefined } : yield* Effect.fail(wrongStep);
+      taker.put(answer);
+      return { held, step };
+    });
 
   const checked = ({ held, step }: { readonly held: Kept; readonly step: string | undefined }) =>
     step === undefined ? seen(held) : Effect.andThen(Effect.interruptible(Effect.timeoutOption(Effect.andThen(another(held, "checking", step), another(held, "checking", undefined)), followWithin)), seen(held));
 
-  const answer: PersonSteps["answer"] = (attempt, step, values) => Effect.flatMap(handedOver(attempt, step, values), checked);
+  const answeredBy = <E>(attempt: string, handing: (kept: Kept) => Effect.Effect<Parameters<typeof checked>[0], E>) =>
+    Effect.flatMap(heldOf(attempt), (kept) => Effect.flatMap(isOver(kept) ? Effect.succeed({ held: kept, step: undefined }) : Effect.uninterruptible(handing(kept)), checked));
+
+  const answer: PersonSteps["answer"] = (attempt, step, values) =>
+    answeredBy(attempt, (kept) =>
+      Effect.flatMap(asking(kept, step), ({ open, fields }) => {
+        if (!isSameSet(Object.keys(values), fields.map(({ name }) => name))) return Effect.fail(wrongValues);
+        return fields.some((field) => isMisshapen(field, values)) ? Effect.fail(wrongNumber) : handedOver(kept, open, { _tag: "Values", values });
+      }),
+    );
+
+  const choose: PersonSteps["choose"] = (attempt, step, way) =>
+    answeredBy(attempt, (kept) => {
+      const open = openIn(kept, step);
+      if (open === undefined) return Effect.succeed({ held: kept, step: undefined });
+      return open.shown.ways?.some(({ id }) => id === way) === true ? handedOver(kept, open, { _tag: "Way", way }) : Effect.fail(wrongWay);
+    });
 
   const show: PersonSteps["show"] = (attempt, step) =>
     Effect.gen(function* () {
@@ -1100,7 +1118,7 @@ const make = Effect.gen(function* () {
   );
 
   const connects: Connects = { start, follow, present, cancel, startFor, followFor, givingUp, running, ended, repairs, between, removed };
-  return Context.make(Connects, connects).pipe(Context.add(PersonSteps, { answer, show }));
+  return Context.make(Connects, connects).pipe(Context.add(PersonSteps, { answer, choose, show }));
 });
 
 export const layerConnects = Layer.effectContext(make);

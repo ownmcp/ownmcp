@@ -1625,12 +1625,12 @@ fn main() {
             accessibility::guard_the_bridge();
             #[cfg(windows)]
             let in_time = limit_the_wait_for_the_window(app.handle(), started_again);
-            let windows = app
-                .config()
-                .app
-                .windows
-                .iter()
-                .try_for_each(|window| WebviewWindowBuilder::from_config(app.handle(), window)?.build().map(drop));
+            let windows = app.config().app.windows.iter().try_for_each(|window| {
+                WebviewWindowBuilder::from_config(app.handle(), window)?
+                    .general_autofill_enabled(false)
+                    .build()
+                    .map(drop)
+            });
             #[cfg(windows)]
             in_time();
             #[cfg(windows)]

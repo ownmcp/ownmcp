@@ -71,6 +71,7 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
             readonly name: Schema.NonEmptyString;
             readonly label: Schema.String;
             readonly secret: Schema.Boolean;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
         }>>;
         readonly refused: Schema.optionalKey<Schema.Literal<true>>;
         readonly id: Schema.NonEmptyString;
@@ -80,12 +81,17 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
         readonly kind: Schema.Literal<"input">;
     }>, Schema.Struct<{
         readonly fields: Schema.NonEmptyArray<Schema.Struct<{
             readonly name: Schema.NonEmptyString;
             readonly label: Schema.String;
             readonly secret: Schema.Boolean;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
         }>>;
         readonly refused: Schema.optionalKey<Schema.Literal<true>>;
         readonly id: Schema.NonEmptyString;
@@ -95,6 +101,10 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
         readonly kind: Schema.Literal<"unlock">;
     }>, Schema.Struct<{
         readonly id: Schema.NonEmptyString;
@@ -104,6 +114,10 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
         readonly kind: Schema.Literal<"display">;
     }>, Schema.Struct<{
         readonly host: Schema.NonEmptyString;
@@ -115,6 +129,10 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
         readonly kind: Schema.Literal<"browser">;
     }>]>;
     readonly cutoff: Schema.Struct<{
@@ -130,6 +148,7 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
             readonly name: Schema.NonEmptyString;
             readonly label: Schema.String;
             readonly secret: Schema.Boolean;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
         }>>;
         readonly refused: Schema.optionalKey<Schema.Literal<true>>;
         readonly id: Schema.NonEmptyString;
@@ -139,12 +158,17 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
         readonly kind: Schema.Literal<"input">;
     }>, Schema.Struct<{
         readonly fields: Schema.NonEmptyArray<Schema.Struct<{
             readonly name: Schema.NonEmptyString;
             readonly label: Schema.String;
             readonly secret: Schema.Boolean;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
         }>>;
         readonly refused: Schema.optionalKey<Schema.Literal<true>>;
         readonly id: Schema.NonEmptyString;
@@ -154,6 +178,10 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
         readonly kind: Schema.Literal<"unlock">;
     }>, Schema.Struct<{
         readonly id: Schema.NonEmptyString;
@@ -163,6 +191,10 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
         readonly kind: Schema.Literal<"display">;
     }>, Schema.Struct<{
         readonly host: Schema.NonEmptyString;
@@ -174,6 +206,10 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly id: Schema.NonEmptyString;
+            readonly label: Schema.NonEmptyString;
+        }>>>;
         readonly kind: Schema.Literal<"browser">;
     }>]>>;
     readonly attempt: Schema.String;
@@ -230,6 +266,12 @@ export const CutoffSource: Schema.Literals<readonly ["provider", "engine"]>;
 export type CutoffSource = typeof CutoffSource.Type;
 
 // @public (undocumented)
+export const FieldKind: Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>;
+
+// @public (undocumented)
+export const PhoneNumber: Schema.String;
+
+// @public (undocumented)
 export const RunningConnect: Schema.Struct<{
     readonly integration: Schema.String;
     readonly site: Schema.optionalKey<Schema.String>;
@@ -248,6 +290,7 @@ export const SignInStep: Schema.Union<readonly [Schema.Struct<{
         readonly name: Schema.NonEmptyString;
         readonly label: Schema.String;
         readonly secret: Schema.Boolean;
+        readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
     }>>;
     readonly refused: Schema.optionalKey<Schema.Literal<true>>;
     readonly id: Schema.NonEmptyString;
@@ -257,12 +300,17 @@ export const SignInStep: Schema.Union<readonly [Schema.Struct<{
         readonly action: Schema.String;
         readonly outcome: Schema.String;
     }>;
+    readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+        readonly id: Schema.NonEmptyString;
+        readonly label: Schema.NonEmptyString;
+    }>>>;
     readonly kind: Schema.Literal<"input">;
 }>, Schema.Struct<{
     readonly fields: Schema.NonEmptyArray<Schema.Struct<{
         readonly name: Schema.NonEmptyString;
         readonly label: Schema.String;
         readonly secret: Schema.Boolean;
+        readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
     }>>;
     readonly refused: Schema.optionalKey<Schema.Literal<true>>;
     readonly id: Schema.NonEmptyString;
@@ -272,6 +320,10 @@ export const SignInStep: Schema.Union<readonly [Schema.Struct<{
         readonly action: Schema.String;
         readonly outcome: Schema.String;
     }>;
+    readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+        readonly id: Schema.NonEmptyString;
+        readonly label: Schema.NonEmptyString;
+    }>>>;
     readonly kind: Schema.Literal<"unlock">;
 }>, Schema.Struct<{
     readonly id: Schema.NonEmptyString;
@@ -281,6 +333,10 @@ export const SignInStep: Schema.Union<readonly [Schema.Struct<{
         readonly action: Schema.String;
         readonly outcome: Schema.String;
     }>;
+    readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+        readonly id: Schema.NonEmptyString;
+        readonly label: Schema.NonEmptyString;
+    }>>>;
     readonly kind: Schema.Literal<"display">;
 }>, Schema.Struct<{
     readonly host: Schema.NonEmptyString;
@@ -292,6 +348,10 @@ export const SignInStep: Schema.Union<readonly [Schema.Struct<{
         readonly action: Schema.String;
         readonly outcome: Schema.String;
     }>;
+    readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+        readonly id: Schema.NonEmptyString;
+        readonly label: Schema.NonEmptyString;
+    }>>>;
     readonly kind: Schema.Literal<"browser">;
 }>]>;
 
@@ -319,6 +379,7 @@ export const StepField: Schema.Struct<{
     readonly name: Schema.NonEmptyString;
     readonly label: Schema.String;
     readonly secret: Schema.Boolean;
+    readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
 }>;
 
 // @public (undocumented)
@@ -340,6 +401,15 @@ export const StepPlace: Schema.Struct<{
 
 // @public (undocumented)
 export type StepPlace = typeof StepPlace.Type;
+
+// @public (undocumented)
+export const StepWay: Schema.Struct<{
+    readonly id: Schema.NonEmptyString;
+    readonly label: Schema.NonEmptyString;
+}>;
+
+// @public (undocumented)
+export type StepWay = typeof StepWay.Type;
 
 // (No @packageDocumentation comment for this package)
 

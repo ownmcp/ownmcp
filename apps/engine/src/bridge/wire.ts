@@ -39,7 +39,7 @@ export type Purpose = typeof Purpose.Type;
 
 const Hidden = Schema.RedactedFromValue(Schema.String);
 
-const StepAnswer = Schema.TaggedUnion({ Values: { values: Schema.Record(Schema.String, Hidden) }, Address: { address: Hidden } });
+const StepAnswer = Schema.TaggedUnion({ Values: { values: Schema.Record(Schema.String, Hidden) }, Address: { address: Hidden }, Way: { way: Schema.String } });
 
 const WaitCause = Schema.Literals(["expired", "cutoff", "refused", "cancelled", "interrupted"]);
 export type WaitCause = typeof WaitCause.Type;

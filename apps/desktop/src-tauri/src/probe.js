@@ -99,6 +99,8 @@
   const record = (event) =>
     inputs.push({ kind: event.type, target: named(event.target), x: event.clientX, y: event.clientY, button: event.button, detail: event.detail, trusted: event.isTrusted, focused: document.hasFocus() });
   for (const kind of ["pointerdown", "pointerup", "click"]) window.addEventListener(kind, record, true);
+  const sights = [document.visibilityState];
+  document.addEventListener("visibilitychange", () => sights.push(document.visibilityState));
   let drags = 0;
   let link;
   const linked = new Promise((resolve) => (link = resolve));
@@ -146,6 +148,7 @@
       states: [...document.querySelectorAll("[data-location] li [data-slot=badge]")].map((badge) => badge.textContent),
       count: document.querySelector("[data-slot=sidebar-menu-badge] .bg-destructive + span")?.textContent ?? null,
     }),
+    sight: () => ({ now: document.visibilityState, told: sights.at(-1) }),
     restart: async () => {
       let opened;
       const snapshot = new Promise((resolve) => {

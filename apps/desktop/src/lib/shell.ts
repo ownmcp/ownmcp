@@ -1,7 +1,9 @@
-import { type Client, connect } from "@ownmcp.dev/actions/client";
+import { type Client, connect, connectCaller } from "@ownmcp.dev/actions/client";
+import { stepShow, steps } from "@ownmcp.dev/actions/steps";
+import type { StepId } from "@ownmcp.dev/contracts/connect";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { Data, Effect, Queue, Stream } from "effect";
+import { Data, Effect, Queue, type Redacted, Schema, Stream } from "effect";
 import { Socket } from "effect/socket";
 import type { Delivery } from "./links.ts";
 
@@ -85,9 +87,31 @@ type Engine = Omit<Client, "tool call">;
 
 const withoutOwnerRun = ({ "tool call": _ownerRun, ...client }: Client): Engine => client;
 
-export const openedEngine = Effect.flatMap(
-  Effect.mapError(engineStreams, () => new Unopened()),
-  (streams) => Effect.flatMap(Socket.fromTransformStream(Effect.succeed(streams)), (socket) => Effect.map(connect(socket, { face: "interface" }), withoutOwnerRun)),
-);
+const openedSocket = Effect.flatMap(Effect.mapError(engineStreams, () => new Unopened()), (streams) => Socket.fromTransformStream(Effect.succeed(streams)));
+
+const face = { face: "interface" } as const;
+
+export const openedEngine = Effect.flatMap(openedSocket, (socket) => Effect.map(connect(socket, face), withoutOwnerRun));
 
 export const engine = Effect.mapError(openedEngine, () => unopened);
+
+const isShownCode = Schema.is(Schema.toType(stepShow.successSchema));
+
+export const shownCode = (attempt: string, step: StepId) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const call = yield* connectCaller(steps)(yield* Effect.mapError(openedSocket, () => unopened), face);
+      const shown = yield* call("step show", { attempt, step });
+      return isShownCode(shown) ? shown : yield* Effect.fail(unopened);
+    }),
+  );
+
+type StepReply = { readonly way: StepId } | { readonly values: Readonly<Record<string, Redacted.Redacted<string>>> };
+
+export const replyToStep = (attempt: string, step: StepId, reply: StepReply) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const call = yield* connectCaller(steps)(yield* Effect.mapError(openedSocket, () => unopened), face);
+      yield* call("step value", { attempt, step, ...reply });
+    }),
+  );
