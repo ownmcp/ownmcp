@@ -2627,7 +2627,8 @@ describe("the tab of a recording", () => {
         const site = yield* FixtureSite;
         const { opened, visits } = yield* recordedOn(site, [enrolled("a")]);
         const reading = yield* Effect.forkScoped(visits("a", { forMs: 3_000, withinMs: 20_000 }));
-        yield* Effect.repeat(site.arrivals, { until: (all) => all.some(({ path }) => path.includes("/reading/people/")), schedule: Schedule.spaced("50 millis") }).pipe(Effect.timeout("30 seconds"));
+        const asked = Effect.repeat(site.arrivals, { until: (all) => all.some(({ path }) => path.includes("/reading/people/")), schedule: Schedule.spaced("50 millis") });
+        yield* Effect.raceFirst(asked, Effect.flatMap(Fiber.join(reading), (answer) => Effect.die(`The page tool ended before its page: ${answer}`)));
         const { goes, evaluated, end } = yield* opened("a");
         yield* goes("/home");
         const first = yield* Fiber.join(reading);
