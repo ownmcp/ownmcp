@@ -6,7 +6,7 @@ import { toToolResult } from "@ownmcp.dev/contracts/errors";
 import { Effect, Fiber, Layer, Result } from "effect";
 import { Digest } from "effect/crypto";
 import { TestClock } from "effect/testing";
-import type { Edit } from "../format/test/people.ts";
+import { type Edit, written } from "../format/test/people.ts";
 import { makeDispatcher, settingsOf } from "./dispatcher.ts";
 import { ExecutorLease, fixedLease } from "./executor.ts";
 import { profileOf, scopeOf } from "./grant.ts";
@@ -271,6 +271,20 @@ describe("a message with the same recipient and text", () => {
       return { outcome: tagOf(yield* (yield* updated([["operations", "relation", "projection", "member"], "#/id"]))("send_message", hello)), sent: site.sent.length };
     }));
     expect(seen).toEqual({ outcome: held, sent: 1 });
+  });
+
+  test.each<readonly [string, ReadonlyArray<Edit>]>([
+    ["names the recipient by another value", [[["operations", "relation", "projection", "member"], "#/id"]]],
+    ["sends it by an operation with another name", [[["operations", "sendNow"], written().operations["send"]], [["tools", "send_message", "task", "write"], "sendNow"]]],
+  ])("is held after a deletion too, if a new version of the recipe %s", async (_, edits) => {
+    const seen = await withAssistants(({ site, journal, first, updated }) => Effect.gen(function* () {
+      site.replies.push("arrives unseen");
+      yield* first("send_message", hello);
+      yield* journal.forget([session.account]);
+      yield* advance(61 * second);
+      return { outcome: tagOf(yield* (yield* updated(...edits))("send_message", hello)), sent: site.sent.length };
+    }));
+    expect(seen).toEqual({ outcome: "AttemptOpen", sent: 1 });
   });
 
   test.each([
