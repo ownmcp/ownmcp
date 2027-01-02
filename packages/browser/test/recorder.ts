@@ -287,15 +287,21 @@ describe("a recording in Chrome", () => {
     expect(paths).toEqual(new Set(["/open/status"]));
   });
 
-  test("ends with the document when a click leaves it, and keeps no address of it", async () => {
-    const receipt = await run(
+  test("ends with the document when a click leaves it, and keeps the names of its last requests without an address", async () => {
+    const { receipt, requests, origin } = await run(
       Effect.gen(function* () {
-        const { browser, page } = yield* at("/typing");
-        const { receipt: end } = yield* recording(browser, page, {}, Effect.andThen(page.evaluate(`location.href = "/home"`), page.until(`location.pathname === "/home" && document.readyState === "complete"`)));
-        return end;
+        const { site, browser, page } = yield* at("/typing");
+        const saves = `fetch("/typing/json?draft=first-draft", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "a first draft", tags: [1, null] }) }).then((response) => response.text())`;
+        const seen = yield* recording(browser, page, {}, Effect.andThen(page.evaluate(`${saves}.then(() => void (location.href = "/home"))`), page.until(`location.pathname === "/home" && document.readyState === "complete"`)));
+        return { ...seen, origin: site.origin };
       }),
     );
-    expect([receipt.closed, receipt.unheard, candidatesOf(receipt).map(({ path }) => path)]).toEqual(["lost", 1, [undefined]]);
+    const shown = (text: unknown) => String(text).replaceAll(/\[value:s:\d+\]/gu, "[#]");
+    const [saved, left] = withoutIcon(requests, origin);
+    expect([receipt.closed, receipt.unheard, candidatesOf(receipt).map(({ path }) => path)]).toEqual(["lost", 1, [undefined, undefined]]);
+    expect([saved?.method, saved?.status, shown(saved?.address), saved !== undefined && "text" in saved.sent && shown(saved.sent.text)]).toEqual(["POST", 200, `${origin}/[value:short]/[value:short]?draft=[#]`, '{"text":"[#]","tags":["[value:short]",null]}']);
+    expect([left?.method, shown(left?.address)]).toEqual(["GET", `${origin}/[value:short]`]);
+    expect(JSON.stringify(requests)).not.toMatch(/first|typing|home/u);
   });
 
   test("has no cookie of the session, neither from the answer nor from a header", async () => {
@@ -389,7 +395,7 @@ describe("a recording in Chrome", () => {
       }),
     );
     if (count > 0 || unheard > 0) expect(JSON.stringify(requests)).not.toContain(mixed);
-    expect([receipt.closed, receipt.unheard, requests.some(({ received }) => "text" in received)]).toEqual([unheard === 0 ? "ended" : "lost", unheard, unheard === 0]);
+    expect([receipt.closed, receipt.unheard, requests.some(({ received }) => received.state === "complete")]).toEqual([unheard === 0 ? "ended" : "lost", unheard, unheard === 0]);
   });
 
   test("masks what an answer issues when Chrome shows its use neither in an address nor in a text", async () => {
@@ -580,7 +586,7 @@ describe("a recording in Chrome", () => {
     );
     expect(seen).toEqual({
       read: ["ended", ["complete", "complete"], ["absent", "cut"], ["absent", "unavailable"], ["absent", "overLimit"]],
-      unread: ["lost", ["unavailable", "unavailable"]],
+      unread: ["lost", ["unavailable", "outline"]],
       alive: 2,
     });
   });

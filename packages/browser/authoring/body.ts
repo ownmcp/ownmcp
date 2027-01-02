@@ -8,7 +8,7 @@ type Withheld = "absent" | "overLimit" | "unsupported" | "invalid" | "unavailabl
 
 type Kind = "json" | "form" | "text";
 
-export type ObservedBody = { readonly state: "complete" | "cut"; readonly text: RedactedText } | { readonly state: Withheld };
+export type ObservedBody = { readonly state: "complete" | "cut" | "outline"; readonly text: RedactedText } | { readonly state: Withheld };
 
 export type HeldBody = { readonly state: "held"; readonly text: string } | { readonly state: Withheld };
 

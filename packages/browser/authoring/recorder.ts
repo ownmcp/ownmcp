@@ -376,23 +376,26 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         const list = [...hops.list()];
         const positions = batchesIn(list);
         const { evidence, proposed } = attribute(list, positions, { ...action, frame: frame.id, loader: frame.loaderId }, automatic);
-        const observe = missed > 0 ? undefined : yield* established;
+        const isLost = missed > 0;
+        if (isLost) cookies.misses();
+        const observe = yield* established;
+        if (isLost) yield* observe?.learns(list, typed) ?? Effect.void;
         const placeOf = ({ session, request, occurrence }: Asking) => JSON.stringify([session, request, occurrence]);
         const references = new Map(list.map((hop) => [placeOf(hop), hop.reference]));
-        const changes = observe === undefined ? [] : yield* Effect.forEach(cookies.list(), ({ asking, ...seen }) => observe.cookie(seen, asking === undefined ? undefined : references.get(placeOf(asking))));
+        const changes = observe === undefined ? [] : yield* Effect.forEach(cookies.list(), ({ asking, ...seen }) => observe.cookie(seen, asking === undefined ? undefined : references.get(placeOf(asking)), isLost));
         const changed = Map.groupBy(changes, ({ request }) => request);
         const keeps = (reference: number | undefined) => Effect.forEach(changed.get(reference) ?? [], sink.cookie, { discard: true });
         const candidates: Array<Candidate> = [];
         for (const hop of list) {
           const label = evidence.get(hop.reference) ?? "unlinked";
           const bare = Effect.sync(() => bareOf(hop, label));
-          const observation = yield* observe === undefined || isBefore(hop) ? bare : Effect.catchTag(observe.request(hop, label, positions.get(hop.reference)), "CustodianUnavailable", () => bare);
+          const observation = yield* observe === undefined || (isBefore(hop) && !isLost) ? bare : Effect.catchTag(isLost ? observe.outlined(hop, label) : observe.request(hop, label, positions.get(hop.reference)), "CustodianUnavailable", () => bare);
           yield* sink.request(observation);
           yield* keeps(hop.reference);
-          candidates.push(candidateOf(observation));
+          candidates.push(candidateOf(isLost ? bareOf(hop, label) : observation));
         }
         yield* keeps(undefined);
-        const observed: Observed = { sockets: { ...hops.sockets() }, excluded: hops.excluded() + cookies.dropped(), closed: missed > 0 ? "lost" : "ended", cookies: observe !== undefined && cookies.isCompared() ? "compared" : "unread" };
+        const observed: Observed = { sockets: { ...hops.sockets() }, excluded: hops.excluded() + cookies.dropped(), closed: isLost ? "lost" : "ended", cookies: observe !== undefined && cookies.isCompared() ? "compared" : "unread" };
         yield* sink.observed(observed);
         return { ...observed, hops: list.length, unheard: missed, candidates, ...(proposed === undefined ? {} : { proposed }) };
       }).pipe(Effect.ensuring(forgets));

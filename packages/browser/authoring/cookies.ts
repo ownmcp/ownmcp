@@ -39,6 +39,7 @@ export interface Cookies {
   readonly opens: (window: string) => void;
   readonly closes: (window: string, now: number) => void;
   readonly look: CookieStore["look"];
+  readonly misses: () => void;
   readonly isCompared: () => boolean;
   readonly list: () => ReadonlyArray<CookieSeen>;
   readonly sentWith: (asking: Asking) => ReadonlyArray<CookieSent> | undefined;
@@ -144,7 +145,7 @@ export const makeCookies = (room: Room, page: string): Cookies => {
   const hosts = new Set<string>();
   const windows = new Set<string>();
   const closings: Array<number> = [];
-  let [dropped, isStopped, isWhole] = [0, false, true];
+  let [dropped, isStopped, isWhole, isHeard] = [0, false, true, true];
 
   const chainOf = (event: Event, request: string) => {
     const session = event.sessionId ?? "";
@@ -255,15 +256,20 @@ export const makeCookies = (room: Room, page: string): Cookies => {
 
   const toldIn = ({ steps }: Chain) => steps.flatMap(({ isTold }, occurrence) => (isTold ? [occurrence] : []));
 
+  const placesIn = (chain: Chain, messages: ReadonlyArray<unknown>) => {
+    const told = toldIn(chain);
+    return isHeard || told.length === messages.length ? told : [];
+  };
+
   const cookiesIn = (chain: Chain): ReadonlyArray<Placed> => {
     const { session, request, steps } = chain;
-    const told = toldIn(chain);
-    return [chain.asked, chain.answered].flatMap((messages) =>
-      messages.flatMap((found, index) => {
+    return [chain.asked, chain.answered].flatMap((messages) => {
+      const told = placesIn(chain, messages);
+      return messages.flatMap((found, index) => {
         const occurrence = told[index];
         return found.map((one): Placed => ({ asking: occurrence === undefined ? undefined : { session, request, occurrence }, host: steps[occurrence ?? -1]?.host, ...one }));
-      }),
-    );
+      });
+    });
   };
 
   const clearedIn = (chain: Chain) => {
@@ -276,7 +282,7 @@ export const makeCookies = (room: Room, page: string): Cookies => {
     });
   };
 
-  const isCompared = () => store.isCompared() && dropped === 0;
+  const isCompared = () => isHeard && store.isCompared() && dropped === 0;
 
   const list = (): ReadonlyArray<CookieSeen> => {
     const told = [...chains.values()].flatMap(cookiesIn);
@@ -301,11 +307,14 @@ export const makeCookies = (room: Room, page: string): Cookies => {
       if (windows.delete(window) && windows.size === 0) closings.push(now);
     },
     look: (answer, now) => void (isStopped || store.look(answer, now)),
+    misses: () => {
+      isHeard = false;
+    },
     isCompared,
     list,
     sentWith: ({ session, request, occurrence }) => {
       const chain = chains.get(`${session}/${request}`);
-      return isWhole ? chain?.sent[toldIn(chain).indexOf(occurrence)] : undefined;
+      return isWhole && chain !== undefined ? chain.sent[placesIn(chain, chain.sent).indexOf(occurrence)] : undefined;
     },
     values: () => (isWhole ? values : undefined),
     dropped: () => dropped,

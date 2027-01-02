@@ -10,6 +10,7 @@ import type { Failure, Hop } from "./hops.ts";
 import { isUnmarked, type Marks, valueMark, withMarks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { isApart, isApartIn, isApartText, isProtectedFields, isProtectedText, protectedMark, withoutProtected } from "./protected.ts";
+import { outlining } from "./outline.ts";
 import { type Part, partsIn, scalar } from "./parts.ts";
 import { isReleasedHeader } from "./released.ts";
 import { rejoined } from "./rejoined.ts";
@@ -86,7 +87,7 @@ const partsOf = (address: string): ReadonlyArray<string> => /^([^?#]*)(\?[^#]*)?
 
 const fieldsOf = (form: string) => [...new URLSearchParams(form)].map(([name, value]) => [name.split(/[.[\]]/u).findLast((part) => part !== "") ?? name, value] as const);
 
-const withheld = (state: Exclude<ObservedBody["state"], "complete" | "cut">): ObservedBody => ({ state });
+const withheld = (state: Exclude<ObservedBody["state"], "complete" | "cut" | "outline">): ObservedBody => ({ state });
 
 const bareBody = (body: HeldBody): ObservedBody => withheld(body.state === "held" ? "unavailable" : body.state);
 
@@ -236,7 +237,9 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
     });
   };
 
-  const cookie = ({ at, by, change, name, value, domain, path, expires, httpOnly, reasons }: CookieTold, request: number | undefined): Effect.Effect<CookieObservation> => {
+  const outline = outlining({ nameOf: (name) => inName(name, "=x"), markOf: (value) => valueMark(marks, value) });
+
+  const cookie = ({ at, by, change, name, value, domain, path, expires, httpOnly, reasons }: CookieTold, request: number | undefined, isOutline: boolean): Effect.Effect<CookieObservation> => {
     const bare: CookieObservation = {
       at,
       by,
@@ -249,10 +252,10 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
     return Effect.gen(function* () {
       return {
         ...bare,
-        name: yield* inName(name, "=x"),
+        name: isOutline ? marked(yield* outline.named(name)) : yield* inName(name, "=x"),
         ...(change === "deleted" ? {} : { value: marked(valueMark(marks, value)) }),
         ...(domain === undefined ? {} : { domain: yield* inName(domain) }),
-        ...(path === undefined ? {} : { path: yield* inName(path) }),
+        ...(path === undefined ? {} : { path: isOutline ? marked(outline.ofPath(path)) : yield* inName(path) }),
         ...(expires === undefined ? {} : { expires: Math.round(expires) }),
       };
     }).pipe(
@@ -288,5 +291,45 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
       };
     }).pipe(Effect.catchDefect(() => Effect.succeed(bareOf(hop, evidence))));
 
-  return { request, cookie };
+  const outlineOf = (body: HeldBody, type: string | undefined) =>
+    Effect.gen(function* () {
+      if (body.state !== "held") return withheld(body.state);
+      const text = yield* outline.ofBody(body.text, type);
+      if (text === undefined) return withheld("unsupported");
+      const shown: ObservedBody = Buffer.byteLength(text) > bodyLimits.retained ? withheld("overLimit") : { state: "outline", text: marked(text) };
+      return shown;
+    });
+
+  const learns = (hops: ReadonlyArray<Hop>, others: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      for (const value of [...others, ...(cookies.values() ?? [])]) outline.learn(value);
+      yield* Effect.forEach(
+        hops,
+        (hop) =>
+          Effect.sync(() => {
+            outline.learnAddress(hop.address);
+            for (const value of [...Object.values(hop.headers), ...Object.values(hop.answered)]) outline.learn(value);
+            if (hop.sent.state === "held") outline.learnBody(hop.sent.text, typeOf(hop.headers));
+            if (hop.received.state === "held") outline.learnBody(hop.received.text, typeOf(hop.answered));
+          }).pipe(Effect.catchDefect(() => Effect.void)),
+        { discard: true },
+      );
+    });
+
+  const outlined = (hop: Hop, evidence: Evidence): Effect.Effect<Observation, CustodianUnavailable> =>
+    Effect.gen(function* () {
+      const address = yield* outline.ofAddress(hop.address);
+      const withCookies = cookies.sentWith(hop);
+      const headers = { sent: yield* outline.ofHeaders(hop.headers), received: yield* outline.ofHeaders(hop.answered) };
+      return {
+        ...bareOf(hop, evidence),
+        address: address === undefined ? null : marked(address),
+        headers: yield* redact(headers, comparison, [], marker),
+        ...(withCookies === undefined ? {} : { cookies: (yield* Effect.forEach([...new Set(withCookies.map(({ name }) => name))], outline.named)).map(marked) }),
+        sent: yield* outlineOf(hop.sent, typeOf(hop.headers)),
+        received: yield* outlineOf(hop.received, typeOf(hop.answered)),
+      };
+    }).pipe(Effect.catchDefect(() => Effect.succeed(bareOf(hop, evidence))));
+
+  return { request, learns, outlined, cookie };
 };
