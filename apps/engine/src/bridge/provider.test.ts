@@ -99,7 +99,7 @@ describe("a bridge and a recipe in one engine", () => {
     const answer = await actionOver(target, "tool call", { tool: "whoami", input: {} });
     expect(Result.isSuccess(answer) ? "answer" : answer.failure).toBe("answer");
     expect(site.requests().length).toBe(1);
-    expect(daemon.logs.join("\n")).toContain("uses the tool name whoami of site");
+    expect(daemon.logs.join("\n")).toContain("The tool whoami of chat stays off, because site has a tool with this name.");
   });
 });
 
@@ -108,12 +108,12 @@ const recipes = Effect.runSync(Effect.provide(Recipes, layerNoRecipes));
 const holding = { ...recipes, of: (id: string) => (id === integration ? Option.some(fixtureRecipe) : Option.none()), logoOf: () => Option.some(fixtureLogo) };
 
 const offeredTo = (accounts: ReadonlyArray<Enrolled>, held: BridgeIntegration) =>
-  Effect.runSync(Effect.map(makeOffered({ device: "device-1", known: Effect.succeed([]), current: Effect.succeed(accounts), changes: Stream.empty }, holding, new Map([[chat, bridgeProvider(held, noConnections)]])).current, (offers) => offers.map(({ provider, tools }) => [provider.id, Result.isSuccess(tools) ? "on" : tools.failure])));
+  Effect.runSync(Effect.map(makeOffered({ device: "device-1", known: Effect.succeed([]), current: Effect.succeed(accounts), changes: Stream.empty }, holding, new Map([[chat, bridgeProvider(held, noConnections)]])).current, (offers) => offers.map(({ provider, tools, taken }) => [provider.id, Result.isSuccess(tools) ? "on" : tools.failure, ...taken.map(({ tool, holder }) => `${tool} of ${holder}`)])));
 
-test("two integrations with the same tool name: the later one is off, whichever kind it is", () => {
+test("two integrations with the same tool name: the later one has no such tool, whichever kind it is", () => {
   const held = chatWith([{ ...listRooms, definition: { ...listRooms.definition, name: "whoami" } }]);
-  expect(offeredTo([enrolled("a"), inRoom("c")], held)).toEqual([[integration, "on"], [chat, "uses the tool name whoami of site"]]);
-  expect(offeredTo([inRoom("c"), enrolled("a")], held)).toEqual([[chat, "on"], [integration, "uses the tool name whoami of chat"]]);
+  expect(offeredTo([enrolled("a"), inRoom("c")], held)).toEqual([[integration, "on"], [chat, "on", "whoami of site"]]);
+  expect(offeredTo([inRoom("c"), enrolled("a")], held)).toEqual([[chat, "on"], [integration, "on", "whoami of chat"]]);
 });
 
 test.each([

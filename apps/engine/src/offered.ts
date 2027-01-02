@@ -136,7 +136,9 @@ export const InstalledBridges = Context.Reference<ReadonlyMap<string, Provider>>
 export const installedIn = (recipes: Pick<Recipes["Service"], "of" | "logoOf">, bridges: ReadonlyMap<string, Provider>) => (integration: string) =>
   Option.orElse(providerIn(recipes, integration), () => Option.fromUndefinedOr(bridges.get(integration)));
 
-export type Offer = { readonly provider: Provider; readonly tools: ReturnType<Provider["offer"]>; readonly isWithdrawn: () => boolean };
+export type Taken = { readonly tool: string; readonly holder: string };
+
+export type Offer = { readonly provider: Provider; readonly tools: ReturnType<Provider["offer"]>; readonly taken: ReadonlyArray<Taken>; readonly isWithdrawn: () => boolean };
 
 export class Offered extends Context.Service<Offered, { readonly current: Effect.Effect<ReadonlyArray<Offer>>; readonly holderOf: (tool: string) => string | undefined; readonly isUsable: (provider: Provider) => boolean; readonly compiles: (provider: Provider) => boolean }>()("ownmcp/engine/Offered") {}
 
@@ -149,23 +151,26 @@ export const makeOffered = (source: AccountSource["Service"], recipes: Recipes["
     known.set(provider, offer);
     return offer;
   };
-  const checked = (provider: Provider): Offer["tools"] => {
-    const offer = offeredBy(provider);
-    if (Result.isFailure(offer)) return offer;
-    const taken = provider.tools.find(({ name }) => (holders.get(name) ?? provider.id) !== provider.id);
-    return taken === undefined ? offer : Result.fail(`uses the tool name ${taken.name} of ${holders.get(taken.name)}`);
+  const takenFrom = (provider: Provider) =>
+    provider.tools.flatMap(({ name: tool }): ReadonlyArray<Taken> => {
+      const holder = holders.get(tool) ?? provider.id;
+      return holder === provider.id ? [] : [{ tool, holder }];
+    });
+  const checked = (provider: Provider) => {
+    const taken = takenFrom(provider);
+    return { taken, tools: Result.map(offeredBy(provider), (definitions) => definitions.filter(({ name }) => !taken.some(({ tool }) => tool === name))) };
   };
   const offerOf = (integration: string) =>
     Option.map(installed(integration), (provider): Offer => {
-      const tools = checked(provider);
-      if (Result.isSuccess(tools)) for (const { name } of provider.tools) holders.set(name, provider.id);
+      const { tools, taken } = checked(provider);
+      if (Result.isSuccess(tools)) for (const { name } of tools.success) holders.set(name, provider.id);
       const recipe = recipeBehind.get(provider);
-      return { provider, tools, isWithdrawn: () => recipe !== undefined && recipes.isWithdrawn(recipe) };
+      return { provider, tools, taken, isWithdrawn: () => recipe !== undefined && recipes.isWithdrawn(recipe) };
     });
   return {
     current: Effect.map(source.current, (enrolled) => [...new Set(enrolled.map(({ integration }) => integration))].flatMap((integration) => Option.toArray(offerOf(integration)))),
     holderOf: (tool) => holders.get(tool),
-    isUsable: (provider) => Result.isSuccess(checked(provider)),
+    isUsable: (provider) => Result.match(checked(provider).tools, { onFailure: () => false, onSuccess: ({ length }) => length > 0 }),
     compiles: (provider) => Result.isSuccess(offeredBy(provider)),
   };
 };

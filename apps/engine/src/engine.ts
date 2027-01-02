@@ -141,9 +141,10 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
     const added = new Map<string, Provider>();
     const reported = new Map<string, string>();
     const addNew = Effect.gen(function* () {
-      const { tools, refused, refusedViews } = yield* platformDefinitions;
+      const { tools, refused, taken, refusedViews } = yield* platformDefinitions;
       const warnings = new Map([
         ...refused.map(({ integration, reason }) => [integration, `The recipe of ${integration} ${reason}. Its tools stay off.`] as const),
+        ...taken.map(({ integration, tool, holder }) => [`${integration}.${tool}`, `The tool ${tool} of ${integration} stays off, because ${holder} has a tool with this name.`] as const),
         ...refusedViews.map(({ integration, entity, reason }) => [`${integration}/${entity}`, `The view of ${entity} in the recipe of ${integration} does not build: ${reason}. Its tools answer with text.`] as const),
       ]);
       for (const source of reported.keys()) if (!warnings.has(source)) reported.delete(source);
