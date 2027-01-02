@@ -1389,6 +1389,24 @@ describe("the binding of an action", () => {
     expect(seen).toEqual({ answer: ["delivered", "sent", "complete"], isShort: true, last: 20, presses: [["mousePressed", 20], ["mouseReleased", 20]] });
   });
 
+  test("looks under the pointer again before the press when it left out steps, and takes a new path from a covered place", async () => {
+    let paths = 0;
+    const pathFor: PathFor = () => Effect.sync(() => ({ steps: (paths += 1) === 1 ? Array.from({ length: 21 }, (_, index) => ({ x: index + 7, y: 20, at: 20 * index })) : [{ x: 14, y: 20, at: 0 }], rest: 0, hold: 0 }));
+    const seen = await run(
+      at({}, ({ runner, session: own, browser }) =>
+        Effect.gen(function* () {
+          const act = yield* runner({ pathFor });
+          const sent = pointed(browser, (type) => (type === "mouseMoved" && paths === 1 ? Effect.sleep(700) : Effect.void));
+          const marks = browser.during.before;
+          browser.during.before = (method, index, params, sessionId) =>
+            Effect.andThen(Effect.sync(() => void (method === "DOM.getNodeForLocation" ? (browser.page.under = Reflect.get(params ?? {}, "x") === 27 && sent.length > 0 ? "beside" : "target") : undefined)), marks(method, index, params, sessionId));
+          return { answer: brief(yield* act(changing.click(own))), isShort: sent.length < 8, presses: sent.filter(({ type }) => type !== "mouseMoved").map(({ type, x }) => [type, x]) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ answer: ["delivered", "sent", "complete"], isShort: true, presses: [["mousePressed", 14], ["mouseReleased", 14]] });
+  });
+
   test("leaves its path and presses nothing once the recording closes", async () => {
     const pathFor: PathFor = () => Effect.succeed({ steps: [{ x: 20, y: 20, at: 0 }, ...Array.from({ length: 49 }, (_, index) => ({ x: 20, y: 20, at: 20 * (index + 1) }))], rest: 0, hold: 0 });
     const seen = await run(
