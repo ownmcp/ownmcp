@@ -7,13 +7,14 @@ import type { OwnerSummary, RecordingSummary } from "@ownmcp.dev/mirror/capture"
 import type { CaptureOwner, CaptureSelection } from "@ownmcp.dev/mirror/fence";
 import { DateTime, Effect, Option, Schema } from "effect";
 import { AccountData } from "./account-data.ts";
+import { refusedCapture } from "./platform.ts";
 import { Principal } from "./profiles.ts";
 
 const oneOwner: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "Name an account, a site or a recording, one of them per call." }], paths: ["/site"] };
 
 const siteOf = (named: string) => URL.parse(/^\s*[a-z][a-z0-9+.-]*:\/\//iu.test(named) ? named.trim() : `https://${named.trim()}`)?.host ?? named;
 
-const ownerOf = ({ account, site }: Pick<CaptureDelete, "account" | "site">): CaptureSelection | undefined => {
+const ownerOf = ({ account, site }: CaptureDelete): CaptureSelection | undefined => {
   if (account !== undefined) return { _tag: "Account", account };
   return site === undefined ? undefined : { _tag: "Site", site: siteOf(site) };
 };
@@ -26,15 +27,35 @@ const shownOwners = (held: ReadonlyArray<OwnerSummary>): CaptureDeletion["owners
   ];
 };
 
+const wrongRecording = (text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: ["/recording"] });
+
+const unknownRecording = wrongRecording("This device has no recording with this id. Nothing was deleted.");
+
+const runningRecording = wrongRecording("This recording is still running. Delete it once it has ended.");
+
+const namesMany = ({ account, site, recording }: CaptureDelete) => [account, site, recording].filter((name) => name !== undefined).length > 1;
+
+const removeOne = (recording: string) =>
+  Effect.gen(function* () {
+    const { recordingsIn, removeRecording } = yield* AccountData;
+    const held = yield* recordingsIn(() => true);
+    const found = held.find(({ rows }) => rows.some(({ id }) => id === recording));
+    if (found === undefined) return yield* Effect.fail(held.reduce<CatalogError>((error, { refused }) => (refused === undefined ? error : refusedCapture(refused)), unknownRecording));
+    const removal = yield* removeRecording(found.owner, recording);
+    if (removal === "deleted") return undefined;
+    return typeof removal === "object" ? removal.held : yield* Effect.fail(removal === "running" ? runningRecording : unknownRecording);
+  });
+
 export const deleteCaptures = (request: CaptureDelete) =>
   Effect.gen(function* () {
     if ((yield* Principal)._tag !== "Owner") return yield* Effect.fail(grantDenied);
-    if (request.account !== undefined && request.site !== undefined) return yield* Effect.fail(oneOwner);
+    if (namesMany(request)) return yield* Effect.fail(oneOwner);
     const { captureOwners, eraseCaptures } = yield* AccountData;
     const owner = ownerOf(request);
-    const cause = owner === undefined ? undefined : yield* eraseCaptures(owner);
+    const isAsked = owner !== undefined || request.recording !== undefined;
+    const cause = owner !== undefined ? yield* eraseCaptures(owner) : request.recording !== undefined ? yield* removeOne(request.recording) : undefined;
     const owners = shownOwners(yield* captureOwners);
-    return { deletion: owner === undefined ? null : cause === undefined ? { result: "erased" } : { result: "held", cause }, owners } satisfies CaptureDeletion;
+    return { deletion: !isAsked ? null : cause === undefined ? { result: "erased" } : { result: "held", cause }, owners } satisfies CaptureDeletion;
   });
 
 const pageLength = 20;
@@ -91,13 +112,14 @@ const shown = (owner: CaptureOwner, row: RecordingSummary): OwnerRecording => ({
   bytes: row.bytes,
 });
 
-export const listCaptures = ({ account, site, recording, limit = pageLength, cursor }: CaptureList) =>
+export const listCaptures = (request: CaptureList) =>
   Effect.gen(function* () {
+    const { recording, limit = pageLength, cursor } = request;
     if ((yield* Principal)._tag !== "Owner") return yield* Effect.fail(grantDenied);
-    if ([account, site, recording].filter((name) => name !== undefined).length > 1) return yield* Effect.fail(oneOwner);
+    if (namesMany(request)) return yield* Effect.fail(oneOwner);
     const after = cursor === undefined ? undefined : yield* placeIn(cursor);
     const { recordingsIn } = yield* AccountData;
-    const held = yield* recordingsIn(isOwner(ownerOf({ ...(account === undefined ? {} : { account }), ...(site === undefined ? {} : { site }) })));
+    const held = yield* recordingsIn(isOwner(ownerOf(request)));
     const left = held
       .flatMap(({ owner, rows }) => rows.map((row) => ({ owner, row, place: placeOf(row) })))
       .filter(({ row, place }) => (recording === undefined || row.id === recording) && (after === undefined || inOrder(after, place) < 0))

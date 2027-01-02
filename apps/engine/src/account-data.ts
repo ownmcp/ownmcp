@@ -9,7 +9,7 @@ import type { ShownFiles } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Connects } from "./connect.ts";
 import { EventAuthority } from "./events/authority.ts";
-import { DeviceStores, FenceStore, type OwnerRecordings } from "./platform.ts";
+import { DeviceStores, FenceStore, type OwnerRecordings, type Removal } from "./platform.ts";
 import { isConnected, isDisconnected } from "./publication-rule.ts";
 import { SavedAccounts } from "./saved-accounts.ts";
 
@@ -21,9 +21,10 @@ export type AccountData = {
   readonly captureOwners: Effect.Effect<ReadonlyArray<OwnerSummary>, CatalogError>;
   readonly recordingsIn: (isAsked: (owner: CaptureOwner) => boolean) => Effect.Effect<ReadonlyArray<OwnerRecordings>, CatalogError>;
   readonly eraseCaptures: (owner: CaptureSelection) => Effect.Effect<ClassHeld["cause"] | undefined, CatalogError>;
+  readonly removeRecording: (owner: CaptureOwner, recording: string) => Effect.Effect<Removal, CatalogError>;
 };
 
-export const AccountData = Context.Reference<AccountData>("ownmcp/engine/AccountData", { defaultValue: () => ({ erase: () => Effect.fail({ _tag: "StoreRefused" }), filesOf: () => Effect.fail({ _tag: "StoreRefused" }), captureOwners: Effect.fail({ _tag: "StoreRefused" }), recordingsIn: () => Effect.fail({ _tag: "StoreRefused" }), eraseCaptures: () => Effect.fail({ _tag: "StoreRefused" }) }) });
+export const AccountData = Context.Reference<AccountData>("ownmcp/engine/AccountData", { defaultValue: () => ({ erase: () => Effect.fail({ _tag: "StoreRefused" }), filesOf: () => Effect.fail({ _tag: "StoreRefused" }), captureOwners: Effect.fail({ _tag: "StoreRefused" }), recordingsIn: () => Effect.fail({ _tag: "StoreRefused" }), eraseCaptures: () => Effect.fail({ _tag: "StoreRefused" }), removeRecording: () => Effect.fail({ _tag: "StoreRefused" }) }) });
 
 export const HeldRetry = Context.Reference<Duration.Duration>("ownmcp/engine/HeldRetry", { defaultValue: () => Duration.seconds(30) });
 
@@ -70,15 +71,16 @@ export const layerAccountData = Layer.effect(AccountData)(
           }),
         ),
       );
-    const eraseCaptures = (owner: CaptureSelection) => {
-      const erasing = Effect.ensuring(stores.eraseCaptures(owner), held.open);
-      if (owner._tag === "Site") return Effect.uninterruptible(erasing);
-      return saved.inSettledTurn(owner.account, Effect.uninterruptible(Effect.tap(erasing, (cause) => (cause === undefined ? Effect.exit(finishing(owner.account)) : Effect.void))));
+    const deletingFor = <A>(owner: CaptureSelection, deletion: Effect.Effect<A, CatalogError>, isGone: (answer: A) => boolean) => {
+      const deleting = Effect.ensuring(deletion, held.open);
+      if (owner._tag === "Site") return Effect.uninterruptible(deleting);
+      return saved.inSettledTurn(owner.account, Effect.uninterruptible(Effect.tap(deleting, (answer) => (isGone(answer) ? Effect.exit(finishing(owner.account)) : Effect.void))));
     };
     return {
       captureOwners: stores.captureOwners,
       recordingsIn: stores.recordingsIn,
-      eraseCaptures,
+      eraseCaptures: (owner) => deletingFor(owner, stores.eraseCaptures(owner), (cause) => cause === undefined),
+      removeRecording: (owner, recording) => deletingFor(owner, stores.removeRecording(owner, recording), (removal) => removal === "deleted"),
       filesOf: stores.filesOf,
       erase: (account, classes, permitted = Effect.void, choice) =>
         Effect.gen(function* () {

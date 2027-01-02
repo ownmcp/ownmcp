@@ -472,12 +472,12 @@ const handlers = {
     }),
   "capture list": listCaptures,
   "capture delete": (request) =>
-    request.account === undefined && request.site === undefined
+    request.account === undefined && request.site === undefined && request.recording === undefined
       ? deleteCaptures(request)
       : recorded(
           deleteCaptures(request),
           endedOrFailed(({ deletion }) => ({ kind: "returned" as const, state: deletion?.result ?? "erased" })),
-          (outcome) => ({ action: "capture delete", target: request.account ?? null, outcome }),
+          (outcome) => ({ action: "capture delete", target: request.account ?? null, ...(request.recording === undefined ? {} : { single: true as const }), outcome }),
         ),
   "integration list": () => listIntegrations,
   "integration refresh": () => refreshRegistry,

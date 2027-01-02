@@ -115,6 +115,7 @@ export type AttemptedBy = typeof AttemptedBy.Type;
 export const CaptureDeletionAttempt: Schema.Struct<{
     readonly action: Schema.Literal<"capture delete">;
     readonly target: Schema.NullOr<Schema.String>;
+    readonly single: Schema.optionalKey<Schema.Literal<true>>;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly state: Schema.Literals<readonly ["erased", "held"]>;
         readonly kind: Schema.Literal<"returned">;
@@ -512,6 +513,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"capture delete">;
     readonly target: Schema.NullOr<Schema.String>;
+    readonly single: Schema.optionalKey<Schema.Literal<true>>;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly state: Schema.Literals<readonly ["erased", "held"]>;
         readonly kind: Schema.Literal<"returned">;
@@ -992,6 +994,7 @@ export const DeviceAttempts: Schema.Struct<{
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"capture delete">;
         readonly target: Schema.NullOr<Schema.String>;
+        readonly single: Schema.optionalKey<Schema.Literal<true>>;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
             readonly state: Schema.Literals<readonly ["erased", "held"]>;
             readonly kind: Schema.Literal<"returned">;
@@ -1478,6 +1481,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"capture delete">;
         readonly target: Schema.NullOr<Schema.String>;
+        readonly single: Schema.optionalKey<Schema.Literal<true>>;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
             readonly state: Schema.Literals<readonly ["erased", "held"]>;
             readonly kind: Schema.Literal<"returned">;
@@ -2063,6 +2067,7 @@ export const ListedAttempt: Schema.Union<readonly [Schema.Struct<{
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"capture delete">;
     readonly target: Schema.NullOr<Schema.String>;
+    readonly single: Schema.optionalKey<Schema.Literal<true>>;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly state: Schema.Literals<readonly ["erased", "held"]>;
         readonly kind: Schema.Literal<"returned">;

@@ -10,6 +10,7 @@ import { Schema } from 'effect';
 export const CaptureDelete: Schema.Struct<{
     readonly account: Schema.optionalKey<Schema.String>;
     readonly site: Schema.optionalKey<Schema.String>;
+    readonly recording: Schema.optionalKey<Schema.String>;
 }>;
 
 // @public (undocumented)
@@ -53,6 +54,9 @@ export type CaptureOwner = typeof CaptureOwner.Type;
 
 // @public (undocumented)
 export const CaptureSite: Schema.String;
+
+// @public (undocumented)
+export const RecordingId: Schema.String;
 
 // (No @packageDocumentation comment for this package)
 

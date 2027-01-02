@@ -1,14 +1,12 @@
 import { Schema } from "effect";
 import { ScopeWriter, WriteList } from "./attempt.ts";
-import { CaptureSite } from "./capture.ts";
+import { CaptureSite, RecordingId } from "./capture.ts";
 import { AccountSelector } from "./connect.ts";
 import { orUnlisted } from "./unlisted.ts";
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 const Instant = Schema.DateTimeUtcFromString;
-
-export const RecordingId = Schema.String.check(Schema.isMaxCodePoints(64));
 
 export const CaptureList = Schema.Struct({
   account: Schema.optionalKey(AccountSelector),

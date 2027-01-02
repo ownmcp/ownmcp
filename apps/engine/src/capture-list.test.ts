@@ -1,16 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { CaptureListing } from "@ownmcp.dev/contracts/recording";
+import { CaptureListing, type RecordingEnd } from "@ownmcp.dev/contracts/recording";
 import type { RedactedText } from "@ownmcp.dev/core/redact";
 import type { RecordingEnding, RecordingStep } from "@ownmcp.dev/mirror/capture";
 import { unavailable } from "@ownmcp.dev/mirror/credential";
+import { mirrorClass } from "@ownmcp.dev/mirror/erase";
 import type { CaptureOwner } from "@ownmcp.dev/mirror/fence";
-import { Effect, Schema } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 import { scratch } from "../test/harness.ts";
 import { fileCredentials } from "../test/mirror-start.ts";
 import { actionOver, callAction, fixtureSite } from "../test/platform-engine.ts";
-import { answerOf, assistantAt, closeAll, startedAt } from "../test/registered-accounts.ts";
-import { connect, type Engine, engineAt, type Seams } from "../test/saved-accounts.ts";
-import { listCaptures } from "./capture-actions.ts";
+import { answerOf, assistantAt, closeAll, decodeAttempts, startedAt } from "../test/registered-accounts.ts";
+import { connect, type Engine, engineAt, recordingKeysIn, recordingsIn, type Seams } from "../test/saved-accounts.ts";
+import { browserClass } from "./account-erasers.ts";
+import { deleteCaptures, listCaptures } from "./capture-actions.ts";
 import { owner, Principal } from "./profiles.ts";
 
 const engines: Array<Engine> = [];
@@ -25,6 +27,13 @@ const started = async (root: string, seams?: Seams) => {
   engines.push(engine);
   await engine.run(engine.stores.ensure);
   return engine;
+};
+
+const lockedLater = (root: string) => {
+  const credentials = fileCredentials(root);
+  const state = { locked: false };
+  const service: typeof credentials = { ...credentials, lookup: (ref) => Effect.suspend(() => (state.locked && ref.purpose === "capture" ? Effect.succeed(unavailable("DefaultLocked")) : credentials.lookup(ref))) };
+  return { state, service };
 };
 
 const ownedBy = (account: string): CaptureOwner => ({ _tag: "Account", account });
@@ -47,6 +56,8 @@ const listed = (engine: Engine, request: Parameters<typeof listCaptures>[0] = {}
 
 const idsIn = ({ recordings }: { readonly recordings: ReadonlyArray<{ readonly id: string }> }) => recordings.map(({ id }) => id);
 
+const ended = (end: RecordingEnd) => (end.state === "open" ? end : { ...end, ended: DateTime.isUtc(end.ended) });
+
 describe("capture list", () => {
   test("shows the owner each recording with its end, its assistant and the name of its last element, and no address", async () => {
     const root = scratch("capture-listed");
@@ -60,12 +71,12 @@ describe("capture list", () => {
     const { outcome } = await assistantAt(target);
     const answer = await callAction(target, "capture list", {});
     const both = await answerOf(actionOver(target, "capture list", { account, site: "shop.example" }));
-    const { recordings, cursor, unread } = Schema.decodeUnknownSync(CaptureListing)(answer);
-    expect({ seen: recordings.map(({ id, owner: of, website, assistant, tasks, end, last, lines }) => ({ id, of, website, assistant, tasks, end: { ...end, ended: undefined }, last: last === undefined ? undefined : [last.action, last.name], lines })), cursor, unread, told: JSON.stringify(answer).includes("private"), assistant: await outcome("ownmcp_capture_list", {}), both }).toEqual({
+    const { recordings, cursor, unread } = Schema.decodeUnknownSync(Schema.toType(CaptureListing))(answer);
+    expect({ seen: recordings.map(({ id, owner: of, website, assistant, tasks, end, last, lines }) => ({ id, of, website, assistant, tasks, end: ended(end), last: last === undefined ? undefined : [last.action, last.name], lines })), cursor, unread, told: JSON.stringify(Schema.encodeUnknownSync(CaptureListing)(answer)).includes("private"), assistant: await outcome("ownmcp_capture_list", {}), both }).toEqual({
       seen: [
-        { id: "paused", of: { site: "shop.example" }, website: "shop.example", assistant: { entry: "stdio", profile: "desk" }, tasks: ["Task paused", "Another task"], end: { state: "interrupted", cause: "accountPaused" }, last: undefined, lines: 0 },
-        { id: "given-up", of: { account }, website: "shop.example", assistant: { entry: "desktop" }, tasks: ["Task given-up", "Another task"], end: { state: "notDone", reason: "The page has no invoice." }, last: undefined, lines: 0 },
-        { id: "done", of: { account }, website: "shop.example", assistant: { entry: "stdio", profile: "desk" }, tasks: ["Task done", "Another task"], end: { state: "done" }, last: ["click", "Download invoice"], lines: 0 },
+        { id: "paused", of: { site: "shop.example" }, website: "shop.example", assistant: { entry: "stdio", profile: "desk" }, tasks: ["Task paused", "Another task"], end: { state: "interrupted", cause: "accountPaused", ended: true }, last: undefined, lines: 0 },
+        { id: "given-up", of: { account }, website: "shop.example", assistant: { entry: "desktop" }, tasks: ["Task given-up", "Another task"], end: { state: "notDone", reason: "The page has no invoice.", ended: true }, last: undefined, lines: 0 },
+        { id: "done", of: { account }, website: "shop.example", assistant: { entry: "stdio", profile: "desk" }, tasks: ["Task done", "Another task"], end: { state: "done", ended: true }, last: ["click", "Download invoice"], lines: 0 },
       ],
       cursor: null,
       unread: [],
@@ -128,9 +139,7 @@ describe("capture list", () => {
 
   test("names the owner whose recordings a locked keychain keeps closed, beside the recordings of the others", async () => {
     const root = scratch("capture-unread");
-    const credentials = fileCredentials(root);
-    const state = { locked: false };
-    const service: typeof credentials = { ...credentials, lookup: (ref) => Effect.suspend(() => (state.locked && ref.purpose === "capture" ? Effect.succeed(unavailable("DefaultLocked")) : credentials.lookup(ref))) };
+    const { state, service } = lockedLater(root);
     const first = await started(root);
     const account = await connect(root, first, "alice");
     await records(first, ownedBy(account), "of-alice", { ending: { state: "done" } });
@@ -143,5 +152,72 @@ describe("capture list", () => {
     state.locked = false;
     const after = await listed(next);
     expect({ locked: [idsIn(locked), locked.unread], after: [idsIn(after), after.unread] }).toEqual({ locked: [[], [{ owner: { account }, cause: "locked" }, { owner: { site: "shop.example" }, cause: "locked" }]], after: [["of-shop", "of-alice"], []] });
+  });
+});
+
+describe("capture delete of one recording", () => {
+  const deletes = (engine: Engine, recording: string) =>
+    engine.run(Effect.provideService(deleteCaptures({ recording }), Principal, owner)).then(
+      ({ deletion }) => deletion,
+      ({ _tag, paths }: { readonly _tag: string; readonly paths?: unknown }) => [_tag, paths],
+    );
+
+  test("takes that one alone, and refuses a running one and an unknown one", async () => {
+    const root = scratch("capture-one");
+    const engine = await started(root);
+    const account = await connect(root, engine, "alice");
+    await records(engine, ownedBy(account), "first", { ending: { state: "done" } });
+    await records(engine, ownedBy(account), "second", { ending: { state: "done" } });
+    await records(engine, shop, "third");
+    const answers = { one: await deletes(engine, "first"), again: await deletes(engine, "first"), running: await deletes(engine, "third") };
+    expect({ answers, left: idsIn(await listed(engine)) }).toEqual({
+      answers: { one: { result: "erased" }, again: ["InputInvalid", ["/recording"]], running: ["InputInvalid", ["/recording"]] },
+      left: ["third", "second"],
+    });
+  });
+
+  test("of a disconnected account without other data leaves the account until the last one is gone", async () => {
+    const root = scratch("capture-last");
+    const engine = await started(root);
+    const account = await connect(root, engine, "alice");
+    await records(engine, ownedBy(account), "first", { ending: { state: "done" } });
+    await records(engine, ownedBy(account), "second", { ending: { state: "done" } });
+    await engine.disconnect(account);
+    await engine.erase(account, [mirrorClass, browserClass]);
+    const state = async () => (await engine.known()).find((row) => row.account === account)?.held?._tag;
+    const states = [await state()];
+    for (const id of ["second", "first"]) {
+      await deletes(engine, id);
+      states.push(await state());
+    }
+    expect({ states, owners: await engine.captureOwners(), keys: recordingKeysIn(root), files: recordingsIn(root) }).toEqual({ states: ["Disconnected", "Disconnected", "Erased"], owners: [], keys: [], files: [] });
+  });
+
+  test("changes nothing while the keychain is locked, and says so", async () => {
+    const root = scratch("capture-one-locked");
+    const { state, service } = lockedLater(root);
+    const first = await started(root);
+    await records(first, shop, "only", { ending: { state: "done" } });
+    await first.close();
+    const next = await started(root, { fixture: { credentials: service } });
+    state.locked = true;
+    const locked = await deletes(next, "only");
+    state.locked = false;
+    expect({ locked, left: idsIn(await listed(next)) }).toEqual({ locked: ["StoreLocked", undefined], left: ["only"] });
+  });
+
+  test("stands in the activity of the device, and the call names one of account, site and recording", async () => {
+    const root = scratch("capture-one-called");
+    const seeded = await started(root);
+    await records(seeded, shop, "only", { ending: { state: "done" } });
+    await seeded.close();
+    const { target } = await startedAt(root, () => Effect.succeed(fixtureSite().executor));
+    const ask = (input: { readonly site?: string; readonly recording: string }) => answerOf(actionOver(target, "capture delete", input));
+    const answers = [await ask({ site: "shop.example", recording: "only" }), await ask({ recording: "only" })];
+    const { attempts } = decodeAttempts(await callAction(target, "activity device", {}));
+    expect({ answers, attempts: attempts.map(({ outcome, ...attempt }) => ["single" in attempt && attempt.single, outcome]).toReversed() }).toEqual({
+      answers: [["InputInvalid", ["/site"]], { deletion: { result: "erased" }, owners: [] }],
+      attempts: [[true, { kind: "failed", error: "InputInvalid" }], [true, { kind: "returned", state: "erased" }]],
+    });
   });
 });

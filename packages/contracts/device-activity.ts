@@ -87,6 +87,7 @@ export const CaptureDeletionAttempt = Schema.Struct({
   ...attemptFields,
   action: Schema.Literal("capture delete"),
   target: Schema.NullOr(Schema.String),
+  single: Schema.optionalKey(Schema.Literal(true)),
   outcome: ended(Schema.Struct({ ...returned, state: Schema.Literals(["erased", "held"]) })),
 });
 

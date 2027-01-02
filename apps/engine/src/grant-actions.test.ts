@@ -71,6 +71,7 @@ test("the deletion of saved data and of recordings, and the list of who has some
     captureOwners: Effect.succeed([]),
     recordingsIn: () => Effect.sync(() => (asked.push("recordings"), [])),
     eraseCaptures: (owned) => Effect.sync(() => void asked.push(owned._tag === "Site" ? owned.site : owned.account)),
+    removeRecording: () => Effect.die(new Error("No single recording is asked for.")),
   });
   const deletedBy = (caller: ActionCaller) =>
     served(store(), caller, Layer.mergeAll(layerNoPlatform, knownAs([], [held]), erasing), (client) =>

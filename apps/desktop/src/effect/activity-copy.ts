@@ -201,6 +201,7 @@ const deedOf = (attempt: ListedAttempt, names: Names): Deed => {
     case "account delete":
       return deed("Deleted", "delete", `the data ${attempt.files === "delete" ? "and saved files " : ""}of ${accountOn(names.siteOf(attempt.target))}`);
     case "capture delete":
+      if (attempt.single === true) return deed("Deleted", "delete", "a recording");
       return deed("Deleted", "delete", attempt.target === null ? "the recordings of a site" : `the recordings of ${accountOn(names.siteOf(attempt.target))}`);
     case "storage reclaim":
       return deed("Cleared", "clear", "temporary files");

@@ -4,7 +4,9 @@ import { AccountSelector } from "./connect.ts";
 
 export const CaptureSite = Schema.String.check(Schema.isMaxCodePoints(261));
 
-export const CaptureDelete = Schema.Struct({ account: Schema.optionalKey(AccountSelector), site: Schema.optionalKey(CaptureSite) });
+export const RecordingId = Schema.String.check(Schema.isMaxCodePoints(64));
+
+export const CaptureDelete = Schema.Struct({ account: Schema.optionalKey(AccountSelector), site: Schema.optionalKey(CaptureSite), recording: Schema.optionalKey(RecordingId) });
 
 export type CaptureDelete = typeof CaptureDelete.Type;
 

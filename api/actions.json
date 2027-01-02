@@ -6448,6 +6448,417 @@
         "additionalProperties": false
       }
     },
+    "capture list": {
+      "effect": "read",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "maxLength": 12
+          },
+          "site": {
+            "type": "string",
+            "maxLength": 261
+          },
+          "recording": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "recordings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "owner": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "account": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "account"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "site": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "site"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "website": {
+                  "type": "string"
+                },
+                "assistant": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "owner"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "unknown"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "tasks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "began": {
+                  "type": "string"
+                },
+                "end": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "open"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "state"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "done"
+                          ]
+                        },
+                        "ended": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "ended"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "notDone"
+                          ]
+                        },
+                        "ended": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "ended"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "interrupted"
+                          ]
+                        },
+                        "ended": {
+                          "type": "string"
+                        },
+                        "cause": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "noStep",
+                                "offline",
+                                "stopped",
+                                "recordingOff",
+                                "accessLost",
+                                "accountPaused",
+                                "accountDisconnected",
+                                "closed"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "description": "A name that a newer version of OwnMCP added"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "ended",
+                        "cause"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "lines": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "last": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "string"
+                    },
+                    "action": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "snapshot",
+                            "navigate",
+                            "click",
+                            "type",
+                            "press",
+                            "wait"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "description": "A name that a newer version of OwnMCP added"
+                        }
+                      ]
+                    },
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[^\\p{Cc}\\p{Bidi_Control}]{1,80}$"
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "action"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "id",
+                "owner",
+                "website",
+                "assistant",
+                "tasks",
+                "began",
+                "end",
+                "lines",
+                "bytes"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unread": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "owner": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "account": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "account"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "site": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "site"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "cause": {
+                  "type": "string",
+                  "enum": [
+                    "locked",
+                    "unreadable"
+                  ]
+                }
+              },
+              "required": [
+                "owner",
+                "cause"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "recordings",
+          "cursor",
+          "unread"
+        ],
+        "additionalProperties": false
+      }
+    },
     "capture delete": {
       "effect": "write",
       "mcp": "none",
@@ -6462,6 +6873,10 @@
           "site": {
             "type": "string",
             "maxLength": 261
+          },
+          "recording": {
+            "type": "string",
+            "maxLength": 64
           }
         },
         "additionalProperties": false
@@ -14857,6 +15272,12 @@
                         {
                           "type": "null"
                         }
+                      ]
+                    },
+                    "single": {
+                      "type": "boolean",
+                      "enum": [
+                        true
                       ]
                     },
                     "outcome": {

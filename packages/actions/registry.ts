@@ -499,7 +499,7 @@ export const captureList = action("capture list", {
 
 export const captureDelete = action("capture delete", {
   description:
-    "Deletes every recording of one account or of one site from this device, with the file and its key. It takes either account or site, where a site is the host that the recording was started for. Without both it changes nothing. A recording that runs for it ends. The deletion is erased, or held with its cause when a part cannot be deleted yet: ownmcp tries it again every 30 seconds and at its next start. When the browser and the messages of a disconnected account were deleted before, the account then leaves account list for good. Every answer returns the accounts and sites that have recordings, each with its bytes on the disk and whether ownmcp can open its file.",
+    "Deletes every recording of one account or of one site from this device, with the file and its key, or one recording by its id from capture list. It takes only one of account, site or recording, where a site is the host that the recording was started for. Without them it changes nothing. A recording that runs for the account or the site ends, but a running one named by its id is refused. The deletion is erased, or held with its cause when a part cannot be deleted yet: ownmcp tries it again every 30 seconds and at its next start. When the browser and the messages of a disconnected account were deleted before, the account then leaves account list for good. Every answer returns the accounts and sites that have recordings, each with its bytes on the disk and whether ownmcp can open its file.",
   effect: "write",
   audience: "owner",
   mcp: "none",

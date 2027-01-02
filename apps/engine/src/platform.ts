@@ -15,7 +15,7 @@ import type { CaptureOwner, CaptureSelection, Fence, Unnamed } from "@ownmcp.dev
 import { keyringLocked, StoreLocked as Lock } from "@ownmcp.dev/mirror/gate";
 import type { FenceCheck, Verdict } from "@ownmcp.dev/mirror/mirror";
 import { type StorageFull, storageFull } from "@ownmcp.dev/mirror/storage-authority";
-import type { Aging, CaptureRefused, Captures, OwnerSummary, RecordingSummary } from "@ownmcp.dev/mirror/capture";
+import { type Aging, CaptureRefused, type Captures, type OwnerSummary, type RecordingSummary } from "@ownmcp.dev/mirror/capture";
 import type { ClassHeld } from "@ownmcp.dev/mirror/erase";
 import { cannotOpen, creationLimitOf, diagnosed, writeLimitIn } from "@ownmcp.dev/mirror/storage-limit";
 import { mirrorStore, StoreRefused } from "@ownmcp.dev/mirror/store";
@@ -63,6 +63,8 @@ export interface OwnerRecordings {
   readonly refused?: CaptureRefused["cause"];
 }
 
+export type Removal = "deleted" | "unknown" | "running" | { readonly held: ClassHeld["cause"] };
+
 export class DeviceStores extends Context.Service<
   DeviceStores,
   {
@@ -80,6 +82,7 @@ export class DeviceStores extends Context.Service<
     readonly captureOwners: Effect.Effect<ReadonlyArray<OwnerSummary>, CatalogError>;
     readonly recordingsIn: (isAsked: (owner: CaptureOwner) => boolean) => Effect.Effect<ReadonlyArray<OwnerRecordings>, CatalogError>;
     readonly eraseCaptures: (owner: CaptureSelection) => Effect.Effect<ClassHeld["cause"] | undefined, CatalogError>;
+    readonly removeRecording: (owner: CaptureOwner, recording: string) => Effect.Effect<Removal, CatalogError>;
     readonly ageCaptures: (aging: Aging) => Effect.Effect<boolean, CatalogError>;
     readonly finishCaptures: Effect.Effect<boolean, CatalogError>;
     readonly unfinishedCaptures: Effect.Effect<void>;
@@ -229,9 +232,22 @@ const createdBy = (way: "create" | "renew"): typeof opened => (opener, file, ser
     return Exit.isSuccess(exit) ? yield* opened(opener, file, services, onDamage) : { exit: Exit.failCause(exit.cause), identity: absentFile };
   });
 
+const recordingStore = "the recordings";
+
+const recordingsRefused: { readonly [C in CaptureRefused["cause"]]: CatalogError } = {
+  locked: { _tag: "StoreLocked" },
+  keyMissing: { _tag: "StoreRefused", reason: "key_missing" },
+  unreadable: { _tag: "StoreRefused", reason: "unreadable" },
+  storeFull: storageFull(recordingStore, "pageCeiling"),
+  diskFull: storageFull(recordingStore, "volume"),
+};
+
+export const refusedCapture = (cause: CaptureRefused["cause"]) => recordingsRefused[cause];
+
 const catalogOf = (store: string, file: string, error: unknown): Effect.Effect<CatalogError> => {
   if (lossOf(error) !== undefined || isNewer(error)) return Effect.succeed(storeLockedBy(error));
   if (error instanceof StoreRefused) return Effect.succeed({ _tag: "StoreRefused" });
+  if (error instanceof CaptureRefused) return Effect.succeed(refusedCapture(error.cause));
   if (error instanceof CarrierUnavailable) return Effect.succeed({ _tag: "CarrierUnavailable" });
   if (error instanceof UnicodeUnavailable) return Effect.succeed({ _tag: "UnicodeUnavailable" });
   if (isStorageFull(error)) return Effect.succeed(error);
@@ -619,6 +635,8 @@ export const layerPlatform = (place: MirrorPlace) =>
           ),
         eraseCaptures: (owner) =>
           inCaptures<ClassHeld["cause"] | undefined>(undefined, ({ erase }) => Effect.catch(Effect.as(erase(owner), undefined), (error) => (error._tag === "ClassHeld" ? Effect.succeed(error.cause) : Effect.fail(error)))),
+        removeRecording: (owner, recording) =>
+          inCaptures<Removal>("unknown", ({ remove }) => Effect.catch(remove(owner, recording), (error) => (error._tag === "ClassHeld" ? Effect.succeed({ held: error.cause }) : Effect.fail(error)))),
         ageCaptures: (aging) => inCaptures(true, ({ age }) => age(aging)),
         finishCaptures: Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? Effect.catch(state.captures.finish, refusedAs("the account register", fence)) : Effect.succeed(true))),
         unfinishedCaptures: Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? state.captures.unfinished : Effect.never)),
