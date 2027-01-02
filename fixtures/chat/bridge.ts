@@ -84,6 +84,7 @@ const signIn = (host: Host, attempt: SignIn): Effect.Effect<ProvenIdentity, Brid
     const stopped = yield* Deferred.make<never, WaitEnded>();
     const offered = <A>(step: Effect.Effect<A, WaitEnded>) => step.pipe(Effect.catchTag("WaitEnded", (ended) => (ended.cause === "replaced" ? Effect.void : Deferred.fail(stopped, ended))), Effect.forkScoped({ startImmediately: true }));
     let asked: string | undefined;
+    let shown: Fiber.Fiber<unknown> | undefined;
     const next = Queue.take(frames).pipe(Effect.catch(() => Effect.fail(away("signIn"))));
     for (;;) {
       const frame = yield* Effect.raceFirst(next, Deferred.await(stopped));
@@ -93,9 +94,12 @@ const signIn = (host: Host, attempt: SignIn): Effect.Effect<ProvenIdentity, Brid
         case "CodeShown": {
           const { scan, type, until } = happening;
           const code = scan === undefined ? { text: type ?? "" } : { qr: scan, ...(type === undefined ? {} : { text: type }) };
-          yield* offered(attempt.offer({ _tag: "Display", place, code, ...(until === undefined ? {} : { expiresAt: instant(until) }) }));
+          shown = yield* offered(attempt.offer({ _tag: "Display", place, code, ...(until === undefined ? {} : { expiresAt: instant(until) }) }));
           break;
         }
+        case "CodeUsed":
+          if (shown !== undefined) yield* Fiber.interrupt(shown);
+          break;
         case "SecretAsked": {
           const { secret, unlocks } = happening;
           const fields: readonly [InputField] = [{ name: secret, label: secret, secret: true }];

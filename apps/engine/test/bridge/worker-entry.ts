@@ -1,4 +1,5 @@
-import { appendFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Effect, Schema, Stream } from "effect";
@@ -6,10 +7,15 @@ import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 import { runWorker, type WorkerBridge } from "../../src/bridge/worker.ts";
 import { bridge } from "./library.ts";
 import { probeBridge } from "./probe-bridge.ts";
+import { signingBridge } from "./signing-bridge.ts";
+import { isAlive, linesOf } from "./worker.ts";
 
-const Options = Schema.fromJsonString(Schema.Struct({ starts: Schema.optionalKey(Schema.String), bridge: Schema.optionalKey(Schema.Literals(["chat", "probe"])), service: Schema.optionalKey(Schema.String), mark: Schema.optionalKey(Schema.String) }));
+const Options = Schema.fromJsonString(Schema.Struct({ starts: Schema.optionalKey(Schema.String), bridge: Schema.optionalKey(Schema.Literals(["chat", "probe", "own", "signing"])), service: Schema.optionalKey(Schema.String), mark: Schema.optionalKey(Schema.String) }));
 const { starts, bridge: chosen, service, mark } = Schema.decodeUnknownSync(Options)(process.argv[3] ?? "{}");
-if (starts !== undefined) appendFileSync(starts, `${process.pid}\n`);
+if (starts !== undefined) {
+  for (const pid of linesOf(starts).map(Number).filter(isAlive)) appendFileSync(`${starts}-beside`, `${pid}\n`);
+  appendFileSync(starts, `${process.pid}\n`);
+}
 const found = readdirSync(process.cwd());
 
 const planted = path.join(process.cwd(), "node_modules", "in-working-folder");
@@ -30,6 +36,27 @@ const reported: WorkerBridge = ({ root, folders, wasm }) =>
       }),
   });
 
-const implementations = { chat: () => Effect.succeed(chatBridge), probe: () => Effect.succeed(probeBridge(mark ?? "")) } satisfies Record<string, WorkerBridge>;
+const own: WorkerBridge = ({ root, folders }) =>
+  Effect.succeed({
+    ...chatBridge,
+    connect: () =>
+      Effect.gen(function* () {
+        const load = createRequire(path.join(process.cwd(), "index.js"));
+        const required = ["in-working-folder", "ws", "node:path", path.join(planted, "index.js")].map((name) => {
+          try {
+            return typeof load(name);
+          } catch (error) {
+            return error instanceof Error && "code" in error ? error.code : String(error);
+          }
+        });
+        yield* Effect.sync(() => writeFileSync(path.join(folders.directory, "report.json"), JSON.stringify({ required, found, hasOwnRoot: realpathSync(root) === realpathSync(process.cwd()) })));
+        return { events: Stream.empty };
+      }),
+  });
 
-await runWorker({ [bridge]: chosen === undefined ? reported : implementations[chosen] }, ({ protocol, pathname, search, href }) => (service === undefined ? href : `${protocol === "wss:" ? "ws" : "http"}://${service}${pathname}${search}`));
+const withLibrary = (open: WorkerBridge): WorkerBridge => (start) =>
+  Effect.map(open(start), (opened) => ({ ...opened, capabilities: { ...opened.capabilities, library: { name: "app", version: "1.0.0", source: "https://registry.npmjs.org/app" } } }));
+
+const implementations = { chat: withLibrary(() => Effect.succeed(chatBridge)), probe: withLibrary(() => Effect.succeed(probeBridge(mark ?? ""))), own, signing: withLibrary(() => Effect.succeed(signingBridge(mark ?? ""))) } satisfies Record<string, WorkerBridge>;
+
+await runWorker({ [bridge]: chosen === undefined ? withLibrary(reported) : implementations[chosen] }, ({ protocol, pathname, search, href }) => (service === undefined ? href : `${protocol === "wss:" ? "ws" : "http"}://${service}${pathname}${search}`));

@@ -17,7 +17,10 @@ fn record(state: &Path) {
 }
 
 fn serve(state: &Path, pong: bool) {
-    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+    for (index, line) in std::io::stdin().lock().lines().map_while(Result::ok).enumerate() {
+        if index == 0 {
+            let _ = std::fs::write(state.join(format!("first-{}", std::process::id())), &line);
+        }
         if line == "ping" && std::fs::remove_file(state.join("crash")).is_ok() {
             std::process::exit(3);
         }
@@ -146,7 +149,7 @@ fn ask_for_a_folder(state: &Path) {
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         if line == "ping" {
             say("pong");
-        } else {
+        } else if line.starts_with('{') {
             writeln!(replies, "{line}").expect("the record takes a reply");
         }
     }

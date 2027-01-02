@@ -40,9 +40,9 @@ const isConnectState = Schema.is(AccountConnectState);
 
 export const pastOpening =
   <E, R>(call: Call<E, R>): Call<E, R> =>
-  (name, input, controls) =>
-    Effect.flatMap(call(name, input, controls), (reply) => {
+  (name, input, controls, command) =>
+    Effect.flatMap(call(name, input, controls, command), (reply) => {
       const starts = name === "account connect" && isConnectRequest(input) && (input.form ?? "start") === "start";
       if (!starts || !isConnectState(reply) || reply.state !== "opening") return Effect.succeed(reply);
-      return call(name, { form: "follow", attempt: reply.attempt, state: "opening" } satisfies AccountConnectRequest, {});
+      return call(name, { form: "follow", attempt: reply.attempt, state: "opening" } satisfies AccountConnectRequest, {}, command);
     });

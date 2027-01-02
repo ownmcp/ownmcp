@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Effect, Schema } from "effect";
 import { scratch } from "../../test/harness.ts";
-import { bridge } from "../../test/bridge/library.ts";
-import { appOf, engineWith, isAlive, linesOf, opened, outcomeOf, placeOf, settled, workerProgram } from "../../test/bridge/worker.ts";
+import { bridge, withoutLibrary } from "../../test/bridge/library.ts";
+import { appOf, engineWith, isAlive, linesOf, opened, outcomeOf, packagesAbsent, placeAt, placeOf, programWith, settled, workerProgram } from "../../test/bridge/worker.ts";
 import type { RunningWorker } from "./supervisor.ts";
 import { engineFrame, workerFrame } from "./wire.ts";
 import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
@@ -108,9 +108,23 @@ export default ({ binding, wasm, found }) => ({
   }, 60_000);
 });
 
+describe("a bridge without a library", () => {
+  test("starts without a tree, and requires no package from anywhere", async () => {
+    const { worker, told, installation } = placeAt(scratch("worker"), withoutLibrary, { program: programWith({ bridge: "own" }) });
+    expect({ outcome: await outcomeOf(worker), told: told(), hasTree: existsSync(path.join(installation, "bridges")) }).toEqual({ outcome: "ready", told: packagesAbsent, hasTree: false });
+  }, 60_000);
+
+  test("connects only if the lock and its capabilities agree", async () => {
+    const lacking = await placeOf([appOf(quiet)], { program: programWith({ bridge: "own" }) });
+    const unexpected = placeAt(scratch("worker"), withoutLibrary, { program: programWith({ bridge: "probe" }) });
+    const outcomes = [await outcomeOf(lacking.worker), await outcomeOf(unexpected.worker)];
+    expect({ outcomes, told: lacking.told() }).toEqual({ outcomes: ["other library", "other library"], told: undefined });
+  }, 60_000);
+});
+
 describe("a broken frame from the engine", () => {
   const start = (size: number) =>
-    engineFrame({ _tag: "Start", id: bridge, root: "/", placements: [], binding: { account: "a", route: RouteId.make("r"), generation: 1 }, folders: { directory: "/", assets: "/" }, lockMillis: 0, wasm: [{ placement: "node_modules/app", member: "a.wasm", size }] });
+    engineFrame({ _tag: "Start", id: bridge, root: "/", placements: [], purpose: { _tag: "Connect", binding: { account: "a", route: RouteId.make("r"), generation: 1 }, folders: { directory: "/", assets: "/" }, lockMillis: 0 }, wasm: [{ placement: "node_modules/app", member: "a.wasm", size }] });
   const cases: readonly (readonly [string, readonly Uint8Array[]])[] = [
     ["a text", [Buffer.from(canary)]],
     ["an end before the start", [engineFrame({ _tag: "End" })]],

@@ -1,12 +1,17 @@
-import type { CancelledBy, ConnectFinish } from "@ownmcp.dev/contracts/connect";
+import type { CancelledBy, ConnectFinish, CutoffSource } from "@ownmcp.dev/contracts/connect";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { Cooldown } from "./executor.ts";
 
-export type Evidence = { readonly person: unknown; readonly other: unknown; readonly window: unknown };
+export type Evidence = { readonly person: unknown; readonly other: unknown; readonly window: unknown; readonly offer: unknown };
 
 export type WindowClosedBy = "person" | "chrome" | "engine";
 
-export type AttemptResult = { readonly _tag: "Connected"; readonly account: string } | { readonly _tag: "Cancelled"; readonly by: CancelledBy } | { readonly _tag: "Failed"; readonly error: CatalogError };
+export type AttemptResult =
+  | { readonly _tag: "Connected"; readonly account: string }
+  | { readonly _tag: "Cancelled"; readonly by: CancelledBy }
+  | { readonly _tag: "Expired"; readonly source: CutoffSource }
+  | { readonly _tag: "Refused"; readonly reason?: "noKey" | undefined }
+  | { readonly _tag: "Failed"; readonly error: CatalogError };
 
 export type Attempt<E extends Evidence> =
   | { readonly _tag: "Preparing" }
@@ -15,6 +20,7 @@ export type Attempt<E extends Evidence> =
   | { readonly _tag: "Opening" }
   | { readonly _tag: "Waiting"; readonly window: E["window"]; readonly finish: ConnectFinish; readonly refusal?: CatalogError | undefined; readonly cooldown?: Cooldown | undefined }
   | { readonly _tag: "Checking"; readonly closedBy: WindowClosedBy; readonly refusal?: CatalogError | undefined; readonly cooldown?: Cooldown | undefined }
+  | { readonly _tag: "Stepping"; readonly offer: E["offer"]; readonly taken: boolean }
   | { readonly _tag: "Publishing"; readonly person: E["person"] }
   | { readonly _tag: "Ended"; readonly result: AttemptResult };
 
@@ -32,8 +38,13 @@ export type AttemptEvent<E extends Evidence> =
   | { readonly _tag: "AsksNoMore"; readonly refusal?: CatalogError | undefined }
   | { readonly _tag: "Paused"; readonly cooldown: Cooldown }
   | { readonly _tag: "WindowClosed"; readonly by: WindowClosedBy }
+  | { readonly _tag: "Offered"; readonly offer: E["offer"] }
+  | { readonly _tag: "Taken" }
+  | { readonly _tag: "Proven"; readonly person: E["person"] }
+  | { readonly _tag: "Expired"; readonly source: CutoffSource }
+  | { readonly _tag: "Denied"; readonly reason?: "noKey" | undefined }
   | { readonly _tag: "Published"; readonly account: string }
-  | { readonly _tag: "Cancel"; readonly by: "caller" | "engine" }
+  | { readonly _tag: "Cancel"; readonly by: "caller" | "engine" | "site" }
   | { readonly _tag: "Refused"; readonly error: CatalogError };
 
 const ended = (result: AttemptResult) => ({ _tag: "Ended" as const, result });
@@ -67,13 +78,28 @@ const afterWindow = <E extends Evidence>(finding: Finding<E>, closedBy: WindowCl
   }
 };
 
+const inSteps = <E extends Evidence>(attempt: Attempt<E>, event: AttemptEvent<E>): Attempt<E> => {
+  switch (event._tag) {
+    case "Offered":
+      return { _tag: "Stepping", offer: event.offer, taken: false };
+    case "Proven":
+      return { _tag: "Publishing", person: event.person };
+    case "Expired":
+      return ended({ _tag: "Expired", source: event.source });
+    case "Denied":
+      return ended({ _tag: "Refused", reason: event.reason });
+    default:
+      return attempt;
+  }
+};
+
 export const next = <E extends Evidence>(attempt: Attempt<E>, event: AttemptEvent<E>): Attempt<E> => {
   if (attempt._tag === "Ended") return attempt;
   if (event._tag === "Refused") return failed(event.error);
   if (event._tag === "Cancel") return attempt._tag === "Publishing" ? attempt : cancelled(event.by);
   switch (attempt._tag) {
     case "Preparing":
-      return event._tag === "Prepared" ? { _tag: event.look ? "Looking" : "Opening" } : attempt;
+      return event._tag === "Prepared" ? { _tag: event.look ? "Looking" : "Opening" } : inSteps(attempt, event);
     case "Looking":
       return event._tag === "Found" ? beforeWindow(event.finding) : attempt;
     case "Clearing":
@@ -87,6 +113,8 @@ export const next = <E extends Evidence>(attempt: Attempt<E>, event: AttemptEven
       return event._tag === "WindowClosed" ? { _tag: "Checking", closedBy: event.by, refusal: attempt.refusal, cooldown: attempt.cooldown } : attempt;
     case "Checking":
       return event._tag === "Found" ? afterWindow(event.finding, attempt.closedBy) : attempt;
+    case "Stepping":
+      return event._tag === "Taken" && !attempt.taken ? { ...attempt, taken: true } : inSteps(attempt, event);
     case "Publishing":
       if (event._tag === "Published") return ended({ _tag: "Connected", account: event.account });
       return event._tag === "Superseded" ? cancelled("engine") : attempt;

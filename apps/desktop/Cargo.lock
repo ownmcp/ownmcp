@@ -3068,6 +3068,7 @@ dependencies = [
 name = "ownmcp-supervisor"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "ownmcp-control",
  "rustix",
  "serde_json",

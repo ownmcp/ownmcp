@@ -7,6 +7,8 @@ bun release/bridge-lock.ts resolve <folder of a package.json>
 bun release/bridge-lock.ts write <bridges file> <lock file>
 ```
 
+The bridges file names each bridge with its pin, its `capabilities.json` and the folder of its packages. The packages have to hold the `library` that the capabilities name, in that version. A bridge whose capabilities name no library has no packages, and the lock says `"library": false`. OwnMCP then fetches nothing for it, and each `require` of a package answers with `MODULE_NOT_FOUND`.
+
 `resolve` writes the `package-lock.json` as npm 12.2.3 does. `write` fetches each archive and records its address, size and SHA-512.
 
 ## Imports that stop the release

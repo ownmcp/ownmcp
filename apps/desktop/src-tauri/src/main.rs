@@ -694,7 +694,9 @@ async fn restart(episode: u32, supervisor: State<'_, Supervisor>) -> Result<(), 
 
 #[tauri::command]
 async fn rpc_open(incoming: Channel<InvokeResponseBody>, supervisor: State<'_, Supervisor>, bridge: State<'_, Bridge>) -> Result<u32, String> {
-    bridge.open(incoming, supervisor.status().endpoint).await
+    let Status { engine, endpoint, key, .. } = supervisor.status();
+    let proof = engine.zip(key).map(|(engine, key)| bridge::Proof { engine, key });
+    bridge.open(incoming, endpoint, proof).await
 }
 
 #[tauri::command]
@@ -1829,7 +1831,7 @@ mod tests {
         let bridge = app.state::<crate::Bridge>();
         let incoming = tauri::ipc::Channel::new(|_| Ok(()));
         assert!(bridge.admit(incoming.id()));
-        tauri::async_runtime::block_on(bridge.open(incoming, Some(endpoint))).expect("a connection");
+        tauri::async_runtime::block_on(bridge.open(incoming, Some(endpoint), None)).expect("a connection");
         let calls = [without_a_pipe, called(&sibling), called(&main)];
         bridge.retire();
         let engine = std::process::id();
@@ -1872,7 +1874,7 @@ mod tests {
                 .parse::<tauri::ipc::JavaScriptChannelId>()
                 .expect("a channel id")
                 .channel_on(main.as_ref().clone());
-            tauri::async_runtime::block_on(bridge.open(incoming, Some(path.to_string_lossy().into_owned()))).map(|_| ())
+            tauri::async_runtime::block_on(bridge.open(incoming, Some(path.to_string_lossy().into_owned()), None)).map(|_| ())
         };
         let reloaded = Err("The view loaded another page.".to_owned());
         assert_eq!((admitted("__CHANNEL__:7"), opened("__CHANNEL__:7")), (true, Ok(())));
@@ -2284,6 +2286,7 @@ mod tests {
             phase,
             engine: None,
             endpoint: None,
+            key: None,
             retiring: None,
             spawns: 0,
             crashes: 0,

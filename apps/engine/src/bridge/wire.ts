@@ -1,5 +1,7 @@
+import { SiteAnswer } from "@ownmcp.dev/bridge-sdk";
+import { LoginAttemptId, OfferedStep, WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
 import { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
-import { Binding } from "@ownmcp.dev/bridge-sdk/identity";
+import { Binding, ProvenIdentity } from "@ownmcp.dev/bridge-sdk/identity";
 import { Data, Result, Schema } from "effect";
 import { CallFailure, EventJson, Offers, OperationName, SessionFailure } from "./calls.ts";
 import { limits } from "./limits.ts";
@@ -13,7 +15,7 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const Folders = Schema.Struct({ directory: Name, assets: Name });
 export type Folders = typeof Folders.Type;
 
-export const workerFaults = ["broken frame", "unknown bridge", "lock held", "lock unknown", "library", "not connected", "signed out", "session"] as const;
+export const workerFaults = ["broken frame", "unknown bridge", "other library", "lock held", "lock unknown", "library", "not connected", "signed out", "session"] as const;
 export type WorkerFault = (typeof workerFaults)[number];
 
 const flow = {
@@ -29,16 +31,36 @@ export type FlowFrame = typeof FlowFrame.Type;
 const Entries = Schema.Array(Schema.Struct({ key: Schema.String, size: Count }));
 export type Entries = typeof Entries.Type;
 
+const serves = { binding: Binding, folders: Folders, site: Schema.optionalKey(SiteAddress), lockMillis: Schema.Int };
+
+export const Purpose = Schema.TaggedUnion({ Connect: serves, SignIn: { ...serves, attempt: LoginAttemptId }, CheckSites: { assets: Name } });
+export type Purpose = typeof Purpose.Type;
+
+const Hidden = Schema.RedactedFromValue(Schema.String);
+
+const StepAnswer = Schema.TaggedUnion({ Values: { values: Schema.Record(Schema.String, Hidden) }, Address: { address: Hidden } });
+
+const WaitCause = Schema.Literals(["expired", "cutoff", "refused", "cancelled", "interrupted"]);
+export type WaitCause = typeof WaitCause.Type;
+
+const serviceFailure = {
+  reason: Schema.Literals(["RateLimited", "Unsupported", "Transport", "PlatformUnavailable", "NoAdapter", "Unauthenticated", "Forbidden", "NotFound", "TooLarge", "InvalidRequest", "InvalidResponse", "Unknown"]),
+  retryAfter: Schema.optionalKey(Schema.DurationFromMillis),
+};
+const ServiceFailure = Schema.Struct(serviceFailure);
+export type ServiceFailure = typeof ServiceFailure.Type;
+
+const SignInFailure = Schema.TaggedUnion({ Unproven: serviceFailure, WaitEnded: { cause: WaitEnded.fields.cause } });
+
+const SiteOutcome = Schema.Union([SiteAnswer, Schema.TaggedStruct("Unanswered", serviceFailure)]);
+
 export const FromEngine = Schema.TaggedUnion({
   Start: {
     id: Name,
     root: Name,
     placements: Schema.Array(Name),
-    binding: Binding,
-    folders: Folders,
-    site: Schema.optionalKey(SiteAddress),
+    purpose: Purpose,
     isDevelopment: Schema.optionalKey(Schema.Literal(true)),
-    lockMillis: Schema.Int,
     wasm: Schema.Array(Schema.Struct({ placement: Name, member: Name, size: Size })),
   },
   Piece: { bytes: Schema.Uint8Array },
@@ -50,6 +72,9 @@ export const FromEngine = Schema.TaggedUnion({
   Names: { ask: Count, names: Schema.Array(Schema.String) },
   Saved: { ask: Count },
   Refused: { ask: Count, failure: SessionFailure },
+  Answered: { offer: Count, answer: StepAnswer },
+  WaitOver: { offer: Count, cause: WaitCause },
+  CheckSite: { site: SiteAddress },
   ...flow,
 });
 export type FromEngine = typeof FromEngine.Type;
@@ -65,6 +90,11 @@ export const FromWorker = Schema.TaggedUnion({
   List: { ask: Count, prefix: Schema.String },
   Save: { ask: Count, entries: Entries, remove: Schema.Array(Schema.String), bytes: Schema.Uint8Array },
   Open: { stream: Count, call: Count, file: Count },
+  Offer: { offer: Count, step: Schema.RedactedFromValue(OfferedStep) },
+  Withdrawn: { offer: Count },
+  Proven: { identity: ProvenIdentity },
+  Unproven: { failure: SignInFailure },
+  Site: { outcome: SiteOutcome },
   ...flow,
 });
 export type FromWorker = typeof FromWorker.Type;

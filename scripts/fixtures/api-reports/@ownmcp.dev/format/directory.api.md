@@ -102,8 +102,8 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
             readonly continuation?: string;
             readonly binding?: {
                 readonly account?: string;
-                readonly subject?: string;
                 readonly device?: string;
+                readonly subject?: string;
                 readonly generation?: number;
             };
             readonly then?: readonly {
@@ -115,12 +115,12 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
                 };
                 readonly continuation?: string;
-                readonly follow?: true;
                 readonly input?: Json_2;
+                readonly follow?: true;
                 readonly binding?: {
                     readonly account?: string;
-                    readonly subject?: string;
                     readonly device?: string;
+                    readonly subject?: string;
                     readonly generation?: number;
                 };
                 readonly tool?: string;

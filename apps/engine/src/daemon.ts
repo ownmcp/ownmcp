@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
-import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp.dev/actions/registry";
+import { RunningWrites, writesSettled } from "@ownmcp.dev/actions/registry";
 import { catalog, type CatalogError, type StoreName, type ToolResultError, toRefusal } from "@ownmcp.dev/contracts/errors";
 import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { defaultProfile } from "@ownmcp.dev/contracts/profile";
@@ -45,7 +45,8 @@ import { grantOf, hasDesktopControl } from "./policy.ts";
 import { type Assistant, type Connection, Principal, Profiles, stdio, Stopping } from "./profiles.ts";
 import { settledAtOpening } from "./publication-rule.ts";
 import { Registrations } from "./registrations.ts";
-import { RpcSurface } from "./rpc.ts";
+import { type LocalServices, RpcSurface } from "./rpc.ts";
+import { FromTheApp } from "./step-actions.ts";
 import { makeStorage, type Storage } from "./storage.ts";
 import { closeGrace, type Duplex, type SessionHandle, SessionTransport } from "./session.ts";
 import type { IssuerStore } from "./tailscale-route/issuer/issuer.ts";
@@ -342,7 +343,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
     const platform = yield* PlatformTools;
     const sessions = yield* SessionTransport;
     const { during } = yield* Occupied;
-    const services = yield* Effect.context<ActionServices>();
+    const services = yield* Effect.context<LocalServices>();
     const front = { identity: { name: "ownmcp", version, instructions }, catalog };
     const mirror = yield* Mirror;
     const feeds = yield* Feeds;
@@ -512,10 +513,11 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           if (yield* Deferred.isDone(stopping)) return duplex.destroy();
           const routed = yield* Effect.raceFirst(Effect.option(readPreface(duplex.readable)), Effect.as(Deferred.await(stopping), Option.none()));
           if (Option.isNone(routed)) return duplex.destroy();
-          const { route, readable, fence } = routed.value;
+          const { route, key, readable, fence } = routed.value;
           if (route === "fence") return yield* pairs.control(fence, { ...duplex, readable }, Deferred.await(stopping));
           if (route === "mcp") return yield* during(serveMcp({ ...duplex, readable }, routed.value, yield* pairs.data(fence)));
-          yield* serveRpcUntilStop({ ...duplex, readable });
+          const { isApp } = yield* SupervisorChannel;
+          yield* Effect.provideService(serveRpcUntilStop({ ...duplex, readable }), FromTheApp, Effect.sync(() => isApp(key)));
         }),
       );
 

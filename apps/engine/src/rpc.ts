@@ -1,6 +1,7 @@
 import { connect, connectCaller } from "@ownmcp.dev/actions/client";
 import { type ActionServices, actions, type Declared, revisionReadOf, wholeWrite } from "@ownmcp.dev/actions/registry";
 import { Face, faceHeader } from "@ownmcp.dev/contracts/device-activity";
+import { type StepServices, steps } from "@ownmcp.dev/actions/steps";
 import { CatalogError, invalidInputFor } from "@ownmcp.dev/contracts/errors";
 import { said } from "@ownmcp.dev/core/log";
 import { preface } from "@ownmcp.dev/protocol/interface";
@@ -106,7 +107,9 @@ export const serveGroup = <Rpcs extends Declared>(group: RpcGroup.RpcGroup<Rpcs>
     yield* Deferred.await(ended);
   }).pipe(Effect.scoped, defectsLogged);
 
-export const RpcSurface = Context.Reference<(duplex: Duplex) => Effect.Effect<void, never, ActionServices>>("ownmcp/engine/RpcSurface", { defaultValue: () => serveGroup(actions) });
+export type LocalServices = ActionServices | StepServices;
+
+export const RpcSurface = Context.Reference<(duplex: Duplex) => Effect.Effect<void, never, LocalServices>>("ownmcp/engine/RpcSurface", { defaultValue: () => serveGroup(actions.merge(steps)) });
 
 const opened = (cause: unknown) => new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) });
 
