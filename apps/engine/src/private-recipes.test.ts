@@ -45,11 +45,12 @@ const deviceOf = (label: string) => {
     const release = (released: PrivateVersion) => Effect.runPromise(own.release(integration, released));
     const withdraw = () => Effect.runPromise(own.withdraw(integration));
     const turn = (tool: string, isOn: boolean) => Effect.runPromise(own.turn(integration, tool, isOn));
+    const use = (wanted: "private" | "public") => Effect.runPromise(own.use(integration, wanted));
     const states = async (): Promise<ReadonlyArray<unknown>> => {
       const { file, recipes } = await Effect.runPromise(own.states);
       return [file, ...recipes.map(({ runs, base, newer }) => [runs, base, newer])];
     };
-    return { ...engine, refresh, call, release, withdraw, turn, states };
+    return { ...engine, refresh, call, release, withdraw, turn, use, states };
   };
   return { root, browser, registry, start };
 };
@@ -63,7 +64,7 @@ const connectedDevice = async (label: string) => {
 
 const ann = { id: "ann" };
 
-const failureOf = (work: Promise<void>) => work.then(() => "done", (error: unknown): unknown => Reflect.get(Object(error), "_tag"));
+const failureOf = (work: Promise<unknown>) => work.then(() => "done", (error: unknown): unknown => Reflect.get(Object(error), "_tag"));
 
 const answersOf = async (engine: { readonly call: (account: string, tool: string) => Promise<unknown> }, account: string, tools: ReadonlyArray<string>) => {
   const answers: Record<string, boolean> = {};
@@ -201,6 +202,70 @@ describe("a private recipe", () => {
     });
   });
 
+  test("rests while the person uses the public one, also through a new release and a new start, and comes back whole", async () => {
+    const { registry, start, engine, account } = await connectedDevice("rests");
+    registry.publish([entryOf("1.1.0", withTool("public_tool"))]);
+    await engine.release(ownWith(["first"]));
+    await engine.turn("first", false);
+    await engine.release(ownWith(["first", "second"]));
+    await engine.use("public");
+    await engine.refresh();
+    const tools = ["first", "second", "third", "public_tool"];
+    const rests = await answersOf(engine, account, tools);
+    const said = await engine.release(ownWith(["first", "second", "third"]));
+    const released = await answersOf(engine, account, tools);
+    await engine.stop();
+    const next = await start();
+    await next.refresh();
+    const restarted = await answersOf(next, account, tools);
+    await next.use("private");
+    await next.refresh();
+    const back = await answersOf(next, account, tools);
+    await next.withdraw();
+    const isPublic = { first: false, second: false, third: false, public_tool: true };
+    expect({ rests, said, released, restarted, back, before: await answersOf(next, account, tools) }).toEqual({
+      rests: isPublic,
+      said: { rests: true, off: ["first"] },
+      released: isPublic,
+      restarted: isPublic,
+      back: { first: false, second: true, third: true, public_tool: false },
+      before: { first: false, second: true, third: false, public_tool: false },
+    });
+  });
+
+  test("goes one step back while it rests, and the public one answers all the time", async () => {
+    const { registry, engine, account } = await connectedDevice("rests-back");
+    registry.publish([entryOf("1.1.0", withTool("public_tool"))]);
+    const said = [await engine.release(ownWith(["first"])), await engine.release(ownWith(["second"]))];
+    await engine.use("public");
+    await engine.refresh();
+    const tools = ["first", "second", "public_tool"];
+    await engine.withdraw();
+    const back = [await answersOf(engine, account, tools)];
+    await engine.use("private");
+    back.push(await answersOf(engine, account, tools));
+    await engine.use("public");
+    await engine.withdraw();
+    back.push(await answersOf(engine, account, tools));
+    const isPublic = { first: false, second: false, public_tool: true };
+    expect({ said, back, left: await engine.states() }).toEqual({
+      said: [{ rests: false, off: [] }, { rests: false, off: [] }],
+      back: [isPublic, { first: true, second: false, public_tool: false }, isPublic],
+      left: ["whole"],
+    });
+  });
+
+  test.each(["a release", "the public one"])("keeps a tool off that the person turned off while %s waits for its turn", async (waiting) => {
+    const { root, start, engine, account } = await connectedDevice("waiting");
+    await engine.release(ownWith(["first", "second"]));
+    await engine.turn("first", false);
+    await engine.stop();
+    const next = await start({}, (changes) => ({ ...changes, replace: (_, decide) => Effect.andThen(decide, Effect.never) }));
+    void (waiting === "a release" ? next.release(ownWith(["first", "third"])) : next.use("public")).catch(() => {});
+    await until(async () => /third|"rests":/u.test(readFileSync(privateFileIn(root), "utf8")));
+    expect(await answersOf(next, account, ["first", "second"])).toEqual({ first: false, second: true });
+  });
+
   test("is the old one as a whole or the new one as a whole when the engine ends between the file and the change of the running engine", async () => {
     const { root, start, engine, account } = await connectedDevice("killed");
     await engine.release(ownWith(["first"]));
@@ -249,6 +314,10 @@ test("a private recipe of a site without a public one connects, answers, and is 
   await engine.release(own);
   const account = await connectedAs(engine, browser, "ann");
   const answer = await engine.call(account, "own_tool");
+  await engine.use("public");
+  const rests = await engine.call(account, "own_tool");
+  await engine.use("private");
+  const back = await engine.call(account, "own_tool");
   await engine.withdraw();
-  expect({ answer, after: await engine.call(account, "own_tool"), states: await engine.states() }).toEqual({ answer: ann, after: "RecipeRemoved", states: ["whole"] });
+  expect({ answer, rests, back, after: await engine.call(account, "own_tool"), states: await engine.states() }).toEqual({ answer: ann, rests: "RecipeRemoved", back: ann, after: "RecipeRemoved", states: ["whole"] });
 });

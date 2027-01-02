@@ -282,6 +282,7 @@ export interface CompiledRecipe {
   readonly presses: ReadonlyMap<string, CompiledPress>;
   readonly origins: ReadonlyMap<string, AuthOrigin>;
   readonly hints: ReadonlyArray<Hint>;
+  readonly isPrivate?: true;
 }
 
 export type Refusals = readonly [Refusal, ...Refusal[]];

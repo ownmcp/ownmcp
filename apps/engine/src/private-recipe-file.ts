@@ -19,6 +19,7 @@ const PrivateRecipe = Schema.Struct({
   tools: Schema.Record(Schema.String, Schema.Literals(["read", "write"])),
   current: PrivateVersion,
   before: Schema.optionalKey(PrivateVersion),
+  rests: Schema.optionalKey(Schema.Literal(true)),
 });
 
 const SwitchedOff = Schema.Record(Schema.String, Schema.Array(Schema.String));

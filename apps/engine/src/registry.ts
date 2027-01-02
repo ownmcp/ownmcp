@@ -26,7 +26,7 @@ export type RegistrySite = { readonly integration: string; readonly name: string
 
 export type RegistryRound = { readonly count: number; readonly checkedAt?: number; readonly failure?: RegistryFailure; readonly sites: ReadonlyArray<RegistrySite>; readonly stopped: ReadonlyMap<string, CatalogError>; readonly newer: ReadonlyMap<string, string> };
 
-type RecipeEntry = Pick<RegistryEntry, "id" | "recipe" | "logo" | "sameId">;
+type RecipeEntry = Pick<RegistryEntry, "id" | "recipe" | "logo" | "sameId"> & { readonly isPrivate?: true };
 
 export type Held = {
   readonly installation: string;
@@ -71,14 +71,14 @@ const encoder = new TextEncoder();
 
 const makeCompiled = () => {
   const known = new Map<string, Result.Result<Integration, string>>();
-  return ({ id, recipe, logo, sameId }: RecipeEntry): Result.Result<Integration, string> => {
-    const entry = { id, recipe, logo, sameId };
+  return ({ id, recipe, logo, sameId, isPrivate }: RecipeEntry): Result.Result<Integration, string> => {
+    const entry = { id, recipe, logo, sameId, isPrivate };
     const key = JSON.stringify(entry);
     const made =
       known.get(key) ??
       Result.match(checkRecipe({ recipe: encoder.encode(entry.recipe), logo: encoder.encode(entry.logo) }), {
         onFailure: (refusals): Result.Result<Integration, string> => Result.fail(named(refusals)),
-        onSuccess: (recipe) => (recipe.document.id === entry.id ? Result.succeed({ recipe, logo: entry.logo, sameId: entry.sameId }) : Result.fail(`Its recipe names itself ${recipe.document.id}.`)),
+        onSuccess: (recipe) => (recipe.document.id === entry.id ? Result.succeed({ recipe: isPrivate === true ? { ...recipe, isPrivate } : recipe, logo: entry.logo, sameId: entry.sameId }) : Result.fail(`Its recipe names itself ${recipe.document.id}.`)),
       });
     known.set(key, made);
     return made;
@@ -100,7 +100,7 @@ type Choice = { readonly runs: "current" | "before"; readonly version: PrivateVe
 
 export const chosenOf = ({ compiled }: Pick<Held, "compiled">, { id, current, before }: PrivateRecipe): Choice | undefined => {
   for (const [runs, version] of [["current", current], ["before", before]] as const) {
-    const made = version && compiled({ id, ...version });
+    const made = version && compiled({ id, ...version, isPrivate: true });
     if (version !== undefined && made !== undefined && Result.isSuccess(made)) return { runs, version, integration: made.success };
   }
   return undefined;
@@ -108,7 +108,7 @@ export const chosenOf = ({ compiled }: Pick<Held, "compiled">, { id, current, be
 
 export const ownOf = (held: Pick<Held, "compiled" | "own">, integration: string) => {
   const recipe = held.own.recipes.find(({ id }) => id === integration);
-  return recipe && chosenOf(held, recipe);
+  return recipe === undefined || recipe.rests === true ? undefined : chosenOf(held, recipe);
 };
 
 export const isBaseOff = ({ withdrawn }: Pick<Held, "withdrawn">, id: string, { base }: PrivateVersion) => base !== undefined && withdrawnBy({ withdrawn }, { id, version: base.version }) !== undefined;
@@ -177,7 +177,7 @@ export const layerRegistryRecipes = (installation: string) =>
         const wasThere = !present || Option.isSome(recipes.known(integration));
         return error === undefined || (wasThere && error !== outdated) ? removed : error;
       };
-      const isOff: Recipes["Service"]["isOff"] = (integration, tool) => held.own.off[integration]?.includes(tool) === true && Option.contains(recipes.of(integration), ownOf(held, integration)?.integration.recipe);
+      const isOff: Recipes["Service"]["isOff"] = (integration, tool) => held.own.off[integration]?.includes(tool) === true && Option.exists(recipes.of(integration), ({ isPrivate }) => isPrivate === true);
       const recipes = Recipes.of({ ...(yield* makeRecipes), missing, isOff });
       for (const site of copy.sites) {
         recipes.remember(site.id, { name: site.name, tools: Object.entries(site.tools).map(([name, effect]): CurrentTool => ({ name, effect, integration: site.id })) });
@@ -189,6 +189,7 @@ export const layerRegistryRecipes = (installation: string) =>
       for (const recipe of own.recipes) {
         const { id, name, tools } = recipe;
         recipes.remember(id, { name, tools: Object.entries(tools).map(([name, effect]): CurrentTool => ({ name, effect, integration: id })) });
+        if (recipe.rests === true) continue;
         const choice = chosenOf({ compiled }, recipe);
         if (choice?.runs !== "current") yield* Effect.logWarning(`The private recipe of ${id} no longer loads. ${choice === undefined ? "The public one takes its place, if there is one" : "The one before it takes its place"}.`);
         if (choice === undefined) continue;
