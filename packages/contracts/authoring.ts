@@ -46,6 +46,7 @@ export const AuthorNext = Schema.Struct({
   after: Schema.optionalKey(AttemptId),
   until: Schema.optionalKey(Schema.DateTimeUtcFromString),
   read: Schema.optionalKey(Schema.Literal("storage show")),
+  otherwise: Schema.optionalKey(Schema.Literal("disconnect_and_record_without_account")),
 });
 
 export type AuthorNext = typeof AuthorNext.Type;
@@ -58,6 +59,7 @@ export const AuthorCause = Schema.TaggedUnion({
   OriginDenied: {},
   SessionChanged: {},
   SessionUnavailable: {},
+  AccountIdentityUnverified: {},
   SignedOut: {},
   TargetMissing: { found: count },
   TargetCovered: {},

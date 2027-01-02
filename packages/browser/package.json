@@ -9,6 +9,7 @@
   },
   "exports": {
     "./address-gate": "./page/gate.ts",
+    "./authoring/names": "./authoring/names.ts",
     "./authoring/names-only": "./authoring/names-only.ts",
     "./authoring/reconciliation": "./authoring/reconciliation.ts",
     "./authoring/recorder": "./authoring/recorder.ts",

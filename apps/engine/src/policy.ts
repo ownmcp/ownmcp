@@ -30,7 +30,7 @@ export const principalFor = (caller: Caller): Result.Result<Principal, GrantDeni
   }
 };
 
-const grantedOf = (acting: Granted): GrantPrincipal => {
+export const grantedOf = (acting: Granted): GrantPrincipal => {
   switch (acting._tag) {
     case "desktop":
       return { entry: "desktop" };

@@ -107,6 +107,7 @@ const nextOf = (cause: AuthorCause): AuthorNext => {
     case "ActionWithheld":
     case "AccountPaused":
     case "SessionUnavailable":
+    case "AccountIdentityUnverified":
     case "StoreRefused":
     case "PasswordField":
       return { kind: "ask_the_user" };

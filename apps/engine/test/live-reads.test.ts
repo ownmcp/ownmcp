@@ -150,6 +150,8 @@ describe("the watch over the requests of an account", () => {
     const lease = AccountLease.of({
       leaseOf: () => ({ acquire: () => Effect.never }),
       window: () => Effect.never,
+      recording: () => Effect.never,
+      siteRecording: () => Effect.never,
       identify: (account, given) => Effect.suspend(() => (pauses.push(given), Effect.fail(new SessionUnavailable({ account })))),
       forget: () => Effect.void,
       rest: () => Effect.void,
@@ -194,6 +196,7 @@ describe("the watch over the commands to Chrome", () => {
             "Page.createIsolatedWorld": () => ({ executionContextId: 3 }),
           };
           const chrome: Generation = {
+            connection: {},
             pid: 1,
             directory: "",
             crashDumps: "",

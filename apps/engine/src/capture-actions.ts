@@ -3,8 +3,9 @@ import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { grantDenied } from "@ownmcp.dev/core/grant";
 import type { OwnerSummary } from "@ownmcp.dev/mirror/capture";
 import type { CaptureSelection } from "@ownmcp.dev/mirror/fence";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { AccountData } from "./account-data.ts";
+import { Authoring } from "./authoring.ts";
 import { Principal } from "./profiles.ts";
 
 const oneOwner: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "Name an account or a site, one of them per call." }], paths: ["/site"] };
@@ -30,7 +31,8 @@ export const deleteCaptures = (request: CaptureDelete) =>
     if (request.account !== undefined && request.site !== undefined) return yield* Effect.fail(oneOwner);
     const { captureOwners, eraseCaptures } = yield* AccountData;
     const owner = ownerOf(request);
-    const cause = owner === undefined ? undefined : yield* eraseCaptures(owner);
+    const authoring = yield* Effect.serviceOption(Authoring);
+    const cause = owner === undefined ? undefined : yield* Option.match(authoring, { onNone: () => eraseCaptures(owner), onSome: ({ deleting }) => deleting(owner, eraseCaptures(owner)) });
     const owners = shownOwners(yield* captureOwners);
     return { deletion: owner === undefined ? null : cause === undefined ? { result: "erased" } : { result: "held", cause }, owners } satisfies CaptureDeletion;
   });
