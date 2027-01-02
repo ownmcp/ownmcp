@@ -132,22 +132,35 @@ describe("an address at home", () => {
   });
 
   const site = SiteAddress.make("https://home.example");
-  const plainSite = SiteAddress.make("http://home.example");
+  const plain = SiteAddress.make("http://home.example");
+
+  test.each([
+    ["https://a.example", undefined, [here], true],
+    ["https://a.example", undefined, [here, "0.0.0.0"], true],
+    ["https://a.example", undefined, [here, outside[0]], false],
+    ["http://home.example", plain, [outside[0]], false],
+    ["http://home.example", plain, [here], false],
+  ] as const)("is told for %s at %p with the answer %p: %p", async (address, place, answers, isTold) => {
+    let told = 0;
+    await hostsOf(address, { site: place === undefined ? undefined : { address: place, isNear: true }, lookup: to(answers), connect: () => new net.Socket(), waitMillis: 100, onLocal: () => (told += 1) });
+    expect(told > 0).toBe(isTold);
+  });
+
   const publicly = [outside[0]];
   const nearby = ["192.168.1.2"];
   const cells: readonly (readonly [string, SiteAddress, boolean, boolean, boolean])[] = [
     ["https://home.example/a", site, false, true, false],
     ["wss://home.example/a", site, false, true, false],
-    ["http://home.example/a", plainSite, false, false, false],
-    ["ws://home.example/a", plainSite, false, false, false],
+    ["http://home.example/a", plain, false, false, false],
+    ["ws://home.example/a", plain, false, false, false],
     ["https://home.example/a", site, true, true, true],
     ["wss://home.example/a", site, true, true, true],
-    ["http://home.example/a", plainSite, true, false, true],
-    ["ws://home.example/a", plainSite, true, false, true],
+    ["http://home.example/a", plain, true, false, true],
+    ["ws://home.example/a", plain, true, false, true],
     ["https://else.example/a", site, true, true, false],
     ["https://home.example:8443/a", site, true, true, false],
     ["http://home.example/a", site, true, false, false],
-    ["http://else.example/a", plainSite, true, false, false],
+    ["http://else.example/a", plain, true, false, false],
   ];
   test.each(cells)("%s beside %s, confirmed: %p, takes a public one: %p, one at home: %p", async (address, place, isNear, takesPublic, takesNear) => {
     const takes = async (answers: readonly string[]) => (await hostsOf(address, { site: { address: place, isNear }, lookup: to(answers) })) !== "refused";
