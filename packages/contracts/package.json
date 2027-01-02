@@ -27,6 +27,7 @@
     "./result": "./result.ts",
     "./schedule": "./schedule.ts",
     "./settings": "./settings.ts",
+    "./shown-text": "./shown-text.ts",
     "./storage": "./storage.ts",
     "./tailscale": "./tailscale.ts",
     "./unlisted": "./unlisted.ts"
