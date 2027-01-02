@@ -271,11 +271,17 @@ describe("whether a path answers", () => {
     expect({ hanging: hanging.includes(true), healthy, back: await Promise.race([back.then(() => true), Bun.sleep(4000).then(() => false)]), helpers }).toEqual({ hanging: false, healthy: true, back: true, helpers: 1 });
   });
 
-  test("one helper answers for a file, a missing file, a folder and a missing folder", async () => {
+  test("one helper answers for a file, a missing file, a folder, a missing folder, a forbidden file and a link to itself", async () => {
     const root = scratch("reach");
     const file = path.join(root, "settings ü 1.json");
     fs.writeFileSync(file, "{}");
-    const paths = [file, path.join(root, "missing.json"), root, path.join(root, "none", "missing.json")];
+    const [forbidden, loop] = [path.join(root, "forbidden.json"), path.join(root, "loop.json")];
+    const onPosix = process.platform === "win32" ? [] : [forbidden, loop];
+    if (onPosix.length > 0) {
+      fs.writeFileSync(forbidden, "{}", { mode: 0o000 });
+      fs.symlinkSync(loop, loop);
+    }
+    const paths = [file, path.join(root, "missing.json"), root, path.join(root, "none", "missing.json"), path.join(file, "below.json"), ...onPosix];
     const answered: Array<string> = [];
     await new Promise<void>((resolve) => {
       const helper = helperOf(child)({
@@ -288,5 +294,12 @@ describe("whether a path answers", () => {
       });
     });
     expect(answered.toSorted()).toEqual(paths.toSorted());
+  });
+
+  test.skipIf(process.platform === "win32")("an error that says nothing about the file is no answer, and the helper goes on", async () => {
+    const root = scratch("no-answer");
+    const reach = makeReach(helperOf(child), { wait: 500 });
+    const unknown = await run(reach.answers(path.join(root, "a".repeat(300))));
+    expect({ unknown, missing: await run(reach.answers(path.join(root, "missing.json"))) }).toEqual({ unknown: false, missing: true });
   });
 });

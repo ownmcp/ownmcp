@@ -9,7 +9,7 @@ import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Schedule, Schema } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";
-import { claudeOn, configuratorIn, definition, destinationIn, installationOf, installExtension, installVendor, type Options, prepareDirectory, readOnlySettingsIn, reconcileIn, type Root, rootIn, undoIn, vendorCalls } from "../test/configurator-fixture.ts";
+import { claudeOn, configuratorIn, definition, destinationIn, installationOf, installExtension, installVendor, type Options, prepareDirectory, readOnlySettingsIn, type Root, rootIn, undoIn, vendorCalls } from "../test/configurator-fixture.ts";
 import { noEdit } from "../test/grants.ts";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
@@ -265,6 +265,19 @@ describe("client connect", () => {
       expect(seen).toEqual({ otherEntries: [{ client: "claude-code", entry: "changed" }], kept: text });
     });
 
+    test("still names the assistant of a profile of its own after the disconnect", async () => {
+      const { where } = shared("shared-named", ["codex-cli"]);
+      const named = await onDevice(where, (client) =>
+        Effect.gen(function* () {
+          yield* onWork(client, ["codex-cli"]);
+          yield* client["client undo"]({ client: "codex-cli" });
+          const { profiles } = yield* client["client list"]({});
+          return profiles.flatMap(({ id, disconnected, programs }) => (id === "work" ? [{ disconnected, programs }] : []));
+        }),
+      );
+      expect(named).toEqual([{ disconnected: true, programs: ["codex-cli"] }]);
+    });
+
     test.each([
       ["no longer has an entry", "", []],
       ["still has its entry", "startup_timeout_sec = 30\n", ["codex-cli"]],
@@ -280,7 +293,7 @@ describe("client connect", () => {
           return { again: Result.isFailure(again) ? again.failure : again.success.state, programs: profiles.find(({ id }) => id === "work")?.programs };
         }),
       );
-      expect(seen).toEqual(returning.length === 0 ? { again: "applied", programs: ["claude-code"] } : { again: expect.objectContaining({ profile: { id: "work", returning, unread: [] } }), programs: ["codex-cli"] });
+      expect(seen).toEqual(returning.length === 0 ? { again: "applied", programs: ["claude-code"] } : { again: expect.objectContaining({ profile: { id: "work", returning, unread: [] } }), programs: ["claude-code", "codex-cli"] });
     });
 
     test("ends the access of an assistant that got it back with its old entry, also when nobody can read its settings", async () => {
@@ -493,7 +506,7 @@ describe("client connect", () => {
       expect(seen).toEqual({ _tag: "ConfigUnreadable", during: { access: [...access], state: "not_answering" }, after: { access: [...access], state }, again: "already_registered", then: { access: ["open"], state: "valid" } });
     });
 
-    test("names the entry at the new place after a disconnect that a crash stopped at the old one", async () => {
+    test("ends at the old place after a crash, and names the entry at the new one", async () => {
       const { where, fileOf } = shared("shared-crash", ["claude-code"]);
       await onDevice(where, (client) => onWork(client, ["claude-code"]));
       const later = movedTo(where, "CLAUDE_CONFIG_DIR");
@@ -501,9 +514,8 @@ describe("client connect", () => {
       fs.copyFileSync(fileOf("claude-code"), file);
       const crash = (point: Point) => (point === "undo:intent" ? Effect.die(new Error("crash")) : Effect.void);
       await expect(undoIn(later, "claude-code", { reached: crash })).rejects.toThrow("crash");
-      await reconcileIn(later);
-      const answer = await onDevice(later, (client) => client["client undo"]({ client: "claude-code" }));
-      expect(answer).toEqual(expect.objectContaining({ state: "unresolved", destination: fileOf("claude-code"), step: { kind: "remove", key: "mcpServers.ownmcp", after: expect.any(String) }, alsoThere: [expect.objectContaining({ destination: file })] }));
+      const answer = await Effect.runPromise(Effect.scoped(Effect.flatMap(configuratorIn(later), ({ reconcile, undo }) => Effect.andThen(reconcile, undo({ client: definition("claude-code") })))));
+      expect({ answer, old: textIn(fileOf("claude-code")) }).toEqual({ answer: expect.objectContaining({ state: "client_managed", destination: file }), old: null });
     });
 
     test("names our entry at the new place beside a changed one at the old place", async () => {
