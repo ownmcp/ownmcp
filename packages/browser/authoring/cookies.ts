@@ -63,6 +63,7 @@ const Sent = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String
 
 interface Step {
   readonly host: string | undefined;
+  readonly folder: string | undefined;
   isTold: boolean;
 }
 
@@ -112,9 +113,18 @@ const clears = (headers: Readonly<Record<string, string>>) => Object.entries(hea
 
 const hostOf = (address: string) => (URL.canParse(address) ? new URL(address).hostname : undefined);
 
+const folderOf = (address: string) => {
+  const { protocol, pathname } = URL.parse(address) ?? { protocol: "", pathname: "" };
+  return /^https?:$/u.test(protocol) ? pathname.slice(0, Math.max(pathname.lastIndexOf("/"), 1)) : undefined;
+};
+
 const bareDomain = (domain: string) => domain.replace(/^\./u, "").toLowerCase();
 
 const isSentTo = (domain: string, host: string) => host === bareDomain(domain) || (domain.startsWith(".") && host.endsWith(`.${bareDomain(domain)}`));
+
+const websiteOf = (host: string) => (/(?:^|\.)\d+$|:/u.test(host) ? host : host.split(".").slice(-2).join("."));
+
+const isOneWebsite = (one: string, other: string) => websiteOf(bareDomain(one)) === websiteOf(bareDomain(other));
 
 const isAround = (at: number, { from, at: until }: Pick<StoreChange, "from" | "at">, within = sameMoment) => at >= from - within && at <= until + within;
 
@@ -128,6 +138,15 @@ const explains = (told: Placed, change: StoreChange) =>
   (told.domain === undefined || told.domain === "" ? told.host === undefined || told.host === change.domain : bareDomain(told.domain) === bareDomain(change.domain)) &&
   (told.path?.startsWith("/") !== true || told.path === change.path) &&
   isAround(told.at, change);
+
+const distance = (at: number, { from, at: until }: StoreChange) => Math.max(from - at, at - until, 0);
+
+const explainedBy = (told: Placed, changes: ReadonlyArray<StoreChange>) => {
+  const fitting = changes.filter((change) => explains(told, change));
+  const nearest = Math.min(...fitting.map((change) => distance(told.at, change)));
+  const first = fitting.find((change) => distance(told.at, change) === nearest);
+  return fitting.filter((change) => change === first || change.isRenewal);
+};
 
 const linesIn = (headers: Readonly<Record<string, string>>) =>
   Object.entries(headers)
@@ -228,7 +247,10 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
     if (before === undefined) chain.isLate = sent.redirectResponse !== undefined;
     if (before !== undefined && sent.redirectResponse !== undefined) before.isTold = sent.redirectHasExtraInfo !== false;
     if (sent.request.isSameSite === true && event.sessionId === page) visits(sent.request.url);
-    steps.push({ host: hostOf(sent.request.url), isTold: true });
+    const folder = folderOf(sent.request.url);
+    const isKept = folder === undefined || room.take(folder.length);
+    if (!isKept) isWhole = false;
+    steps.push({ host: hostOf(sent.request.url), folder: isKept ? folder : undefined, isTold: true });
   };
 
   const responded = (event: Event) => {
@@ -301,7 +323,8 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
       const told = placesIn(chain, messages);
       return messages.flatMap((found, index) => {
         const occurrence = told[index];
-        return found.map((one): Placed => ({ asking: occurrence === undefined ? undefined : { session, request, occurrence }, host: steps[occurrence ?? -1]?.host, ...one }));
+        const { host, folder } = steps[occurrence ?? -1] ?? {};
+        return found.map((one): Placed => ({ asking: occurrence === undefined ? undefined : { session, request, occurrence }, host, ...one, ...(folder === undefined || one.path?.startsWith("/") === true ? {} : { path: folder }) }));
       });
     });
   };
@@ -316,15 +339,17 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
     });
   };
 
-  const isCompared = () => isHeard && store.isCompared() && dropped === 0;
+  const isCompared = () => isHeard && isWhole && store.isCompared() && dropped === 0;
 
   const list = (): ReadonlyArray<CookieSeen> => {
     const told = [...chains.values()].flatMap(cookiesIn);
     if (!isCompared()) return told;
     const cleared = [...chains.values()].flatMap(clearedIn);
-    const unexplained = store.changes().filter((change) => [...hosts].some((host) => isSentTo(change.domain, host)) && !told.some((one) => explains(one, change)));
+    const changes = store.changes();
+    const explained = new Set(told.flatMap((one) => explainedBy(one, changes)));
+    const unexplained = changes.filter((change) => !explained.has(change) && [...hosts].some((host) => isSentTo(change.domain, host)));
     const found = withOneRenewal(unexplained).map(({ isOfLastWindow, isRenewal: _, place: __, ...change }): CookieSeen => {
-      const by = change.change === "deleted" ? cleared.find(({ at, host }) => isSentTo(change.domain, host) && isAround(at, change)) : undefined;
+      const by = change.change === "deleted" ? cleared.find(({ at, host }) => isOneWebsite(change.domain, host) && isAround(at, change)) : undefined;
       if (by !== undefined) return { ...change, by: "reply", asking: by.asking };
       return { ...change, ...(isOfLastWindow && closings.some((at) => isAround(at, change, sameLook)) ? { by: "browser", reasons: ["LastWindowClosed"] } : {}), asking: undefined };
     });

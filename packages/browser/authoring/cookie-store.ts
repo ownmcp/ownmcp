@@ -37,10 +37,12 @@ const isOfWindow = ({ expires }: Stored) => expires <= 0;
 
 const isOver = ({ expires }: Stored, now: number) => expires > 0 && expires * 1000 <= now;
 
+const longestGap = 1_000;
+
 export const makeCookieStore = (room: Room, noted: (cookie: Pick<Stored, "name" | "value">) => unknown): CookieStore => {
   const changes: Array<StoreChange> = [];
   let before: ReadonlyMap<string, Stored> | undefined;
-  let [from, isWhole, isFirstRead, isLastRead] = [0, true, true, false];
+  let [from, isWhole, hasGap, isFirstRead, isLastRead] = [0, true, false, true, false];
 
   const changed = (change: StoreChange["change"], cookie: Stored, now: number, seen: Partial<Pick<StoreChange, "by" | "isOfLastWindow" | "isRenewal">> = {}) => {
     const { name, value, domain, path, expires, httpOnly } = cookie;
@@ -59,6 +61,7 @@ export const makeCookieStore = (room: Room, noted: (cookie: Pick<Stored, "name" 
         if (before === undefined) isFirstRead = false;
         return;
       }
+      if (before !== undefined && now - from > longestGap) hasGap = true;
       listed.cookies.forEach(noted);
       const after = new Map(listed.cookies.map((cookie) => [placeOf(cookie), cookie]));
       const isLastWindow = !listed.cookies.some(isOfWindow);
@@ -76,7 +79,7 @@ export const makeCookieStore = (room: Room, noted: (cookie: Pick<Stored, "name" 
     },
     changes: () => changes,
     isRead,
-    isCompared: () => isWhole && isRead(),
+    isCompared: () => isWhole && !hasGap && isRead(),
     stop: () => {
       before = undefined;
       changes.length = 0;

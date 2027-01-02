@@ -45,13 +45,12 @@ export const cookieIn = (value: string, sent: ReadonlyArray<CookieSent>): Told |
   const [opening = ""] = scheme.exec(value) ?? [];
   const wanted = value.slice(opening.length);
   if (wanted.length < linkedFrom) return undefined;
-  const found = new Map<string, CookieForm>();
-  for (const cookie of sent) {
-    const form = formOf(cookie.value, wanted);
-    if (form !== undefined) found.set(cookie.name, form);
-  }
-  const [told] = found;
-  return told === undefined || found.size > 1 ? undefined : { scheme: opening, cookie: told[0], form: told[1] };
+  const readable = new Map(sent.toReversed().map(({ name, value: kept }) => [name, kept]));
+  const found = [...readable].flatMap(([cookie, kept]) => {
+    const form = formOf(kept, wanted);
+    return form === undefined ? [] : [{ scheme: opening, cookie, form }];
+  });
+  return found.length > 1 ? undefined : found[0];
 };
 
 export const isSimple = (name: string, value: string, cookies: ReadonlySet<string>) =>
