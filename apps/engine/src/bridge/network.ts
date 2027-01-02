@@ -28,7 +28,7 @@ const named = <A extends Response | WebSocket>(made: A, { href }: URL): A => Obj
 
 const nextOf = ({ method, body }: Sent, status: number, address: string): Sent => ((status === 303 && method !== "HEAD") || (method === "POST" && status < 303) ? { method: "GET", body: null, address } : { method, body, address });
 
-export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: SiteAddress | undefined, reach: Reach = ({ href }) => Promise.resolve({ href })): Network => {
+export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: SiteAddress | undefined, reach: Reach): Network => {
   const allowed = (method: string, address: string, protocols: ReadonlySet<string>) => {
     if (!protocols.has(URL.parse(address)?.protocol ?? "") || !allowsRequest(requests, { method, address, ...(site === undefined ? {} : { site }) })) throw new RequestRefused({ origin: URL.parse(address)?.origin ?? "null" });
     return new URL(address);

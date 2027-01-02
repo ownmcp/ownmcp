@@ -11,7 +11,7 @@ import type { CheckedWasm } from "./loader.ts";
 import { folderBridge } from "./folder-bridge.ts";
 import { limits } from "./limits.ts";
 import { networkOf } from "./network.ts";
-import type { Reach } from "./reach.ts";
+import { type Reach, reachOf } from "./reach.ts";
 import { resolveInside } from "./resolution.ts";
 import { makeServing } from "./serving.ts";
 import { makeSigning, serviceFailure, unproven } from "./signing.ts";
@@ -160,14 +160,18 @@ const proven = (signing: Effect.Effect<ProvenIdentity, unknown, Scope.Scope>) =>
     endWith(Exit.isSuccess(end) ? { _tag: "Proven", identity: end.value } : unproven(end.cause));
   });
 
-type Asked = { readonly sites: Queue.Queue<SiteAddress>; isBusy: boolean };
+type Placed = { readonly site?: SiteAddress; readonly isNear?: true };
+
+const networkFor = (capabilities: Capabilities, { site, isNear }: Placed, reach = reachOf(site === undefined ? {} : { site: { address: site, isNear: isNear === true } })) => networkOf(capabilities, site, reach);
+
+type Asked = { readonly sites: Queue.Queue<Placed & { readonly site: SiteAddress }>; isBusy: boolean };
 
 const checking = ({ capabilities, checkSite }: Bridge, asked: Asked, reach: Reach | undefined) =>
   Effect.gen(function* () {
     if (checkSite === undefined) return yield* new Fault({ reason: "library" });
     for (;;) {
-      const site = yield* Queue.take(asked.sites);
-      const outcome = yield* Effect.catchIf(checkSite(site, networkOf(capabilities, site, reach)), ChatError.isChatError, (error) => Effect.succeed({ _tag: "Unanswered" as const, ...serviceFailure(error) }));
+      const asking = yield* Queue.take(asked.sites);
+      const outcome = yield* Effect.catchIf(checkSite(asking.site, networkFor(capabilities, asking, reach)), ChatError.isChatError, (error) => Effect.succeed({ _tag: "Unanswered" as const, ...serviceFailure(error) }));
       asked.isBusy = false;
       send({ _tag: "Site", outcome });
     }
@@ -187,12 +191,12 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
       });
 
     if (purpose._tag === "CheckSites") {
-      const asked: Asked = { sites: yield* Queue.unbounded<SiteAddress>(), isBusy: false };
+      const asked: Asked = { sites: yield* Queue.unbounded<Placed & { readonly site: SiteAddress }>(), isBusy: false };
       const receive = (frame: Talk) =>
         Effect.suspend(() => {
           if (frame._tag !== "CheckSite" || asked.isBusy) return unexpected;
           asked.isBusy = true;
-          return Effect.asVoid(Queue.offer(asked.sites, frame.site));
+          return Effect.asVoid(Queue.offer(asked.sites, frame));
         });
       yield* Effect.forkScoped(received(input, receive, ending));
       yield* asFault(Effect.scoped(untilEnding(Effect.flatMap(opened({ directory: process.cwd(), assets: purpose.assets }), (bridge) => checking(bridge, asked, reach)))));
@@ -210,7 +214,7 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
     yield* Effect.forkScoped(received(input, receive, ending));
     const working = Effect.gen(function* () {
       const { capabilities, connect, signIn } = yield* opened(folders);
-      const host = { binding, store: serving.store, ...folders, ...networkOf(capabilities, site, reach), ...(site === undefined ? {} : { site }) };
+      const host = { binding, store: serving.store, ...folders, ...networkFor(capabilities, purpose, reach), ...(site === undefined ? {} : { site }) };
       if (signing === undefined) yield* serving.serve(writableOn(binding.route, capabilities, yield* connect(host, [])));
       else yield* proven(signIn(host, signing.signIn));
       return yield* Effect.never;
