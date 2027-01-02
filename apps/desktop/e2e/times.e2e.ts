@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
-import { account, enroll, heldReplies, lists, release, reread, set } from "./accounts.ts";
+import { account, enroll, heldReplies, holdListAheadOf, lists, release, reread, set } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 import { schedules } from "./schedules.ts";
@@ -264,9 +264,7 @@ test.describe("the section", () => {
     const { only, section } = await open(page, schedules.open);
     await only.focus();
     await settle(page);
-    await set(page, { holding: ["account list"] });
-    await reread(page);
-    await expect.poll(() => heldReplies(page)).toBe(1);
+    await holdListAheadOf(page, "schedule show");
     await enroll(page, [alex("disconnected")]);
     await set(page, { holding: [] });
     await release(page);

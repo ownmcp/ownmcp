@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import type { MockedShell } from "./ipc.ts";
 
@@ -33,3 +33,18 @@ export const heldReplies = (page: Page) => page.evaluate(() => window.ownmcpShel
 export const release = (page: Page, tag?: string) => page.evaluate((only) => window.ownmcpShell.release(only), tag);
 
 export const lists = (page: Page) => page.evaluate(() => window.ownmcpShell.requests.filter((sent) => sent === "account list").length);
+
+export const holdListAheadOf = (page: Page, own: "limit show" | "schedule show") => {
+  const asked = () => page.evaluate((own) => window.ownmcpShell.requests.filter((sent) => sent === own).length, own);
+  const isAhead = async () => {
+    const before = await asked();
+    await set(page, { holding: ["account list"] });
+    await reread(page);
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    if ((await asked()) === before) return true;
+    await set(page, { holding: [] });
+    await release(page);
+    return false;
+  };
+  return expect.poll(isAhead).toBe(true);
+};
