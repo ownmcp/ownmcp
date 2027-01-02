@@ -136,7 +136,7 @@ const look = ({ around, collapsed, fits, hitAt, isSeen, rootsIn, seenIn }: Sight
     }
     return { spot: missed };
   };
-  const shapeOf = ({ form: seen, ...rest }: Standing) => JSON.stringify(isFilling ? [rest, seen?.fields.map(({ label, kind }) => [label, kind])] : [rest, seen]);
+  const shapeOf = ({ form: seen, ...rest }: Standing) => JSON.stringify(isFilling ? [rest, seen?.fields.map(({ label, kind }) => [label, kind])] : [rest, seen], (name, value: unknown) => (name === "element" ? undefined : value));
   const { spot, element } = aimed(wantedOnes());
   const inDialogs = course.dialogs.flatMap((dialog) => {
     const root = form.rootOf(dialog);

@@ -67,7 +67,7 @@ const FormLooked = Schema.Struct({
   boxes: Schema.Array(Schema.Boolean),
   unseen: Schema.Array(FieldLooked),
   ticksUnseen: Schema.Boolean,
-  codes: Schema.Array(Schema.Struct({ key: Schema.String, name: Schema.String, label: Schema.String, labels: Schema.Array(Schema.String), value: Schema.String, shown: Schema.String })),
+  codes: Schema.Array(Schema.Struct({ element: Schema.Number, key: Schema.String, name: Schema.String, label: Schema.String, labels: Schema.Array(Schema.String), value: Schema.String, shown: Schema.String })),
   nexts: Schema.Number,
   submits: Schema.Number,
   text: Schema.String,
@@ -94,6 +94,8 @@ type Looked = typeof Looked.Type;
 const Verdict = Schema.Literals(["none", "begun", "clicked", "stopped", "cut", "missed", "gone"]);
 
 const folded = (text: string) => text.normalize("NFKC").trim().replaceAll(/\s+/gu, " ").toLowerCase();
+
+const shapeOf = (seen: object | undefined) => JSON.stringify(seen, (name, value: unknown) => (name === "element" ? undefined : value));
 
 const same = (left: string, right: string) => folded(left) !== "" && folded(left) === folded(right);
 
@@ -132,7 +134,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
     if (refusal !== undefined) return ended({ kind: "status", ...refusal });
     if (!landsOn({}, url, pathname) && !landsOn(press, url, pathname)) return refused("elsewhere");
     if (!takesLanguage(press, language)) return refused("language");
-    if (forms.length > 1 || (!isAwaited && (asks || (kept !== undefined && JSON.stringify(form) !== kept)))) return refused("changed");
+    if (forms.length > 1 || (!isAwaited && (asks || (kept !== undefined && shapeOf(form) !== kept)))) return refused("changed");
     const counts = [...(row === undefined ? [] : [rows]), ...compared.map(({ seen }) => seen)];
     if (counts.some((count) => count !== 1)) return refused(isAccepted || counts.some((count) => count > 1) ? "changed" : "absent");
     if (!compared.every(({ text }, index) => same(text, compare[index]?.value ?? ""))) return refused(isAccepted ? "changed" : "differs");
@@ -172,7 +174,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
     for (;;) {
       const seen = yield* look(wanted);
       const now = yield* Clock.currentTimeMillis;
-      const shape = JSON.stringify(seen);
+      const shape = shapeOf(seen);
       const asks = seen === undefined ? firsts : begun(seen.loaderId).firsts;
       if (asks > firsts) since = asked = now;
       firsts = asks;
@@ -267,7 +269,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
       typed,
       chosen: (label, option) => Effect.andThen(unpaused, acted({ label, option })),
       left: acted("leave"),
-      kept: (form) => Effect.sync(() => void (kept = JSON.stringify(form))),
+      kept: (form) => Effect.sync(() => void (kept = shapeOf(form))),
     },
     press.effect === "read" ? undefined : (answers ?? {}),
     keepsBox === true,

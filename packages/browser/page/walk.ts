@@ -90,7 +90,8 @@ export const walked = <E>({ changed, several, look, settled, pressed, typed, cho
     const given = new Map(entries.toReversed().map((entry) => [entry.name, entry]));
     const isReading = answers === undefined;
     const rewritten: Array<FormField> = [];
-    const told = new Map<string, string>();
+    const met = new Map<number, CodeSeen>();
+    const told = new Map<number, string>();
 
     const formIn = (looked: Looked | undefined) => looked?.standing.form;
     const settledForm = (isLast = false) => Effect.flatMap(settled(isLast), (looked) => {
@@ -223,10 +224,11 @@ export const walked = <E>({ changed, several, look, settled, pressed, typed, cho
       if (known.some(({ label }) => all.some((field) => folded(field.label) === folded(label)))) return yield* changed;
       const step: { readonly fields: ReadonlyArray<FormField>; readonly form: FormSeen } = isReading ? { fields: withCodes(known, known.map(shownAs), form, (code) => [asAnswered(code)]), form } : yield* answered(form, known);
       all.push(...step.fields);
-      for (const { key, value } of codesBeside(step.form)) if (value !== "" || told.has(key)) told.set(key, value);
+      for (const code of step.form.codes) met.set(code.element, code);
+      for (const { element, value } of codesBeside(step.form)) if (value !== "" || told.has(element)) told.set(element, value);
       if (step.form.submits === 1) {
-        if (!step.form.unseen.every(isTold) || step.form.codes.some(({ key, value }) => told.has(key) && value !== told.get(key)) || (!isReading && !isKept && step.form.ticksUnseen)) return yield* changed;
-        for (const code of step.form.codes) if (code.value !== "" && !told.has(code.key)) all.push(asAnswered({ ...code, label: unused(code.label) }));
+        if (!step.form.unseen.every(isTold) || step.form.codes.some(({ element, value }) => told.has(element) && value !== told.get(element)) || (!isReading && !isKept && step.form.ticksUnseen)) return yield* changed;
+        for (const code of met.values()) if (code.value !== "" && !told.has(code.element)) all.push(asAnswered({ ...code, label: unused(code.label) }));
         const unknown = entries.flatMap((entry): ReadonlyArray<FormField> => (given.get(entry.name) === entry && all.some(({ label }) => folded(label) === entry.name) ? [] : [{ label: entry.label, kind: "text", required: false, problem: "unknown_field" }]));
         all.push(...unknown);
         yield* kept(step.form);

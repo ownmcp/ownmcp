@@ -30,6 +30,7 @@ interface Written {
 type Style = { readonly display: string; readonly visibility: string; readonly opacity: string; readonly content: string };
 
 declare const document: Root;
+declare const globalThis: { ownmcpFields?: { readonly numbers: WeakMap<object, number>; last: number } };
 declare const Event: new (type: string, options: { readonly bubbles: true; readonly composed: true }) => object;
 declare const getComputedStyle: (element: object, part?: "::before" | "::after") => Style;
 
@@ -42,6 +43,7 @@ export type FieldSeen = {
 };
 
 export type CodeSeen = {
+  readonly element: number;
   readonly key: string;
   readonly name: string;
   readonly label: string;
@@ -259,6 +261,12 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
     };
     const isOwnField = (element: Control) => element.localName.includes("-") && !isOwnButton(element) && isPresent(element) && (attribute(element, "name") !== "" || !all.some((control) => element.contains(control)));
     const isInnerField = (control: Control, host: Found | undefined) => !buttons.has(control.type) && isPresent(host) && (isFilled(control) || control.checkVisibility());
+    const numberOf = (control: Control) => {
+      const known = (globalThis.ownmcpFields ??= { numbers: new WeakMap(), last: 0 });
+      const number = known.numbers.get(control) ?? (known.last += 1);
+      known.numbers.set(control, number);
+      return number;
+    };
     const codes = () => {
       const hidden = [...([...form.querySelectorAll(fields)] as unknown as ReadonlyArray<Control>).filter((control) => !isOff(control)), ...outerOnes].filter((control) => isCode(control) && questionOf(control) !== undefined);
       const nameOf = ({ name, id }: Control) => [name, id, "hidden"].find((text) => text !== "") ?? "";
@@ -272,7 +280,7 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
         const labels = groups.filter((group) => group.question === question).map((group) => fieldOf(group).label);
         const unseen = unseenGroups.find((group) => question !== undefined && group.question === question && isShownBy(question, group));
         const title = labels[0] ?? labelOf(titleOf(unseen ?? { type: control.type, place: question, question, members: [control] }));
-        return { key: `${name} ${before.length}`, name, label: `${title === "" ? "" : `${title}: `}${name}${inQuestion === 0 ? "" : ` ${inQuestion + 1}`}`, labels, value, shown: value };
+        return { element: numberOf(control), key: `${name} ${before.length}`, name, label: `${title === "" ? "" : `${title}: `}${name}${inQuestion === 0 ? "" : ` ${inQuestion + 1}`}`, labels, value, shown: value };
       });
     };
     const ticks = ([...form.querySelectorAll(`input[type="checkbox"]`)] as unknown as ReadonlyArray<Control>).filter(isBox).flatMap((control) => [...within(control), ...handlesOf(control)]);

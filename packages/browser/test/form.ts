@@ -702,6 +702,52 @@ describe("a form of another make", () => {
     expect([seen.label, seen.fields.map(({ label, problem }) => [label, problem]), seen.sent]).toEqual(["needs_answers", [["Name", undefined], ["Level", undefined], ["input_6", "not_named"]], []]);
   }, 60_000);
 
+  const leaves = "document.querySelector('#one').remove()";
+
+  const adds = (value: string) => `document.querySelector('#two').insertAdjacentHTML('beforeend', '<div data-question hidden><input type=hidden name=input_6 value=${value}></div>')`;
+
+  const named = (label: string, value: string) => ({ label, kind: "choice", required: false, value, options: [value] }) as const;
+
+  const two = { Name: "Ada", Level: "One" };
+
+  test.each([
+    ["with room around it", leaves, `style="padding:10px"`, [["input_6", "careers"]]],
+    ["that nobody sees", leaves, "hidden", [["input_6", "careers"]]],
+    ["with the name of one in the next step", `${leaves}; ${adds("harbour")}`, "hidden", [["input_6", "careers"], ["input_6 2", "harbour"]]],
+    ["with the name of an empty one in the next step", `${leaves}; ${adds("")}`, "hidden", [["input_6", "careers"]]],
+  ] as const)("names the value of a row in a step that its page takes away, and is sent once the call names it: %s", async (_, more, attributes, codes) => {
+    const fields = steps(more, name + row(attributes));
+    const hidden = codes.map(([label, value]) => named(label, value));
+    const read = await shownForm(fields, reads);
+    expect([read.label, read.fields.slice(2)]).toEqual(["done", hidden]);
+    const unnamed = await shownForm(fields, applies, { answers: two });
+    expect([unnamed.label, unnamed.fields.slice(2), unnamed.sent]).toEqual(["needs_answers", hidden.map((field) => ({ ...field, problem: "not_named" as const })), []]);
+    const wrong = await shownForm(fields, applies, { answers: { ...two, ...Object.fromEntries(codes), input_6: "seaside" } });
+    expect([wrong.label, wrong.fields.slice(2), wrong.sent]).toEqual(["needs_answers", hidden.map((field, index) => (index === 0 ? { ...field, problem: "unknown_option" as const } : field)), []]);
+    expect(await shownForm(fields, applies, { answers: { ...two, ...Object.fromEntries(codes) } })).toMatchObject({ label: "done", fields: [] });
+  }, 120_000);
+
+  test("names a value of its last step although a step that its page took away named the same one", async () => {
+    const fields = steps(`${leaves}; ${adds("careers")}`, inQuestion("Name", `<input id="n"><input type="hidden" name="input_6" value="careers">`));
+    const seen = await shownForm(fields, applies, { answers: { ...two, "Name: input_6": "careers" } });
+    expect([seen.label, seen.fields.slice(1), seen.sent]).toEqual(["needs_answers", [named("Name: input_6", "careers"), expect.objectContaining({ label: "Level" }), { ...named("input_6", "careers"), problem: "not_named" }], []]);
+  }, 60_000);
+
+  test("names a key in a step that its page takes away without its value", async () => {
+    const seen = await shownForm(steps(leaves, `${name}<div data-question hidden><input type="hidden" name="csrf_token" value="b7f2b7f2b7f2b7f2"></div>`), reads);
+    expect(seen.fields.slice(2)).toEqual([named("csrf_token", "[redacted:name]")]);
+  }, 60_000);
+
+  test.each([["another value", "harbour", [named("input_6", "harbour")]], ["no value", "", []]])("gives the row of an earlier step as it stands at the end: %s", async (_, value, hidden) => {
+    const seen = await shownForm(steps(`document.querySelector('#h').value = '${value}'`, name + row("hidden")), reads);
+    expect([seen.label, seen.fields.slice(2)]).toEqual(["done", hidden]);
+  }, 60_000);
+
+  test("is sent while its page draws a hidden field again and again", async () => {
+    const draws = `<script>setInterval(() => { const field = document.querySelector("#h"); field.replaceWith(field.cloneNode()); }, 20)</script>`;
+    expect(await shownForm(name + row("hidden") + draws, applies, { answers: { Name: "Ada", input_6: "careers" } })).toEqual({ label: "done", fields: [], sent: ["?n=Ada&h=careers"] });
+  }, 60_000);
+
   test("is never sent if two buttons submit it", async () => {
     expect(await shownForm(`<label>Name<input id="n"></label><footer><button class="submit">Submit application</button></footer>`, applies, { answers: { Name: "Ada" } })).toEqual({ label: "several", fields: [], sent: [] });
   }, 60_000);
