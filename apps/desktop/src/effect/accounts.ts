@@ -4,7 +4,7 @@ import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { Clock, Effect, Option, type Redacted, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
 import { rereads, waitingText } from "$lib/current.ts";
-import { allowEngineFront, engine, enginePhases, openedEngine, replyToStep, shownCode } from "$lib/shell.ts";
+import { allowEngineFront, engine, enginePhases, installUpdate, openedEngine, replyToStep, shownCode, updates } from "$lib/shell.ts";
 import { listAccountsAndSignIns } from "./access/contract.ts";
 import { adding, answered, asked, begun, cancelling, checkEnded, chosen, cooled, coolsUntil, type FollowEnd, followed, hidden, isStepped, type Known, knownState, lacksIntegration, type Listed, noted, nothingKnown, onlyOffer, opensAtOnce, phaseOf, read, refused, rested, seenAgain, shownLack, shownSignIn, signInOf, type Started, startedBetween, type Target, told, tried, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
 import { forgetEnded } from "./deletion-run.ts";
@@ -54,6 +54,10 @@ export const reading = Stream.mapEffect(rereads, (phase) => {
   if (waitingText(phase) !== null) return change((held) => unread(held, null));
   return phase === "stopped" ? change((held) => unread(held, "stopped")) : readOrTell;
 });
+
+export const followUpdate = Stream.mapEffect(updates, ({ update: { kind } }) => change((held) => ({ ...held, update: kind === "ready" || kind === "installing" ? kind : null })));
+
+export const install = Effect.ignore(Effect.tryPromise(installUpdate));
 
 export const check = Effect.gen(function* () {
   const before = now().registry?.failure;

@@ -35,6 +35,7 @@ export const connectCopy = {
   pauseText: (site: string, time: string) => `${site} asked OwnMCP to slow down until ${time}. Leave the browser window open until then. If you close it earlier, this sign-in ends.`,
   ownPauseText: (site: string, time: string) => `${site} asked OwnMCP to slow down. Leave the browser window open until ${time}. If you close it earlier, this sign-in ends.`,
   pausedText: (site: string) => `You can close the browser window now if you are signed in to ${site} there. OwnMCP then checks your sign-in.`,
+  hereText: "Sign in from this window.",
   contactText: (site: string) => `OwnMCP contacts ${site}. This can take a few seconds.`,
   scanTitle: (site: string) => `Scan with ${site}`,
   typeTitle: (site: string) => `Enter this code in ${site}`,

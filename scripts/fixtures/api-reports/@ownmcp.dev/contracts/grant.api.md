@@ -358,6 +358,7 @@ export const IntegrationList: Schema.Struct<{
     readonly integrations: Schema.$Array<Schema.Struct<{
         readonly auth: Schema.Literals<readonly ["browserSession", "anonymous", "steps"]>;
         readonly newerVersion: Schema.optionalKey<Schema.String>;
+        readonly switchedOff: Schema.optionalKey<Schema.Literal<true>>;
         readonly integration: Schema.String;
         readonly label: Schema.String;
         readonly logo: Schema.String;

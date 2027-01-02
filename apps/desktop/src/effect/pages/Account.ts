@@ -29,7 +29,7 @@ import { Logo } from "../logo.ts";
 import { panel, row, status, texts } from "../panel.ts";
 import { RemovalContent } from "../removal.ts";
 import { AppRoute } from "../routes.ts";
-import { AskSignIn, CheckIntegrations, CopyNewestLink, DismissSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
+import { AskSignIn, CheckIntegrations, CopyNewestLink, DismissSignIn, InstallUpdate, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
 import { StoresNotice } from "../stores-notice.ts";
 import { sharedStores } from "../stores-run.ts";
 import { accountsOpen, areOpen, explainsList, hiddenOf, limitsOpen } from "../stores.ts";
@@ -79,6 +79,7 @@ const AccountMessage = UiSchema.TaggedEnum({
   ClickedTryAgain: { target: Target },
   ClickedDismiss: { target: Target },
   ClickedCheck: {},
+  ClickedInstall: {},
   ClickedCopyLink: {},
   CopiedLink: { done: Schema.Boolean },
   Focused: {},
@@ -254,9 +255,9 @@ const signInRow = (h: Html.H<typeof AccountMessage.Type>, known: Known, account:
 const lackRow = (h: Html.H<typeof AccountMessage.Type>, lack: Lack, site: string, { known, linked, waits }: { readonly known: Known; readonly linked: boolean | null; readonly waits: boolean }) => {
   const { title, text } = lackWords(lack, site, known.version);
   const note = noteOf(known, linked, lack._tag === "SwitchedOff" ? "switchedOff" : "failure");
-  return row(h).key("lack").children(
-    texts(h).attr("role", "status").children(h.p.class("text-sm leading-5 font-medium").children(title), h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children([text, note].filter((part) => part !== null).join(" "))),
-    ...WayButtons(h, waysOf(lack), { trying: waits || known.checking, copied: linked, onCheck: AccountMessage.ClickedCheck(), onCopy: AccountMessage.ClickedCopyLink() }),
+  return row(h).key("lack").class("flex-wrap").children(
+    texts(h).class("basis-56").attr("role", "status").children(h.p.class("text-sm leading-5 font-medium").children(title), h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children([text, note].filter((part) => part !== null).join(" "))),
+    h.div.class("ml-auto flex flex-wrap justify-end gap-2 empty:hidden").children(...WayButtons(h, waysOf(lack, known.update), { trying: waits || known.checking, copied: linked, installs: { runs: known.update === "installing", onPress: AccountMessage.ClickedInstall() }, onCheck: AccountMessage.ClickedCheck(), onCopy: AccountMessage.ClickedCopyLink() })),
   );
 };
 
@@ -369,6 +370,7 @@ export const AccountNoDeps = Html.component({
       ClickedContinue: ({ target }) => $.evolve({}).run(ShowSignIn.make({ target, opener: openers.step(target.account, target.integration) }).pipe(Command.asNoop)),
       ClickedTryAgain: ({ target }) => $.evolve({}).run(StartSignIn.make({ target, opener: openers.step(target.account, target.integration) }).pipe(Command.asNoop)),
       ClickedDismiss: ({ target }) => $.evolve({}).run(DismissSignIn.make({ target }).pipe(Command.asNoop), HtmlCommand.focus(Use, () => AccountMessage.Focused())),
+      ClickedInstall: () => $.evolve({}).run(InstallUpdate.make({}).pipe(Command.asNoop)),
       ClickedCheck: () => $.evolve({ linked: null }).run(CheckIntegrations.make({}).pipe(Command.asNoop)),
       ClickedCopyLink: () => $.evolve({ linked: null }).run(CopyNewestLink.pipe(Command.map((done) => AccountMessage.CopiedLink({ done })))),
       CopiedLink: ({ done }) => $.evolve({ linked: done }),

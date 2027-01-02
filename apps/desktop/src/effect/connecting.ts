@@ -50,6 +50,7 @@ export const Known = Schema.Struct({
   sites: Schema.NullOr(Sites),
   registry: Schema.NullOr(Schema.toType(RegistryShown)),
   version: Schema.NullOr(Schema.String),
+  update: Schema.NullOr(Schema.Literals(["ready", "installing"])),
   checking: Schema.Boolean,
   checked: Schema.NullOr(Schema.Struct({ at: Schema.Number, same: Schema.Boolean })),
   unread: Schema.NullOr(Schema.Union([Schema.Literal("stopped"), CatalogError])),
@@ -67,7 +68,7 @@ export type Listed = { readonly accounts: typeof Accounts.Type; readonly asked: 
 
 export type FollowEnd = { readonly _tag: "Answer"; readonly answer: AccountConnectState } | { readonly _tag: "Failure"; readonly error: CatalogError };
 
-export const nothingKnown: Known = { accounts: null, asked: firstTurn, sites: null, registry: null, version: null, checking: false, checked: null, unread: null, signIns: [], over: [], begins: 0, behind: false, screen: null, left: { opener: "", account: null } };
+export const nothingKnown: Known = { accounts: null, asked: firstTurn, sites: null, registry: null, version: null, update: null, checking: false, checked: null, unread: null, signIns: [], over: [], begins: 0, behind: false, screen: null, left: { opener: "", account: null } };
 
 export type Started = Target & { readonly began: number };
 
@@ -134,7 +135,12 @@ export const shownLack = (known: Known): Lack | null => {
   return held === null ? null : lackBehind(known, held);
 };
 
-export const accountLack = (known: Known, account: AccountList["accounts"][number]): Lack | null => (account.integrationInstalled || !removable(account.state) ? null : lackOf(known, account.integration));
+export const accountLack = (known: Known, account: AccountList["accounts"][number]): Lack | null => {
+  const lack = removable(account.state) ? lackOf(known, account.integration) : null;
+  return account.integrationInstalled && lack?._tag !== "SwitchedOff" ? null : lack;
+};
+
+export const waitsForUpdate = ({ sites }: Pick<Known, "sites">) => (sites ?? []).some(({ switchedOff }) => switchedOff === true);
 
 export const offersWay = (known: Known) => {
   if (known.screen?.of === "sites") return known.registry?.failure !== undefined || listState(known) === "empty";

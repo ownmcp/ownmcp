@@ -3,7 +3,7 @@ import type { Known } from "./connecting.ts";
 
 export type Failure = NonNullable<RegistryShown["failure"]>;
 
-export type Lack = { readonly _tag: "Loading" } | { readonly _tag: "Failed"; readonly failure: Failure | null } | { readonly _tag: "NeedsUpdate" } | { readonly _tag: "SwitchedOff" };
+export type Lack = { readonly _tag: "Loading" } | { readonly _tag: "Failed"; readonly failure: Failure | null } | { readonly _tag: "NeedsUpdate" } | { readonly _tag: "SwitchedOff"; readonly returnsWith: "recipe" | "app" };
 
 type Read = Pick<Known, "sites" | "registry">;
 
@@ -28,10 +28,12 @@ export const asksInSteps = ({ sites, registry }: Read, integration: string) =>
   (sites?.find((held) => held.integration === integration) ?? registry?.integrations.find((held) => held.integration === integration))?.auth === "steps";
 
 export const lackOf = ({ sites, registry }: Read, integration: string): Lack | null => {
+  const site = sites?.find((held) => held.integration === integration);
+  if (site?.switchedOff === true) return { _tag: "SwitchedOff", returnsWith: "app" };
   const entry = registry?.integrations.find((held) => held.integration === integration);
-  if (registry === null || entry?.version !== undefined || sites?.some((held) => held.integration === integration) === true) return null;
+  if (registry === null || entry?.version !== undefined || site !== undefined) return null;
   if (entry?.needsNewerApp === true) return { _tag: "NeedsUpdate" };
-  if (entry?.switchedOff === true) return { _tag: "SwitchedOff" };
+  if (entry?.switchedOff === true) return { _tag: "SwitchedOff", returnsWith: "recipe" };
   return isLoading(registry) ? { _tag: "Loading" } : { _tag: "Failed", failure: registry.failure ?? null };
 };
 
