@@ -64,6 +64,7 @@ enum Step {
     Press(Button),
     Recovery,
     Accounts,
+    Sight,
     Restart,
     Pause,
     Resume,
@@ -118,6 +119,7 @@ fn step(line: &[u8]) -> Option<Step> {
         b"press zoom" => Some(Step::Press(Button::Zoom)),
         b"recovery" => Some(Step::Recovery),
         b"accounts" => Some(Step::Accounts),
+        b"sight" => Some(Step::Sight),
         b"invoke restart" => Some(Step::Restart),
         b"pause" => Some(Step::Pause),
         b"resume" => Some(Step::Resume),
@@ -225,6 +227,7 @@ fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
         Step::Press(button) => on_window(app, move |window| press(window, button)),
         Step::Recovery => evaluate(app, "recovery", "JSON.stringify(window.__OWNMCP_PROBE__.recovery())"),
         Step::Accounts => evaluate(app, "accounts", "JSON.stringify(window.__OWNMCP_PROBE__.accounts())"),
+        Step::Sight => evaluate(app, "sight", "JSON.stringify(window.__OWNMCP_PROBE__.sight())"),
         Step::Restart => page(app, "void window.__OWNMCP_PROBE__.restart()"),
         Step::Pause => {
             *paused = app.state::<Supervisor>().pause().ok();

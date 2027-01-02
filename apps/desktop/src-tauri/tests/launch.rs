@@ -1,9 +1,11 @@
 #![cfg(all(feature = "custom-protocol", feature = "webview-probe"))]
 
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,6 +15,10 @@ const WITHIN: Duration = Duration::from_secs(10);
 const DEFAULT: (f64, f64) = (1280.0, 800.0);
 const MINIMUM: (f64, f64) = (600.0, 480.0);
 const SLACK: f64 = 1.0;
+
+static ALONE: Mutex<()> = Mutex::new(());
+
+static STARTED: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
 struct Rect {
@@ -155,6 +161,12 @@ fn work(screens: &[Rect], frame: Rect) -> Rect {
         .unwrap_or_else(|| panic!("the window reports no screen"))
 }
 
+#[derive(Debug, PartialEq, Deserialize)]
+struct Sight {
+    now: String,
+    told: String,
+}
+
 struct Shell {
     child: Child,
     input: ChildStdin,
@@ -172,7 +184,7 @@ impl Drop for Shell {
 
 impl Shell {
     fn start() -> Shell {
-        let home = std::env::temp_dir().join(format!("ownmcp-launch-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("ownmcp-launch-{}-{}", std::process::id(), STARTED.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
         let mut child = Command::new(SHELL)
@@ -203,32 +215,64 @@ impl Shell {
         self.lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
-    fn state(&mut self) -> State {
+    fn rendered() -> Shell {
+        let shell = Shell::start();
+        let deadline = Instant::now() + COLD_START;
+        while !shell.seen().iter().any(|line| line.starts_with("shown ")) {
+            assert!(Instant::now() < deadline, "no rendered first view within {COLD_START:?}: {:#?}", shell.seen());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        shell
+    }
+
+    fn send(&mut self, step: &str) {
+        writeln!(self.input, "{step}").unwrap_or_else(|error| panic!("the driver does not take {step}: {error}"));
+        self.input.flush().unwrap_or_else(|error| panic!("the driver does not take {step}: {error}"));
+    }
+
+    fn answer<T: DeserializeOwned>(&mut self, step: &str) -> T {
         let before = self.seen().len();
-        writeln!(self.input, "state").unwrap_or_else(|error| panic!("the driver does not take state: {error}"));
-        self.input.flush().unwrap_or_else(|error| panic!("the driver does not take state: {error}"));
+        self.send(step);
+        let prefix = format!("driver {step} ");
         let deadline = Instant::now() + WITHIN;
         loop {
-            if let Some(line) = self.seen()[before..]
-                .iter()
-                .find_map(|line| line.strip_prefix("driver state ").map(str::to_owned))
-            {
-                return serde_json::from_str(&line).unwrap_or_else(|error| panic!("the driver answered state with {line}: {error}"));
+            if let Some(line) = self.seen()[before..].iter().find_map(|line| line.strip_prefix(&prefix).map(str::to_owned)) {
+                return serde_json::from_str(&line).unwrap_or_else(|error| panic!("the driver answered {step} with {line}: {error}"));
             }
-            assert!(Instant::now() < deadline, "no state within {WITHIN:?}: {:#?}", &self.seen()[before..]);
+            assert!(Instant::now() < deadline, "no {step} within {WITHIN:?}: {:#?}", &self.seen()[before..]);
             std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn state(&mut self) -> State {
+        self.answer("state")
+    }
+
+    fn page_learns(&mut self, seen: &str, after: &str) {
+        let wanted = Sight {
+            now: seen.to_owned(),
+            told: seen.to_owned(),
+        };
+        let deadline = Instant::now() + WITHIN;
+        loop {
+            let sight: Sight = self.answer("sight");
+            if sight == wanted {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{after}: the page does not learn within {WITHIN:?} that it is {seen}: {sight:?}, {:?}",
+                self.state()
+            );
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 }
 
 #[test]
 fn the_first_window_opens_inside_the_work_area_with_its_controls_in_reach() {
-    let mut shell = Shell::start();
-    let deadline = Instant::now() + COLD_START;
-    while !shell.seen().iter().any(|line| line.starts_with("shown ")) {
-        assert!(Instant::now() < deadline, "no rendered first view within {COLD_START:?}: {:#?}", shell.seen());
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let _alone = ALONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut shell = Shell::rendered();
     let deadline = Instant::now() + WITHIN;
     let state = loop {
         let state = shell.state();
@@ -258,5 +302,18 @@ fn the_first_window_opens_inside_the_work_area_with_its_controls_in_reach() {
             placement.work.encloses(*control),
             "a title bar control {control:?} lies outside the work area: {placement:?}"
         );
+    }
+}
+
+#[test]
+fn the_page_learns_when_nobody_can_see_its_window_and_when_somebody_can_again() {
+    let _alone = ALONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut shell = Shell::rendered();
+    shell.page_learns("visible", "the first window");
+    for (leaves, returns) in [("hide", "focus"), ("minimize", "restore")] {
+        shell.send(leaves);
+        shell.page_learns("hidden", leaves);
+        shell.send(returns);
+        shell.page_learns("visible", returns);
     }
 }
