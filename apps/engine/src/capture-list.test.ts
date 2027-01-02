@@ -13,7 +13,7 @@ import { answerOf, assistantAt, closeAll, decodeAttempts, startedAt } from "../t
 import { connect, type Engine, engineAt, recordingKeysIn, recordingsIn, type Seams } from "../test/saved-accounts.ts";
 import { browserClass } from "./account-erasers.ts";
 import { deleteCaptures, listCaptures } from "./capture-actions.ts";
-import { owner, Principal } from "./profiles.ts";
+import { actingAs, owner, Principal } from "./profiles.ts";
 
 const engines: Array<Engine> = [];
 
@@ -116,10 +116,19 @@ describe("capture list", () => {
     await records(engine, ownedBy(bob), "of-bob");
     await records(engine, shop, "of-desk");
     await records(engine, { ...shop, profile: "codex" }, "of-codex");
+    await records(engine, { ...shop, site: "books.example" }, "of-books");
     const requests = [{ account: bob }, { site: "https://SHOP.example/cart" }, { recording: "of-alice" }, { recording: "nowhere" }, { account: "nobody" }];
     const answers = [];
     for (const request of requests) answers.push(idsIn(await listed(engine, request)));
     expect(answers).toEqual([["of-bob"], ["of-codex", "of-desk"], ["of-alice"], [], []]);
+  });
+
+  test("refuses an assistant, as does the delete", async () => {
+    const engine = await started(scratch("capture-refused"));
+    await records(engine, shop, "only", { ending: { state: "done" } });
+    const refusals = [];
+    for (const call of [Effect.asVoid(listCaptures({})), Effect.asVoid(deleteCaptures({ recording: "only" }))]) refusals.push(await engine.run(Effect.provideService(Effect.flip(call), Principal, actingAs("desk"))));
+    expect({ refusals: refusals.map(({ _tag }) => _tag), left: idsIn(await listed(engine)) }).toEqual({ refusals: ["GrantDenied", "GrantDenied"], left: ["only"] });
   });
 
   test.each([
