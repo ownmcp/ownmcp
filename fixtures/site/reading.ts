@@ -121,7 +121,7 @@ const firstSection = (entry: Entry) => Object.keys(entry.sections)[0] ?? "";
 
 const beating = `<script>setInterval(() => fetch("/reading/beat"), 300);</script>`;
 
-const streaming = (as: string) => `<script>fetch("/reading/stream${as === "events" ? "?as=events" : ""}").then((answer) => answer.text());</script>`;
+export const streaming = (as: string) => `<script>fetch("/reading/stream${as === "events" ? "?as=events" : ""}").then((answer) => answer.text());</script>`;
 
 const dialogs = new Map([
   ["alert", `<script>addEventListener("load", () => setTimeout(() => alert("Are you still there?")));</script>`],
