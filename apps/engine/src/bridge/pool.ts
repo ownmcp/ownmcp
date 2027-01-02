@@ -43,16 +43,18 @@ type Leaving = { readonly over: Latch.Latch; readonly slot: Slot | undefined; is
 
 type Visit = { readonly mayRun: () => boolean; readonly over: Latch.Latch; readonly turn: Semaphore.Semaphore; readonly scope: Scope.Closeable };
 
-type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Leaving | undefined; signIn: Visit | undefined; retirements: number; deletions: number; restart: Fiber.Fiber<void> | undefined };
+type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; symptom: "local_address" | "shared_name" | undefined; slot: Slot | undefined; leaving: Leaving | undefined; signIn: Visit | undefined; retirements: number; deletions: number; restart: Fiber.Fiber<void> | undefined };
 
 type Verdict = "restart" | Health["state"];
 
 const verdictOf = (end: WorkerEnd): Verdict => {
   if (end === "signed out") return "signed_out";
-  return end === "unknown bridge" ? "incompatible" : "restart";
+  return end === "unknown bridge" || end === "shared name" ? "incompatible" : "restart";
 };
 
 const stateOf = (state: Health["state"], until?: number): Health => ({ _tag: "Health", state, ...(until === undefined ? {} : { until: DateTime.makeUnsafe(until) }) });
+
+const shownOf = ({ health, symptom }: Held): Health => (health.state === "ready" || health.symptom !== undefined || symptom === undefined ? health : { ...health, symptom });
 
 export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => false, isDevelopment = false, takes = () => Effect.void, restartMillis = standard.restartMillis, ...options }: PoolOptions) =>
   Effect.gen(function* () {
@@ -71,7 +73,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     let isStopping = false;
 
     const heldOf = (account: string): Held => {
-      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), slot: undefined, leaving: undefined, signIn: undefined, retirements: 0, deletions: 0, restart: undefined };
+      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), symptom: undefined, slot: undefined, leaving: undefined, signIn: undefined, retirements: 0, deletions: 0, restart: undefined };
       accounts.set(account, held);
       return held;
     };
@@ -128,17 +130,25 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         const hears = (health: Health) => {
           hasReported = true;
           held.health = health;
+          if (health.state === "ready") held.symptom = undefined;
+        };
+        const refused = () => {
+          held.symptom = "local_address";
+        };
+        const verdictFor = (end: WorkerEnd) => {
+          if (end === "shared name") held.symptom = "shared_name";
+          return verdictOf(end);
         };
         held.health = stateOf("disconnected");
-        const start = startWorker({ ...options, id, binding, folders, keeper, ...(site === undefined ? {} : { site }), ...(isNear === undefined ? {} : { isNear }), ...(development === undefined ? {} : { development }), hears, takes: (news) => takes(binding, news) });
+        const start = startWorker({ ...options, id, binding, folders, keeper, ...(site === undefined ? {} : { site }), ...(isNear === undefined ? {} : { isNear }), ...(development === undefined ? {} : { development }), hears, refused, takes: (news) => takes(binding, news) });
         const worker = yield* Effect.result(Scope.provide(start, slot.scope));
-        if (Result.isFailure(worker)) return worker.failure instanceof WorkerFailed ? verdictOf(worker.failure.reason) : "incompatible";
+        if (Result.isFailure(worker)) return worker.failure instanceof WorkerFailed ? verdictFor(worker.failure.reason) : "incompatible";
         slot.worker = worker.success;
         const connection = yield* Effect.result(worker.success.ready);
-        if (Result.isFailure(connection)) return verdictOf(connection.failure.reason);
-        if (!hasReported) held.health = stateOf("ready");
+        if (Result.isFailure(connection)) return verdictFor(connection.failure.reason);
+        if (!hasReported) hears(stateOf("ready"));
         yield* Deferred.succeed(slot.ready, connection.success);
-        return verdictOf(yield* worker.success.end);
+        return verdictFor(yield* worker.success.end);
       });
 
     const begun = (account: string, held: Held): Effect.Effect<Slot, SessionUnavailable> =>
@@ -309,7 +319,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
 
     return {
       connection: entered,
-      health: (account: string) => Effect.sync(() => heldOf(account).health),
+      health: (account: string) => Effect.sync(() => shownOf(heldOf(account))),
       busy: (account: string): Cooldown | undefined => {
         const slot = accounts.get(account)?.slot;
         const isFull = slot !== undefined && (slot.waiting + slot.calls >= standard.callsAtOnce || slot.worker?.isFull() === true);

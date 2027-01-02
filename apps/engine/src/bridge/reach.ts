@@ -15,7 +15,7 @@ export type Lookup = (name: string) => Promise<readonly string[]>;
 
 export type Connect = (place: { readonly host: string; readonly port: number }) => net.Socket;
 
-type ReachOptions = { readonly site?: Site | undefined; readonly lookup?: Lookup; readonly connect?: Connect; readonly waitMillis?: number };
+type ReachOptions = { readonly site?: Site | undefined; readonly lookup?: Lookup; readonly connect?: Connect; readonly onLocal?: () => void; readonly waitMillis?: number };
 
 const ports: Readonly<Record<string, number>> = { "https:": 443, "wss:": 443, "http:": 80, "ws:": 80 };
 
@@ -89,7 +89,7 @@ const sharedOver = (lookup: Lookup) => {
   };
 };
 
-export const reachOf = ({ site, lookup = systemLookup, connect = net.connect, waitMillis = limits.lookupMillis }: ReachOptions = {}): Reach => {
+export const reachOf = ({ site, lookup = systemLookup, connect = net.connect, onLocal = () => undefined, waitMillis = limits.lookupMillis }: ReachOptions = {}): Reach => {
   const addressesOf = sharedOver(lookup);
   const winners = new Map<string, string>();
 
@@ -113,11 +113,9 @@ export const reachOf = ({ site, lookup = systemLookup, connect = net.connect, wa
     const isNumber = net.isIP(name) !== 0;
     if (taken.size === 0) throw new RequestRefused({ origin: address.origin });
     const found = isNumber ? [name] : await within(addressesOf(name, limit), signal);
-    const host = await chosenFrom(
-      found.filter((each) => taken.has(placeOf(each))),
-      address,
-      signal,
-    );
+    const usable = found.filter((each) => taken.has(placeOf(each)));
+    if (usable.length === 0 && found.every((each) => placeOf(each) !== "public")) onLocal();
+    const host = await chosenFrom(usable, address, signal);
     if (isNumber) return { href: address.href };
     const peer = new URL(address);
     peer.hostname = net.isIPv6(host) ? `[${host}]` : host;

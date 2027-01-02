@@ -15,7 +15,7 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const Folders = Schema.Struct({ directory: Name, assets: Name });
 export type Folders = typeof Folders.Type;
 
-export const workerFaults = ["broken frame", "unknown bridge", "lock held", "lock unknown", "library", "not connected", "signed out", "session"] as const;
+export const workerFaults = ["broken frame", "unknown bridge", "lock held", "lock unknown", "library", "not connected", "signed out", "session", "shared name"] as const;
 export type WorkerFault = (typeof workerFaults)[number];
 
 const flow = {
@@ -48,6 +48,7 @@ export type WaitCause = typeof WaitCause.Type;
 const serviceFailure = {
   reason: Schema.Literals(["RateLimited", "Unsupported", "Transport", "PlatformUnavailable", "NoAdapter", "Unauthenticated", "Forbidden", "NotFound", "TooLarge", "InvalidRequest", "InvalidResponse", "Unknown"]),
   retryAfter: Schema.optionalKey(Schema.DurationFromMillis),
+  symptom: Schema.optionalKey(Schema.Literal("local_address")),
 };
 const ServiceFailure = Schema.Struct(serviceFailure);
 export type ServiceFailure = typeof ServiceFailure.Type;
@@ -88,6 +89,7 @@ export const FromWorker = Schema.TaggedUnion({
   Answer: { call: Count, answer: Schema.Json },
   Refusal: { call: Count, failure: CallFailure },
   Event: { event: EventJson },
+  PeerRefused: {},
   Read: { ask: Count, keys: Schema.Array(Schema.String) },
   List: { ask: Count, prefix: Schema.String },
   Save: { ask: Count, entries: Entries, remove: Schema.Array(Schema.String), bytes: Schema.Uint8Array },
