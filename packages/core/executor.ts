@@ -1,9 +1,9 @@
 import type { AttemptExecutor } from "@ownmcp.dev/contracts/attempt";
 import { Origin, SessionUnavailableReason } from "@ownmcp.dev/contracts/errors";
-import { Context, Effect, Schema, type Scope } from "effect";
+import { Clock, Context, Effect, Schema, type Scope } from "effect";
 import type { Mark } from "./account.ts";
 import type { Admitted, CoolingDown } from "./journal.ts";
-import type { PageVisit, PageVisited } from "./page-visit.ts";
+import { endOf, type PageVisit, type PageVisited, startOf } from "./page-visit.ts";
 
 export type { PageVisit, PageVisited };
 
@@ -73,13 +73,24 @@ export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPause
 
 export class CallRefused extends Schema.TaggedError<CallRefused>()("CallRefused", { operation: Schema.String }) {}
 
+export class Withdrawn extends Schema.TaggedError<Withdrawn>()("Withdrawn", {}) {}
+export class Stalled extends Schema.TaggedError<Stalled>()("Stalled", {}) {}
+
+export type VisitRefused = CallRefused | Withdrawn | Stalled;
+
 export interface Executor<Refused = never> {
   readonly name?: AttemptExecutor;
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure | Refused>;
   readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure | Refused>;
   readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure | Refused, Admitted>;
-  readonly visit?: (visit: PageVisit) => Effect.Effect<PageVisited, ExecutorFailure | Refused>;
+  readonly visits?: <A, E, R>(call: PagesCall, walk: (open: OpenPage<Refused>) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | ExecutorFailure | Refused, R>;
 }
+
+export type PageExecutor = Required<Executor>;
+
+export type PagesCall = Pick<PageVisit, "account" | "operation" | "unpaused" | "heard"> & { readonly startBy: number };
+
+export type OpenPage<Refused = never> = (visit: PageVisit) => Effect.Effect<PageVisited, ExecutorFailure | Refused>;
 
 export interface HostCall {
   readonly operation: string;
@@ -104,7 +115,8 @@ export interface HostedExecutor extends Executor {
   readonly host?: Host;
 }
 
-export interface GatedExecutor extends Executor<CallRefused> {
+export interface GatedExecutor extends Omit<Executor<CallRefused>, "visits"> {
+  readonly visits?: Required<Executor<VisitRefused>>["visits"];
   readonly host?: GatedHost;
 }
 
@@ -169,13 +181,15 @@ export interface PageRole<I, O> {
   readonly decode: (seen: PageVisited, visit: PageVisit, input: I) => Effect.Effect<O, DecodeFailure>;
 }
 
+export const openPages = <A, E, R>({ account, operation }: PageVisit, begun: number, walk: (open: OpenPage<VisitRefused>) => Effect.Effect<A, E, R>) =>
+  Effect.flatMap(SessionExecutor, ({ visits }): Effect.Effect<A, E | ExecutorFailure | VisitRefused, R> => (visits === undefined ? Effect.fail(new SessionUnavailable({ account })) : visits({ account, operation, startBy: startOf(begun) }, walk)));
+
 export const readPage = <I, O>(role: PageRole<I, O>, input: I) =>
   Effect.gen(function* () {
     const lookup = role.lookup(input);
     const visit = lookup === undefined ? role.visit(input) : yield* readWith(lookup, input);
-    const executor = yield* SessionExecutor;
-    if (executor.visit === undefined) return yield* new SessionUnavailable({ account: visit.account });
-    return yield* role.decode(yield* executor.visit(visit), visit, input);
+    const begun = yield* Clock.currentTimeMillis;
+    return yield* openPages(visit, begun, (open) => Effect.flatMap(open({ notAfter: endOf(begun), ...visit }), (seen) => role.decode(seen, visit, input)));
   });
 
 export interface TokenThenWrite<I, T, O> {
