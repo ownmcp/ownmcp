@@ -1,4 +1,5 @@
 import { Clock, Deferred, Duration, Effect, Option } from "effect";
+import { entries, type Entry, type Kind } from "./entries.ts";
 
 export const sessionCookie = "sid";
 
@@ -86,6 +87,8 @@ export type Author = { readonly id: string; readonly name: string | null };
 
 export type Message = { readonly id: string; readonly text: string; readonly sentAt: string; readonly author?: Author; readonly direction: "out" | "in" | null };
 
+export type Said = { readonly direction: "in" | "out"; readonly text: string; readonly sentAt: string };
+
 export type Conversation = { readonly id: string; readonly owner: AccountId; readonly peer: string; readonly title: string; readonly legacyId: string | undefined; readonly messages: Message[] };
 
 export type Receipt = { readonly account: AccountId; readonly conversationId: string; readonly messageId: string; readonly token: string };
@@ -126,6 +129,8 @@ const seededMessages = (idOf: IdOf, owner: AccountId, id: string, index: number)
     { id: `${id}-m3`, text: "Message 3", sentAt: sentAt(3), ...(anonymous ? {} : { author: { id: peer.id, name: null } }), direction: anonymous ? null : "in" },
   ];
 };
+
+const copied = (): Record<Kind, Record<string, Entry>> => ({ people: { ...entries.people }, companies: { ...entries.companies }, jobs: { ...entries.jobs } });
 
 const seed = (idOf: IdOf) =>
   new Map(
@@ -197,7 +202,15 @@ export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
   };
 
   return {
+    entries: copied(),
     idOf: (account: AccountId) => idOf(account),
+    converse: (owner: AccountId, peer: string, said: readonly Said[]) => {
+      const index = [...conversations.values()].filter((conversation) => conversation.owner === owner).length + 1;
+      const id = idOf(`c-${index}`);
+      const authors = { in: { id: idOf(`p-${index}`), name: peer }, out: { id: idOf(owner), name: accounts[owner] } };
+      const messages = said.map(({ direction, text, sentAt }, position): Message => ({ id: `${id}-m${position + 1}`, text, sentAt, author: authors[direction], direction }));
+      conversations.set(keyOf(owner, id), { id, owner, peer, title: `${peer} and ${accounts[owner]}`, legacyId: undefined, messages });
+    },
     count: (operation: Operation) => Effect.sync(() => counts.get(operation) ?? zero),
     log: (at: ArrivedAt, { method, url, headers, session }: Asked) =>
       Effect.sync(() => {

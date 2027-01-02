@@ -10,6 +10,7 @@ import { selfSigned } from "./certificate.ts";
 import { type Entry, type Feed, makeFeed } from "./feed.ts";
 import { type Gateway, makeGateway } from "./gateway.ts";
 import type { Ports } from "./ports.ts";
+import { type Board, makeBoard } from "./board.ts";
 import { type Applying, makeApplying } from "./applying.ts";
 import { type Changing, makeChanging } from "./changing.ts";
 import { reading, refusedByNode } from "./reading.ts";
@@ -56,6 +57,7 @@ export { siteVersion, versionHeader } from "./strict.ts";
 export { type Card, entries, type Entry, type Link } from "./entries.ts";
 export type { Application, Applied } from "./applying.ts";
 export type { Call, CallCounts, Changed, Delivered, Relation, Turn } from "./changing.ts";
+export type { Added } from "./board.ts";
 export { type WayToLeave, waysToLeave } from "./reading.ts";
 export type { AccountId, Arrival, Counts, HeldOperation, Hold, LimitForm, Logged, Message, Operation, OriginName, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
 export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry-after.ts";
@@ -120,6 +122,7 @@ export class FixtureSite extends Context.Service<
     readonly stop: Effect.Effect<void>;
     readonly start: Effect.Effect<void>;
     readonly messages: (account: AccountId, conversationId: string) => Effect.Effect<readonly Message[]>;
+    readonly add: Board["add"];
     readonly applied: Applying["applied"];
     readonly changing: Changing["directions"];
     readonly live: Feed["directions"] & Gateway["directions"];
@@ -495,7 +498,9 @@ const strictly = HttpRouter.middleware(
   { global: true },
 );
 
-const routes = (state: State, csrf: CsrfOptions, strict: boolean, applying: Applying, secondOrigin: string, signedOutLeaves: () => boolean) =>
+const foundOr404 = (found: object | undefined) => (found === undefined ? failure(404, "not-found") : HttpServerResponse.jsonUnsafe(found, { headers: uncached }));
+
+const routes = (state: State, csrf: CsrfOptions, strict: boolean, applying: Applying, board: Board, secondOrigin: string, signedOutLeaves: () => boolean) =>
   HttpRouter.addAll([
     HttpRouter.route("GET", "/", counted(state, "page", (request) =>
       signedOutLeaves() ? Effect.map(state.session(request.cookies[sessionCookie]), (session) => (Option.isSome(session) ? startPage : HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 302 }))) : Effect.succeed(startPage),
@@ -504,6 +509,14 @@ const routes = (state: State, csrf: CsrfOptions, strict: boolean, applying: Appl
       return Effect.map(applying.answer({ at: "origin", method: request.method, url: located(request), body: Effect.orDie(request.text) }, secondOrigin), ({ response }) => response);
     }),
     HttpRouter.route("*", "/reading/*", reading(state, "origin", secondOrigin)),
+    HttpRouter.route("GET", "/api/crossings", (request) => {
+      const { searchParams } = located(request);
+      return signedIn(state, request.cookies, () => Effect.sync(() => foundOr404(board.crossings(searchParams.get("from") ?? "", searchParams.get("day") ?? ""))));
+    }),
+    HttpRouter.route("GET", "/api/harbours", Effect.sync(() => foundOr404(board.harbours()))),
+    HttpRouter.route("GET", "/api/harbours/:id", Effect.map(pathId, (id) => foundOr404(board.harbour(id)))),
+    HttpRouter.route("GET", "/api/parcels/:id", Effect.map(pathId, (id) => foundOr404(board.parcel(id)))),
+    HttpRouter.route("GET", "/api/saved", (request) => signedIn(state, request.cookies, (account) => Effect.sync(() => foundOr404(board.saved(account))))),
     HttpRouter.route("GET", "/en/docs", guidePage("OwnMCP docs", "local", "local.md")),
     HttpRouter.route("GET", "/en/docs/leave", guidePage("Leave OwnMCP", "client", "leave-client.md")),
     HttpRouter.route(
@@ -791,6 +804,7 @@ interface Live {
   readonly secondOrigin: string;
   readonly changing: Changing;
   readonly applying: Applying;
+  readonly board: Board;
 }
 
 const liveAccount = (state: State, { feed, secondOrigin }: Live, route: "events" | "socket", request: IncomingMessage, open: (account: AccountId, entry: Extract<Entry, { readonly _tag: "Open" }>) => void) =>
@@ -824,6 +838,7 @@ const liveRequest = (state: State, live: Live, request: IncomingMessage, respons
   }
   if (path.startsWith("/changing/")) return live.changing.answer(request, csrfHeader);
   if (request.method !== "GET") return undefined;
+  if (path === "/tides") return Effect.sync(() => kept(document("Tides", live.board.tides())));
   if (path === "/api/events") return liveAccount(state, live, "events", request, (account, entry) => openStream(live.feed, account, entry, request, response));
   return path === "/api/socket" || path === "/gateway" ? Effect.succeed(kept(failure(426, "upgrade").pipe(HttpServerResponse.setHeader("upgrade", "websocket")))) : undefined;
 };
@@ -959,15 +974,16 @@ export const make = (options: SiteOptions = {}) =>
     const gateway = makeGateway(feed);
     const changing = makeChanging(state);
     const applying = makeApplying(state);
+    const board = makeBoard(state, changing);
     const scope = yield* Effect.scope;
     const pages = () => {
-      const own = routes(state, csrf, strict, applying, secondOrigin, () => signedOutLeaves);
+      const own = routes(state, csrf, strict, applying, board, secondOrigin, () => signedOutLeaves);
       return strict ? Layer.merge(own, strictly) : own;
     };
     const servedAt = (at: Ports) =>
       Effect.gen(function* () {
         const open = yield* Scope.fork(scope);
-        const origins = yield* Effect.all({ origin: serveOn(state, "origin", pages(), bunServer(at.origin)), transportOrigin: serveTransport(state, csrf, strict, { feed, gateway, secondOrigin, changing, applying }, at.transport) }).pipe(Scope.provide(open));
+        const origins = yield* Effect.all({ origin: serveOn(state, "origin", pages(), bunServer(at.origin)), transportOrigin: serveTransport(state, csrf, strict, { feed, gateway, secondOrigin, changing, applying, board }, at.transport) }).pipe(Scope.provide(open));
         return { ...origins, stop: Scope.close(open, Exit.void) };
       });
     const serveSecure = Effect.gen(function* () {
@@ -1007,6 +1023,7 @@ export const make = (options: SiteOptions = {}) =>
       stop: Effect.suspend(() => served.stop),
       start: Effect.orDie(Effect.map(servedAt({ origin: portOf(origin), transport: portOf(transportOrigin) }), (next) => void (served = next))),
       messages: state.messages,
+      add: board.add,
       applied: applying.applied,
       changing: changing.directions,
       live: { ...feed.directions, ...gateway.directions },

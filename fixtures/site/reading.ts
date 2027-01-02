@@ -98,17 +98,17 @@ const cardText = ({ title, lines, links = [] }: Card) => `<h2>${escaped(title)}<
 
 const isKind = (name: string): name is Kind => Object.hasOwn(entries, name);
 
-const found = (kind: Kind, query: URLSearchParams): Entry => {
+const found = (known: State["entries"], kind: Kind, query: URLSearchParams): Entry => {
   const wanted = (query.get("q") ?? "").toLowerCase();
-  const hits = Object.entries(entries[kind]).filter(([, { name, headline }]) => `${name} ${headline}`.toLowerCase().includes(wanted));
+  const hits = Object.entries(known[kind]).filter(([, { name, headline }]) => `${name} ${headline}`.toLowerCase().includes(wanted));
   const size = Math.max(numberIn(query, "size", 10), 1);
   const start = Math.max(numberIn(query, "page", 1) - 1, 0) * size;
   return { name: `Search ${kind}`, headline: `${hits.length} results`, sections: { results: hits.slice(start, start + size).map(([id, { name, headline }]) => ({ title: name, lines: [headline], links: [{ kind, id, name }] })) } };
 };
 
-const entryAt = (kind: string, id: string, query: URLSearchParams): Entry | undefined => {
-  if (kind === "search") return isKind(id) ? found(id, query) : undefined;
-  return isKind(kind) && Object.hasOwn(entries[kind], id) ? entries[kind][id] : undefined;
+const entryAt = (known: State["entries"], kind: string, id: string, query: URLSearchParams): Entry | undefined => {
+  if (kind === "search") return isKind(id) ? found(known, id, query) : undefined;
+  return isKind(kind) && Object.hasOwn(known[kind], id) ? known[kind][id] : undefined;
 };
 
 const cardsOf = (entry: Entry, section: string, query: URLSearchParams): readonly Card[] | undefined => {
@@ -289,8 +289,8 @@ const late = (query: URLSearchParams) => Effect.sleep(Duration.millis(numberIn(q
 const lateBody = (text: string, delay: number) =>
   HttpServerResponse.stream(Stream.encodeText(Stream.concat(Stream.make(" "), Stream.fromEffect(Effect.delay(Effect.succeed(text), Duration.millis(delay))))), { contentType: "text/html; charset=utf-8", headers: uncached });
 
-const card = ([kind = "", id = "", section]: Names, query: URLSearchParams) => {
-  const entry = entryAt(kind, id, query);
+const card = (known: State["entries"], [kind = "", id = "", section]: Names, query: URLSearchParams) => {
+  const entry = entryAt(known, kind, id, query);
   const place = numberIn(query, "card", 0);
   const own = entry === undefined ? undefined : cardsOf(entry, section ?? firstSection(entry), query)?.[place];
   if (own === undefined) return notFound;
@@ -298,13 +298,13 @@ const card = ([kind = "", id = "", section]: Names, query: URLSearchParams) => {
   return query.has("body") ? lateBody(cardText(own), numberIn(query, "body", 0)) : HttpServerResponse.html(cardText(own)).pipe(HttpServerResponse.setHeaders(uncached));
 };
 
-const cardAt = (names: Names, query: URLSearchParams) => (names[0] === "list" ? HttpServerResponse.html(listed(query)).pipe(HttpServerResponse.setHeaders(uncached)) : card(names, query));
+const cardAt = (known: State["entries"], names: Names, query: URLSearchParams) => (names[0] === "list" ? HttpServerResponse.html(listed(query)).pipe(HttpServerResponse.setHeaders(uncached)) : card(known, names, query));
 
 const entryOr = (state: State, request: HttpServerRequest.HttpServerRequest, names: Names, query: URLSearchParams, secondOrigin: string) =>
   Effect.map(state.session(request.cookies[sessionCookie]), (session) => {
     if (Option.isNone(session) && query.has("signed-in")) return sent("/login");
     const [kind = "", id = ""] = names;
-    const entry = entryAt(kind, id, query);
+    const entry = entryAt(state.entries, kind, id, query);
     if (entry === undefined) return kind === "search" ? notFound : sent("/404");
     return entryPage(entry, names, query, Option.match(session, { onNone: () => "nobody signed in", onSome: ({ account }) => accounts[account] }), secondOrigin);
   });
@@ -333,7 +333,7 @@ const answer = (state: State, at: ArrivedAt, secondOrigin: string, request: Http
     const holds = searchParams.get("holds");
     if (kind === "cards") {
       yield* holds === "card" ? state.stalls("card") : late(searchParams);
-      return cardAt(names.slice(1), searchParams);
+      return cardAt(state.entries, names.slice(1), searchParams);
     }
     if (holds === "answer") yield* state.stalls("answer");
     if (holds === "body") return begun(state, "body", `<!doctype html><html lang="en"><head><title>Begun</title></head><body><main><h1>Begun</h1>${" ".repeat(4096)}`);

@@ -73,13 +73,12 @@ const relations: Readonly<Record<string, Relation>> = { "tamsin-vale": "connecte
 
 const names = { ...Object.fromEntries(Object.entries(entries.people).map(([id, { name }]) => [id, name])), "corin-ashdown": "Corin Ashdown-Reyes", "petra-wexholm": "Petra Wexholm" };
 
-const seededPeople = () =>
-  new Map(
-    Object.entries(names).map(([id, name], index): [string, Person] => {
-      const [firstName = "", ...rest] = name.split(" ");
-      return [id, { id, memberId: `member-${index + 1}`, firstName, lastName: rest.join(" "), relation: relations[id] ?? "none" }];
-    }),
-  );
+const personOf = (id: string, name: string, number: number): Person => {
+  const [firstName = "", ...rest] = name.split(" ");
+  return { id, memberId: `member-${number}`, firstName, lastName: rest.join(" "), relation: relations[id] ?? "none" };
+};
+
+const seededPeople = () => new Map(Object.entries(names).map(([id, name], index) => [id, personOf(id, name, index + 1)]));
 
 const seededThreads = (): Thread[] => [
   { id: "thread-1", isGroup: false, title: null, others: ["member-1"] },
@@ -257,11 +256,11 @@ export const makeChanging = (state: State) => {
         return { response: empty(200), hasEffect: person.relation !== "connected" };
       }),
     archive: (_, { id }) => (threads.has(id) ? mark("archived", id, true, empty(200)) : undefined),
-    save: (_, { id, body }) => (Object.hasOwn(entries.jobs, id) ? given(savedIn(body), ({ saved }) => mark("saved", id, saved, empty(204))) : undefined),
+    save: (_, { id, body }) => (Object.hasOwn(state.entries.jobs, id) ? given(savedIn(body), ({ saved }) => mark("saved", id, saved, empty(204))) : undefined),
     dismiss: (_, { id, query }) => {
       const dismissed = new Map([["dismiss", true], ["undoDismiss", false]]).get(query.get("action") ?? "");
-      if (dismissed === undefined || !Object.hasOwn(entries.jobs, id)) return undefined;
-      return mark("dismissed", id, dismissed, json({ included: [{ id: `posting-${id}`, title: entries.jobs[id]?.name }, { id: `state-${id}`, dismissed }, { id: "company-1" }] }));
+      if (dismissed === undefined || !Object.hasOwn(state.entries.jobs, id)) return undefined;
+      return mark("dismissed", id, dismissed, json({ included: [{ id: `posting-${id}`, title: state.entries.jobs[id]?.name }, { id: `state-${id}`, dismissed }, { id: "company-1" }] }));
     },
   };
 
@@ -298,6 +297,7 @@ export const makeChanging = (state: State) => {
   };
 
   return {
+    meet: (id: string, name: string) => void people.set(id, personOf(id, name, people.size + 1)),
     answer: (request: IncomingMessage, csrfHeader: string) =>
       Effect.gen(function* () {
         const { pathname, searchParams } = new URL(request.url ?? "/", "http://site.invalid");
