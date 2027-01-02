@@ -91,6 +91,7 @@ export class Recipes extends Context.Service<
     readonly known: (integration: string) => Option.Option<KnownIntegration>;
     readonly sameIdOf: (recipe: CompiledRecipe) => ReadonlyArray<string>;
     readonly isWithdrawn: (recipe: CompiledRecipe) => boolean;
+    readonly isOff: (integration: string, tool: string) => boolean;
     readonly missing: (integration: string) => ToolResultError;
     readonly remember: (integration: string, former: KnownIntegration) => void;
     readonly install: (integration: string, next: Integration) => void;
@@ -106,7 +107,7 @@ export const Installed = Context.Reference<Installed>("ownmcp/engine/Installed",
 
 export const accountsRead = Effect.flatMap(Installed, ({ known }) => known);
 
-export const layerNoRecipes = Layer.succeed(Recipes)({ ids: () => [], of: () => Option.none(), logoOf: () => Option.none(), known: () => Option.none(), sameIdOf: () => [], isWithdrawn: () => false, missing: () => ({ _tag: "RecipeRemoved" }), remember: () => {}, install: () => {}, withdraw: () => {}, announced: Effect.void, changes: Stream.empty });
+export const layerNoRecipes = Layer.succeed(Recipes)({ ids: () => [], of: () => Option.none(), logoOf: () => Option.none(), known: () => Option.none(), sameIdOf: () => [], isWithdrawn: () => false, isOff: () => false, missing: () => ({ _tag: "RecipeRemoved" }), remember: () => {}, install: () => {}, withdraw: () => {}, announced: Effect.void, changes: Stream.empty });
 
 export const layerNoSource: Layer.Layer<AccountSource | Recipes> = Layer.merge(
   Layer.succeed(AccountSource)({ device: "", known: Effect.succeed([]), current: Effect.succeed([]), changes: Stream.make([]) }),
@@ -148,7 +149,7 @@ export const layerAccounts: Layer.Layer<Accounts | PlatformTools | Offered, neve
     const bridges = yield* InstalledBridges;
     const offered = makeOffered(source, recipes, bridges);
     const tools: PlatformTools["Service"] = {
-      current: Effect.map(offered.current, (offers) => offers.flatMap(({ provider: { id, tools } }) => tools.filter(({ name }) => (offered.holderOf(name) ?? id) === id))),
+      current: Effect.map(offered.current, (offers) => offers.flatMap(({ provider: { id, tools } }) => tools.filter(({ name }) => (offered.holderOf(name) ?? id) === id && !recipes.isOff(id, name)))),
     };
     const integrationOf: Installed["integrationOf"] = installedIn(recipes, bridges);
     const formerly: Installed["formerly"] = (integration) => Option.orElse(recipes.known(integration), () => Option.map(Option.fromUndefinedOr(bridges.get(integration)), ({ name, tools }) => ({ name, tools })));

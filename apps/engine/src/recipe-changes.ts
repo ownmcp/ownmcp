@@ -12,6 +12,7 @@ export class RecipeChanges extends Context.Service<
   RecipeChanges,
   {
     readonly replace: <E, R>(integration: string, decide: Effect.Effect<Option.Option<Integration>, E, R>) => Effect.Effect<void, E | CatalogError, R>;
+    readonly offer: <E, R>(integration: string, change: Effect.Effect<void, E, R>) => Effect.Effect<void, E, R>;
     readonly withdraw: (recipes: ReadonlyArray<CompiledRecipe>, bridges?: ReadonlyArray<string>) => Effect.Effect<void>;
   }
 >()("ownmcp/engine/RecipeChanges") {}
@@ -52,6 +53,8 @@ export const layerRecipeChanges = (follow: RecipeFollower) =>
               return Effect.flatMap(decide, Option.match({ onNone: () => Effect.void, onSome: (next) => Effect.uninterruptible(installed(integration, next, begun)) }));
             }),
           ),
+        offer: <E, R>(integration: string, change: Effect.Effect<void, E, R>) =>
+          Effect.uninterruptible(Effect.andThen(authority.change<void, E>("every", (exit) => (Exit.isSuccess(exit) ? toolsOf([integration]) : []))(change), recipes.announced)),
         withdraw: (withdrawn, bridges = []) =>
           Effect.uninterruptible(
             Effect.gen(function* () {

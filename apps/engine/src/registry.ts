@@ -177,7 +177,8 @@ export const layerRegistryRecipes = (installation: string) =>
         const wasThere = !present || Option.isSome(recipes.known(integration));
         return error === undefined || (wasThere && error !== outdated) ? removed : error;
       };
-      const recipes = Recipes.of({ ...(yield* makeRecipes), missing });
+      const isOff: Recipes["Service"]["isOff"] = (integration, tool) => held.own.off[integration]?.includes(tool) === true && Option.contains(recipes.of(integration), ownOf(held, integration)?.integration.recipe);
+      const recipes = Recipes.of({ ...(yield* makeRecipes), missing, isOff });
       for (const site of copy.sites) {
         recipes.remember(site.id, { name: site.name, tools: Object.entries(site.tools).map(([name, effect]): CurrentTool => ({ name, effect, integration: site.id })) });
         if (ownOf({ compiled, own }, site.id) !== undefined || !isOn(copy, line, site)) continue;
