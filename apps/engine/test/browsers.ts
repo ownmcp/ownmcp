@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpus, tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.ts";
@@ -3197,6 +3197,75 @@ describe("author probe", () => {
       );
       say(`calls beside ${beside}`, seen);
       expect(seen.starts).toBe(2);
+    }, 180_000);
+
+  const states = ["nothing", "a recording at rest", "a recording at work", "navigations without a recorder", "navigations in a Chrome of its own", "a recording in a Chrome of its own"] as const;
+
+  for (const beside of [...states, ...states.toReversed()])
+    test(`load beside ${beside}`, async () => {
+      const apart = beside.endsWith("of its own");
+      const seen = await withEngine([enrolled("a"), enrolled("b"), ...(apart ? [enrolled("c")] : [])], async ({ watch, whoami }, site) => {
+        await whoami("a");
+        await whoami("b");
+        if (apart) await whoami("c");
+        const generation = watch.watched().find(({ account }) => account === (apart ? "c" : "a"));
+        if (generation === undefined) throw new Error("No Chrome.");
+        const tab = beside === "nothing" ? undefined : await openedBeside(generation);
+        const records = beside.includes("recording at work") || beside === "a recording in a Chrome of its own";
+        const navigates = records || beside.startsWith("navigations");
+        const marks = makeMarks("s");
+        let [isOver, navigations] = [false, 0];
+        const goes = (own: NonNullable<typeof tab>) => own.call("Page.navigate", { url: `${site.origin}/reading/?n=${navigations}` });
+        const work = async (own: NonNullable<typeof tab>) => {
+          while (!isOver) {
+            if (records)
+              await Effect.runPromise(
+                Effect.scoped(
+                  Effect.gen(function* () {
+                    const recorder = yield* record<never>({ generation: generation.chrome, target: own.targetId, navigates: true, typed: [], required: ["accounts"], custodians: Effect.succeed([memoryCustodian("accounts", [])]), marks, sink: { request: () => Effect.void, observed: () => Effect.void, stopped: Effect.never } });
+                    const startedAt = Date.now();
+                    yield* Effect.promise(() => goes(own));
+                    yield* Effect.sleep(Duration.millis(150));
+                    yield* recorder.end({ startedAt, listeners: [] });
+                  }),
+                ),
+              );
+            else {
+              await goes(own);
+              await Bun.sleep(150);
+            }
+            navigations += 1;
+          }
+        };
+        const working = tab === undefined || !navigates ? Promise.resolve() : work(tab);
+        await Bun.sleep(1_000);
+        const spent = () => cpus().reduce((sum, { times }) => ({ busy: sum.busy + times.user + times.nice + times.sys + times.irq, all: sum.all + times.user + times.nice + times.sys + times.irq + times.idle }), { busy: 0, all: 0 });
+        const measured = async <A>(run: () => Promise<A>) => {
+          const [before, own, begun] = [spent(), process.cpuUsage(), performance.now()];
+          let [late, last] = [0, performance.now()];
+          const beat = setInterval(() => {
+            late = Math.max(late, performance.now() - last - 10);
+            last = performance.now();
+          }, 10);
+          const value = await run();
+          clearInterval(beat);
+          const [after, used, ms] = [spent(), process.cpuUsage(own), performance.now() - begun];
+          return { ...value, load: Math.round((100 * (after.busy - before.busy)) / (after.all - before.all)), engine: Math.round((used.user + used.system) / 10 / ms), late: Math.round(late), ms: Math.round(ms) };
+        };
+        const atRest = navigations;
+        const idle = await measured(async () => (await Bun.sleep(1_500), {}));
+        const burst = await measured(async () => ({ ran: await calls(whoami) }));
+        const single = await measured(async () => {
+          const times: Array<number> = [];
+          for (let round = 0; round < 6; round += 1) times.push((await timed(() => whoami("b"))).ms);
+          return { times };
+        });
+        isOver = true;
+        await working;
+        return { cores: cpus().length, idle, burst, single, navigations: navigations - atRest };
+      });
+      say(`load beside ${beside}`, seen);
+      expect(seen.cores).toBeGreaterThan(0);
     }, 180_000);
 
   test("a second tab of an account without a sign-in", async () => {
