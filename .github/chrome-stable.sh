@@ -95,6 +95,7 @@ case "$RUNNER_OS" in
       curl -fsSL --retry 3 -o "$msi" https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi
       powershell.exe -NoProfile -NonInteractive -Command "\$install = Start-Process msiexec.exe -ArgumentList @('/i', '\"$(cygpath -w "$msi")\"', '/qn', '/norestart') -Wait -PassThru; if (\$install.ExitCode -notin 0, 3010) { exit \$install.ExitCode }"
     fi
+    "$chrome" --headless --user-data-dir="$(cygpath -w "$(mktemp -d)")" --dump-dom about:blank > /dev/null
     ;;
 esac
 echo "Google Chrome $(version)"
