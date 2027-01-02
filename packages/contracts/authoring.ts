@@ -42,7 +42,7 @@ export const CaptureCause = Schema.Literals(["locked", "keyMissing", "unreadable
 export type CaptureCause = typeof CaptureCause.Type;
 
 export const AuthorNext = Schema.Struct({
-  kind: Schema.Literals(["continue", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]),
+  kind: Schema.Literals(["continue", "navigate", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]),
   after: Schema.optionalKey(AttemptId),
   until: Schema.optionalKey(Schema.DateTimeUtcFromString),
   read: Schema.optionalKey(Schema.Literal("storage show")),

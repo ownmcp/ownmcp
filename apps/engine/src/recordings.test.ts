@@ -19,7 +19,7 @@ const store = () => {
   return { held, rows };
 };
 
-const at = (account: string, scope = "claude"): Place => ({ account, scope, website: "https://example.com" });
+const at = (account: string, scope = "claude"): Place => ({ account, scope, website: "https://example.com", tasks: ["Read the inbox"] });
 
 const step: Step = { id: "s-1", action: "navigate", at: 7, answer: "navigated" };
 

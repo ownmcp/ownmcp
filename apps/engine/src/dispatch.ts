@@ -55,7 +55,10 @@ export type TabRules = { readonly opens: (address: string) => boolean; readonly 
 
 export type RecordingStanding = "signedIn" | "signedOut" | "unknown" | "none" | "otherAccount";
 
+export type RecordedPage = { readonly address: string; readonly origin: string | undefined; readonly isEmpty: boolean };
+
 export type RecordingTab = {
+  readonly page: Effect.Effect<RecordedPage, SessionUnavailable>;
   readonly standing: Effect.Effect<RecordingStanding>;
   readonly generation: Generation;
   readonly current: Effect.Effect<Option.Option<Pick<Generation, "directory">>>;
@@ -65,6 +68,7 @@ export type RecordingTab = {
 };
 
 export type RecordingLease = {
+  readonly reports: Effect.Effect<ReadonlyMap<string, SignInReport>, LeaseFailure>;
   readonly tab: (rules: TabRules) => Effect.Effect<RecordingTab, LeaseFailure, Scope.Scope>;
   readonly show: (address: string) => Effect.Effect<Pick<SignInWindow, "ended" | "raise">, WindowFailure, Scope.Scope>;
 };

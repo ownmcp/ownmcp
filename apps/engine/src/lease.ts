@@ -14,6 +14,7 @@ import { markOf } from "@ownmcp.dev/core/account";
 import { AccountPaused, type ExecutorFailure, type Identity, isSilent, type LeaseFailure, ReplyLost, type SessionChanged, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { said } from "@ownmcp.dev/core/log";
 import { compileRecipe } from "@ownmcp.dev/core/recipe";
+import { normalizeOrigin } from "@ownmcp.dev/format/document";
 import { Array as Arr, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { AccountRegistry, AccountSource, Recipes } from "./accounts.ts";
@@ -40,7 +41,7 @@ type Chrome = { readonly generation: Generation; readonly firstTabs: Effect.Effe
 
 const Created = Schema.Struct({ targetId: Schema.String });
 const Attached = Schema.Struct({ sessionId: Schema.String });
-const Framed = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ loaderId: Schema.String, url: Schema.String }) }) });
+const Framed = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ loaderId: Schema.String, url: Schema.String, unreachableUrl: Schema.optionalKey(Schema.String) }) }) });
 const Carried = Schema.Struct({ cookies: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String, domain: Schema.String, path: Schema.String })) });
 const Unreached = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ unreachableUrl: Schema.String }) }) });
 const Visited = Schema.Struct({ currentIndex: Schema.Number, entries: Schema.Array(Schema.Struct({ url: Schema.String })) });
@@ -762,7 +763,11 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             }),
           );
           const standing = standingOf(account, { generation: held, target, targetType: tabPlace?.targetType ?? "page" }, session);
-          return { generation: held, target, standing, current: Effect.sync(() => Option.fromUndefinedOr(readable(account))), refused: gate.refused, gone: Effect.raceFirst(Fiber.join(closed), Effect.asVoid(held.ended)) };
+          const page = Effect.mapBoth(Effect.flatMap(held.call("Page.getFrameTree", {}, session), Schema.decodeUnknownEffect(Framed)), {
+            onFailure: () => unavailable,
+            onSuccess: ({ frameTree: { frame: { url, unreachableUrl } } }) => ({ address: unreachableUrl ?? url, origin: normalizeOrigin(URL.parse(url)?.origin ?? ""), isEmpty: url === "about:blank" || url === "" }),
+          });
+          return { generation: held, target, page, standing, current: Effect.sync(() => Option.fromUndefinedOr(readable(account))), refused: gate.refused, gone: Effect.raceFirst(Fiber.join(closed), Effect.asVoid(held.ended)) };
         });
 
       const recording = (account: string) =>
@@ -773,6 +778,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           );
           return {
             tab: (rules: Pick<GateRules, "opens" | "shows">) => recordingTab(account, rules),
+            reports: Effect.catchTag(identify(account, noPause, { ...forCalls, records: true }), "NoSignIn", () => Effect.succeed(new Map<string, SignInReport>())),
             show: (address: string) => Effect.flatMap(planOf(account), ({ layout }) => Effect.map(shownIn(account, layout, noPause, (chrome, end) => signInPage(chrome, address, end, unwatched)), raisedBy)),
           };
         });
@@ -785,12 +791,12 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           return counted;
         });
 
-      const identify = (account: string, pause = noPause) =>
+      const identify = (account: string, pause = noPause, wanted = forCalls) =>
         Effect.gen(function* () {
           const unavailable = new SessionUnavailable({ account });
           if ((yield* planOf(account)).anonymous) return yield* new NoSignIn({ account });
           const asked = Effect.flatMap(
-            Effect.mapError(countedOn(account, openChromeOf(account, { ...forCalls, pause })), (failure) => (failure._tag === "SessionUnavailable" ? failure : unavailable)),
+            Effect.mapError(countedOn(account, openChromeOf(account, { ...wanted, pause })), (failure) => (failure._tag === "SessionUnavailable" ? failure : unavailable)),
             ({ chrome }) =>
               Effect.flatMap(Effect.mapError(chrome.firstTabs, () => unavailable), ({ reports, complete }) => {
                 const ended = Effect.andThen(chrome.idle, chrome.end);

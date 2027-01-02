@@ -39,6 +39,7 @@ export interface RecordingOwner {
 
 export interface Place extends RecordingOwner {
   readonly website: string;
+  readonly tasks: ReadonlyArray<string>;
 }
 
 export interface RecordingRows<E> {

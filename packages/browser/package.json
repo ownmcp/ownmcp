@@ -11,6 +11,7 @@
     "./address-gate": "./page/gate.ts",
     "./authoring/recorder": "./authoring/recorder.ts",
     "./authoring/runner": "./authoring/runner.ts",
+    "./authoring/snapshot": "./authoring/snapshot.ts",
     "./display": "./display.ts",
     "./errors": "./errors.ts",
     "./executor": "./executor.ts",
