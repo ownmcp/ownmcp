@@ -470,7 +470,7 @@ const byHand = async (target: Target, newer: Target, feed: ReturnType<typeof ser
   await start(target, { press: "" });
   await row(`${next} is out, and nothing is downloaded`, async () => {
     const words = [`OwnMCP ${next} is out`, "Get it at ownmcp.dev and install it over this version."];
-    const named = await reaches("The row", () => pages().some(({ page }) => page.button === "Copy link" && JSON.stringify(page.words) === JSON.stringify(words)));
+    const named = await reaches("The row", () => pages().some(({ page }) => page.button === "Open page" && JSON.stringify(page.words) === JSON.stringify(words)));
     return verdict(named && feed.downloads() === 0, `${feed.downloads()} downloads, ${observed()}`);
   });
   await row(`${next} installs over ${installed} and opens its data`, async () => {

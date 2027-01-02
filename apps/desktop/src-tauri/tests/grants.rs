@@ -6,12 +6,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod home;
+#[cfg(target_os = "linux")]
+mod opener;
 
 use home::{Home, Shell, home};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
-const COMMANDS: [&str; 17] = [
+const COMMANDS: [&str; 18] = [
     "links",
     "links_applied",
     "shown",
@@ -25,6 +27,7 @@ const COMMANDS: [&str; 17] = [
     "engine_front",
     "claude_open",
     "claude_show",
+    "place_open",
     "updates",
     "updates_close",
     "update_install",
@@ -104,9 +107,33 @@ fn shell(home: &Home) -> Command {
     command
 }
 
+#[cfg(target_os = "linux")]
+struct Guide(std::path::PathBuf);
+
+#[cfg(target_os = "linux")]
+impl Guide {
+    fn beside_the_shell() -> Guide {
+        let folder = std::path::Path::new(SHELL).with_file_name("guides");
+        std::fs::create_dir_all(&folder).expect("the folder of the guides");
+        std::fs::write(folder.join("start-fresh.txt"), "guide").expect("the guide");
+        Guide(folder)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Guide {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0.join("start-fresh.txt"));
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
 fn start(remote: &str, mode: &str) -> (Home, Shell, Arc<Mutex<Vec<String>>>) {
     let home = home(&format!("grants-{mode}"));
-    let mut child = shell(&home)
+    let mut command = shell(&home);
+    #[cfg(target_os = "linux")]
+    opener::opens_with(home.path(), "text/plain", &mut command);
+    let mut child = command
         .env("OWNMCP_PROBE_REMOTE", remote)
         .env("OWNMCP_PROBE_MODE", mode)
         .stdin(Stdio::null())
@@ -163,6 +190,8 @@ fn private_data(_: &Home) {}
 fn the_main_view_reaches_exactly_its_nine_commands_and_the_drag_and_a_remote_document_reaches_none() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (remote, outcomes) = fixture();
+    #[cfg(target_os = "linux")]
+    let guide = Guide::beside_the_shell();
     let (home, _shell, lines) = start(&remote, "commands");
     let deadline = std::time::Instant::now() + COLD_START;
     while !lines
@@ -187,6 +216,11 @@ fn the_main_view_reaches_exactly_its_nine_commands_and_the_drag_and_a_remote_doc
         }
         assert!(lines.contains(&format!("entered {name}")), "the handler never received {name}: {lines:#?}");
     }
+    #[cfg(target_os = "linux")]
+    opener::opened_as_the_user_started_ownmcp(
+        &opener::opened(home.path()).expect("the editor started"),
+        &guide.0.join("start-fresh.txt").display().to_string(),
+    );
     assert_eq!(
         outcome(&lines, DRAG),
         "refused window not found",
