@@ -151,7 +151,7 @@ export const PrivateNetworkNoDeps = Html.component({
     const waits = pending !== null || phase !== "running";
     const copiedOf = (control: Control) => (model.copied?.control === control ? model.copied.done : null);
     const text = [view.text, model.same === null ? null : stillSame(model.same)].filter((part) => part !== null).join(" ");
-    const options = { variant: "outline", class: "h-7 shrink-0 rounded-lg px-2.5" } as const;
+    const options = { variant: "outline", size: "sm" } as const;
     const copyLink = (control: "link" | "guide", address: string) => {
       const copied = copiedOf(control) === true;
       return Button(h, { ...options, onPress: NetworkMessage.ClickedCopy({ control, text: address }) }).key(control).attr("data-control", control).children(copied ? Icon(h, CheckIcon) : null, copied ? integrationCopy.copied : integrationCopy.copy);

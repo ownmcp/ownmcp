@@ -9,8 +9,8 @@ const copy = { title: "OwnMCP cannot open your data", again: "Try again" };
 
 export const TryAgain = <Msg>(
   h: Html.H<Msg>,
-  { trying, onPress, label = copy.again, variant, class: extra }: { readonly trying: boolean; readonly onPress: Msg; readonly label?: string; readonly variant?: ButtonVariants["variant"]; readonly class?: string | undefined },
-) => Button(h, { variant, size: "sm", class: extra, props: { disabled: trying, focusableWhenDisabled: true }, onPress }).children(label);
+  { trying, onPress, label = copy.again, variant }: { readonly trying: boolean; readonly onPress: Msg; readonly label?: string; readonly variant?: ButtonVariants["variant"] },
+) => Button(h, { variant, size: "sm", props: { disabled: trying, focusableWhenDisabled: true }, onPress }).children(label);
 
 type Words<Msg> = { readonly icon: IconData; readonly title: string; readonly text?: string | View.Content<Msg>; readonly describes?: DialogParts };
 
