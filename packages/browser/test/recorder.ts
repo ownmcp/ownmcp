@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { memoryCustodian } from "@ownmcp.dev/core/redact";
 import { FixtureSite } from "@ownmcp.dev/fixture-site";
-import { Duration, Effect } from "effect";
+import { Duration, Effect, Schema } from "effect";
 import { type ActionSeen, makeMarks, type Observation, type Receipt, record, type RecorderOptions } from "../authoring/recorder.ts";
 import type { Generation } from "../supervisor.ts";
 import { data, opened, printSamplesAtTheEnd, run, signIn, started, waitFor } from "./chrome.ts";
@@ -15,7 +15,7 @@ type Page = Effect.Success<ReturnType<typeof opened>>;
 
 type Options = Partial<Pick<RecorderOptions<never>, "navigates" | "typed" | "automatic">>;
 
-const recording = <A>(browser: Generation, page: Page, options: Options, during: Effect.Effect<A, unknown>, action: (seen: A) => Partial<ActionSeen> = () => ({})) =>
+const recording = <A>(browser: Generation, page: Pick<Page, "targetId">, options: Options, during: Effect.Effect<A, unknown>, action: (seen: A) => Partial<ActionSeen> = () => ({})) =>
   Effect.scoped(
     Effect.gen(function* () {
       const requests: Array<Observation> = [];
@@ -53,6 +53,19 @@ const pathsOf = (requests: ReadonlyArray<Observation>, origin: string) => withou
 const candidatesOf = ({ candidates }: Receipt) => candidates.filter(({ path }) => path !== "/favicon.ico");
 
 const firstTo = (requests: ReadonlyArray<Observation>, address: string) => requests.find((request) => request.address === address)?.reference;
+
+const Targets = Schema.decodeUnknownEffect(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String, url: Schema.String })) }));
+
+const Joined = Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String }));
+
+const serviceIn = (browser: Generation, origin: string) =>
+  Effect.gen(function* () {
+    const { targetInfos } = yield* Effect.flatMap(browser.call("Target.getTargets"), Targets);
+    const targetId = targetInfos.find(({ type, url }) => type === "service_worker" && url.startsWith(origin))?.targetId;
+    return (yield* Effect.flatMap(browser.call("Target.attachToTarget", { targetId, flatten: true }), Joined)).sessionId;
+  });
+
+const tabsOf = (browser: Generation) => Effect.map(Effect.flatMap(browser.call("Target.getTargets"), Targets), ({ targetInfos }) => targetInfos.filter(({ type }) => type === "page").length);
 
 describe("a recording in Chrome", () => {
   test("holds nothing of the typed text of a field that asks after each key", async () => {
@@ -134,7 +147,7 @@ describe("a recording in Chrome", () => {
     expect(paths).toEqual(new Set(["/open/status"]));
   });
 
-  test("ends with the document when a click leaves it", async () => {
+  test("ends with the document when a click leaves it, and keeps no address of it", async () => {
     const receipt = await run(
       Effect.gen(function* () {
         const { browser, page } = yield* at("/typing");
@@ -142,7 +155,7 @@ describe("a recording in Chrome", () => {
         return end;
       }),
     );
-    expect([receipt.closed, candidatesOf(receipt).map(({ path }) => path)]).toEqual(["left", ["/home"]]);
+    expect([receipt.closed, receipt.unheard, candidatesOf(receipt).map(({ path }) => path)]).toEqual(["lost", 1, [undefined]]);
   });
 
   test("has no cookie of the session, neither from the answer nor from a header", async () => {
@@ -159,62 +172,184 @@ describe("a recording in Chrome", () => {
     expect(stored).toContain("/session");
   });
 
-  test.each([
-    ["the next document", `location.href = "/home"`, `globalThis`],
-    ["a tab that the page opens", `void (globalThis.opened = window.open("/home"))`, `globalThis.opened`],
-  ])("masks what an answer issues when %s uses it", async (_, expression, user) => {
-    const issued = mixed;
-    const stored = await run(
-      Effect.gen(function* () {
-        const { site, browser, page } = yield* at("/typing");
-        const ready = `${user}.location.pathname === "/home" && ${user}.document.readyState === "complete"`;
-        const { requests } = yield* recording(
-          browser,
-          page,
-          {},
-          Effect.gen(function* () {
-            yield* page.evaluate(`fetch("/typing/json", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "${issued}" }) }).then((response) => response.text())`);
-            yield* browser.call("Runtime.evaluate", { expression, userGesture: true }, page.sessionId);
-            yield* page.until(ready);
-            yield* Effect.sleep(Duration.millis(300));
-            yield* page.evaluate(`${user}.fetch("/open/status", { headers: { authorization: "Bearer ${issued}" } }).then((response) => response.text())`);
-          }),
-        );
-        expect(pathsOf(requests, site.origin)).toContain("/typing/json");
-        return JSON.stringify(requests);
-      }),
-    );
-    expect(stored).not.toContain(issued);
-    expect(stored).toContain("[redacted:known]");
-  });
+  const issues = (issued: string) => `fetch("/typing/json", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "${issued}" }) }).then((response) => response.text())`;
+  const uses = (issued: string, more = "") => `fetch("/open/status", { ${more} headers: { authorization: "Bearer ${issued}" } })`;
+  const framed = `new Promise((resolve) => { const frame = Object.assign(document.createElement("iframe"), { src: "FAR/obeying", onload: () => resolve(1) }); document.body.append(frame); })`;
+  const moves = `new Promise((resolve) => void Object.assign(document.querySelector("iframe"), { onload: () => resolve(1), src: "FAR/home" }))`;
+  const sharing = `const text = "onconnect = ({ ports: [port] }) => { port.onmessage = ({ data: [address, bearer] }) => fetch(address, { headers: { authorization: 'Bearer ' + bearer } }); };"; globalThis.shared = new SharedWorker(URL.createObjectURL(new Blob([text], { type: "text/javascript" }))); shared.port.start();`;
+  const asksShared = (issued: string) => `shared.port.postMessage(["SITE/open/status", "${issued}"])`;
+  const works = `const text = "onmessage = ({ data: [address, bearer] }) => { fetch(address, { headers: { authorization: 'Bearer ' + bearer } }).finally(() => self.close()); };"; globalThis.own = new Worker(URL.createObjectURL(new Blob([text], { type: "text/javascript" })));`;
+  const asksOwn = (issued: string) => `own.postMessage(["SITE/open/status", "${issued}"])`;
+  const link = (attributes: string) => `document.body.append(Object.assign(document.createElement("a"), { href: "/home", textContent: "x", style: "position:fixed;inset:0;z-index:9", ${attributes} }))`;
+  const ctrl = { button: "left", buttons: 1, modifiers: process.platform === "darwin" ? 4 : 2 };
 
-  test.each([
-    ["a click with Ctrl", { button: "left", buttons: 1, modifiers: process.platform === "darwin" ? 4 : 2 }],
-    ["a click with Shift", { button: "left", buttons: 1, modifiers: 8 }],
-    ["the middle button", { button: "middle", buttons: 4 }],
-  ])("masks what an answer issues when a tab uses it that %s opens", async (_, click) => {
+  const registers = `navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(() => navigator.serviceWorker.ready).then(() => 1)`;
+
+  interface Way {
+    readonly before?: string;
+    readonly expression?: string;
+    readonly click?: object;
+    readonly closes?: boolean;
+    readonly inService?: boolean;
+    readonly opens?: boolean;
+    readonly uses?: number;
+    readonly unheard: number;
+  }
+
+  const ways: ReadonlyArray<readonly [string, Way]> = [
+    ["the page uses it as it leaves", { expression: `addEventListener("pagehide", () => void ${uses(mixed, "keepalive: true,")}); location.href = "/home"`, uses: 1, unheard: 1 }],
+    ["the page uses it as it leaves for another site", { expression: `document.addEventListener("visibilitychange", () => void ${uses(mixed, "keepalive: true,")}); location.href = "FAR/home"`, uses: 1, unheard: 1 }],
+    ["a frame of another site goes to another document", { before: framed, expression: moves, unheard: 1 }],
+    ["a frame of another site is busy when the recording begins and goes to another document", { before: `${framed}.then(() => void document.querySelector("iframe").contentWindow.postMessage({ ask: "/home", busy: 1000 }, "*"))`, expression: moves, unheard: 1 }],
+    ["a frame of another site is removed", { before: framed, expression: `document.querySelector("iframe").remove()`, unheard: 1 }],
+    ["a new frame of another site loads", { expression: framed, unheard: 0 }],
+    ["the tab closes", { closes: true, unheard: 1 }],
+    ["a form opens a tab with it", { opens: true, expression: `const form = Object.assign(document.createElement("form"), { method: "post", target: "_blank", action: "/open/status" }); document.body.append(form); form.submit()`, unheard: 1 }],
+    ["an empty tab uses it at once", { opens: true, expression: `const tab = window.open("about:blank"); void tab.fetch("SITE/open/status", { headers: { authorization: "Bearer ${mixed}" } })`, uses: 1, unheard: 1 }],
+    ["a tab opens and closes at once", { expression: `window.open("").close()`, unheard: 1 }],
+    ["a script opens a tab without a word to its opener", { opens: true, expression: `void window.open("/home", "_blank", "noopener")`, unheard: 1 }],
+    ["a link opens a tab without a word to its opener", { before: link(`target: "_blank", rel: "noopener"`), click: { button: "left", buttons: 1 }, unheard: 1 }],
+    ["a click with Ctrl opens a tab", { before: link(""), click: ctrl, unheard: 1 }],
+    ["a click with Shift opens a window", { before: link(""), click: { button: "left", buttons: 1, modifiers: 8 }, unheard: 1 }],
+    ["the middle button opens a tab", { before: link(""), click: { button: "middle", buttons: 4 }, unheard: 1 }],
+    ["Chrome blocks a tab", { expression: `void setTimeout(() => window.open("/home"), 0)`, unheard: 1 }],
+    ["a shared worker that ran before uses it", { before: sharing, expression: asksShared(mixed), uses: 1, unheard: 0 }],
+    ["a new shared worker uses it", { expression: `${sharing} ${asksShared(mixed)}`, uses: 1, unheard: 1 }],
+    ["a worker that ran before uses it and ends", { before: works, expression: asksOwn(mixed), uses: 1, unheard: 1 }],
+    ["a new worker uses it and ends", { expression: `${works} ${asksOwn(mixed)}`, uses: 1, unheard: 0 }],
+    ["a service worker that ran before uses it", { before: registers, inService: true, uses: 1, unheard: 0 }],
+    ["a new service worker uses it", { expression: registers, inService: true, uses: 1, unheard: 0 }],
+  ];
+
+  test.each(ways)("holds no credential that an answer issued when %s", async (_, { before, expression, click, closes = false, inService = false, opens = click !== undefined, uses: count = 0, unheard }) => {
     const { requests, receipt } = await run(
       Effect.gen(function* () {
         const { site, browser, page } = yield* at("/typing");
-        const asks = `<script>setInterval(() => fetch(${JSON.stringify(`${site.origin}/open/status`)}, { headers: { authorization: "Bearer ${mixed}" } }), 100)</script>`;
-        const link = `Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([${JSON.stringify(asks).replaceAll("<", "\\u003c")}], { type: "text/html" })), textContent: "x", style: "position:fixed;inset:0;z-index:9" })`;
+        const placed = (text: string) => text.replaceAll("SITE", site.origin).replaceAll("FAR", site.origin.replace("127.0.0.1", "localhost"));
+        if (before !== undefined) yield* page.evaluate(placed(before));
+        const earlier = yield* tabsOf(browser);
         return yield* recording(
           browser,
           page,
           {},
           Effect.gen(function* () {
-            yield* page.evaluate(`fetch("/typing/json", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "${mixed}" }) }).then((response) => response.text())`);
-            yield* page.evaluate(`document.body.append(${link})`);
-            yield* page.evaluate(`for (const name of ["click", "auxclick"]) addEventListener(name, () => void (globalThis.isClicked = true), true)`);
-            while ((yield* page.evaluate(`globalThis.isClicked === true`)) !== true) for (const type of ["mousePressed", "mouseReleased"]) yield* browser.call("Input.dispatchMouseEvent", { type, x: 50, y: 50, clickCount: 1, ...click }, page.sessionId);
-            yield* waitFor("the requests of the tab", site.count("status"), ({ requests: count }) => count >= 3, Duration.seconds(15));
+            yield* page.evaluate(issues(mixed));
+            if (expression !== undefined) yield* browser.call("Runtime.evaluate", { expression: placed(expression), userGesture: true, awaitPromise: true }, page.sessionId);
+            if (click !== undefined) {
+              yield* page.evaluate(`for (const name of ["click", "auxclick"]) addEventListener(name, () => void (globalThis.isClicked = true), true)`);
+              while ((yield* page.evaluate("globalThis.isClicked === true")) !== true) for (const type of ["mousePressed", "mouseReleased"]) yield* browser.call("Input.dispatchMouseEvent", { type, x: 50, y: 50, clickCount: 1, ...click }, page.sessionId);
+            }
+            if (opens) yield* waitFor("the opened tab", tabsOf(browser), (tabs) => tabs > earlier, Duration.seconds(10));
+            if (inService) yield* browser.call("Runtime.evaluate", { expression: `void ${uses(mixed)}` }, yield* serviceIn(browser, site.origin));
+            if (closes) yield* browser.call("Target.closeTarget", { targetId: page.targetId });
+            yield* waitFor("the use of the credential", site.count("status"), ({ requests: used }) => used >= count, Duration.seconds(10));
+            yield* Effect.sleep(Duration.millis(400));
           }),
         );
       }),
     );
-    expect(receipt.unheard).toBe(0);
-    expect(JSON.stringify(requests)).not.toContain(mixed);
+    if (count > 0 || unheard > 0) expect(JSON.stringify(requests)).not.toContain(mixed);
+    expect([receipt.closed, receipt.unheard, requests.some(({ received }) => "text" in received)]).toEqual([unheard === 0 ? "ended" : "lost", unheard, unheard === 0]);
+  });
+
+  test("masks what an answer issues when Chrome shows its use neither in an address nor in a text", async () => {
+    const issued = ["blob", "form", "bytes", "basic", "file", "frame", "far", "words"].map((name) => [name, "harbor", "seven", "orchid"].join("-"));
+    const [blob, form, bytes, basic, file, frame, far, words] = issued;
+    const sends = (name: string, action: string, value: string | undefined) =>
+      `new Promise((resolve) => { document.body.insertAdjacentHTML("beforeend", '<iframe name="${name}"></iframe><form method="post" enctype="multipart/form-data" target="${name}" action="${action}"><input name="token" value="${value}"><input type="file" name="file"></form>'); document.querySelector("iframe[name=${name}]").onload = () => resolve(1); const form = document.querySelector("form[target=${name}]"); const chosen = new DataTransfer(); chosen.items.add(new File(["a"], "a.txt")); form.elements[1].files = chosen.files; form.submit(); })`;
+    const { stored, receipt } = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* at("/typing");
+        const { requests, receipt: end } = yield* recording(
+          browser,
+          page,
+          {},
+          Effect.gen(function* () {
+            for (const one of issued) yield* page.evaluate(issues(one));
+            yield* page.evaluate(`navigator.sendBeacon("/open/status", new Blob([JSON.stringify({ token: "${blob}" })]))`);
+            yield* page.evaluate(`{ const form = new FormData(); form.set("token", "${form}"); form.set("file", new File([new Uint8Array([255, 216, 255])], "a.jpg")); void fetch("/open/status", { method: "POST", body: form }); }`);
+            yield* page.evaluate(`new Promise((resolve, reject) => { const socket = new WebSocket("${site.transportOrigin.replace("http", "ws")}/gateway"); socket.onerror = reject; socket.onopen = () => { socket.send(new TextEncoder().encode(JSON.stringify({ token: "${bytes}" }))); resolve(1); }; })`);
+            yield* page.evaluate(`void fetch("/open/status", { headers: { authorization: "Basic " + btoa("me:${basic}") } })`);
+            yield* page.evaluate(`Object.assign(document.createElement("a"), { href: "/open/status?access_token=${file}", download: "" }).click()`);
+            yield* page.evaluate(sends("near", "/open/status", frame));
+            yield* page.evaluate(sends("far", `${site.origin.replace("127.0.0.1", "localhost")}/open/status`, far));
+            yield* page.evaluate(sends("onward", "/controls/sent", "plain"));
+            yield* page.evaluate(sends("words", "/controls/sent", words).replace('<input type="file" name="file">', "").replace(/const chosen.*?chosen\.files; /u, "").replace('enctype="multipart/form-data" ', ""));
+            yield* waitFor("the uses of the credentials", site.count("status"), ({ requests: used }) => used >= 2, Duration.seconds(10));
+            yield* Effect.sleep(Duration.millis(400));
+          }),
+        );
+        return { stored: JSON.stringify(requests), receipt: end };
+      }),
+    );
+    expect([receipt.closed, receipt.unheard]).toEqual(["ended", 0]);
+    expect(issued.filter((one) => stored.includes(one))).toEqual([]);
+  });
+
+  test("keeps what a page brings that a navigation opens from a page with a worker, and hears a new worker with the same address", async () => {
+    const token = ["amber", "birch", "kelp"].join("-");
+    const { requests, receipt } = await run(
+      Effect.gen(function* () {
+        const { browser, page } = yield* at("/typing");
+        const address = `data:text/javascript,onmessage=({data:[address,bearer]})=>fetch(address,{headers:{authorization:"Bearer "+bearer}}).finally(()=>postMessage(1));postMessage(0)`;
+        const works = `new Promise((resolve) => { globalThis.own = new Worker(${JSON.stringify(address)}); own.onmessage = () => resolve(1); })`;
+        yield* page.evaluate(works);
+        return yield* recording(
+          browser,
+          page,
+          { navigates: true },
+          Effect.gen(function* () {
+            yield* page.evaluate(`location.href = "/home"`);
+            yield* page.until(`location.pathname === "/home" && document.readyState === "complete"`);
+            yield* page.evaluate(issues(token));
+            yield* page.evaluate(works);
+            yield* page.evaluate(`new Promise((resolve) => { own.onmessage = () => resolve(1); own.postMessage([location.origin + "/open/status", "${token}"]); })`);
+          }),
+        );
+      }),
+    );
+    expect([receipt.closed, receipt.unheard]).toEqual(["ended", 0]);
+    expect(JSON.stringify(requests)).not.toContain(token);
     expect(JSON.stringify(requests)).toContain("[redacted:known");
+  });
+
+  test("holds nothing beside a page that Chrome rendered before anybody attached to its tab", async () => {
+    const receipt = await run(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const browser = yield* started(yield* data);
+        const { targetId } = yield* Effect.flatMap(browser.call("Target.createTarget", { url: `${site.origin}/prerender` }), Schema.decodeUnknownEffect(Schema.Struct({ targetId: Schema.String })));
+        yield* waitFor("the page of the rule", site.count("page"), ({ requests: served }) => served >= 2, Duration.seconds(10));
+        yield* Effect.sleep(Duration.millis(400));
+        return (yield* recording(browser, { targetId }, {}, Effect.void)).receipt;
+      }),
+    );
+    expect([receipt.closed, receipt.unheard]).toEqual(["lost", 1]);
+  });
+
+  test("masks what an answer issues when the document that a navigation opens uses it, and holds nothing of the page before", async () => {
+    const { requests, receipt, origin } = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* at("/typing");
+        const { requests: taken, receipt: end } = yield* recording(
+          browser,
+          page,
+          { navigates: true },
+          Effect.gen(function* () {
+            yield* page.evaluate(`fetch("/open/status").then((response) => response.text())`);
+            yield* page.evaluate(`location.href = "/home"`);
+            yield* page.until(`location.pathname === "/home" && document.readyState === "complete"`);
+            yield* page.evaluate(issues(mixed));
+            yield* page.evaluate(`${uses(mixed)}.then((response) => response.text())`);
+          }),
+        );
+        return { requests: taken, receipt: end, origin: site.origin };
+      }),
+    );
+    expect([receipt.closed, receipt.unheard]).toEqual(["ended", 0]);
+    expect(pathsOf(requests, origin)).toEqual([undefined, "/home", "/typing/json", "/open/status"]);
+    expect(JSON.stringify(requests)).not.toContain(mixed);
+    expect(JSON.stringify(requests)).toContain("[redacted:known]");
   });
 
   test.each([
@@ -237,29 +372,6 @@ describe("a recording in Chrome", () => {
       }),
     );
     expect(left).toEqual([true, 0]);
-  });
-
-  test.each([
-    ["Chrome blocks a tab", `void window.open("/home")`, false],
-    ["an empty tab opens and closes", `window.open("").close()`, true],
-    ["a tab opens without a word to its opener", `void window.open("/home", "_blank", "noopener")`, true],
-  ] as const)("holds the whole answer when %s", async (_, expression, userGesture) => {
-    const { requests, receipt } = await run(
-      Effect.gen(function* () {
-        const { browser, page } = yield* at("/typing");
-        return yield* recording(
-          browser,
-          page,
-          {},
-          Effect.gen(function* () {
-            yield* page.evaluate(`fetch("/typing/json", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "plain" }) }).then((response) => response.text())`);
-            yield* browser.call("Runtime.evaluate", { expression, userGesture }, page.sessionId);
-          }),
-        );
-      }),
-    );
-    expect(receipt.unheard).toBe(0);
-    expect(requests.some(({ received }) => "text" in received)).toBe(true);
   });
 
   test("masks what an answer issues when a worker of a worker uses it", async () => {
@@ -286,32 +398,49 @@ describe("a recording in Chrome", () => {
     expect(stored).toContain("[redacted:known]");
   });
 
+  const obeys = (makes: string) => `new Promise((resolve) => { ${makes} })`;
+
+  test.each([
+    ["a worker of the page", obeys(`globalThis.busied = new Worker(URL.createObjectURL(new Blob(['onmessage = ({ data: { ask, bearer, busy } }) => { fetch(ask, { headers: { authorization: "Bearer " + bearer } }); const until = performance.now() + busy; while (performance.now() < until); }; postMessage(0)']))); busied.onmessage = () => resolve(1);`)],
+    ["a frame of another site", obeys(`const frame = document.createElement("iframe"); frame.src = "OTHER/obeying"; frame.onload = () => { globalThis.busied = { postMessage: (message) => frame.contentWindow.postMessage(message, "*") }; resolve(1); }; document.body.append(frame);`)],
+  ])("holds no answer whose credential only %s uses that then answers nothing for 12 s, and says that it missed something", async (_, starts) => {
+    const issued = mixed;
+    const { stored, receipt } = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* at("/typing");
+        const other = site.origin.replace("127.0.0.1", "localhost");
+        yield* page.evaluate(starts.replace("OTHER", other));
+        const { requests, receipt: end } = yield* recording(
+          browser,
+          page,
+          {},
+          Effect.gen(function* () {
+            yield* page.evaluate(`fetch("/typing/json", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "${issued}" }) }).then((response) => response.text())`);
+            yield* page.evaluate(`busied.postMessage(${JSON.stringify({ ask: `${starts.includes("OTHER") ? other : site.origin}/open/status`, bearer: issued, busy: 12_000 })})`);
+            yield* Effect.sleep(Duration.millis(200));
+          }),
+        );
+        return { stored: JSON.stringify(requests), receipt: end };
+      }),
+    );
+    expect(stored).not.toContain(issued);
+    expect(receipt).toMatchObject({ closed: "lost", unheard: 1, hops: 1 });
+  }, 60_000);
+
   test("leaves the connection to Chrome open when a body takes its largest form", async () => {
     const seen = await run(
       Effect.gen(function* () {
         const { site, browser, page } = yield* at("/typing");
         const send = (bytes: number) => `fetch("/large/2", { method: "POST", headers: { "content-type": "text/plain" }, body: String.fromCharCode(1).repeat(${bytes}) }).then((response) => response.text()).then(({ length }) => length)`;
         const read = (bytes: number) => `fetch("/large/${bytes}").then((response) => response.text()).then(({ length }) => length)`;
-        const { requests } = yield* recording(
-          browser,
-          page,
-          {},
-          Effect.andThen(
-            Effect.forEach([send(mebibyte), send(3 * mebibyte), read(2 * mebibyte), read(4 * mebibyte), read(8 * mebibyte + 1)], page.evaluate, { discard: true }),
-            Effect.sleep(Duration.seconds(1)),
-          ),
-        );
-        return { states: withoutIcon(requests, site.origin).map(({ sent, received }) => [sent.state, received.state]), alive: yield* page.evaluate("1 + 1") };
+        const states = (bodies: ReadonlyArray<string>) =>
+          Effect.map(recording(browser, page, {}, Effect.andThen(Effect.forEach(bodies, page.evaluate, { discard: true }), Effect.sleep(Duration.seconds(1)))), ({ requests, receipt }) => [receipt.closed, ...withoutIcon(requests, site.origin).map(({ sent, received }) => [sent.state, received.state])]);
+        return { read: yield* states([send(mebibyte), read(2 * mebibyte), read(4 * mebibyte), read(8 * mebibyte + 1)]), unread: yield* states([send(3 * mebibyte)]), alive: yield* page.evaluate("1 + 1") };
       }),
     );
     expect(seen).toEqual({
-      states: [
-        ["complete", "complete"],
-        ["unavailable", "complete"],
-        ["absent", "cut"],
-        ["absent", "unavailable"],
-        ["absent", "overLimit"],
-      ],
+      read: ["ended", ["complete", "complete"], ["absent", "cut"], ["absent", "unavailable"], ["absent", "overLimit"]],
+      unread: ["lost", ["unavailable", "unavailable"]],
       alive: 2,
     });
   });

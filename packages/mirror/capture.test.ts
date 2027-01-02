@@ -493,14 +493,14 @@ test("a capture gives back what a recording observed, and each state of a body",
       const recording = yield* captures.open(account);
       yield* recording.request(request({ reference: 7, evidence: "batch", positions: 2, sent: { state: "cut", text: redacted("half") }, address: null, headers: null }));
       yield* Effect.forEach(withheld, (state) => recording.request(request({ received: { state } })));
-      yield* recording.observed({ sockets: { sent: 3, received: 1 }, excluded: 2, closed: "left" });
+      yield* recording.observed({ sockets: { sent: 3, received: 1 }, excluded: 2, closed: "lost" });
       yield* recording.end;
       return (yield* captures.read(account, recording.id)) ?? [];
     }),
   );
   expect(seen[0]).toMatchObject({ detail: { reference: 7, evidence: "batch", positions: 2, address: null, headers: null }, sent: { state: "cut", text: "half" } });
   expect(seen.slice(1, -1).map(({ received }) => received)).toEqual(withheld.map((state) => ({ state })));
-  expect(seen.at(-1)).toMatchObject({ kind: "observed", detail: { sockets: { sent: 3, received: 1 }, excluded: 2, closed: "left" } });
+  expect(seen.at(-1)).toMatchObject({ kind: "observed", detail: { sockets: { sent: 3, received: 1 }, excluded: 2, closed: "lost" } });
 });
 
 test("a recording names its browser first and how its action ended last, and a detail of neither kind that it does not know is refused", async () => {
@@ -537,6 +537,33 @@ test("a recording names its browser first and how its action ended last, and a d
   expect(seen.unknown).toEqual([true, true]);
 });
 
+test("a recording that ended in a way that is no longer known opens with its store, is refused by name and reads as lost", async () => {
+  const observed = { sockets: { sent: 3, received: 1 }, excluded: 0, closed: "ended" } as const;
+  const seen = await within(({ captures, disk, root, restarted }) =>
+    Effect.gen(function* () {
+      const old = yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* captures.open(account);
+          const recording = yield* captures.open(account);
+          yield* recording.observed(observed);
+          yield* recording.end;
+          const connection = disk.connections.findLast(({ file }) => file === mainFile(root))?.connection;
+          if (connection === undefined) return yield* Effect.die("no connection");
+          const statement = carrier.prepare(connection, "UPDATE entry SET detail = ? WHERE kind = 'observed'");
+          carrier.run(statement, [JSON.stringify({ ...observed, closed: "left" })]);
+          carrier.finalize(statement);
+          return recording.id;
+        }),
+      );
+      const later = yield* restarted;
+      const next = yield* Effect.scoped(Effect.map(Effect.tap(later.open(account), ({ end }) => end), ({ id }) => id));
+      return { read: yield* Effect.flip(later.read(account, old)), settled: yield* later.settled(account, old, { dispatch: "sent" }), next: yield* later.read(account, next), listed: (yield* later.list(account)).length };
+    }),
+  );
+  expect(seen).toMatchObject({ read: { _tag: "CaptureRefused", cause: "unreadable" }, settled: { ended: true }, listed: 3 });
+  expect(seen.settled).not.toHaveProperty("closed");
+});
+
 const unknown = { dispatch: "unknown", outcome: "OutcomeUnknown" } as const;
 
 test("a recording without an outcome gets the one that its action has, once, also after 30 days, and says what it holds", async () => {
@@ -567,7 +594,7 @@ test("a recording without an outcome gets the one that its action has, once, als
     answers: [{ ended: false }, { ended: false }, undefined],
     kept: [["request", undefined], ["outcome", unknown]],
     grew: true,
-    old: { ended: true, hops: 2, sockets: { sent: 3, received: 1 } },
+    old: { ended: true, closed: "ended", hops: 2, sockets: { sent: 3, received: 1 } },
   });
 });
 
@@ -586,7 +613,7 @@ test("a recording that left entries out gives back no count of its requests", as
       return yield* captures.settled(account, id, unknown);
     }),
   );
-  expect(seen).toEqual({ ended: true, sockets: { sent: 0, received: 0 } });
+  expect(seen).toEqual({ ended: true, closed: "ended", sockets: { sent: 0, received: 0 } });
 });
 
 test("a recording that is full to its last entry still says how its action ended", async () => {

@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import type { AuthorInput, AuthorTarget } from "@ownmcp.dev/contracts/authoring";
+import type { AuthorInput, AuthorTarget, PageStructure } from "@ownmcp.dev/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp.dev/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
 import { FixtureSite, type Hold } from "@ownmcp.dev/fixture-site";
@@ -14,7 +14,7 @@ import type { Runner, Tab } from "../authoring/runner.ts";
 import type { Generation } from "../supervisor.ts";
 import { type Desk, makeKeys, noRoom, type Post, refusing, seated, secret, told } from "./author.ts";
 import { after as heardAfter, data, opened, printSamplesAtTheEnd, run, started, waitFor } from "./chrome.ts";
-import { echo, largeNames, largePageNames, largePages, larges } from "./large.ts";
+import { echo, largeNames, largePageNames, largePages, larges, largeText } from "./large.ts";
 
 printSamplesAtTheEnd();
 
@@ -201,6 +201,32 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual({ told: [["delivered", "sent", isWhole], ["delivered", "sent", true]], closed: [isWhole ? "ended" : "lost", "ended"], isDone: true, other: 2, count: 2 });
   });
 
+  test("answers a click on a button that an animation took away with the page as it is now, and the next click works", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk, effects } = yield* at();
+        return yield* desk(({ act, session: own, entries }) =>
+          Effect.gen(function* () {
+            yield* page.evaluate(`void (() => {
+              const button = Object.assign(document.createElement("button"), { id: "leaves", textContent: "Leaves soon" });
+              document.body.prepend(button);
+              document.body.append(Object.assign(document.createElement("style"), { textContent: "@keyframes leave { to { opacity: 0; } } .leaving { animation: leave 50ms forwards; }" }));
+              button.addEventListener("animationend", () => button.remove());
+            })()`);
+            const names = (answer: { readonly structure?: PageStructure }) => answer.structure?.elements.filter(({ role }) => role === "button").map(({ name }) => name) ?? [];
+            const before = names(yield* act({ action: "snapshot" }));
+            yield* page.evaluate(`document.querySelector("#leaves").classList.add("leaving")`);
+            yield* page.until(`document.querySelector("#leaves") === null`);
+            const missed = yield* told(act({ action: "click", after: own, target: { role: "button", name: "Leaves soon" } }));
+            const next = yield* act({ action: "click", after: own, target: { role: "button", name: "Save" } });
+            return { before: before.includes("Leaves soon"), missed: brief(missed), now: names(missed).includes("Leaves soon"), offers: names(missed).includes("Save"), advice: missed.next.kind, next: brief(next), count: yield* effects, closed: closedOf(yield* entries(next.capture.id)) };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ before: true, missed: ["TargetMissing", "not-started"], now: false, offers: true, advice: "correct_input", next: works, count: 1, closed: "ended" });
+  });
+
   test.each(largePageNames)("counts %s as a document that it does not know, and another tab goes on", async (name) => {
     const seen = await run(
       Effect.gen(function* () {
@@ -222,6 +248,28 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual({ told: [["delivered", "newDocument", false], ["delivered", "none", true]], closed: "lost" });
   });
 
+  test.each([
+    ["a shared worker with a name of 17 MiB ends the connection of each tab", (page: Page) => page.evaluate(`document.querySelector("#save").addEventListener("click", () => void new SharedWorker(URL.createObjectURL(new Blob([""])), { name: ${largeText} }))`), () => {}],
+    ["Chrome is killed", () => Effect.void, (pid: number) => process.kill(pid, "SIGKILL")],
+  ])("says that the recording is lost when a click has reached the site and %s", async (_, prepares, ends) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, browser, desk, effects, site } = yield* at("/controls", fresh);
+        yield* prepares(page);
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const clicking = yield* Effect.forkChild(act(click(own)));
+            yield* waitFor("the click at the site", site.count("saved"), ({ effects: count }) => count === 1);
+            ends(browser.pid);
+            const { capture } = yield* Fiber.join(clicking);
+            return { capture: [capture.disposition, capture.holds?.unheard === 0], count: yield* effects };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ capture: ["lost", false], count: 1 });
+  });
+
   test("clicks nothing after a window with a name of 17 MiB opened between two calls, until a look", async () => {
     const seen = await run(
       Effect.gen(function* () {
@@ -238,7 +286,7 @@ describe("an author action in Chrome", () => {
         );
       }),
     );
-    expect(seen).toEqual({ refused: ["notSent", "not-started", "complete", "look_first"], count: 1, next: works });
+    expect(seen).toEqual({ refused: ["notSent", "not-started", "complete", "correct_input"], count: 1, next: works });
   });
 
   test("types nothing once a window with a name of 17 MiB opened, and says that it may have acted", async () => {
@@ -256,7 +304,7 @@ describe("an author action in Chrome", () => {
         );
       }),
     );
-    expect(seen).toEqual({ typed: ["OutcomeUnknown", "unknown", "complete"], value: "", hasFocus: true, other: 2 });
+    expect(seen).toEqual({ typed: ["OutcomeUnknown", "unknown", "lost"], value: "", hasFocus: true, other: 2 });
   });
 
   test("reaches a tab behind another one, and the page is hidden again before the recording ends", async () => {
@@ -290,20 +338,21 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual({ before: "hidden", told: [works, works, works, works], left: [true, true, true, true], counts: [2, 1], value: "ab" });
   });
 
-  test("records a form that a click submits, and names the new page", async () => {
+  test("names the new page when a click submits a form, and says that the recording missed the end of the old one", async () => {
     const seen = await run(
       Effect.gen(function* () {
         const { site, desk, effects } = yield* at();
         return yield* desk(({ act, session: own, entries }) =>
           Effect.gen(function* () {
             const sent = yield* act(click(own, "#submit"));
-            return { sent, paths: pathsIn(yield* entries(sent.capture.id), site.origin), count: yield* effects };
+            return { sent, stored: JSON.stringify(yield* entries(sent.capture.id)), sentTo: `${site.origin}/controls/sent`, count: yield* effects };
           }),
         );
       }),
     );
-    expect([brief(seen.sent), seen.sent.change, seen.count]).toEqual([works, "newDocument", 1]);
-    expect(seen.paths).toEqual(expect.arrayContaining(["/controls/sent"]));
+    expect([brief(seen.sent), seen.sent.change, seen.count]).toEqual([["delivered", "sent", "lost"], "newDocument", 1]);
+    expect(seen.sent.capture.holds).toMatchObject({ unheard: 1 });
+    expect(seen.stored).not.toContain(seen.sentTo);
   });
 
   test("names a move inside the document, a download, an address that fails and one that answers with a wait", async () => {
@@ -317,7 +366,7 @@ describe("an author action in Chrome", () => {
             for (const address of ["/controls#part", "/controls#größe", "/controls#a b", "/download", "/controls", "/controls/limited?status=429&after=60"]) {
               const answer = yield* act({ action: "navigate", after, address: `${site.origin}${address}` });
               after = answer.id;
-              answers.push([answer.outcome, answer.change, answer.next.kind]);
+              answers.push([answer.outcome, answer.change, answer.next.kind, answer.status, answer.wait]);
             }
             return answers;
           }),
@@ -325,12 +374,12 @@ describe("an author action in Chrome", () => {
       }),
     );
     expect(seen).toEqual([
-      ["navigated", "sameDocument", "continue"],
-      ["navigated", "sameDocument", "continue"],
-      ["navigated", "sameDocument", "continue"],
-      ["download", "none", "look_first"],
-      ["navigated", "newDocument", "continue"],
-      ["OutcomeUnknown", undefined, "wait_until"],
+      ["navigated", "sameDocument", "continue", undefined, undefined],
+      ["navigated", "sameDocument", "continue", undefined, undefined],
+      ["navigated", "sameDocument", "continue", undefined, undefined],
+      ["download", "none", "look_first", undefined, undefined],
+      ["navigated", "newDocument", "continue", 200, undefined],
+      ["navigated", "newDocument", "continue", 429, { status: 429, retryAfter: "60" }],
     ]);
   });
 
@@ -506,12 +555,12 @@ describe("an author action in Chrome", () => {
               ),
             );
             const looks = [yield* act({ action: "snapshot" }), yield* act({ action: "wait", upTo: 1000, target: { selector: "#save" } })];
-            return { first: [...brief(first), first.next.kind], write: Result.isFailure(write) ? write.failure._tag : "sent", sent: origin.sent().length, looks: looks.map(brief) };
+            return { first: [...brief(first), first.next.kind, first.wait], write: Result.isFailure(write) ? write.failure._tag : "sent", sent: origin.sent().length, looks: looks.map(brief) };
           }),
         );
       }),
     );
-    expect(seen).toEqual({ first: ["OutcomeUnknown", "unknown", "complete", "wait_until"], write: "Cooldown", sent: 0, looks: [["observed", "sent", "complete"], ["found", "sent", "complete"]] });
+    expect(seen).toEqual({ first: ["delivered", "sent", "complete", "continue", { status: 429, retryAfter: "120" }], write: "Cooldown", sent: 0, looks: [["observed", "sent", "complete"], ["found", "sent", "complete"]] });
   });
 
   test("holds a credential of the page in no snapshot, and says which elements stand beside it", async () => {
@@ -586,7 +635,7 @@ describe("an author action in Chrome", () => {
         );
       }),
     );
-    const refused = (cause: string) => ["notSent", "not-started", "complete", cause, "look_first", ""];
+    const refused = (cause: string) => ["notSent", "not-started", "complete", cause, "correct_input", ""];
     expect(seen).toEqual([[...works, undefined, "continue", "row10"], [...works, undefined, "continue", "low"], refused("TargetCovered"), [...works, undefined, "continue", "dark-label,dark"], [...works, undefined, "continue", "mail-label,mail"], refused("TargetCovered"), [...works, undefined, "continue", "inner"], [...works, undefined, "continue", "inner"], [...works, undefined, "continue", ""], refused("OriginDenied"), refused("OriginDenied")]);
   });
 
@@ -1006,12 +1055,12 @@ describe("an author action in Chrome", () => {
         return yield* desk(({ act, session: own, journal }) =>
           Effect.gen(function* () {
             const first = yield* act(click(own));
-            return { next: first.next.kind, cools: (yield* Effect.result(journal.cooled(session.account, site.origin)))._tag };
+            return { next: first.next.kind, wait: first.wait, cools: (yield* Effect.result(journal.cooled(session.account, site.origin)))._tag };
           }),
         );
       }),
     );
-    expect(seen).toEqual({ next: "wait_until", cools: "Failure" });
+    expect(seen).toEqual({ next: "continue", wait: { status: 429, retryAfter: "600" }, cools: "Failure" });
   });
 });
 

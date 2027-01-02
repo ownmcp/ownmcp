@@ -53,7 +53,7 @@ export type RecordedBody = { readonly state: "complete" | "cut"; readonly text: 
 const Evidence = Schema.Literals(["batch", "body-unavailable", "listener", "navigation-traffic", "unlinked"]);
 export type RecordedEvidence = typeof Evidence.Type;
 
-const Closed = Schema.Literals(["ended", "left", "lost"]);
+const Closed = Schema.Literals(["ended", "lost"]);
 
 export type RecordedAction =
   | { readonly kind: "navigate"; readonly address: RedactedText }
@@ -106,6 +106,7 @@ export interface CaptureSummary {
 
 export interface SettledCapture {
   readonly ended: boolean;
+  readonly closed?: RecordedObserved["closed"];
   readonly hops?: number;
   readonly sockets?: RecordedObserved["sockets"];
 }
@@ -439,7 +440,7 @@ export const makeCaptures = (options: CaptureOptions) =>
         ),
       );
 
-    const reading = <A>(owner: CaptureOwner, none: A, read: (live: Live, since: number) => Effect.Effect<A, SqlError.SqlError>) =>
+    const reading = <A>(owner: CaptureOwner, none: A, read: (live: Live, since: number) => Effect.Effect<A, SqlError.SqlError | CaptureRefused>) =>
       refusing(
         Effect.scoped(
           Effect.gen(function* () {
@@ -460,7 +461,7 @@ export const makeCaptures = (options: CaptureOptions) =>
           const [found] = yield* sql<{ readonly number: number }>`SELECT number FROM capture WHERE id = ${id} AND opened > ${since}`;
           if (found === undefined) return undefined;
           const rows = yield* sql<object>`SELECT at, kind, detail, sent_state AS sentState, sent, received_state AS receivedState, received FROM entry WHERE capture = ${found.number} ORDER BY number`;
-          return rows.map(entryOf);
+          return yield* Effect.try({ try: () => rows.map(entryOf), catch: () => new CaptureRefused({ cause: "unreadable" }) });
         }),
       );
 
@@ -481,7 +482,7 @@ export const makeCaptures = (options: CaptureOptions) =>
           const observed = Option.getOrUndefined(storedObserved(entries.find(({ kind }) => kind === "observed")?.detail));
           return {
             ended: ended !== null,
-            ...(observed === undefined ? {} : { sockets: observed.sockets }),
+            ...(observed === undefined ? {} : { closed: observed.closed, sockets: observed.sockets }),
             ...(observed === undefined || ended === null || uncounted > 0 ? {} : { hops: entries.filter(({ kind }) => kind === "request").length }),
           };
         }),

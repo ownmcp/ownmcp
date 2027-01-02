@@ -41,6 +41,21 @@ test.each([
   expect(requests[0]?.received).toEqual({ state: "complete", text: kept } as never);
 });
 
+test("letters in no order have a mark from 16 on, also with a few digits, and joined words stay", async () => {
+  const [small, both, ended] = [written("kqjwhexz", "plmoknij", "wbqx"), written("bQzXkWvJ", "rTgHyNpL"), written("kqjwhexz", "plmoknij", "wbqx7")];
+  expect(await stored(JSON.stringify({ small, both, ended, words: "correcthorsebatterystaple", name: "getAuthenticationTokenProvider" }))).toBe(`{"small":"[value:s:1]","both":"[value:s:2]","ended":"[value:s:3]","words":"correcthorsebatterystaple","name":"getAuthenticationTokenProvider"}`);
+});
+
+test("Base64 for addresses whose parts look harmless has one mark, and names in parts stay", async () => {
+  const [first, second] = [written("nwFnPHtO", "XJTNO-DA"), written("TqYx_potoDxm", "-KbWq-vRtLa")];
+  expect(await stored(JSON.stringify({ first, second, file: "Botargo_Q3_2026_v2.pdf", language: "en-Latn-US-x-web" }))).toBe(`{"first":"[value:s:1]","second":"[value:s:2]","file":"Botargo_Q3_2026_v2.pdf","language":"en-Latn-US-x-web"}`);
+});
+
+test("a password in groups of one length has one mark, and a slug of such words stays", async () => {
+  const password = written("kqjw-hexz-", "plmo-wbqx");
+  expect(await stored(JSON.stringify({ note: password, slug: "make-your-home-page" }))).toBe(`{"note":"[value:s:1]","slug":"make-your-home-page"}`);
+});
+
 test("a value between percent signs has its mark in an address", async () => {
   expect(await addressOf(`${site}/coupons?code=ilike.%25a1b2c3d4%25`)).toBe(`${site}/coupons?code=ilike.%25[value:s:1]%25`);
 });
@@ -55,6 +70,37 @@ test("a name has a mark from 16 characters with three digits on, and a name of t
   expect(await stored(`{"address1x2y3":1,"oauth2ClientForWeb1App":2,"${token}":3}`)).toBe(`{"address1x2y3":1,"oauth2ClientForWeb1App":2,"[value:s:1]":3}`);
   const { requests } = await recorded({}, [{ id: "r", method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, sent: `option=users&field1a2b3c=x&${token}=1` }]);
   expect(requests[0]?.sent).toEqual({ state: "complete", text: "option=users&field1a2b3c=x&[value:s:1]=1" } as never);
+});
+
+test.each([
+  ["small letters", "gepjetrdkvheuxlxqsorerbw"],
+  ["letters and a digit", "aQzVbKwXrTnLpGhJdMs7YcFe"],
+  ["Base64 for addresses", "mVmUIGoC_TskobwWmLaSTQ"],
+  ["Base64 for addresses in two short parts", "Pz03tuagrOnlq_dSwgOCFMDF"],
+  ["small letters in two parts of different length", "gepjetrdkvheuxlxqsorerbw_kqzvxwjhtrplgmcdbnfq"],
+  ["small letters beside letters and digits", "gepjetrdkvheuxlxqsorerbw_Pz03tuagrOnl"],
+])("a random name has a mark from 20 characters on: %s", async (_, name) => {
+  expect(await stored(JSON.stringify([{ [name]: 1 }]))).toBe('[{"[value:s:1]":1}]');
+});
+
+test("the mark of a random value in parts covers each part, and the readable words before it stay", async () => {
+  const random = "Pz03tuagrOnlq_dSwgOCFMDF";
+  expect(await stored(JSON.stringify({ random, order: `order-items-US-1234-${random}` }))).toBe('{"random":"[value:s:1]","order":"order-items-US-1234-[value:s:1]"}');
+});
+
+test.each([
+  ["before", (letters: string, mixed: string) => `${letters}_${mixed}`],
+  ["after", (letters: string, mixed: string) => `${mixed}_${letters}`],
+])("the mark of a random value covers a part of small letters %s it", async (_, join) => {
+  expect(await stored(JSON.stringify([join("gepjetrdkvheuxlxqsorerbw", "Pz03tuagrOnlq_dSwgOCFMDF")]))).toBe('["[value:s:1]"]');
+});
+
+test("a short random part of a longer name has a mark, and the readable word before it stays", async () => {
+  expect(await stored(JSON.stringify([{ order_JBUIz2UpjYttcy4x: 1 }]))).toBe('[{"order_[value:s:1]":1}]');
+});
+
+test.each(["allowObjectTypes", "decodeUnknownSync", "getAuthenticationTokenProvider", "Object_getPrototypeOf", "customer_shipping_address_line"])("a name of a program stays: %s", async (name) => {
+  expect(await stored(JSON.stringify([{ [name]: 1 }]))).toBe(JSON.stringify([{ [name]: 1 }]));
 });
 
 test("a value in a path has its mark also when the path is a name", async () => {
