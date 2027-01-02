@@ -36,16 +36,36 @@ const traceCalls = () => {
     calls.push(name);
     return plain(command, payload, ...rest).finally(() => open.delete(id));
   };
+  const wrong = (kind: string, reason: unknown) => calls.push(`${Math.round(performance.now())} 0 ${kind} ${String(reason)} ${reason instanceof Error ? (reason.stack ?? "").slice(0, 900) : ""}`);
+  window.addEventListener("error", (event) => wrong("PAGE ERROR", event.error ?? event.message));
+  window.addEventListener("unhandledrejection", (event) => wrong("REJECTION", event.reason));
   Object.assign(window, { ownmcpCalls: { open, calls } });
 };
 
 const traceOf = (page: Page) =>
   page.evaluate(() => {
     const { ownmcpTurn: held, ownmcpCalls: shell } = window as unknown as {
-      ownmcpTurn?: { turn: unknown; asks: Map<number, string>; steps: string[] };
+      ownmcpTurn?: { turn: unknown; asks: Map<number, string>; steps: string[]; fibers: Map<number, unknown> };
       ownmcpCalls: { open: Map<number, string>; calls: string[] };
     };
-    return { now: Math.round(performance.now()), asks: [...(held?.asks ?? [])], steps: held?.steps.slice(-60), open: [...shell.open.values()], calls: shell.calls.slice(-80), refused: window.ownmcpShell.refused(), attempts: window.ownmcpShell.attempts(), heldReplies: window.ownmcpShell.held(), listeners: window.ownmcpShell.listeners() };
+    const shownOp = (op: any) =>
+      op === null || typeof op !== "object"
+        ? String(op).replace(/\s+/g, " ").slice(0, 400)
+        : [...Object.getOwnPropertyNames(op), ...Object.getOwnPropertySymbols(op)].map((key) => `${String(key)}=${typeof op[key] === "function" ? String(op[key]).replace(/\s+/g, " ").slice(0, 400) : typeof op[key]}`).join(" | ").slice(0, 900);
+    const shownFiber = (fiber: any, depth = 0): unknown => ({
+      id: fiber.id,
+      exit: fiber._exit !== undefined,
+      running: fiber._running,
+      interruptible: fiber.interruptible,
+      interrupted: fiber._interruptedCause !== undefined,
+      deferred: fiber._deferredInterrupt,
+      autoYielded: fiber._autoYielded,
+      yielded: String(fiber._yielded).replace(/\s+/g, " ").slice(0, 600),
+      stack: (fiber._stack ?? []).map(shownOp),
+      observers: (fiber._observers ?? []).map((observer: unknown) => String(observer).replace(/\s+/g, " ").slice(0, 200)),
+      children: depth > 2 ? "deep" : [...(fiber._children ?? [])].map((child) => shownFiber(child, depth + 1)),
+    });
+    return { fibers: [...(held?.fibers ?? [])].map(([id, fiber]) => [id, shownFiber(fiber)]), now: Math.round(performance.now()), asks: [...(held?.asks ?? [])], steps: held?.steps.slice(-60), open: [...shell.open.values()], calls: shell.calls.slice(-80), refused: window.ownmcpShell.refused(), attempts: window.ownmcpShell.attempts(), heldReplies: window.ownmcpShell.held(), listeners: window.ownmcpShell.listeners() };
   });
 
 export const test = base.extend<{ pageShadow: boolean }, { ipc: string }>({

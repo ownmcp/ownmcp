@@ -12,18 +12,23 @@ const steps: string[] = [];
 
 let count = 0;
 
-Object.assign(window, { ownmcpTurn: { turn, asks, steps } });
+const fibers = new Map<number, unknown>();
+
+Object.assign(window, { ownmcpTurn: { turn, asks, steps, fibers } });
 
 const traced = <A, E, R>(effect: Effect.Effect<A, E, R>, name: string) =>
   Effect.suspend(() => {
     const id = (count += 1);
     const step = (what: string) =>
       Effect.sync(() => {
-        if (what === "gone") asks.delete(id);
-        else asks.set(id, `${what} ${name}`);
+        if (what === "gone") {
+          asks.delete(id);
+          fibers.delete(id);
+        }
+        if (what !== "gone") asks.set(id, `${what} ${name}`);
         steps.push(`${Math.round(performance.now())} ${id} ${what} ${name}`);
       });
-    return Effect.andThen(step("waits"), Effect.onExit(turn.withPermit(Effect.andThen(step("holds"), effect)), () => step("gone")));
+    return Effect.andThen(Effect.andThen(step("waits"), Effect.withFiber((fiber) => Effect.sync(() => fibers.set(id, fiber)))), Effect.onExit(turn.withPermit(Effect.andThen(step("holds"), effect)), () => step("gone")));
   });
 
 const caller = () => new Error().stack?.split("\n").slice(2, 5).join(" < ") ?? "";

@@ -34,7 +34,7 @@ for (const part of Array.from({ length: 24 }, (_, index) => index))
       await selector.click();
       await page.getByRole("option", { name: "alex-morgan", exact: true }).click();
     };
-    for (const round of Array.from({ length: 100 }, (_, index) => index)) {
+    for (const round of Array.from({ length: Number(process.env.ROUNDS ?? 100) }, (_, index) => index)) {
       await page.goto(`/tool/linkedin/send_message?text=hi&conversation=c-${round}`);
       await grantDesktop(page, { "alex-morgan": "readWrite" }, ["send_message"]);
       await running(page);
@@ -47,5 +47,15 @@ for (const part of Array.from({ length: 24 }, (_, index) => index))
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
       await page.goBack();
       await choose(round);
+    }
+    if (process.env.ROUNDS !== undefined) {
+      await page.evaluate(() => {
+        window.ownmcpShell.holding = ["account list"];
+      });
+      await page.getByRole("link", { name: "Settings" }).click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
+      await page.goBack();
+      await page.waitForTimeout(1500);
+      expect("held").toBe("free");
     }
   });

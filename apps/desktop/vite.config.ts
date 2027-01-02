@@ -22,6 +22,7 @@ export default defineConfig(({ mode }) => {
       target: "es2022",
       outDir: mode === "gate" ? "dist-gate" : "dist",
       emptyOutDir: true,
+      ...(process.env.PLAIN === undefined ? {} : { minify: false }),
       rollupOptions: mode === "gate" ? { input: { main: local("./index.html"), scene: local("./scene.html") } } : {},
     },
   };
