@@ -183,7 +183,7 @@ const coldStart = async (target: Target, cold: (url: string, stderr: string) => 
       return read(stderr).split(/\r?\n/).filter((line) => line !== "");
     },
     stop: async () => {
-      for (const pid of await pidsOf(target.shell)) await stopPid(pid);
+      for (const pid of await pidsOf(target.shell)) await stopPid(tracked(pid));
     },
   };
   await row("deep link: a link that starts the shell through the system is admitted once, retired and shown", () =>
@@ -344,7 +344,7 @@ const startedShells = async (target: Target) => {
     60_000,
     "The shell started by the update",
   ).catch(() => undefined);
-  return started;
+  return started.map((pid) => tracked(pid));
 };
 
 const updateFlags = () => {
@@ -832,7 +832,7 @@ const twoSetupsCase = async (target: Target, setup: string) => {
   const both = await Promise.all([0, 1].map(() => run([setup, ...updateFlags().flags], { timeoutMs: long })));
   await startedShells(target);
   await Bun.sleep(5000);
-  const started = await shellsNow(target);
+  const started = await startedShells(target);
   await row(`${label}: one installs every program, the other one ends, and one app starts`, async () => {
     const after = identities(programsOf(target));
     const codes = both.map((ran) => ran.exitCode).toSorted((one, other) => one - other);
