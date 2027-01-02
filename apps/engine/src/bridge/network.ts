@@ -77,7 +77,7 @@ export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: Si
   const reached = async (url: URL, signal: AbortSignal | null, hasSent = false) => {
     try {
       const { href, serverName } = await within(reach(url, signal), signal);
-      return { href, tls: serverName === undefined ? {} : { tls: { serverName } } };
+      return { href, tls: { rejectUnauthorized: true, ...(serverName === undefined ? {} : { serverName }) } };
     } catch (cause) {
       signal?.throwIfAborted();
       throw hasSent || cause instanceof RequestRefused ? cause : new NotConnected({ origin: url.origin, code: codeOf(cause) });
@@ -94,7 +94,7 @@ export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: Si
       for (let followed = 0; ; followed += 1) {
         const url = allowed(next.method, next.address, forFetch);
         const { href, tls } = await reached(url, limit, followed > 0);
-        const answered = fetch(href, { method: next.method, headers: headersOf(given, url.host), redirect: "manual", keepalive: readsAlone.has(next.method), signal: limit, ...tls, ...(next.body === null ? {} : { body: next.body }) });
+        const answered = fetch(href, { method: next.method, headers: headersOf(given, url.host), redirect: "manual", keepalive: readsAlone.has(next.method), proxy: false, signal: limit, tls, ...(next.body === null ? {} : { body: next.body }) });
         const response = answerOf(
           await answered.catch((cause: unknown) => {
             limit?.throwIfAborted();
@@ -122,7 +122,7 @@ export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: Si
       if (url.href.includes("#")) throw new RequestRefused({ origin: url.origin });
       const { href, tls } = await reached(url, signal);
       signal?.throwIfAborted();
-      return socketOf(new WebSocket(href, { headers: Object.fromEntries(headersOf(headers, url.host)), ...tls, ...(protocols === undefined ? {} : { protocols: [...protocols] }) }), url);
+      return socketOf(new WebSocket(href, { headers: Object.fromEntries(headersOf(headers, url.host)), tls, ...(protocols === undefined ? {} : { protocols: [...protocols] }) }), url);
     },
   };
 };
