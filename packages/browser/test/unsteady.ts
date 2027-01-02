@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { FixtureSite, type Hold } from "@ownmcp.dev/fixture-site";
 import { Duration, Effect, Schema } from "effect";
 import { data, opened, printSamplesAtTheEnd, runWith, signIn, started, waitFor } from "./chrome.ts";
+import { withoutNetwork } from "./outage.ts";
 
 printSamplesAtTheEnd();
 
@@ -158,6 +159,53 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("an unstead
       }),
     );
     expect(seen).toEqual([["Early"], ["Early", "Hello", "See you at <noon>"]]);
+  });
+
+  test("waits for the network that one tab has lost, and adds the posts once it is back", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* at("/unsteady/posts");
+        const other = yield* opened(browser, site.origin);
+        const asked = Effect.map(site.count("limited"), ({ requests }) => requests);
+        const reaches = `fetch("/home").then(({ status }) => status, () => "no network")`;
+        yield* page.evaluate(`window.told = []; for (const event of ["offline", "online"]) addEventListener(event, () => told.push(event)); 1`);
+        const during = yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* withoutNetwork(browser, page.targetId);
+            yield* page.evaluate(`document.querySelector("#more").click()`);
+            yield* page.until(`document.querySelector("#notice").textContent.startsWith("You are offline.")`);
+            return { isOnline: yield* page.evaluate("navigator.onLine"), reaches: yield* page.evaluate(reaches), asked: yield* asked, other: yield* other.evaluate(reaches) };
+          }),
+        );
+        yield* page.until(`document.querySelectorAll("#posts li").length === 6`);
+        return { during, after: { isOnline: yield* page.evaluate("navigator.onLine"), told: yield* page.evaluate("told"), notice: yield* page.evaluate(`document.querySelector("#notice").textContent`), asked: yield* asked } };
+      }),
+    );
+    expect(seen).toEqual({ during: { isOnline: false, reaches: "no network", asked: 0, other: 200 }, after: { isOnline: true, told: ["offline", "online"], notice: "", asked: 1 } });
+  });
+
+  test("asks again after an outage that cut a running request at the site", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* at("/unsteady/posts");
+        const asked = (times: number) => waitFor("the requests for posts", site.count("limited"), ({ requests }) => requests === times);
+        yield* site.slowDown("1 minute");
+        yield* page.evaluate(`document.querySelector("#more").click()`);
+        yield* asked(1);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* withoutNetwork(browser, page.targetId);
+            yield* Effect.andThen(site.stop, site.start);
+            yield* site.slowDown(0);
+            yield* page.until(`document.querySelector("#notice").textContent.startsWith("You are offline.")`);
+          }),
+        );
+        yield* page.until(`document.querySelectorAll("#posts li").length === 6`);
+        yield* asked(2);
+        return yield* page.evaluate(`document.querySelector("#notice").textContent`);
+      }),
+    );
+    expect(seen).toBe("");
   });
 
   test("asks for a person while the visitor stays signed in, until a press in any window, and goes on at the same step", async () => {
