@@ -243,14 +243,17 @@ describe("a message with the same recipient and text", () => {
     expect((await played([{}, { input: { text: "Bye" }, control: "repeat newest" }])).outcomes.map(tagOf)).toEqual(["sent", "InputInvalid"]);
   });
 
-  test("is held for the account that took over a deleted one, and goes out after a yes as the same request", async () => {
+  test("is held for the account that took over a deleted one, and goes out after a yes as the same request, also with a new start in between", async () => {
     const wait = 61 * second;
     const seen = await withAssistants(({ site, journal, first, elsewhere }) => Effect.gen(function* () {
       site.replies.push("arrives unseen");
       const outcomes = [yield* first("send_message", hello)];
+      yield* journal.forget([session.account]);
       yield* journal.takeOver("account-b", [session.account]);
       yield* advance(wait);
-      outcomes.push(yield* elsewhere("send_message", hello), yield* elsewhere("send_message", { ...hello, intentId: "yes" }));
+      outcomes.push(yield* elsewhere("send_message", hello));
+      yield* journal.forget([session.account]);
+      outcomes.push(yield* elsewhere("send_message", { ...hello, intentId: "yes" }));
       return { outcomes: outcomes.map(tagOf), sent: site.sent.length, different: new Set(tokens(site)).size };
     }));
     expect(seen).toEqual({ outcomes: ["OutcomeUnknown", "AttemptOpen", "sent"], sent: 2, different: 1 });

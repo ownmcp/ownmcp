@@ -6,8 +6,8 @@ import { type CatalogError, isToolResultError, type ToolResultError } from "@own
 import type { AccountChange, Principal as GrantPrincipal, Registration } from "@ownmcp.dev/contracts/grant";
 import type { RouteShown } from "@ownmcp.dev/contracts/tailscale";
 import type { JsonObject, ToolDefinition } from "@ownmcp.dev/core/tool";
-import { accountConnect, accountDelete, accountDeleteData, accountDisconnect, accountFiles, accountList, accountOpenFolder, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptCheck, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, eventRead, feedSnapshot, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp.dev/actions/registry";
-import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
+import { accountConnect, accountDelete, accountDeleteData, accountDisconnect, accountFiles, accountList, accountOpenFolder, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, attemptCheck, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, eventRead, feedSnapshot, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall, writeOnItsOwn } from "@ownmcp.dev/actions/registry";
+import { Context, DateTime, Duration, Effect, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { type ClosedProfile, defaultProfile } from "@ownmcp.dev/contracts/profile";
 import { type Connected, type Disconnected, type LeftReason, type LocalDefinition, localClients, type ManagedReason, type OtherEntry, type Undone } from "@ownmcp.dev/actions/clients";
@@ -565,7 +565,7 @@ export const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readon
   const revisionRead = revisionReadOf(rpc);
   const shared = { name: mcpNameOf(rpc), description: describedBy(rpc), input: rpc.payloadSchema, output: rpc.successSchema, ...(revisionRead === undefined ? {} : { revisionRead }) };
   const run = (input: I["Type"]) => Effect.catch(Effect.andThen(actionCaller, handler(input)), asToolError);
-  const tool = effectOf(rpc) === "read" ? engineTool({ ...shared, annotations: read }, run) : engineTool({ ...shared, annotations: write }, (input) => Effect.flatMap(Effect.forkDetach(admittedWrite(run(input))), Fiber.join));
+  const tool = effectOf(rpc) === "read" ? engineTool({ ...shared, annotations: read }, run) : engineTool({ ...shared, annotations: write }, (input) => writeOnItsOwn(run(input)));
   return mcpOf(rpc) === "desktopControl" ? { ...tool, desktopControl: true as const } : tool;
 };
 
@@ -580,7 +580,7 @@ export const platformToolOf = Effect.fnUntraced(function* (definition: ToolDefin
       const { account, ...content } = split.success.content;
       if (account !== undefined && typeof account !== "string") return yield* Effect.fail(selectorRefused);
       const sent = call({ tool: definition.name, ...(account === undefined ? {} : { account }), input: content, controls: split.success.controls }, yield* actionCaller);
-      return yield* definition.annotations.readOnlyHint ? sent : Effect.flatMap(Effect.forkDetach(admittedWrite(sent)), Fiber.join);
+      return yield* definition.annotations.readOnlyHint ? sent : writeOnItsOwn(sent);
     }).pipe(Effect.catch(asToolError));
   const tool: EngineTool = { definition, provider: true, run };
   return tool;

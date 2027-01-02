@@ -539,6 +539,33 @@ describe("the record of a deleted account", () => {
     });
   });
 
+  test("keeps the content of a send that may have arrived for the account that took over, and no intent that was held for it once that account is deleted too", async () => {
+    await scratch(async (file) => {
+      const mark = (of: string) => `content-${of}`;
+      const sent = (journal: Journal, account: string, name: string, settlement: Settlement) =>
+        Effect.gen(function* () {
+          const { claim } = yield* journal.admit(budgetOf(), write(`${name}-${account}`, { account }));
+          const answer = yield* Effect.exit(journal.handoff(claim.id, Effect.void, { rules: { content: { key: mark(name), unique: `unique-${name}`, request: { control: "none" } } } }));
+          yield* Exit.isSuccess(answer) ? journal.settle(claim.id, settlement, "succeeded") : journal.release(claim.id, "platformRefused");
+          return Exit.isSuccess(answer);
+        });
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const cells = (...words: ReadonlyArray<string>) => Effect.promise(() => runAt(tellingCells(file, words)));
+          const went = [yield* sent(journal, "account-a", "arrived", answered), yield* sent(journal, "account-a", "lost", { outcome: "maybe_committed" })];
+          yield* journal.forget(["account-a"]);
+          const left = { arrived: yield* cells(mark("arrived"), "unique-arrived"), lost: yield* cells(mark("lost"), "unique-lost") };
+          yield* journal.takeOver("account-b", ["account-a"]);
+          went.push(yield* sent(journal, "account-b", "lost", answered));
+          const held = yield* cells(person);
+          yield* journal.forget(["account-b"]);
+          return { went, left, held: held.includes("held_send.intent"), after: yield* cells(person) };
+        }), fresh),
+      );
+      expect(seen).toEqual({ went: [true, true, false], left: { arrived: [], lost: ["claim.content", "claim.unique_values"] }, held: true, after: [] });
+    });
+  });
+
   const recordedIn = (journal: Journal, account: string, settlement: Settlement = { outcome: "committed", value: { page: text } }) =>
     Effect.gen(function* () {
       const own = { account, scope: scopeOf(owner) };

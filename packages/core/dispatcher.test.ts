@@ -1885,6 +1885,27 @@ describe("a pause of the account during a dispatch", () => {
     expect([await written("token"), await written("preparation")]).toEqual([stopped(0), stopped(1)]);
   });
 
+  test("a write that nobody wants any more right before its send is not sent, and the same call goes out once later", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        let isWanted = true;
+        let wants = false;
+        const executor: Executor = { ...origin.executor, prepare: () => Effect.sync(() => void (isWanted = wants)) };
+        const call = callOf(yield* dispatcherOf(journal, executor, {}, { ...session, wanted: Effect.sync(() => isWanted) }));
+        const send = call("message_send", { text: "hello", intentId: "intent-1" });
+        const left = { outcome: yield* send, mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+        wants = true;
+        return { left, later: yield* send, mutations: origin.mutations() };
+      }),
+    );
+    expect(observed).toEqual({
+      left: { outcome: expect.objectContaining({ error: expect.objectContaining({ class: "NetworkUnavailable" }) }), mutations: 0, claims: [["released", "not_sent"]] },
+      later: { result: { text: "sent" } },
+      mutations: 1,
+    });
+  });
+
   test("a running read that a hold reaches right before its request waits for the hold, and names the pause when the account is paused too", async () => {
     const reached = (paused: boolean) =>
       fresh((journal) =>

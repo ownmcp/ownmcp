@@ -131,6 +131,18 @@ describe("a press that changes something", () => {
     expect(seen).toEqual({ outcome: "GrantDenied", loaded: 1, submitted: 0, claims: ["not_sent"] });
   });
 
+  test("presses nothing once nobody waits for the call any more while the page loads, and presses once with the next call", async () => {
+    const seen = await played(({ page, journal, first, waits }) => Effect.gen(function* () {
+      page.onLoad.push(() => waits(false));
+      const outcomes = [yield* first("apply", application)];
+      const left = { submitted: page.submitted.length, claims: (yield* journal.claims).map(({ outcome }) => outcome) };
+      waits(true);
+      outcomes.push(yield* first("apply", application));
+      return { outcomes: outcomes.map(stateOf), left, submitted: page.submitted.length };
+    }));
+    expect(seen).toEqual({ outcomes: ["NetworkUnavailable", "done"], left: { submitted: 0, claims: ["not_sent"] }, submitted: 1 });
+  });
+
   test("says that a job is not in the list if its row is missing", async () => {
     expect(await played(({ page, first }) => Effect.suspend(() => {
       page.before.push("absent");
