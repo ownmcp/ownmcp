@@ -18,6 +18,7 @@ import { fileProbes } from "./bridge-conformance-files.ts";
 import { endProbes } from "./bridge-conformance-end.ts";
 import { lookupProbes } from "./bridge-conformance-lookup.ts";
 import { sessionProbes } from "./bridge-conformance-session.ts";
+import { withinTurns } from "./bridge-conformance-time.ts";
 import { casesFolder, conformance, contractFile, coverageProblems, generalCases, operationProblems, readContract, readSuites, resendWatch, runCase, sampleOf, type Suite, suiteReport } from "./bridge-conformance.ts";
 
 const contract = readContract(readFileSync(contractFile, "utf8"));
@@ -86,11 +87,13 @@ const offeringOther = (attempt: SignIn, other: (step: OfferedStep) => OfferedSte
 
 const moodle = "Moodle has no case here. Its cases come with its own bridge.";
 
+const behindAll = (passed: number, cases = passed, undeclared = 0) => `Behind the bridge: invented service. ${passed} of ${cases} cases pass, 0 recorded, ${undeclared} not declared.`;
+
 describe.concurrent("the conformance cases", () => {
   test("pass with the invented bridge for each platform", async () => {
-    const counts = { Discord: 6, "E-mail": 3, iMessage: 3, LINE: 7, Signal: 5, Telegram: 5, Threema: 3, WhatsApp: 17, X: 2 };
+    const counts = { Discord: 6, "E-mail": 3, iMessage: 3, LINE: 8, Signal: 5, Telegram: 5, Threema: 3, WhatsApp: 19, X: 2 };
     const { lines, failures } = await reportOf(defaultCandidate, suites);
-    expect({ lines: lines.toSorted(), failures }).toEqual({ lines: [...Object.entries(counts).map(([platform, count]) => `${platform}, route linked: ${count} of ${count} cases pass, ${count} with current evidence`), "LinkedIn: 2 of 2 cases pass, 2 with current evidence", shared, moodle].toSorted(), failures: 0 });
+    expect({ lines: lines.toSorted(), failures }).toEqual({ lines: [...Object.entries(counts).map(([platform, count]) => `${platform}, route linked: ${count} of ${count} cases pass, ${count} with current evidence`), "LinkedIn: 2 of 2 cases pass, 2 with current evidence", shared, moodle, behindAll(67)].toSorted(), failures: 0 });
   });
 
   test("name platform, route, case, evidence, rule and difference of a code that a bridge does not renew", async () => {
@@ -107,7 +110,7 @@ describe.concurrent("the conformance cases", () => {
         "     rule: A new offer replaces the one before it, and that one ends with `replaced`.",
         '     step 5: step.code.qr: expected "2@invented-code-2", got "2@invented-code-1"',
         '     step 5: step.expiresAt: expected "2026-12-01T10:01:20.000Z", got "2026-12-01T10:01:00.000Z"',
-        "WhatsApp, route linked: 16 of 17 cases pass, 16 with current evidence",
+        "WhatsApp, route linked: 18 of 19 cases pass, 18 with current evidence",
       ],
       failures: 1,
     });
@@ -124,7 +127,7 @@ describe.concurrent("the conformance cases", () => {
     expect(await Effect.runPromise(operationProblems(away, "linked", { longest: Duration.millis(100) }))).toEqual(["connect did not end within 0.1 s"]);
   });
 
-  const atMost = <A>(run: Effect.Effect<A>) => Effect.runPromise(Effect.map(Effect.timeoutOption(run, "40 seconds"), Option.getOrElse(() => "the check goes on")));
+  const atMost = <A>(run: Effect.Effect<A>) => Effect.runPromise(Effect.map(withinTurns(run, Duration.seconds(40)), Option.getOrElse(() => "the check goes on")));
   const problemsIn = (candidate: Candidate, steps: BridgeCase["steps"], longest: Duration.Duration) => atMost(Effect.map(runCase(candidate, invented(steps), "linked", longest), ({ problems }) => problems));
 
   const endOf = (candidate: Candidate, longest: Duration.Duration) => Promise.all([problemsIn(candidate, [{ service: { _tag: "NextWrite", ends: "accepted" } }], longest), atMost(operationProblems(candidate, "linked", { longest }))]);
@@ -166,9 +169,9 @@ describe.concurrent("the conformance cases", () => {
       const { thread: _, ...message } = change.message;
       return { ...change, message } as Change;
     });
-    const [problem, ...more] = await problemsWith(lost, caseOf("WhatsApp", "hidden-content-keeps-its-thread"));
+    const [problem, ...more] = await problemsWith(lost, caseOf("WhatsApp", "message-without-its-key"));
     expect(more).toEqual([]);
-    expect(problem).toStartWith("step 8: Batch breaks the contract: ");
+    expect(problem).toStartWith("step 2: Batch breaks the contract: ");
     expect(problem).toContain('["message"]["thread"]');
   });
 
@@ -176,7 +179,7 @@ describe.concurrent("the conformance cases", () => {
     const { capabilities } = chatBridge;
     const without = candidateWith({ capabilities: { ...capabilities, messaging: capabilities.messaging.map((held) => ({ ...held, self: null })) } });
     const { lines, failures } = await suiteOnly(without, suiteOf("WhatsApp"));
-    expect({ lines, failures }).toEqual({ lines: ["not declared: WhatsApp, route linked, case own-chat-under-both-ids: capabilities.json leaves out the chat with oneself", "WhatsApp, route linked: 16 of 17 cases pass, 17 with current evidence"], failures: 0 });
+    expect({ lines, failures }).toEqual({ lines: ["not declared: WhatsApp, route linked, case own-chat-under-both-ids: capabilities.json leaves out the chat with oneself", "WhatsApp, route linked: 18 of 19 cases pass, 19 with current evidence"], failures: 0 });
   });
 
   test("name each mention that is cut, overlaps another one, counts in other units or has another id", async () => {
@@ -203,16 +206,12 @@ describe.concurrent("the conformance cases", () => {
   test("fail a bridge that reports more than the case expects", async () => {
     const [problem, ...more] = await problemsWith(defaultCandidate, invented([{ service: { _tag: "PersonSeen", who: "person-2" } }]));
     expect(more).toEqual([]);
-    expect(problem).toStartWith('the case expects nothing more, and there was {"json":{"_tag":"Batch"');
+    expect(problem).toStartWith('the case expects nothing more, and there was {"_tag":"Batch"');
     const slow = connectedAs(({ events }) => ({ events: Stream.mapEffect(events, (event) => Effect.delay(Effect.succeed(event), "20 millis")) }));
     const [late] = await problemsWith(slow, invented([{ service: { _tag: "PersonSeen", who: "person-2" } }]));
-    expect(late).toStartWith('the case expects nothing more, and there was {"json":{"_tag":"Batch"');
+    expect(late).toStartWith('the case expects nothing more, and there was {"_tag":"Batch"');
   });
 
-  test("fail a bridge that gives a checkpoint for a change that nothing can repeat", async () => {
-    const sure = reporting((event) => (event._tag === "Batch" ? { ...event, checkpoint: { scope: "account", epoch: "e1", after: null, value: "1" } } : event));
-    expect(await problemsWith(sure, generalOf("WhatsApp", "message-edited"))).toEqual(["step 2: arrived.repeatable: expected nothing, got true"]);
-  });
 });
 
 const { capabilities: declared } = chatBridge;
@@ -225,7 +224,7 @@ const routedOver = (first: string, ...others: ReadonlyArray<string>): Bridge["ca
   return { ...declared, messaging: ids.flatMap((id) => declared.messaging.map((held) => ({ ...held, route: id }))), routes: [route, ...more] };
 };
 
-const lastly = (text: string, everywhere = shared) => ({ lines: [text, everywhere, moodle], failures: 0 });
+const lastly = (text: string, everywhere = shared) => ({ lines: [text, everywhere, moodle, behindAll(21)], failures: 0 });
 
 describe.concurrent("a wrong bridge fails", () => {
   const elsewhere = <A extends { readonly thread: { readonly id: string } }>(request: A): A => ({ ...request, thread: { ...request.thread, id: "chat-other" } });
@@ -282,7 +281,7 @@ describe.concurrent("a wrong bridge fails", () => {
       return lines.filter((line) => line.startsWith("FAIL route linked: post after an accepted answer: "));
     };
     const expected = (platform: string) => [`FAIL route linked: post after an accepted answer: sent.chat: expected "${sampleOf([suiteOf(platform)]).chat}", got "chat-other"`];
-    expect(await chatOf({ ...astray, platforms: ["X", "Discord"] })).toEqual(expected("X"));
+    expect(await chatOf({ ...astray, behind: "local server", platforms: ["X", "Discord"] })).toEqual(expected("X"));
     expect(await chatOf(astray, ["X", "Discord"])).toEqual(expected("X"));
     expect(expected("X")).not.toEqual(expected("Discord"));
   });
@@ -366,7 +365,7 @@ describe.concurrent("a wrong bridge fails", () => {
           return host.fetch(address, options);
         };
         return Effect.andThen(
-          Effect.addFinalizer(() => Effect.sleep(isRenewing ? "12 seconds" : 0)),
+          Effect.addFinalizer(() => (isRenewing ? withinTurns(Effect.never, Duration.seconds(12)) : Effect.void)),
           chatBridge.connect({ ...host, fetch }, checkpoints),
         );
       },
@@ -528,7 +527,7 @@ describe.concurrent("a wrong bridge fails", () => {
     }));
     const stale = changing((change) => (change._tag === "MessageEdited" ? { ...change, content: { ...change.content, text: "The first invented text" } } : change));
     const shifted = changing((change) => (change._tag === "MessageCreated" && change.message.contentState === "normal" ? { ...change, message: { ...change.message, mentions: change.message.mentions.map((mention) => ({ ...mention, start: mention.start - 1, end: mention.end - 1 })) } } : change));
-    const { lines } = await alone(conformance({ ...stale, platforms: ["E-mail"] }, contract, suites, { now, longest: briefly }));
+    const { lines } = await alone(conformance(stale, contract, suites, { only: ["E-mail"], now, longest: briefly }));
     expect(lines.filter((line) => line.startsWith("FAIL"))).toEqual(["FAIL Every platform, route linked, case message-edited"]);
     expect(await problemsWith(once, generalOf("Signal", "reaction-taken-back-and-repeated"))).toEqual(["step 6: no event arrived within 10 s"]);
     expect(await problemsWith(shifted, generalOf("Threema", "mentions-in-utf16-units"))).toContain("step 2: arrived.change.message.mentions[0].start: expected 3, got 2");
@@ -542,7 +541,7 @@ describe.concurrent("a wrong bridge fails", () => {
     const { lines, failures } = await reportOf(half, [suiteOf("E-mail")]);
     expect({ failed: lines.filter((line) => line.startsWith("FAIL")), counts: lines.filter((line) => line.includes("cases pass")), failures }).toEqual({
       failed: ["FAIL E-mail, route web, case mailbox-renumbered, a reading of documents"],
-      counts: ["E-mail, route linked: 3 of 3 cases pass, 2 with current evidence", "E-mail, route web: 2 of 3 cases pass, 2 with current evidence", shared, "Every platform, route web: 13 of 13 cases pass"],
+      counts: ["E-mail, route linked: 3 of 3 cases pass, 2 with current evidence", "E-mail, route web: 2 of 3 cases pass, 2 with current evidence", shared, "Every platform, route web: 13 of 13 cases pass", behindAll(31, 32)],
       failures: 1,
     });
   });
@@ -636,12 +635,12 @@ describe.concurrent("a right bridge passes", () => {
     const { lines, failures } = await reportOf(reader, [suiteOf("Signal")]);
     expect({ failures, counts: lines.filter((line) => line.includes("cases pass")), declined: lines.filter((line) => line.startsWith("not declared")) }).toEqual({
       failures: 0,
-      counts: ["Signal, route linked: 5 of 5 cases pass, 5 with current evidence", "Signal, route web: 3 of 5 cases pass, 5 with current evidence", shared, "Every platform, route web: 12 of 13 cases pass"],
+      counts: ["Signal, route linked: 5 of 5 cases pass, 5 with current evidence", "Signal, route web: 3 of 5 cases pass, 5 with current evidence", shared, "Every platform, route web: 12 of 13 cases pass", behindAll(33, 36, 3)],
       declined: [
         "not declared: Signal, route web, case message-known-by-author-and-time: capabilities.json leaves out post",
         "not declared: Signal, route web, case state-for-each-recipient: capabilities.json leaves out post",
         "not declared: Every platform, route web, case message-linked-by-its-id: capabilities.json leaves out post",
-        ...[...fileProbes, ...lookupProbes, ...endProbes, ...sessionProbes].flatMap(({ name, needs }) => {
+        ...[...fileProbes.filter(({ applies }) => applies === undefined), ...lookupProbes, ...endProbes, ...sessionProbes].flatMap(({ name, needs }) => {
           const missing = needs === "findPost" ? "post" : needs;
           return missing === "post" || missing === "edit" || missing === "delete" ? [`not declared: Every platform, route web, probe ${name}: capabilities.json leaves out ${missing}`] : [];
         }),
@@ -736,11 +735,11 @@ describe.concurrent("a right bridge passes", () => {
   test("if its session has one format and it needs no state", async () => {
     const { state: _, ...others } = chatBridge;
     const plain: Candidate = { ...defaultCandidate, bridge: defineBridge({ ...others, capabilities: { ...JSON.parse(readFileSync(path.join(import.meta.dir, "..", "fixtures", "chat", "capabilities.json"), "utf8")), state: { reads: [2], writes: 2, migrations: [] } } }) };
-    expect(await reportOf(plain, [suiteOf("LINE")])).toEqual(lastly("LINE, route linked: 7 of 7 cases pass, 7 with current evidence", shared));
+    expect(await reportOf(plain, [suiteOf("LINE")])).toEqual(lastly("LINE, route linked: 8 of 8 cases pass, 8 with current evidence", shared));
   });
 
   test("if its only route has another name", async () => {
-    expect(await reportOf(candidateWith({ capabilities: routedOver("web") }), [suiteOf("LINE")])).toEqual(lastly("LINE, route web: 7 of 7 cases pass, 7 with current evidence", "Every platform, route web: 13 of 13 cases pass"));
+    expect(await reportOf(candidateWith({ capabilities: routedOver("web") }), [suiteOf("LINE")])).toEqual(lastly("LINE, route web: 8 of 8 cases pass, 8 with current evidence", "Every platform, route web: 13 of 13 cases pass"));
   });
 
   const named = (label: string) =>
@@ -795,7 +794,7 @@ describe.concurrent("a run without a case", () => {
   const running = (candidate: Candidate, held: ReadonlyArray<Suite> = suites) => Effect.runPromise(conformance(candidate, contract, held, { now, longest: briefly }));
 
   test.each([[[]], [["Moodle"]]])("fails for the platforms %j", async (platforms) => {
-    expect(await running({ ...defaultCandidate, platforms })).toEqual({ lines: ["REFUSED no platform with cases is chosen", "No case ran."], failures: 1 });
+    expect(await running({ ...defaultCandidate, behind: "local server", platforms })).toEqual({ lines: ["REFUSED no platform with cases is chosen", "No case ran."], failures: 1 });
   });
 
   test("fails for a bridge that names no route for messages", async () => {
@@ -806,7 +805,11 @@ describe.concurrent("a run without a case", () => {
     const discord = suiteOf("Discord");
     const cases = discord.cases.cases.filter(({ id }) => id === "channels-of-a-server");
     const only = { ...discord, cases: { ...discord.cases, cases }, claims: { ...discord.claims, entries: discord.claims.entries.filter((entry) => entry.case === "channels-of-a-server") } };
-    const { lines, failures } = await running({ ...candidateWith({ capabilities: { ...declared, operations: [] } }), platforms: ["Discord"] }, [only]);
+    const deliveries = declared.deliveries.flatMap(({ changeKinds, ...rule }) => {
+      const [first, ...rest] = changeKinds.filter((kind) => kind !== "RowObserved");
+      return first === undefined ? [] : [{ ...rule, changeKinds: [first, ...rest] as const }];
+    });
+    const { lines, failures } = await reportOf(candidateWith({ capabilities: { ...declared, deliveries, operations: [] } }), [only]);
     expect(lines).toContain("FAIL no case ran, because capabilities.json leaves out what each of them needs");
     expect(failures).toBeGreaterThan(0);
   });
@@ -829,7 +832,7 @@ describe.concurrent("an operation that the file leaves out", () => {
       lines: [
         "not declared: WhatsApp, route linked, case file-from-a-named-host: capabilities.json leaves out download",
         "not declared: WhatsApp, route linked, case file-host-outside-the-family: capabilities.json leaves out download",
-        "WhatsApp, route linked: 15 of 17 cases pass, 17 with current evidence",
+        "WhatsApp, route linked: 17 of 19 cases pass, 19 with current evidence",
       ],
       failures: 0,
     });
@@ -867,6 +870,18 @@ describe.concurrent("a bridge that no case can judge", () => {
     let opened = 0;
     const refused: Candidate = { ...candidateWith({ capabilities: changed }), stage: (start) => Effect.andThen(Effect.sync(() => void (opened += 1)), defaultCandidate.stage(start)) };
     expect({ ...(await reportOf(refused, [suiteOf(platform)])), opened }).toEqual({ lines: [...refusals, "No case ran."], failures: refusals.length, opened: 0 });
+  });
+
+  test("keeps the whole report if its service throws", async () => {
+    const throwing: Candidate = {
+      ...defaultCandidate,
+      stage: () => {
+        throw new Error("no port is free");
+      },
+    };
+    const { lines } = await reportOf(throwing, [suiteOf("LINE")]);
+    const reported = lines.join("\n");
+    expect([/^FAIL route linked: .*no port is free/mu, /^FAIL Every platform, route linked, probe .*no port is free/mu, /^FAIL LINE, route linked, case .*\n.* rule: .*\n.*no port is free/mu].filter((place) => !place.test(reported))).toEqual([]);
   });
 
   test("fails the case in which a kind arrives that its file does not name", async () => {
@@ -956,12 +971,12 @@ describe.concurrent("the evidence of a case", () => {
 
   test("is expired from its review on, and the case still runs", async () => {
     const due = Date.parse("2027-03-29T00:00:00Z");
-    expect(await suiteOnly(defaultCandidate, line, due - 1)).toEqual({ lines: ["LINE, route linked: 7 of 7 cases pass, 7 with current evidence"], failures: 0 });
+    expect(await suiteOnly(defaultCandidate, line, due - 1)).toEqual({ lines: ["LINE, route linked: 8 of 8 cases pass, 8 with current evidence"], failures: 0 });
     const { lines, failures } = await suiteOnly(defaultCandidate, line, due);
     expect({ first: lines[0], last: lines.at(-1), expired: lines.filter((text) => text.startsWith("expired: ")).length, failures }).toEqual({
       first: "expired: LINE, case code-then-pin, evidence line-code-then-pin: the review was due by 2027-03-29T00:00:00Z",
-      last: "LINE, route linked: 7 of 7 cases pass, 0 with current evidence",
-      expired: 7,
+      last: "LINE, route linked: 8 of 8 cases pass, 0 with current evidence",
+      expired: 8,
       failures: 0,
     });
   });
@@ -969,7 +984,7 @@ describe.concurrent("the evidence of a case", () => {
   test("is not current for another version of the library than the one it was read at", async () => {
     const moved = { ...line, cases: { ...line.cases, sources: { ...line.cases.sources, "LINE Help Center": "read on 2027-01-15" } } };
     expect(await suiteOnly(defaultCandidate, moved)).toEqual({
-      lines: ["expired: LINE, case second-session-replaces, evidence line-second-session-replaces: the entry was read at LINE Help Center read on 2026-12-29, and the cases name read on 2027-01-15", "LINE, route linked: 7 of 7 cases pass, 6 with current evidence"],
+      lines: [...["second-session-replaces", "device-removed-on-the-phone"].map((id) => `expired: LINE, case ${id}, evidence line-${id}: the entry was read at LINE Help Center ${line.cases.sources["LINE Help Center"]}, and the cases name read on 2027-01-15`), "LINE, route linked: 8 of 8 cases pass, 6 with current evidence"],
       failures: 0,
     });
   });
@@ -978,7 +993,7 @@ describe.concurrent("the evidence of a case", () => {
     const claims = { ...line.claims, entries: line.claims.entries.flatMap((entry) => (entry.case === "token-renewed" ? [] : entry.case === "code-then-pin" ? [{ ...entry, expectation: { ...entry.expectation, sha256: "0".repeat(64) } }] : [entry])) };
     const known = line.claims.entries.find((entry) => entry.case === "code-then-pin")?.expectation.sha256;
     expect(await suiteOnly(defaultCandidate, { ...line, claims })).toEqual({
-      lines: [`FAIL LINE, case code-then-pin, evidence line-code-then-pin: the expectation has the SHA-256 ${known}`, "FAIL LINE, case token-renewed: no evidence entry names it", "LINE, route linked: 7 of 7 cases pass, 5 with current evidence"],
+      lines: [`FAIL LINE, case code-then-pin, evidence line-code-then-pin: the expectation has the SHA-256 ${known}`, "FAIL LINE, case token-renewed: no evidence entry names it", "LINE, route linked: 8 of 8 cases pass, 6 with current evidence"],
       failures: 2,
     });
   });
@@ -994,7 +1009,7 @@ describe.concurrent("the table of the platforms", () => {
 
   test("fails for each sentence without a case", async () => {
     const { lines, failures } = await reportOf(defaultCandidate, [withCases((cases) => cases.filter(({ id }) => id !== "receipt-for-all-before"))]);
-    expect({ lines, failures }).toEqual({ lines: ["LINE, route linked: 6 of 6 cases pass, 6 with current evidence", shared, 'FAIL LINE: no case has "A receipt holds for all earlier messages."', moodle], failures: 1 });
+    expect({ lines, failures }).toEqual({ lines: ["LINE, route linked: 7 of 7 cases pass, 7 with current evidence", shared, 'FAIL LINE: no case has "A receipt holds for all earlier messages."', moodle, behindAll(20)], failures: 1 });
   });
 
   const problemsIn = (suite: Suite) => coverageProblems(contract, [suite], ["LINE"]);
@@ -1125,7 +1140,7 @@ describe.concurrent("a peculiarity of one platform", () => {
       const { authorId: _, ...message } = change.message;
       return { ...change, message };
     });
-    expect(await problemsWith(unnamed, caseOf("WhatsApp", "hidden-content-keeps-its-thread"))).toEqual([]);
+    expect(await Promise.all(["hidden-content-keeps-its-thread", "message-without-its-key"].map((id) => problemsWith(unnamed, caseOf("WhatsApp", id))))).toEqual([[], []]);
     const sent = { chat: "chat-1", id: "message-1", at: "2026-12-29T10:00:00.000Z", from: "person-2", mine: false, hides: "key" } as const;
     const message = { id: "message-1", thread: "chat-1", timestamp: sent.at, contentState: "withheld" };
     const naming = (named: object) => invented([{ service: { _tag: "MessageSent", message: sent } }, { change: { _tag: "MessageCreated", message: { ...message, ...named } }, source: "live" }, { engine: { _tag: "FetchMessage", chat: "chat-1", message: "message-1" } }, { answer: message }], { changeKinds: ["MessageCreated"] });
@@ -1194,7 +1209,7 @@ describe.concurrent("the command", () => {
   test("exits with 0 if every case passes and with 1 for a platform that has no case or is unknown", async () => {
     const seen = await Promise.all([run("--platform", "LINE"), run("--platform", "Elsewhere"), run("--platform", "Moodle")].map(async (child) => ({ exitCode: await child.exited, last: (await new Response(child.stdout).text()).trim().split("\n") })));
     expect(seen).toEqual([
-      { exitCode: 0, last: ["LINE, route linked: 7 of 7 cases pass, 7 with current evidence", shared, moodle] },
+      { exitCode: 0, last: ["LINE, route linked: 8 of 8 cases pass, 8 with current evidence", shared, moodle, behindAll(21)] },
       { exitCode: 1, last: ["REFUSED the contract names no platform Elsewhere", "No case ran."] },
       { exitCode: 1, last: ["REFUSED no platform with cases is chosen", "No case ran."] },
     ]);

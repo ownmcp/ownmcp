@@ -1,7 +1,8 @@
 import { Duration, Effect, Fiber, Option, Queue } from "effect";
 import { type Observed, firstOf } from "../apps/engine/test/bridge/harness.ts";
 import { stopped } from "./bridge-conformance-calls.ts";
-import { apart, type Asked, isObject, isSoon, judged, lateAfter, type NamedProbe } from "./bridge-conformance-files.ts";
+import { apart, type Asked, isObject, isSoon, judged, lateAfter, type NamedProbe, uncounted } from "./bridge-conformance-files.ts";
+import { withinTurns } from "./bridge-conformance-time.ts";
 
 const outageTime = Duration.seconds(1);
 
@@ -10,7 +11,7 @@ const shown = (seen: Observed) => {
   return isObject(seen.json) ? String(seen.json["state"] ?? seen.json["_tag"]) : JSON.stringify(seen.json);
 };
 
-const stateAfter = (taking: Effect.Effect<Observed>, longest: Duration.Duration) => Effect.map(Effect.timeoutOption(taking, longest), Option.match({ onNone: () => "nothing", onSome: shown }));
+const stateAfter = (taking: Effect.Effect<Observed>, longest: Duration.Duration) => Effect.map(withinTurns(taking, longest), Option.match({ onNone: () => "nothing", onSome: shown }));
 
 const closed = (asked: Asked) =>
   Effect.gen(function* () {
@@ -18,8 +19,6 @@ const closed = (asked: Asked) =>
     yield* isSoon(() => asked.stage.open() === 0, asked.longest);
     return late;
   });
-
-const withoutConfirmations = "the service counts no confirmation, so the check cannot see an early one";
 
 const confirmsLater = (asked: Asked) =>
   Effect.gen(function* () {
@@ -30,13 +29,13 @@ const confirmsLater = (asked: Asked) =>
     if (late.length > 0) return judged(late);
     const before = stage.count("confirmations");
     const sending = yield* apart(stage.play({ _tag: "MessageSent", message: { chat, id: one.id, at: one.at, from: person, mine: false, text: "An invented text that waits" } }));
-    const connected = yield* Effect.timeoutOption(engine.connect, longest);
+    const connected = yield* withinTurns(engine.connect, longest);
     const early = stage.count("confirmations") - before;
     if (Option.isNone(connected)) return judged([`${when}: connect did not end within ${Duration.toSeconds(longest)} s`]);
     if (connected.value !== undefined) return judged([`${when}: connect ended with ${JSON.stringify(connected.value)}`]);
     if (early > 0) return judged([`${when}: the bridge confirmed ${early} times before connect had returned, and only 0 is right`]);
-    if (Option.isNone(yield* Effect.timeoutOption(Fiber.join(sending), longest))) return judged([`${when}: the bridge did not take it, ${lateAfter(longest)}`]);
-    return judged([], stage.count("confirmations") === before ? [withoutConfirmations] : []);
+    if (Option.isNone(yield* withinTurns(Fiber.join(sending), longest))) return judged([`${when}: the bridge did not take it, ${lateAfter(longest)}`]);
+    return stage.count("confirmations") === before ? uncounted(asked, "confirmations", "confirmation of a message") : judged([]);
   }).pipe(Effect.scoped);
 
 const reportsAnOutage = (asked: Asked) =>
@@ -52,7 +51,7 @@ const reportsAnOutage = (asked: Asked) =>
     if (hasReturned && (yield* Fiber.join(connecting)) !== undefined) return judged([], ["connect fails while the provider is away"]);
     const first = hasReturned ? yield* stateAfter(Queue.take(engine.events), outageTime) : "disconnected";
     if (first !== "disconnected") return judged([`${when}: connect returned, and the bridge reported ${first}, and only disconnected is right`]);
-    yield* Effect.timeoutOption(stage.play({ _tag: "ConnectionBack" }), longest);
+    yield* withinTurns(stage.play({ _tag: "ConnectionBack" }), longest);
     const next = yield* stateAfter(firstOf(engine), longest);
     return judged(next === "ready" ? [] : [`${when}: the bridge reported ${next} once the provider was back, and only ready is right`]);
   }).pipe(Effect.scoped);

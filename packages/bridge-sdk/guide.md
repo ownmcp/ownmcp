@@ -16,7 +16,7 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
    Send each write with `redirect: "manual"` and answer `Unknown` to a redirect. After a 401, send the write once more only if your provider checks the token before it takes the write, or drops a repeated id. If it only drops a repeated id, a 401 proves nothing: answer `Unknown`, unless the second send is accepted.
    Name `findPost` if your provider can say which message belongs to the id of a write. Leave it out if the provider needs the chat too, and never look for an equal text.
 6. **Move files as streams.** `download` answers with `from: 0` whenever it gives the bytes from the start, also if `resume` asks for the rest. Give a `version` only if the provider has one that changes with the bytes. Pass `from` and `size` to `bounded`. Answer with `from` above 0 only together with the `version` of `resume`.
-   For an upload, read `content` of each file to its end before you send the message. Posts can overlap, so name each upload after the id of its post. Name in `limits` how many files a message can have.
+   For an upload, read `content` of each file to its end before you send the message. Posts can overlap, so name each upload after the id of its post. Name in `limits` how many files a message can have. If a message of your platform has a text or a file, name `fileWithoutText` there too, and refuse a post with both.
 7. **Pass it to `defineBridge`,** which reads the file and refuses a wrong one.
 8. **Run the shared cases against it.** Do this in a checkout of [`ownmcp/ownmcp`](https://github.com/ownmcp/ownmcp), because this package has neither the command nor `fixtures/chat/`:
 
@@ -26,23 +26,28 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
 
    A relative `<file>` counts from the root of the checkout. It has a `Candidate` as its default export, whose type is in `fixtures/chat/case.ts`:
    - `bridge` is what `defineBridge` returned.
+   - `behind` says what stands behind your bridge in this check. `"scripted library"` means that your `stage` plays the events of the library itself. `"local server"` means that the real library talks to a server on your computer that your `stage` starts. The report repeats it in its last line. Without it no case runs.
    - `platforms` names the platforms whose cases it has to pass, such as `["Signal"]`.
    - `stage` starts an invented service for one case. It plays what the case says that the service does, and it counts what reaches it. `fixtures/chat/candidate.ts` and `fixtures/chat/service.ts` are the example.
    - `without` names what the platform does not have, such as `["mentions"]`. The report lists each case and each probe that this leaves out, and you answer for this list. A bridge fails if its `capabilities.json` names `history` and `without` names both forms of it, or if it has a rule in `deliveries` and `without` names `"connection"`.
 
    The cases in `fixtures/conformance/every-platform.json` hold for every bridge. They run with the ids of the first platform that you name. Each case runs on every route that `messaging` names. After a write the check waits 3 seconds for a second send.
+   Your bridge may send some events that a case does not name: an empty batch after the last step, the list of its chats and people as a `repair` that agrees with the case, the message of its own write, and the states in `allows` of the case.
+   The check also runs each case with the invented bridge of `fixtures/chat/bridge.ts` against your `stage`. If the invented bridge passes, the case fails for you too, because your `stage` then speaks the invented protocol and the case proves nothing about your platform. A line that begins with `control:` says where the invented bridge ended: at a check of the case, by the time limit, by an error, or before its first step. A control that ended before its first step proves nothing either way, so look at such a case yourself. The control finds a copy that you did not notice, and somebody can still hide one on purpose.
+   The run fails if `requests` in your `capabilities.json` names an address under `invented.example`, or if the installed version of your library is not the one that `library` names.
+   The last line counts the cases that pass, that have an observation of the real platform as current evidence (`recorded`), that your bridge does not declare, and whose control ended before its first step. A case that is not declared leaves the exit code at 0.
    The check ends each case and each probe at a time limit. It cannot end a bridge that blocks the process itself, such as with `while (true) {}`. Only the time limit of your CI job ends that run.
    If your file names `download`, or `post` with more than 0 in `filesPerMessage`, the check also moves files of 250 to 400 bytes. Your `stage` then has to do this:
    - After `FileHeld` the service holds that `content` under that `version`. A second `FileHeld` with the same id replaces it. With `sends` the service states the size of `content` and sends that many bytes. With `unstated` it sends all bytes and states no size, also not as `Content-Length`. With `stalls` it sends the first half of `content` and keeps the answer open.
      If your bridge takes the size from `Content-Length`, a server library corrects or refuses a wrong one. Write such an answer to the socket yourself: the head with the size of `content`, then the bytes of `sends`, and then close the connection.
    - `open()` counts the open connections and the answers that are not at their end, so also such a download.
-   - `count("open downloads")` counts the answers with a file that are not at their end, and nothing else. A long poll does not count here.
+   - `count("open downloads")` counts the answers with a file that are not at their end, and nothing else. A long poll does not count here. If it stays at 0 after `FileHeld` with `stalls`, the check fails. Name `"open downloads"` in `without` if your platform cannot keep a download open.
    - `count("requests for a range")` counts the requests that ask for a part of a file.
-   - `lastWrite` has the `files` of the message as the service holds them, with their size and SHA-256.
+   - `lastWrite` has the `files` of the message as the service holds them, with their size and SHA-256. If the platform keeps no type of a file, name `"file types"` in `without`: the check then leaves out the type and compares the rest.
 
    The check sends a message while no connection is open, and it connects while the provider is away. Your `stage` then has to do this:
    - After `MessageSent` without a connection the service keeps the message for the next one, and `play` returns once the bridge has taken it.
-   - `count("confirmations")` counts what the bridge has confirmed to the service.
+   - `count("confirmations")` counts what the bridge has confirmed to the service. If it stays at 0, the check fails. Name `"confirmations"` in `without` if your platform takes no confirmation.
 
    The check sees a confirmation that leaves while `connect` still runs, such as in a bridge that waits in `connect` for its provider. A bridge that opens its connection in a fiber of its own can confirm too early in rare cases, and the check does not see that. Check yourself that nothing connects before OwnMCP reads `events`.
 

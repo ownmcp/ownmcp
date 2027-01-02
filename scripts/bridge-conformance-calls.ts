@@ -5,7 +5,8 @@ import type { ChatOperation } from "../packages/bridge-sdk/capabilities.ts";
 import { HistoryRequestId } from "../packages/bridge-sdk/history.ts";
 import { MessageId, PersonId } from "../packages/bridge-sdk/identity.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
-import { apart, type Asked, fetched, held, isObject, known, lateAfter, outgoing, shared } from "./bridge-conformance-files.ts";
+import { apart, type Asked, besideAFile, fetched, held, isObject, known, lateAfter, outgoing, shared } from "./bridge-conformance-files.ts";
+import { withinTurns } from "./bridge-conformance-time.ts";
 
 const text = "An invented text of a call";
 
@@ -35,7 +36,7 @@ export const calls: ReadonlyArray<Call> = [
   { name: "download", needs: "download", prepare: (asked) => Effect.andThen(held(asked, known), shared(asked)), ask: (asked) => fetched(asked) },
   { name: "lookup", needs: "findPost", ask: ({ engine }, id) => engine.findPost(WriteRequestId.make(id)) },
   { name: "post", needs: "post", ask: (asked, id) => asked.engine.post({ ...written(asked, id), content: { text } }) },
-  { name: "upload", needs: "post", files: 1, ask: (asked, id) => asked.engine.post({ ...written(asked, id), content: { text, files: [outgoing()] } }) },
+  { name: "upload", needs: "post", files: 1, ask: (asked, id) => asked.engine.post({ ...written(asked, id), content: { text: besideAFile(asked, text), files: [outgoing()] } }) },
   { name: "edit", needs: "edit", ask: (asked, id) => asked.engine.edit({ ...written(asked, id), messageId: MessageId.make(asked.sample.mine.id), content: { text } }) },
   { name: "deletion", needs: "delete", ask: (asked, id) => asked.engine.delete({ ...written(asked, id), messageId: MessageId.make(asked.sample.mine.id), authorId: PersonId.make(asked.sample.self), isSelf: true, scope: "everyone" }) },
 ];
@@ -45,13 +46,13 @@ export const hasAnswered = (answer: Answered | Downloaded) => {
   return "json" in answer && !(isObject(answer.json) && ["Rejected", "Unknown"].includes(String(answer.json["_tag"])));
 };
 
-export const withPatience = ({ longest }: Asked, asking: Effect.Effect<Answered | Downloaded>) => Effect.map(Effect.timeoutOption(asking, longest), Option.getOrElse((): Answered => ({ refused: lateAfter(longest) })));
+export const withPatience = ({ longest }: Asked, asking: Effect.Effect<Answered | Downloaded>) => Effect.map(withinTurns(asking, longest), Option.getOrElse((): Answered => ({ refused: lateAfter(longest) })));
 
 export const stopLimit = Duration.seconds(10);
 
 export const stopped = ({ engine }: Pick<Asked, "engine">, when: string) =>
   Effect.gen(function* () {
     const stopping = yield* apart(engine.stop);
-    const ended = yield* Effect.timeoutOption(Fiber.join(stopping), stopLimit);
+    const ended = yield* withinTurns(Fiber.join(stopping), stopLimit);
     return Option.isSome(ended) ? [] : [`${when}: the connection did not end within ${Duration.toSeconds(stopLimit)} s`];
   }).pipe(Effect.scoped);
