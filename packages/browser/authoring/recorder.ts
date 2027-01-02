@@ -19,10 +19,12 @@ import { framesIn, reportedTypes, unreported } from "./reported.ts";
 import { makeRoom } from "./room.ts";
 import { makeScope } from "./scope.ts";
 import { type Earlier, makeTabs } from "./tabs.ts";
+import { makeTaught, type Taught } from "./taught.ts";
 import { typedText } from "./typed.ts";
 
 export type { ActionSeen, Evidence, Listener } from "./attribution.ts";
 export type { ObservedBody } from "./body.ts";
+export { makeTaught, type Masking, maskingOf, type StoredEntry, type Taught } from "./taught.ts";
 export type { Candidate } from "./candidates.ts";
 export { makeMarks, type Marks } from "./marks.ts";
 export type { CookieObservation, Observation } from "./observation.ts";
@@ -57,6 +59,7 @@ export interface RecorderOptions<E> {
   readonly required: ReadonlyArray<string>;
   readonly custodians: Effect.Effect<ReadonlyArray<Custodian>>;
   readonly marks: Marks;
+  readonly taught?: Taught;
   readonly sink: Sink<E>;
   readonly automatic?: boolean;
   readonly ceiling?: number;
@@ -103,7 +106,7 @@ const own = "recording";
 
 export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E>, BrowserFailure | Schema.SchemaError, Lifetime.Scope> =>
   Effect.gen(function* () {
-    const { generation, target, navigates, typed, types = false, required, custodians, marks, sink, automatic = automaticOperation, ceiling = frameBudget } = options;
+    const { generation, target, navigates, typed, types = false, required, custodians, marks, taught = makeTaught(), sink, automatic = automaticOperation, ceiling = frameBudget } = options;
     const { sessionId: session } = yield* Effect.flatMap(generation.call("Target.attachToTarget", { targetId: target, flatten: true }), Attached);
     yield* Effect.addFinalizer(() => Effect.ignore(generation.call("Target.detachFromTarget", { sessionId: session })));
     const events = yield* generation.events;
@@ -360,10 +363,14 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
 
     const established = Effect.gen(function* () {
       const learnt = yield* compared.credentials(hops.list());
-      if (learnt === undefined) return undefined;
-      const comparison = yield* establish([own, ...required], [memoryCustodian(own, learnt.credentials), ...(yield* custodians)]);
+      const guarded = cookies.guarded();
+      if (learnt === undefined || guarded === undefined) return undefined;
+      taught.add({ credentials: [...learnt.credentials, ...guarded.map((value) => ({ value, identified: true }))], isNamed: learnt.isNamed });
+      const known = taught.learnt();
+      if (known === undefined) return undefined;
+      const comparison = yield* establish([own, ...required], [memoryCustodian(own, known.credentials), ...(yield* custodians)]);
       if (comparison._tag === "Unavailable") return undefined;
-      const marker = markerOf(marks, learnt.isNamed);
+      const marker = markerOf(marks, known.isNamed);
       const masked = yield* Effect.orElseSucceed(Effect.forEach(typed, (text) => redact(text, comparison, credentialNames, marker)), () => undefined);
       return masked === undefined ? undefined : observing({ comparison, marker, marks, typed: typedText([typed, masked], types ? typed.length : undefined), cookies });
     });

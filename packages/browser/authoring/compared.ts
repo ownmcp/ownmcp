@@ -4,11 +4,13 @@ import type { Event } from "../supervisor.ts";
 import { bodyLimits } from "./body.ts";
 import { HeaderFields, type Headers, keptAnswers, keptHeaders } from "./headers.ts";
 import type { Hop } from "./hops.ts";
-import { credentialNames, issuing } from "./names.ts";
+import { codeIn, credentialNames, issuing } from "./names.ts";
 import { isPlain } from "./plain.ts";
 import { rejoined } from "./rejoined.ts";
 import { makeRoom } from "./room.ts";
 import { decodings } from "./typed.ts";
+
+const httpOnly = /;\s*httponly\s*(?:;|$)/iu;
 
 export interface Learnt {
   readonly credentials: ReadonlyArray<Credential>;
@@ -117,7 +119,7 @@ export const makeCompared = (): Compared => {
   const issued = (headers: Headers) => {
     for (const [name, value] of Object.entries(headers)) {
       const key = name.toLowerCase();
-      if (key === "set-cookie") for (const line of value.split("\n")) for (const { value: found } of fromSetCookie(line)) teach(found, usedFrom, issuing.test(line.split("=")[0] ?? ""));
+      if (key === "set-cookie") for (const line of value.split("\n")) for (const { value: found } of fromSetCookie(line)) teach(found, usedFrom, issuing.test(line.split("=")[0] ?? "") || httpOnly.test(line));
       else if (!keptAnswers.has(key) && !key.startsWith("access-control-")) {
         const from = issuing.test(key) ? usedFrom : issuedFrom;
         for (const line of value.split("\n").map((one) => one.trim())) if (issuing.test(key) ? !line.includes("://") : !isAddress(line)) header(key, line, from, false);
@@ -158,6 +160,7 @@ export const makeCompared = (): Compared => {
 
   const named = (text: string, from: number) =>
     Effect.map(valuesUnderNames(text, credentialNames), (values) => {
+      for (const value of values) for (const code of codeIn(value)) credential({ value: code, identified: true });
       for (const value of values) if (!value.includes("://")) teach(value, usedFrom, value.length >= from && (from === usedFrom || !/\s/u.test(value)), () => {});
     });
 

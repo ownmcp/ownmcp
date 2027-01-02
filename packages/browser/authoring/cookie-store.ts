@@ -34,7 +34,7 @@ const isOfWindow = ({ expires }: Stored) => expires <= 0;
 
 const isOver = ({ expires }: Stored, now: number) => expires > 0 && expires * 1000 <= now;
 
-export const makeCookieStore = (room: Room, noted: (value: string) => unknown): CookieStore => {
+export const makeCookieStore = (room: Room, noted: (value: string, isGuarded: boolean) => unknown): CookieStore => {
   const changes: Array<StoreChange> = [];
   let before: ReadonlyMap<string, Stored> | undefined;
   let [from, isWhole, isLastRead] = [0, true, false];
@@ -43,7 +43,7 @@ export const makeCookieStore = (room: Room, noted: (value: string) => unknown): 
     const found: StoreChange = { from, at: now, by, change, name, value: change === "set" ? value : "", domain, path, ...(expires > 0 ? { expires: expires * 1000 } : {}), httpOnly, reasons: [], isOfLastWindow };
     if (room.take(JSON.stringify(found).length)) changes.push(found);
     else isWhole = false;
-    noted(value);
+    noted(value, httpOnly);
   };
 
   return {

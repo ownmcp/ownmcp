@@ -1939,10 +1939,10 @@ describe("text that the person types", () => {
   });
 
   test("goes also when the site joins what the person types in turns", async () => {
-    const code = await received(`{"code":"482913","part":"8291","other":"482914","last":"13"}`, { typed: [..."482913"] });
+    const code = await received(`{"spelled":"482913","part":"8291","other":"482914","last":"13"}`, { typed: [..."482913"] });
     const line = await recorded({ typed: ["one", "meet me ", "at the pier"] }, [{ id: "r", url: `${site}/find?q=meet+me+at+the+pier&page=2`, body: `{"said":"meet me at the pier","begun":"meet me at"}` }]);
     const name = await received(`{"name":"Ann Lee","other":"Ann Lind"}`, { typed: ["Ann", "Lee"] });
-    expect([code, String(line.requests[0]?.address), textOf(line.requests[0]?.received), name]).toEqual([`{"code":"[typed:1]","part":"[typed:2]","other":"482914","last":"[typed:5]"}`, `${site}/find?q=[typed:2]&page=2`, `{"said":"[typed:2]","begun":"[typed:2]"}`, `{"name":"[typed:1]","other":"Ann Lind"}`]);
+    expect([code, String(line.requests[0]?.address), textOf(line.requests[0]?.received), name]).toEqual([`{"spelled":"[typed:1]","part":"[typed:2]","other":"482914","last":"[typed:5]"}`, `${site}/find?q=[typed:2]&page=2`, `{"said":"[typed:2]","begun":"[typed:2]"}`, `{"name":"[typed:1]","other":"Ann Lind"}`]);
   });
 
   test("goes when the site puts a space between the turns", async () => {
@@ -1950,8 +1950,8 @@ describe("text that the person types", () => {
   });
 
   test("keeps the short end of several turns out of the recording of the last one alone", async () => {
-    const body = `{"code":"482913","last":"13"}`;
-    expect(await received(body, { typed: [..."482913"] })).toBe(`{"code":"[typed:1]","last":"[typed:5]"}`);
+    const body = `{"spelled":"482913","last":"13"}`;
+    expect(await received(body, { typed: [..."482913"] })).toBe(`{"spelled":"[typed:1]","last":"[typed:5]"}`);
     expect(await received(body, { typed: [..."482913"], types: false })).toBe(`{"code":"[typed:1]","last":"13"}`);
   });
 

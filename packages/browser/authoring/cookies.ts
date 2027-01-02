@@ -44,6 +44,7 @@ export interface Cookies {
   readonly list: () => ReadonlyArray<CookieSeen>;
   readonly sentWith: (asking: Asking) => ReadonlyArray<CookieSent> | undefined;
   readonly values: () => ReadonlySet<string> | undefined;
+  readonly guarded: () => ReadonlyArray<string> | undefined;
   readonly dropped: () => number;
   readonly stop: () => void;
 }
@@ -137,15 +138,18 @@ const sameness = ({ name, value, domain, path, reasons }: CookieTold) => createH
 
 const samenessSize = 44;
 
+const guardedFrom = 8;
+
 export const makeCookies = (room: Room, page: string): Cookies => {
   const chains = new Map<string, Chain>();
   const withheld = new Set<string>();
   const jar = new Map<string, CookieSent>();
   const values = new Set<string>();
+  const guarded = new Set<string>();
   const hosts = new Set<string>();
   const windows = new Set<string>();
   const closings: Array<number> = [];
-  let [dropped, isStopped, isWhole, isHeard] = [0, false, true, true];
+  let [dropped, isStopped, isWhole, isGuardWhole, isHeard] = [0, false, true, true, true];
 
   const chainOf = (event: Event, request: string) => {
     const session = event.sessionId ?? "";
@@ -155,10 +159,15 @@ export const makeCookies = (room: Room, page: string): Cookies => {
     return chain;
   };
 
-  const noted = (value: string) => {
-    if (values.has(value)) return true;
-    if (!room.take(value.length)) isWhole = false;
-    else values.add(value);
+  const noted = (value: string, isGuarded: boolean) => {
+    if (!values.has(value)) {
+      if (room.take(value.length)) values.add(value);
+      else isWhole = false;
+    }
+    if (isGuarded && value.length >= guardedFrom) {
+      if (values.has(value)) guarded.add(value);
+      else isGuardWhole = false;
+    }
     return values.has(value);
   };
 
@@ -215,7 +224,7 @@ export const makeCookies = (room: Room, page: string): Cookies => {
     for (const one of kept) withheld.add(sameness(one));
     const chain = chainOf(event, sent.requestId);
     chain.asked.push(kept);
-    chain.sent.push((sent.associatedCookies ?? []).flatMap(({ cookie, blockedReasons }) => (noted(cookie.value) && blockedReasons.length === 0 ? shared(cookie) : [])));
+    chain.sent.push((sent.associatedCookies ?? []).flatMap(({ cookie, blockedReasons }) => (noted(cookie.value, cookie.httpOnly === true) && blockedReasons.length === 0 ? shared(cookie) : [])));
   };
 
   const answered = (event: Event, now: number) => {
@@ -230,7 +239,7 @@ export const makeCookies = (room: Room, page: string): Cookies => {
       }),
       ...refused.map(({ line, reasons }): CookieTold => ({ at: now, by: "browser", change: "refused", ...readLine(line, now).cookie, reasons })),
     ];
-    for (const { value } of told) noted(value);
+    for (const { value, httpOnly } of told) noted(value, httpOnly);
     const chain = chainOf(event, reply.requestId);
     chain.answered.push(held(told));
     chain.cleared.push(clears(reply.headers) ? now : undefined);
@@ -317,6 +326,7 @@ export const makeCookies = (room: Room, page: string): Cookies => {
       return isWhole && chain !== undefined ? chain.sent[placesIn(chain, chain.sent).indexOf(occurrence)] : undefined;
     },
     values: () => (isWhole ? values : undefined),
+    guarded: () => (isGuardWhole ? [...guarded] : undefined),
     dropped: () => dropped,
     stop: () => {
       isStopped = true;
@@ -324,6 +334,7 @@ export const makeCookies = (room: Room, page: string): Cookies => {
       withheld.clear();
       jar.clear();
       values.clear();
+      guarded.clear();
       hosts.clear();
       windows.clear();
       closings.length = 0;
