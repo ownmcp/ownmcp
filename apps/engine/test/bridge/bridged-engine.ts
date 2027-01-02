@@ -16,7 +16,7 @@ import { enrolmentWith, inRegistry } from "../registered-accounts.ts";
 import { standInRegistry } from "../stand-in-registry.ts";
 import { endsBefore, scratch } from "./folder.ts";
 import { bridge, target } from "./library.ts";
-import { appOf, type EntryOptions, isAlive, linesOf, placeOf, programWith } from "./worker.ts";
+import { appOf, type EntryOptions, isAlive, linesOf, placeOf, programWith, startedIn } from "./worker.ts";
 
 export type BridgedOptions = {
   readonly integrations?: ReadonlyArray<string>;
@@ -59,7 +59,7 @@ export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved
 
   let stopping: Promise<unknown> | undefined;
   const stop = () => (stopping ??= engine.stop());
-  const pids = () => linesOf(starts).map(Number);
+  const pids = () => startedIn(starts);
   const running = () => pids().filter(isAlive);
   endsBefore(root, async () => {
     await stop();
