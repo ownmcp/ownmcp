@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { Effect, Exit, Logger, Scope } from "effect";
 import { scratch } from "../../test/harness.ts";
 import { bridge } from "../../test/bridge/library.ts";
-import { appOf, engineWith, isAlive, linesOf, opened, outcomeOf, placeOf, settled, workerProgram } from "../../test/bridge/worker.ts";
+import { appOf, engineWith, isAlive, linesOf, opened, outcomeOf, placeOf, settled, startedIn, workerProgram } from "../../test/bridge/worker.ts";
 import { startWorker } from "./supervisor.ts";
 
 const busy = (when: string) => `
@@ -74,7 +74,7 @@ export default ({ directory }) => new Promise((_, reject) => {
     const scope = Scope.makeUnsafe();
     await Effect.runPromise(Scope.provide(startWorker(worker), scope));
     await settled(() => linesOf(starts).length === 1);
-    const pid = Number(linesOf(starts)[0]);
+    const [pid = 0] = startedIn(starts);
     const during = isAlive(pid);
     await Effect.runPromise(Scope.close(scope, Exit.void));
     expect({ during, after: isAlive(pid) }).toEqual({ during: true, after: false });
