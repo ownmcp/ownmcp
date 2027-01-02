@@ -465,7 +465,9 @@ describe("an author action in Chrome", () => {
 <main><h2 id="who">Alice Ng</h2><p id="log">Hi</p><button id="send">Send</button></main>
 <section aria-label="Notes"><button id="note">Send</button></section>
 <ul id="people">${[1, 2, 3].map((number) => `<li><a href="/in/${number}?key=k${number}">Member</a> <span>${number} min ago</span> <em>Engineer</em> <button id="c${number}">Connect</button></li>`).join("")}</ul>
-<div id="cards">${["Anna", "Ben"].map((person) => `<div><div><b>${person}</b></div><div><button id="to${person}">Message</button></div></div>`).join("")}</div>`;
+<div id="cards">${["Anna", "Ben"].map((person) => `<div><div><b>${person}</b></div><div><button id="to${person}">Message</button></div></div>`).join("")}</div>
+<div id="grid">${["Anna", "Ben"].map((person) => `<b>${person}</b><button id="by${person}">Follow</button>`).join("")}</div>
+<div id="picks">${["Anna", "Ben"].map((person) => `<button id="of${person}">Pick</button> ${person} `).join("")}</div>`;
   const asked = `event.target.closest("li")?.querySelector("a")?.getAttribute("href").replace(/[?].*/, "") ?? event.target.id + " " + who.textContent`;
 
   const meant: ReadonlyArray<readonly [what: string, name: string, nth: number, change: string, when: "before" | "moving" | "pressing", reached: string]> = [
@@ -478,6 +480,9 @@ describe("an author action in Chrome", () => {
     ["a row that took the clock of the next one", "Connect", 0, `people.children[0].querySelector("span").textContent = "2 min ago"`, "before", ""],
     ["the second of two plain cards", "Message", 1, "", "before", "toBen Alice Ng"],
     ["a plain card that was used again for another person", "Message", 0, `cards.querySelector("b").textContent = "Carl"`, "before", ""],
+    ["the second of two beside their names while the first name changed", "Follow", 1, `grid.querySelector("b").textContent = "Carl"`, "before", "byBen Alice Ng"],
+    ["another person before it in one parent", "Follow", 0, `grid.querySelector("b").textContent = "Carl"`, "before", ""],
+    ["another person after it in one parent", "Pick", 0, `picks.childNodes[1].data = " Carl "`, "before", ""],
     ["a row that came with a second button of its name", "Bob Ito", 0, `document.body.insertAdjacentHTML("beforeend", "<div role=button>Bob Ito</div>")`, "before", ""],
     ["a row that went with the second button of its name", "Send", 0, `note.remove()`, "before", ""],
     ["a button that was drawn anew", "Send", 0, `send.replaceWith(send.cloneNode(true))`, "before", ""],

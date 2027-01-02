@@ -1,10 +1,14 @@
 import type { Apart, Bare } from "./binding.ts";
 
-export interface Row {
+export interface Part {
   readonly pieces: ReadonlyArray<string>;
+  readonly isCut: boolean;
+}
+
+export interface Row {
+  readonly parts: ReadonlyArray<Part>;
   readonly text: string;
   readonly links: ReadonlyArray<string>;
-  readonly isCut: boolean;
 }
 
 export interface Seen {
@@ -71,6 +75,9 @@ interface PlaceNode {
   readonly getRootNode: () => PlaceRoot;
   readonly matches: (selector: string) => boolean;
   readonly checkVisibility: () => boolean;
+  readonly previousSibling: PlaceNode | null;
+  readonly nextSibling: PlaceNode | null;
+  readonly querySelectorAll: (selector: string) => Iterable<PlaceNode>;
   readonly compareDocumentPosition: (other: PlaceNode) => number;
 }
 
@@ -133,10 +140,30 @@ export function placesInPage(this: { readonly bare: Bare; readonly apart: Apart;
   };
 
   const whole = (node: PlaceNode) => plain(node.textContent ?? "");
-  const shown = (top: PlaceNode) => {
+  const roleOf = (node: PlaceNode) => this.role(node) ?? (this.bare(node).localName === "option" ? "option" : "");
+  const nameOf = (node: PlaceNode) => plain(this.name(node) ?? this.bare(node).label ?? "");
+  const besides = (row: PlaceNode, holdsOther: (sibling: PlaceNode) => boolean) => {
+    const walked = (step: "previousSibling" | "nextSibling") => {
+      const found: Array<PlaceNode> = [];
+      let characters = 0;
+      for (let next = this.bare(row)[step]; next !== null && characters < room.characters && found.length < room.links && !(next.nodeType === 1 && holdsOther(next)); next = this.bare(next)[step]) {
+        if (next.nodeType !== 1 && next.nodeType !== 3) continue;
+        found.push(next);
+        characters += plain(this.bare(next).textContent ?? "").length;
+      }
+      return found;
+    };
+    return { before: walked("previousSibling"), after: walked("nextSibling") };
+  };
+  const holdsLookalike = (role: string, name: string) => (sibling: PlaceNode) => [sibling, ...this.bare(sibling).querySelectorAll("*")].some((node) => roleOf(node) === role && nameOf(node) === name);
+
+  const shown = (...tops: ReadonlyArray<PlaceNode>) => {
     const [texts, links]: [Array<string>, Array<string>] = [[], []];
     let [characters, nodes] = [0, 0];
-    const open: Array<{ readonly node: PlaceNode } | { text: string; readonly isSeen: boolean }> = this.bare(top).isContentEditable === true ? [] : [{ node: top }];
+    const open: Array<{ readonly node: PlaceNode } | { text: string; readonly isSeen: boolean }> = tops.toReversed().map((top) => {
+      const { parentElement } = top;
+      return top.nodeType === 3 ? { text: top.data ?? "", isSeen: parentElement !== null && this.bare(parentElement).isContentEditable !== true && getComputedStyle(parentElement).visibility === "visible" } : { node: top };
+    });
     for (let next = open.pop(); next !== undefined && nodes < 1000 && characters < 1000; next = open.pop()) {
       nodes += 1;
       if ("text" in next) {
@@ -190,14 +217,22 @@ export function placesInPage(this: { readonly bare: Bare; readonly apart: Apart;
   };
 
   const rows = new Map<PlaceNode, Row | undefined>();
-  const readRow = (row: PlaceNode): Row | undefined => {
-    if (rows.has(row)) return rows.get(row);
+  const readPart = (from: ReadonlyArray<PlaceNode>) => {
     const [pieces, links, texts]: [Array<string>, Array<string>, Array<string>] = [[], [], []];
     let [characters, nodes] = [0, 0];
-    const open = [row];
+    const open = from.toReversed();
     for (let node = open.pop(); node !== undefined && nodes < room.nodes; node = open.pop()) {
       const own = this.bare(node);
       nodes += 1;
+      if (own.nodeType === 3) {
+        const text = plain(own.data ?? "");
+        if (text === "" || characters >= room.characters) continue;
+        texts.push(text);
+        const piece = lasting(text).slice(0, room.characters - characters);
+        if (piece !== "") pieces.push(piece);
+        characters += text.length;
+        continue;
+      }
       if (["script", "style", "template"].includes(own.localName)) continue;
       const time = own.localName === "time" ? own.getAttribute("datetime") : null;
       for (const mark of [own.getAttribute("href"), own.getAttribute("data-id"), own.getAttribute("data-key"), time]) if (mark !== null && links.length < room.links) links.push(mark);
@@ -213,19 +248,24 @@ export function placesInPage(this: { readonly bare: Bare; readonly apart: Apart;
       for (const child of inner.reverse()) if (child.nodeType === 1) open.push(child);
     }
     left -= nodes;
-    const read = left < 0 ? undefined : { pieces, links, text: texts.join(" ").slice(0, 200), isCut: characters >= room.characters };
+    return { pieces, links, text: texts.join(" ").slice(0, 200), isCut: characters >= room.characters };
+  };
+  const isBare = (row: PlaceNode, node: PlaceNode) => row === node || readPart([row]).text === readPart([node]).text;
+  const readRow = (row: PlaceNode, node: PlaceNode, holdsOther: (sibling: PlaceNode) => boolean): Row | undefined => {
+    if (rows.has(row)) return rows.get(row);
+    const { before, after } = isBare(row, node) ? besides(row, holdsOther) : { before: [], after: [] };
+    const all = [readPart([row]), readPart(before), readPart(after)];
+    const read = left < 0 ? undefined : { parts: all.map(({ pieces, isCut }) => ({ pieces, isCut })), text: all.map(({ text }) => text).join(" | "), links: all.flatMap(({ links }) => links) };
     rows.set(row, read);
     return read;
   };
 
-  const seenAt = (node: PlaceNode, role: string, name: string, outer: ReadonlyArray<PlaceNode>, row: PlaceNode | undefined): Seen | undefined => {
-    const read = row === undefined ? undefined : readRow(row);
+  const seenAt = (node: PlaceNode, role: string, name: string, outer: ReadonlyArray<PlaceNode>, row: PlaceNode | undefined, holdsOther: (sibling: PlaceNode) => boolean): Seen | undefined => {
+    const read = row === undefined ? undefined : readRow(row, node, holdsOther);
     if (row !== undefined && read === undefined) return undefined;
     return { address: location.href, role, name, ...around(outer, whole), headings: headingsOver(node).map(whole), ...(read === undefined ? {} : { row: read }) };
   };
 
-  const roleOf = (node: PlaceNode) => this.role(node) ?? (this.bare(node).localName === "option" ? "option" : "");
-  const nameOf = (node: PlaceNode) => plain(this.name(node) ?? this.bare(node).label ?? "");
   const isBoxed = (node: PlaceNode): boolean => {
     const own = this.bare(node);
     const { parentElement } = own;
@@ -266,7 +306,7 @@ export function placesInPage(this: { readonly bare: Bare; readonly apart: Apart;
     const found = all.slice(0, most).map(({ node, role, name }, index) => {
       const line = lines[index] ?? [];
       const row = all.length > 1 ? [node, ...line].filter((outer) => held.get(outer) === 1).at(-1) : undefined;
-      return { node, row, seen: seenAt(node, role, name, line, row) };
+      return { node, row, seen: seenAt(node, role, name, line, row, (sibling) => held.has(sibling)) };
     });
     const others = new Set(found.flatMap(({ seen }) => (seen?.row === undefined ? [] : [seen.row.text])));
     return found.map(({ node, row, seen }) => (seen === undefined ? undefined : { element: new WeakRef(node), ...(row === undefined ? {} : { around: new WeakRef(row) }), seen, others }));
@@ -279,11 +319,13 @@ export function placesInPage(this: { readonly bare: Bare; readonly apart: Apart;
     if (before.address !== now.address || (isWhole && (before.role !== now.role || before.name !== now.name))) return false;
     if (!areSame(before.regions, now.regions) || !areSame(before.dialogs, now.dialogs) || !areSame(before.headings, now.headings)) return false;
     if (before.row === undefined || now.row === undefined) return before.row === now.row;
-    const { pieces, links, text } = now.row;
-    const { pieces: wanted, isCut } = before.row;
-    let at = 0;
-    for (const piece of pieces) if (piece === wanted[at] || (isCut && at === wanted.length - 1 && piece.startsWith(wanted[at] ?? ""))) at += 1;
-    return at === wanted.length && before.row.links.every((link) => links.includes(link)) && (text === before.row.text || !others.has(text));
+    const { parts, links, text } = now.row;
+    const holdsPart = ({ pieces: wanted, isCut }: Part, index: number) => {
+      let at = 0;
+      for (const piece of parts[index]?.pieces ?? []) if (piece === wanted[at] || (isCut && at === wanted.length - 1 && piece.startsWith(wanted[at] ?? ""))) at += 1;
+      return at === wanted.length;
+    };
+    return before.row.parts.every(holdsPart) && before.row.links.every((link) => links.includes(link)) && (text === before.row.text || !others.has(text));
   };
 
   const holds: ReturnType<Places>["holds"] = (before, isWhole) => {
@@ -292,7 +334,7 @@ export function placesInPage(this: { readonly bare: Bare; readonly apart: Apart;
     if (node === undefined || !this.bare(node).isConnected) return false;
     const outer = within(node);
     if (before.around !== undefined && (row === undefined || (row !== node && !outer.includes(row)))) return false;
-    const now = isWhole ? here(node)?.seen : seenAt(node, before.seen.role, before.seen.name, outer, row);
+    const now = isWhole ? here(node)?.seen : seenAt(node, before.seen.role, before.seen.name, outer, row, holdsLookalike(before.seen.role, before.seen.name));
     return now !== undefined && isSame(before, now, isWhole);
   };
 
@@ -300,7 +342,8 @@ export function placesInPage(this: { readonly bare: Bare; readonly apart: Apart;
     const node = kept.element.deref() as PlaceNode | undefined;
     if (node === undefined) return { name: "", regions: [], dialogs: [], headings: [], row: "", links: [] };
     const row = kept.around?.deref() as PlaceNode | undefined;
-    const { text, links } = row === undefined ? { text: "", links: [] } : shown(row);
+    const { before, after } = row !== undefined && isBare(row, node) ? besides(row, holdsLookalike(kept.seen.role, kept.seen.name)) : { before: [], after: [] };
+    const { text, links } = row === undefined ? { text: "", links: [] } : shown(...before.toReversed(), row, ...after);
     const over = above(node);
     const isWritten = over !== undefined && this.bare(over).isContentEditable === true;
     return { name: isWritten ? "" : kept.seen.name, ...around(within(node), (labelling) => shown(labelling).text), headings: headingsOver(node).map((heading) => shown(heading).text).filter((heading) => heading !== ""), row: isWritten ? "" : text, links: isWritten ? [] : links };
