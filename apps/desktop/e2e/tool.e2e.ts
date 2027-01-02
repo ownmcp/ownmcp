@@ -1354,14 +1354,35 @@ test("for a minute after a lost change the page names the time of the next try, 
   expect(await writes(page)).toEqual([{ account: "alex-morgan", repeatOf: await firstAttempt(page) }]);
 });
 
-for (const { press, twice } of [
-  { press: "one press", twice: false },
-  { press: "a double click", twice: true },
+const clicksOnceMore = (page: Page, sentence: string) =>
+  page.evaluate((sentence) => {
+    const clicksAfter = (frames: number) =>
+      requestAnimationFrame(() => {
+        if (frames > 0) return clicksAfter(frames - 1);
+        document.getElementById("do-again")?.click();
+      });
+    new MutationObserver((_, observer) => {
+      if (document.querySelector("[role=alert]")?.textContent !== sentence) return;
+      observer.disconnect();
+      clicksAfter(2);
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  }, sentence);
+
+for (const { press, clicks } of [
+  { press: "one press", clicks: (page: Page) => doAgain(page).click() },
+  { press: "a double click", clicks: (page: Page) => doAgain(page).dblclick() },
+  {
+    press: "a click and a second one right after the answer",
+    clicks: async (page: Page) => {
+      await clicksOnceMore(page, already);
+      await doAgain(page).click();
+    },
+  },
 ]) {
   test(`${press} of "Do this again" after the change arrived after all sends nothing and says so, and the next press sends one copy`, async ({ page }) => {
     await loseNow(page);
     await page.evaluate(() => window.ownmcpShell.settles("committed"));
-    await (twice ? doAgain(page).dblclick() : doAgain(page).click());
+    await clicks(page);
     await expect(alert(page)).toHaveText(already);
     await expect(doAgain(page)).toBeEnabled();
     expect(await writes(page)).toHaveLength(1);
