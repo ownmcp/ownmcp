@@ -394,8 +394,20 @@ fn phase_name(phase: Phase) -> &'static str {
     }
 }
 
+#[cfg(windows)]
+fn present_page(window: &WebviewWindow, visible: bool) {
+    let page: &tauri::Webview = window.as_ref();
+    if visible {
+        let _ = page.show();
+    } else if window.is_visible().unwrap_or(false) {
+        let _ = page.hide();
+    }
+}
+
 impl activity::Surface for WebviewWindow {
     fn present(&self, visible: bool) {
+        #[cfg(windows)]
+        present_page(self, visible);
         let _ = if visible { self.show() } else { self.hide() };
     }
 
