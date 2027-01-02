@@ -20,7 +20,7 @@ import { SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { AccountLease, noPause, SignInPaused } from "../src/dispatch.ts";
 import { type Endpoint } from "../src/endpoint.ts";
 import { EngineFenced } from "../src/errors.ts";
-import { besideTab, type Instrument, type SignIn, tabPlaces } from "../src/lease.ts";
+import { besideTab, type Instrument, probeShow, type SignIn, tabPlaces } from "../src/lease.ts";
 import { memoryCustodian } from "@ownmcp.dev/core/redact";
 import { makeMarks, record } from "../../../packages/browser/authoring/recorder.ts";
 import {
@@ -3232,4 +3232,66 @@ describe("author probe", () => {
     say("signed out", seen);
     expect(seen.starts).toBeGreaterThan(0);
   }, 120_000);
+
+  for (const today of [true, false])
+    test(`author show beside a living tab, ${today ? "the window of today" : "a window without a check"}`, async () => {
+      const signedInOnce = new Set<string>();
+      const once: SignIn = (tab) => Effect.suspend(() => (signedInOnce.has(tab.subject) ? Effect.void : Effect.andThen(Effect.sync(() => signedInOnce.add(tab.subject)), sessionOf(tab))));
+      const seen = await withEngine(
+        [enrolled("a"), enrolled("b")],
+        ({ watch, whoami, lease, time }, site) =>
+          onScreen(async ({ mostOf }) => {
+            const limited = (account: string) => timed(() => Promise.race([whoami(account), Bun.sleep(10_000).then(() => "still waiting after 10 s")]));
+            const before = [await limited("a"), await limited("b")];
+            const reading = watch.watched().find(({ account }) => account === "a");
+            if (reading === undefined) throw new Error("No Chrome of a.");
+            const address = `${site.origin}/reading/?n=1`;
+            const tab = await openedBeside(reading);
+            const ask = async (opened: typeof tab, expression: string) => Schema.decodeUnknownSync(Evaluated)(await opened.call("Runtime.evaluate", { expression, returnByValue: true })).result.value;
+            const goes = async (opened: typeof tab) => {
+              await opened.call("Page.navigate", { url: address });
+              await until(async () => (await ask(opened, `location.href === ${JSON.stringify(address)} && document.readyState === "complete"`).catch(() => false)) === true, 10_000);
+            };
+            await goes(tab);
+            await ask(tab, `document.cookie = "tab_session=1; path=/"; document.cookie = "tab_lasting=1; path=/; max-age=3600"; sessionStorage.setItem("kept", "1"); localStorage.setItem("kept", "1")`);
+            probeShow.address = today ? undefined : address;
+            const scope = Scope.makeUnsafe();
+            const begun = performance.now();
+            const since = () => Math.round(performance.now() - begun);
+            const window = await Effect.runPromise(Effect.provideService(Scope.provide(lease.window("a", site.origin), scope), Clock.Clock, time.clock));
+            const openedMs = since();
+            let endedMs: number | undefined;
+            const ended = Effect.runPromise(window.ended).then((why) => ((endedMs = since()), why));
+            const tabAfter = await tab.call("Runtime.evaluate", { expression: "1" }).then(() => "answers", (failure) => String(failure).slice(0, 60));
+            const firstStopped = watch.watched().find(({ pid }) => pid === reading.pid)?.stopped;
+            const generation = lastOf(watch.watched());
+            const page = generation.made.at(-1) ?? "";
+            const state = `({ at: location.href, cookie: document.cookie, session: sessionStorage.getItem("kept"), local: localStorage.getItem("kept") })`;
+            await until(async () => String(await evaluateIn(generation, page, "document.readyState").catch(() => "")) === "complete", 10_000);
+            const inWindow = await evaluateIn(generation, page, state).catch(String);
+            await evaluateIn(generation, page, `void (document.cookie = "window_session=1; path=/", document.cookie = "window_lasting=1; path=/; max-age=3600")`).catch(() => undefined);
+            const during = { a: await limited("a"), b: await limited("b") };
+            await Bun.sleep(Math.max(0, 25_000 - since()));
+            const stoodFor = endedMs ?? "open after 25 s";
+            const shown = await mostOf(generation.pid);
+            const closing = performance.now();
+            await evaluateIn(generation, page, "void window.close()").catch(() => undefined);
+            await Bun.sleep(300);
+            await Effect.runPromise(generation.chrome.call("Target.closeTarget", { targetId: page })).catch(() => undefined);
+            const why = await Promise.race([ended, Bun.sleep(15_000).then(() => "never")]);
+            const closedMs = Math.round(performance.now() - closing);
+            probeShow.address = undefined;
+            const after = await limited("a");
+            const next = watch.watched().findLast(({ account }) => account === "a");
+            const again = next === undefined ? undefined : await openedBeside(next);
+            if (again !== undefined) await goes(again);
+            const inNextTab = again === undefined ? "no Chrome" : await ask(again, state);
+            await Effect.runPromise(Scope.close(scope, Exit.void));
+            return { before, openedMs, tabAfter, firstStopped, inWindow, during, stoodFor, shown, why, closedMs, after, inNextTab, starts: watch.watched().filter(({ account }) => account === "a").length };
+          }),
+        once,
+      );
+      say(`author show ${today ? "today" : "without a check"}`, seen);
+      expect(seen.starts).toBeGreaterThan(1);
+    }, 180_000);
 });

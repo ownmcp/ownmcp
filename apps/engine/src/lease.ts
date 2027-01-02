@@ -323,11 +323,13 @@ export const besideTab = (chrome: Generation, origin: string, unavailable: Sessi
 
 const allowedToFront = ({ pid }: Generation) => (process.platform === "win32" ? Effect.promise(async () => (await import("@ownmcp.dev/browser/windows")).allowForeground(pid)) : Effect.void);
 
+export const probeShow: { address?: string | undefined } = {};
+
 const signInPage = (chrome: Generation, origin: string, end: (why: WindowEnd) => Effect.Effect<void>, arrivals: SignInArrivals) =>
   Effect.gen(function* () {
     const events = yield* chrome.events;
     yield* chrome.call("Target.setDiscoverTargets", { discover: true, filter: [{}] });
-    const { targetId } = yield* Effect.flatMap(chrome.call("Target.createTarget", { url: `${origin}/`, newWindow: true }), Schema.decodeUnknownEffect(Created));
+    const { targetId } = yield* Effect.flatMap(chrome.call("Target.createTarget", { url: probeShow.address ?? `${origin}/`, newWindow: true }), Schema.decodeUnknownEffect(Created));
     yield* Effect.forkScoped(Effect.andThen(chrome.ended, end("chromeEnded")));
     const opened = new Set([targetId]);
     yield* Effect.forkScoped(
@@ -624,7 +626,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             Effect.gen(function* () {
               const arrivals = signInArrivals(document, origin);
               const check = askedBeside(binding, { generation: chrome, account, targetType: "other" }, yield* besideTab(chrome, origin, unavailable), pause);
-              yield* Effect.forkScoped(Effect.flatMap(arrivals.verdict(check, pause.begins), (verdict) => (verdict._tag === "AsksNoMore" ? Deferred.succeed(asksNoMore, verdict.refusal) : end(windowEndOf[verdict._tag]))));
+              if (probeShow.address === undefined) yield* Effect.forkScoped(Effect.flatMap(arrivals.verdict(check, pause.begins), (verdict) => (verdict._tag === "AsksNoMore" ? Deferred.succeed(asksNoMore, verdict.refusal) : end(windowEndOf[verdict._tag]))));
               return arrivals;
             });
           const pageIn = (chrome: Generation) => Scope.provide(Effect.flatMap(arrivalsIn(chrome), (arrivals) => signInPage(chrome, origin, end, arrivals)), scope);
