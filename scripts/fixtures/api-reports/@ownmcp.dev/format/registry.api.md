@@ -69,6 +69,15 @@ export type NameChange = {
 export const nameCheck: (released: CompiledRecipe, candidate: CompiledRecipe) => ReadonlyArray<NameChange>;
 
 // @public (undocumented)
+export const Publisher: Schema.Struct<{
+    readonly id: Schema.String;
+    readonly name: Schema.NonEmptyString;
+}>;
+
+// @public (undocumented)
+export type Publisher = typeof Publisher.Type;
+
+// @public (undocumented)
 export const RecipeVersion: Schema.brand<Schema.String, "RecipeVersion">;
 
 // @public (undocumented)
@@ -80,6 +89,10 @@ export const Registry: Schema.Struct<{
     readonly recipes: Schema.$Array<Schema.Struct<{
         readonly id: Schema.String;
         readonly version: Schema.brand<Schema.String, "RecipeVersion">;
+        readonly publisher: Schema.Struct<{
+            readonly id: Schema.String;
+            readonly name: Schema.NonEmptyString;
+        }>;
         readonly sameId: Schema.$Array<Schema.String>;
         readonly name: Schema.NonEmptyString;
         readonly logo: Schema.String;
@@ -110,6 +123,10 @@ export type Registry = typeof Registry.Type;
 export const RegistryEntry: Schema.Struct<{
     readonly id: Schema.String;
     readonly version: Schema.brand<Schema.String, "RecipeVersion">;
+    readonly publisher: Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.NonEmptyString;
+    }>;
     readonly sameId: Schema.$Array<Schema.String>;
     readonly name: Schema.NonEmptyString;
     readonly logo: Schema.String;

@@ -46,7 +46,7 @@ bun --no-install scripts/release/registry-drill.ts apps/desktop/target/debug/exa
 | `workflows/` | Workflow templates `check.yml`, `publish.yml`, and `refresh.yml` for `ownmcp-integrations/registry`. |
 | `*.test.ts`, `*.fixture.ts` | Tests, test-key fixtures, and stand-ins for `vault-run`, `security`, and `gh`. |
 
-Online metadata (`targets.json`, `snapshot.json`, `timestamp.json`) takes Unix seconds at signing time as its version. Root metadata (`N.root.json`) takes sequential integers starting at `1`. `recipes.json` has a 32,000,000-byte limit, enough for 200 recipes of 59 KB with a README of 64 KB each. Each entry holds the repository and the commit of its recipe, the text of its `README.md` (64,000 bytes at most), and the length and SHA-256 of every file in `recipes/<id>/`. The signature covers `cases.json` through its SHA-256. `releaseOf` in `packages/format/release.ts` makes the page of a release from an entry and its `cases.json`, and refuses a file with other bytes.
+Online metadata (`targets.json`, `snapshot.json`, `timestamp.json`) takes Unix seconds at signing time as its version. Root metadata (`N.root.json`) takes sequential integers starting at `1`. `recipes.json` has a 32,000,000-byte limit, enough for 200 recipes of 59 KB with a README of 64 KB each. Each entry holds the publisher, the repository and the commit of its recipe, the text of its `README.md` (64,000 bytes at most), and the length and SHA-256 of every file in `recipes/<id>/`. The signature covers `cases.json` through its SHA-256. `releaseOf` in `packages/format/release.ts` makes the page of a release from an entry and its `cases.json`, and refuses a file with other bytes.
 
 The README is the text of an author outside of OwnMCP. Show it without HTML and without loading images, and give it to an assistant only as text that is marked as the words of the author.
 
@@ -58,7 +58,7 @@ A release rebuilds `served` from the metadata and target files verified by the n
 
 | Path | Contents |
 | --- | --- |
-| `main`: `registry.json` | `recipes` entries (`id`, `version`, `source.repository`, `source.commit`, `sameId` items with `digest` and `read`, optional `accountsWait`) `withdrawn` entries (`id`, `from`, `through`, `reason`), and optional `retired` entries (`id`, `reason`). |
+| `main`: `registry.json` | `publishers` entries (`id`, `name`), `recipes` entries (`id`, `version`, `publisher`, `source.repository`, `source.repositoryId`, `source.commit`, `sameId` items with `digest` and `read`, optional `accountsWait`, optional `movedFrom` with `repositoryId` and `reason`), `withdrawn` entries (`id`, `from`, `through`, `reason`), and optional `retired` entries (`id`, `reason`, optional `successor`). |
 | `main`: `recipes/<id>/` | `recipe.json`, `icon.svg`, and optional `cases.json` and `README.md`. |
 | `main`: `recipes/LICENSE` | The reviewed text of `Elastic-2.0`, the licence of every recipe. |
 | `main`: `NOTICE.md` | One table row for each logo: `` `recipes/<id>/icon.svg` `` in the first column, its licence in the last. |
@@ -219,7 +219,7 @@ Running releases in `ownmcp-integrations/registry` needs the real root.
 1. Copy the recipe from its repository into a branch of `ownmcp-integrations/registry`, and add the row of a new logo to `NOTICE.md`. The commit must be on `main` of its repository, with no failed check. An id stays with the repository that first released it. `gh` needs access to that repository.
 
    ```sh
-   bun release/registry/take.ts <registry checkout> <owner/repository> <full commit> <version>
+   bun release/registry/take.ts <registry checkout> <owner/repository> <full commit> <version> [<reason of a move>]
    bun release/registry/take.ts check <registry checkout>
    ```
 
@@ -243,6 +243,8 @@ Running releases in `ownmcp-integrations/registry` needs the real root.
 
 - Name, origin, sign-in request, and version-step rules apply against `HEAD^1` and against the newest signed state (the host or `served`, including a signed release not yet deployed). Withdrawing the served version lifts those checks for the served version only.
 - A new origin for the sign-in of a recipe is refused (`OriginAdded`), and an app with an account keeps the old version. Such a recipe needs a decision of its own.
+- An id keeps its publisher for good (`PublisherChanged`), and a publisher keeps its name and its row (`PublisherGone`). To hand a recipe to another publisher, retire the id and name the new publisher's id as its `successor`. Each person signs in again there.
+- A repository counts by its number at GitHub (`source.repositoryId`), and another name of it passes. To move a recipe to another repository, give `take.ts` the reason as its last argument. It writes `movedFrom` with the number that the recipe leaves (`SourceMoved` otherwise).
 - `accountsWait` needs a new plain-text reason each time the sign-in request changes again (`AccountsWaitRepeated` otherwise).
 - `roots/1.root.json` must equal `release/registry/root.json` at `OWNMCP_SHA` byte for byte.
 - `check.yml` and the `build` job of `publish.yml` refuse an `OWNMCP_SHA` that does not follow the one before this change (`HEAD^1`) on `main` of `ownmcp/ownmcp`. To undo a bad version of the tools, repair it on `main` of `ownmcp/ownmcp` and set `OWNMCP_SHA` to the newer commit.

@@ -5,18 +5,20 @@ import { oneLine } from "../../apps/engine/src/terminal.ts";
 import { checkRecipe } from "../../packages/core/recipe-check.ts";
 import { logoFile } from "../../packages/format/brand.ts";
 import { casesFile, optionalFiles, readmeFile, recipeFile, requiredFiles } from "../../packages/format/directory.ts";
-import type { RecipeVersion } from "../../packages/format/registry.ts";
+import type { Publisher, RecipeVersion } from "../../packages/format/registry.ts";
 import { optional, placesOf, type RecipeFiles, sourceFile } from "./bytes.ts";
-import { decodeSource, type RegistrySource, SourceEntry } from "./candidate.ts";
+import { decodeSource, PlainText, type RegistrySource, SourceEntry } from "./candidate.ts";
 import { isOwnLicence, licenceFile, ownLicence } from "./licences.ts";
 
 export type Ask = (address: string) => Promise<unknown>;
-export type Origin = SourceEntry["source"];
+export type Origin = Omit<SourceEntry["source"], "repositoryId">;
 
 export const folder = "recipe";
 export const regularFile = "100644";
 const pageSize = 100;
+const ownPublisher: Publisher = { id: "ownmcp", name: "OwnMCP" };
 
+const Repository = Schema.Struct({ id: Schema.Number, full_name: Schema.String });
 const Comparison = Schema.Struct({ status: Schema.String });
 const Runs = Schema.Struct({ total_count: Schema.Number, check_runs: Schema.Array(Schema.Struct({ name: Schema.String, conclusion: Schema.NullOr(Schema.String) })) });
 const TreeFile = Schema.Struct({ path: Schema.String, mode: Schema.String, sha: Schema.String });
@@ -69,24 +71,34 @@ export const filesAt = async (ask: Ask, { repository, commit }: Origin): Promise
   });
 };
 
+const numberOf = async (ask: Ask, repository: string): Promise<number> => {
+  const { id, full_name: name } = Schema.decodeUnknownSync(Repository)(await ask(`repos/${repository}`));
+  return name === repository ? id : refuse(`${repository} is called ${name} now.`);
+};
+
 export const sourceIn = async (registry: string): Promise<RegistrySource> => {
   const bytes = await optional(path.join(registry, sourceFile));
   if (bytes === undefined) return refuse(`${registry} has no ${sourceFile}.`);
   return Result.getOrElse(decodeSource(bytes), (refusals) => refuse(`${sourceFile} is invalid: ${refusals.map(({ pointer, reason }) => `${pointer} ${reason}`).join("; ")}`));
 };
 
-export const withEntry = (before: RegistrySource, { id, version, source }: Pick<SourceEntry, "id" | "version" | "source">): RegistrySource => {
+export const withEntry = (before: RegistrySource, { id, version, source }: Pick<SourceEntry, "id" | "version" | "source">, reason?: string): RegistrySource => {
   const held = before.recipes.find((entry) => entry.id === id);
-  if (held !== undefined && held.source.repository !== source.repository) refuse(`${id} comes from ${held.source.repository}, and ${source.repository} holds a recipe with the same id.`);
-  const entry: SourceEntry = { id, version, source, sameId: held?.sameId ?? [] };
-  return { ...before, recipes: held === undefined ? [...before.recipes, entry] : before.recipes.map((other) => (other === held ? entry : other)) };
+  const isMoved = held !== undefined && held.source.repositoryId !== source.repositoryId;
+  if (isMoved && reason === undefined) refuse(`${id} comes from ${held.source.repository} (${held.source.repositoryId}), and ${source.repository} (${source.repositoryId}) is another repository. Name the reason as the last argument if the recipe has moved.`);
+  if (!isMoved && reason !== undefined) refuse(`${id} has not moved to another repository.`);
+  const movedFrom = isMoved && reason !== undefined ? { repositoryId: held.source.repositoryId, reason } : held?.version === version ? held.movedFrom : undefined;
+  const publishers = before.publishers ?? [];
+  const publisher = held?.publisher ?? ownPublisher.id;
+  const entry: SourceEntry = { id, version, publisher, source, sameId: held?.sameId ?? [], ...(movedFrom === undefined ? {} : { movedFrom }) };
+  return { ...before, publishers: publishers.some((known) => known.id === publisher) ? publishers : [...publishers, ownPublisher], recipes: held === undefined ? [...before.recipes, entry] : before.recipes.map((other) => (other === held ? entry : other)) };
 };
 
 const folderOf = (registry: string, id: string) => path.join(registry, "recipes", id);
 
-export const take = async (ask: Ask, registry: string, source: Origin, version: RecipeVersion): Promise<string> => {
-  const [before, { id, files }] = await Promise.all([sourceIn(registry), filesAt(ask, source)]);
-  const next = withEntry(before, { id, version, source });
+export const take = async (ask: Ask, registry: string, source: Origin, version: RecipeVersion, reason?: string): Promise<string> => {
+  const [before, { id, files }, repositoryId] = await Promise.all([sourceIn(registry), filesAt(ask, source), numberOf(ask, source.repository)]);
+  const next = withEntry(before, { id, version, source: { ...source, repositoryId } }, reason);
   await mkdir(folderOf(registry, id), { recursive: true });
   await Promise.all(placesOf(folderOf(registry, id), files).map(({ place, bytes }) => (bytes === undefined ? rm(place, { force: true }) : writeFile(place, bytes))));
   await writeFile(path.join(registry, sourceFile), `${JSON.stringify(next, undefined, 2)}\n`);
@@ -97,7 +109,8 @@ export const differences = async (ask: Ask, registry: string): Promise<ReadonlyA
   const { recipes } = await sourceIn(registry);
   const found = await Promise.all(
     recipes.map(async ({ id, source }) => {
-      const { id: taken, files } = await filesAt(ask, source);
+      const [{ id: taken, files }, number] = await Promise.all([filesAt(ask, source), numberOf(ask, source.repository)]);
+      if (number !== source.repositoryId) return [`${id}: ${source.repository} has the number ${number}, and ${sourceFile} names ${source.repositoryId}`];
       if (taken !== id) return [`${id}: the recipe of its commit has the id ${taken}`];
       const places = await Promise.all(placesOf(folderOf(registry, id), files).map(async ({ place, bytes }) => ({ place, same: Bun.deepEquals(await optional(place), bytes) })));
       return places.filter(({ same }) => !same).map(({ place }) => `${path.relative(registry, place)} differs from ${source.repository}@${source.commit}`);
@@ -113,19 +126,20 @@ const askGitHub: Ask = async (address) => {
   return JSON.parse(answer) as unknown;
 };
 
-const isEntry = Schema.is(SourceEntry.mapFields(({ version, source }) => ({ version, source })));
+const { version: Version, source: Source } = SourceEntry.fields;
+const isWanted = Schema.is(Schema.Struct({ source: Source.mapFields(({ repository, commit }) => ({ repository, commit })), version: Version, reason: Schema.UndefinedOr(PlainText) }));
 
 if (import.meta.main) {
-  const [first = "", second = "", commit = "", version = ""] = process.argv.slice(2);
-  const wanted = { source: { repository: second, commit }, version };
+  const [first = "", second = "", commit = "", version = "", reason] = process.argv.slice(2);
+  const wanted = { source: { repository: second, commit }, version, reason };
   try {
     if (first === "check" && second !== "" && commit === "") {
       const found = await differences(askGitHub, second);
       if (found.length > 0) refuse(found.join("; "));
       console.log(`Each recipe in ${second} has the files of its commit.`);
-    } else if (isEntry(wanted)) console.log(`recipes/${await take(askGitHub, first, wanted.source, wanted.version)} has the files of ${second}@${commit}, and ${sourceFile} names it as ${version}.`);
+    } else if (isWanted(wanted)) console.log(`recipes/${await take(askGitHub, first, wanted.source, wanted.version, wanted.reason)} has the files of ${second}@${commit}, and ${sourceFile} names it as ${version}.`);
     else {
-      console.error("Usage: bun release/registry/take.ts <registry repository> <owner/repository> <full commit> <version>\n       bun release/registry/take.ts check <registry repository>");
+      console.error("Usage: bun release/registry/take.ts <registry repository> <owner/repository> <full commit> <version> [<reason, if the recipe has moved from another repository>]\n       bun release/registry/take.ts check <registry repository>");
       process.exitCode = 2;
     }
   } catch (error) {

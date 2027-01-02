@@ -12,10 +12,13 @@ const fixture = path.join(root, "fixtures", "site", "recipe");
 const id = "fixture-site";
 const source = { repository: "ownmcp-integrations/fixture", commit: "a".repeat(40) };
 const [recipe = "", logo = "", cases = "", licence = "", mit = ""] = await Promise.all([...["recipe.json", "icon.svg", "cases.json"].map((name) => path.join(fixture, name)), fixtureOf("Elastic-2.0"), fixtureOf("MIT")].map((file) => readFile(file, "utf8")));
-const take = (ask: Ask, registry: string, from: typeof source, version: string) => takeVersion(ask, registry, from, RecipeVersion.make(version));
+const repositoryId = 7;
+const publishers = [{ id: "ownmcp", name: "OwnMCP" }];
+const take = (ask: Ask, registry: string, from: typeof source, version: string, reason?: string) => takeVersion(ask, registry, from, RecipeVersion.make(version), reason);
 const held = { LICENSE: licence, "README.md": "Text.\n", "recipe/recipe.json": recipe, "recipe/icon.svg": logo, "recipe/cases.json": cases, "recipe/README.md": "The recipe.\n" };
 
 type Host = {
+  readonly repository?: { readonly id: number; readonly full_name: string };
   readonly status?: string;
   readonly runs?: ReadonlyArray<{ readonly name: string; readonly conclusion: string | null }>;
   readonly files?: Readonly<Record<string, string | undefined>>;
@@ -24,8 +27,9 @@ type Host = {
 };
 
 const hostOf =
-  ({ status = "behind", runs = [{ name: "recipe", conclusion: "success" }], files = {}, modes = {}, truncated = false }: Host = {}): Ask =>
+  ({ repository = { id: repositoryId, full_name: source.repository }, status = "behind", runs = [{ name: "recipe", conclusion: "success" }], files = {}, modes = {}, truncated = false }: Host = {}): Ask =>
   async (address) => {
+    if (address === `repos/${source.repository}`) return repository;
     const place = address.replace(`repos/${source.repository}/`, "");
     const present = Object.entries({ ...held, ...files }).flatMap(([name, text]) => (text === undefined ? [] : [{ name, text }]));
     if (place === `compare/main...${source.commit}`) return { status };
@@ -41,12 +45,13 @@ afterEach(async () => {
   await Promise.all(folders.splice(0).map((folder) => rm(folder, { recursive: true, force: true })));
 });
 
-const other = { id: "another-site", version: "1.0.0", source, sameId: [] };
-const entryOf = (version: string) => ({ id, version, source, sameId: [{ digest: "b".repeat(64), read: "Synthetic." }] });
+const numbered = { ...source, repositoryId };
+const other = { id: "another-site", version: "1.0.0", publisher: "ownmcp", source: numbered, sameId: [] };
+const entryOf = (version: string) => ({ id, version, publisher: "ownmcp", source: numbered, sameId: [{ digest: "b".repeat(64), read: "Synthetic." }] });
 const registryWith = async (recipes: ReadonlyArray<object>, more: object = {}) => {
   const registry = await mkdtemp(path.join(tmpdir(), "ownmcp-take-"));
   folders.push(registry);
-  await writeFile(path.join(registry, "registry.json"), JSON.stringify({ recipes, withdrawn: [], ...more }));
+  await writeFile(path.join(registry, "registry.json"), JSON.stringify({ publishers, recipes, withdrawn: [], ...more }));
   return registry;
 };
 const entriesIn = async (registry: string) => (JSON.parse(await readFile(path.join(registry, "registry.json"), "utf8")) as { readonly recipes: ReadonlyArray<unknown> }).recipes;
@@ -60,7 +65,7 @@ describe("taking a recipe", () => {
     expect({ names: await namesIn(registry), same: texts.map((text, index) => text === [recipe, logo, cases, held["recipe/README.md"]][index]), entries: await entriesIn(registry) }).toEqual({
       names: ["recipes", `recipes/${id}`, `recipes/${id}/README.md`, `recipes/${id}/cases.json`, `recipes/${id}/icon.svg`, `recipes/${id}/recipe.json`, "registry.json"],
       same: [true, true, true, true],
-      entries: [other, { id, version: "1.0.0", source, sameId: [] }],
+      entries: [other, { id, version: "1.0.0", publisher: "ownmcp", source: numbered, sameId: [] }],
     });
   });
 
@@ -96,14 +101,35 @@ describe("taking a recipe", () => {
     expect({ names: await namesIn(stopped), entries: await entriesIn(stopped) }).toEqual({ names: await namesIn(whole), entries: await entriesIn(whole) });
   });
 
-  test("writes nothing for an id that belongs to another repository", async () => {
-    const held = { ...entryOf("1.0.0"), source: { ...source, repository: "ownmcp-integrations/first" } };
-    const registry = await registryWith([held]);
-    await expect(take(hostOf(), registry, source, "1.1.0")).rejects.toThrow("comes from ownmcp-integrations/first");
-    expect({ names: await namesIn(registry), entries: await entriesIn(registry) }).toEqual({ names: ["registry.json"], entries: [held] });
+  test("adds the publisher of the project to a registry without one", async () => {
+    const registry = await registryWith([], { publishers: undefined });
+    await take(hostOf(), registry, source, "1.0.0");
+    expect(JSON.parse(await readFile(path.join(registry, "registry.json"), "utf8"))).toMatchObject({ publishers });
+  });
+
+  test("writes nothing for an id of another repository without a reason, and keeps the number that it leaves until the next version", async () => {
+    const first = { ...entryOf("1.0.0"), source: { repository: "ownmcp-integrations/first", repositoryId: 5, commit: source.commit } };
+    const registry = await registryWith([first]);
+    await expect(take(hostOf(), registry, source, "1.1.0")).rejects.toThrow("comes from ownmcp-integrations/first (5)");
+    expect({ names: await namesIn(registry), entries: await entriesIn(registry) }).toEqual({ names: ["registry.json"], entries: [first] });
+    const moved = { ...entryOf("1.1.0"), movedFrom: { repositoryId: 5, reason: "Synthetic." } };
+    await take(hostOf(), registry, source, "1.1.0", "Synthetic.");
+    expect(await entriesIn(registry)).toEqual([moved]);
+    await take(hostOf(), registry, source, "1.1.0");
+    expect(await entriesIn(registry)).toEqual([moved]);
+    await take(hostOf(), registry, source, "1.1.1");
+    expect(await entriesIn(registry)).toEqual([entryOf("1.1.1")]);
+    await expect(take(hostOf(), registry, source, "1.1.2", "Synthetic.")).rejects.toThrow("has not moved");
+  });
+
+  test("takes another name of the same repository without a reason", async () => {
+    const registry = await registryWith([{ ...entryOf("1.0.0"), source: { ...numbered, repository: "ownmcp-integrations/first" } }]);
+    await take(hostOf(), registry, source, "1.0.1");
+    expect(await entriesIn(registry)).toEqual([entryOf("1.0.1")]);
   });
 
   const refusals: ReadonlyArray<readonly [name: string, host: Host, text: string]> = [
+    ["a repository that GitHub knows under another name", { repository: { id: repositoryId, full_name: "ownmcp-integrations/renamed" } }, "is called ownmcp-integrations/renamed now"],
     ["a commit beside main", { status: "diverged" }, "is not on main"],
     ["a commit ahead of main", { status: "ahead" }, "is not on main"],
     ["a commit without a check", { runs: [] }, "has 0 checks"],
@@ -137,6 +163,12 @@ describe("checking a registry against the commits that it names", () => {
     expect(await differences(hostOf(), registry)).toEqual(["README.md", "cases.json", "recipe.json"].map((name) => `${path.join("recipes", id, name)} differs from ${source.repository}@${source.commit}`));
   });
 
+  test("names an entry whose repository is another one under the old name", async () => {
+    const registry = await registryWith([]);
+    await take(hostOf(), registry, source, "1.0.0");
+    expect(await differences(hostOf({ repository: { id: 8, full_name: source.repository } }), registry)).toEqual([`${id}: ${source.repository} has the number 8, and registry.json names 7`]);
+  });
+
   test("names an entry whose commit holds another recipe", async () => {
     expect(await differences(hostOf(), await registryWith([other]))).toEqual([`another-site: the recipe of its commit has the id ${id}`]);
   });
@@ -145,6 +177,6 @@ describe("checking a registry against the commits that it names", () => {
 test("the command asks for a repository of the project, a full commit and a version", async () => {
   const registry = await registryWith([]);
   const run = (...words: ReadonlyArray<string>) => Bun.spawn([process.execPath, "release/registry/take.ts", ...words], { cwd: root, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
-  expect(await Promise.all([run(), run(registry, source.repository, "abcdef0", "1.0.0"), run(registry, source.repository, source.commit, "one"), run(registry, "another-owner/fixture", source.commit, "1.0.0"), run("check")])).toEqual([2, 2, 2, 2, 2]);
+  expect(await Promise.all([run(), run(registry, source.repository, "abcdef0", "1.0.0"), run(registry, source.repository, source.commit, "one"), run(registry, "another-owner/fixture", source.commit, "1.0.0"), run(registry, source.repository, source.commit, "1.0.0", ""), run("check")])).toEqual([2, 2, 2, 2, 2, 2]);
   expect(await entriesIn(registry)).toEqual([]);
 });
