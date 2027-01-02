@@ -105,9 +105,64 @@ fn shell(home: &Home) -> Command {
     command
 }
 
+#[cfg(target_os = "linux")]
+struct Guide(std::path::PathBuf);
+
+#[cfg(target_os = "linux")]
+impl Guide {
+    fn beside_the_shell() -> Guide {
+        let folder = std::path::Path::new(SHELL).with_file_name("guides");
+        std::fs::create_dir_all(&folder).expect("the folder of the guides");
+        std::fs::write(folder.join("start-fresh.txt"), "guide").expect("the guide");
+        Guide(folder)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Guide {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0.join("start-fresh.txt"));
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn with_an_editor(home: &Home, command: &mut Command) {
+    use std::os::unix::fs::PermissionsExt;
+    let home = home.path();
+    let (editor, applications, config) = (home.join("editor"), home.join("data/applications"), home.join("config"));
+    for folder in [&applications, &config] {
+        std::fs::create_dir_all(folder).expect("a folder of the editor");
+    }
+    std::fs::write(&editor, "#!/bin/sh\n{ echo \"file=$1\"; env; } > \"$0.part\"\nmv \"$0.part\" \"$0.started\"\n").expect("the editor");
+    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).expect("an editor that starts");
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=Editor\nExec={} %f\nMimeType=text/plain;\n",
+        editor.display()
+    );
+    std::fs::write(applications.join("editor.desktop"), entry).expect("the entry of the editor");
+    std::fs::write(config.join("mimeapps.list"), "[Default Applications]\ntext/plain=editor.desktop\n").expect("the default editor");
+    command.env("SNAP", "/snap/code/1").env_remove("DBUS_SYSTEM_BUS_ADDRESS");
+}
+
+#[cfg(target_os = "linux")]
+fn opened_as_the_user_started_ownmcp(home: &Home, guide: &Guide) {
+    let started = std::fs::read_to_string(home.path().join("editor.started")).expect("the editor started");
+    let has = |wanted: &str| started.lines().any(|line| line == wanted);
+    assert!(
+        has(&format!("file={}", guide.0.join("start-fresh.txt").display())),
+        "the editor got another file: {started}"
+    );
+    assert!(has("SNAP=/snap/code/1"), "the editor lost a variable of the user: {started}");
+    assert!(!started.contains("DBUS_SYSTEM_BUS_ADDRESS="), "the editor got a variable of OwnMCP: {started}");
+}
+
 fn start(remote: &str, mode: &str) -> (Home, Shell, Arc<Mutex<Vec<String>>>) {
     let home = home(&format!("grants-{mode}"));
-    let mut child = shell(&home)
+    let mut command = shell(&home);
+    #[cfg(target_os = "linux")]
+    with_an_editor(&home, &mut command);
+    let mut child = command
         .env("OWNMCP_PROBE_REMOTE", remote)
         .env("OWNMCP_PROBE_MODE", mode)
         .stdin(Stdio::null())
@@ -164,6 +219,8 @@ fn private_data(_: &Home) {}
 fn the_main_view_reaches_exactly_its_nine_commands_and_the_drag_and_a_remote_document_reaches_none() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (remote, outcomes) = fixture();
+    #[cfg(target_os = "linux")]
+    let guide = Guide::beside_the_shell();
     let (home, _shell, lines) = start(&remote, "commands");
     let deadline = std::time::Instant::now() + COLD_START;
     while !lines
@@ -188,6 +245,8 @@ fn the_main_view_reaches_exactly_its_nine_commands_and_the_drag_and_a_remote_doc
         }
         assert!(lines.contains(&format!("entered {name}")), "the handler never received {name}: {lines:#?}");
     }
+    #[cfg(target_os = "linux")]
+    opened_as_the_user_started_ownmcp(&home, &guide);
     assert_eq!(
         outcome(&lines, DRAG),
         "refused window not found",

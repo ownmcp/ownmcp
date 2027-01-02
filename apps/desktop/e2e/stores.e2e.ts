@@ -497,6 +497,40 @@ test.describe("Start fresh", () => {
     await expect(dialog.getByRole("button", { name: "Open the guide", exact: true })).toBeVisible();
   });
 
+  test("copies no path at a double click when the guide does not open", async ({ page }) => {
+    const { fresh, dialog } = await guided(page, { accounts: { state: "missing" } });
+    await set(page, { opensPlaces: false });
+    await clipboard(page, true);
+    await fresh.click();
+    await dialog.getByRole("button", { name: "Open the guide", exact: true }).click();
+    await expect(dialog.getByRole("status")).toHaveText("The guide did not open.");
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await settle(page);
+    await expect(dialog.getByRole("button", { name: "Copy path", exact: true })).toBeEnabled();
+    expect(await copiedTexts(page)).toEqual([]);
+    expect(await placesOpened(page)).toEqual(["freshStartGuide"]);
+  });
+
+  for (const late of [false, true])
+    test(`forgets a guide that did not open once the question closes${late ? ", also when the answer comes later" : ""}`, async ({ page }) => {
+      const { fresh, dialog } = await guided(page, { accounts: { state: "missing" } });
+      const guide = dialog.getByRole("button", { name: "Open the guide", exact: true });
+      await set(page, { opensPlaces: false, holding: late ? ["place_open"] : [] });
+      await fresh.click();
+      await guide.click();
+      if (late) await expect(guide).toBeDisabled();
+      else await expect(dialog.getByRole("status")).toHaveText("The guide did not open.");
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await fresh.click();
+      await release(page);
+      await settle(page);
+      await expect(guide).toBeEnabled();
+      await expect(dialog.getByText(path, { exact: true })).toHaveCount(0);
+      expect(await placesOpened(page)).toEqual(["freshStartGuide"]);
+    });
+
   for (const [works, label, note] of [
     [true, "Copied", "Copied"],
     [false, "Copy path", "Copying did not work. Select the path and copy it yourself."],

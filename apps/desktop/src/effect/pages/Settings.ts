@@ -21,7 +21,7 @@ import { Icon } from "../ui/icon.ts";
 import { ChevronRightIcon, RotateCwIcon } from "../ui/icons.ts";
 import { Label } from "../ui/label.ts";
 import { Switch } from "../ui/switch.ts";
-import { Reached } from "../places.ts";
+import { anew, begun, Reach, replied, Reply, untried } from "../places.ts";
 import { updateRow, type UpdateRow, UpdatesSeen } from "../updates.ts";
 import { WayButtons } from "../ways.ts";
 
@@ -45,7 +45,7 @@ const SettingsMessage = UiSchema.TaggedEnum({
   ClickedUpdate: { wanted: Wanted },
   AnsweredUpdate: { accepted: Schema.Boolean },
   ClickedNewest: {},
-  ReachedNewest: { reached: Reached },
+  ReachedNewest: { reply: Reply },
   Focused: {},
   ReadSettings: { kept: Kept },
   FailedRead: { failure: Schema.String },
@@ -58,7 +58,7 @@ const SettingsMessage = UiSchema.TaggedEnum({
   SawRoute: { state: Schema.NullOr(RouteState) },
   ClickedCheck: {},
   ClickedSitesNewest: {},
-  ReachedSitesNewest: { reached: Reached },
+  ReachedSitesNewest: { reply: Reply },
 });
 
 const read = Effect.scoped(
@@ -135,7 +135,7 @@ const linkRow = <Msg>(h: Html.H<Msg>, { href, title, subtitle }: { readonly href
     Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-4 shrink-0" }),
   );
 
-const versionRow = (h: Html.H<typeof SettingsMessage.Type>, { title, text, button, busy }: UpdateRow, { asked, newest }: { readonly asked: boolean; readonly newest: Reached }) => {
+const versionRow = (h: Html.H<typeof SettingsMessage.Type>, { title, text, button, busy }: UpdateRow, { asked, newest }: { readonly asked: boolean; readonly newest: Reach }) => {
   const props = { disabled: busy || asked, focusableWhenDisabled: true };
   return h.div.key("version").ref(VersionRow).attrs({ tabindex: "-1", "data-part": "version" }).class("flex min-h-14 items-center gap-3 px-4 py-2 outline-none").children(
     h.div.class("flex min-w-0 grow flex-col").attr("role", "status").children(
@@ -149,7 +149,7 @@ const versionRow = (h: Html.H<typeof SettingsMessage.Type>, { title, text, butto
             ? Button(h, { size: "sm", props, onPress: SettingsMessage.ClickedUpdate({ wanted: "install" }) }).children(Icon(h, RotateCwIcon), "Restart to update")
             : button === "again"
               ? Button(h, { variant: "outline", size: "sm", props, onPress: SettingsMessage.ClickedUpdate({ wanted: "again" }) }).children("Try again")
-              : WayButtons(h, [{ way: "newest", variant: "outline" }], { trying: false, reached: newest, onCheck: SettingsMessage.Focused(), onNewest: SettingsMessage.ClickedNewest() }),
+              : WayButtons(h, [{ way: "newest", variant: "outline" }], { trying: false, reach: newest, onCheck: SettingsMessage.Focused(), onNewest: SettingsMessage.ClickedNewest() }),
         ),
   );
 };
@@ -162,30 +162,30 @@ export const SettingsNoDeps = Html.component({
     updates: Schema.NullOr(UpdatesSeen),
     now: Schema.Number,
     asked: Schema.Boolean,
-    newest: Reached,
+    newest: Reach,
     failure: Schema.NullOr(Schema.String),
     current: Schema.NullOr(EngineState),
     restart: RestartState,
     checks: Checks,
     route: Schema.NullOr(RouteState),
-    sitesNewest: Reached,
+    sitesNewest: Reach,
   }),
   message: SettingsMessage,
 }).make({
-  init: () => ({ kept: null, changing: [], updates: null, now: 0, asked: false, newest: null, failure: null, current: null, restart: {}, checks: { registry: null, sites: null, runs: false, now: 0 }, route: null, sitesNewest: null }),
+  init: () => ({ kept: null, changing: [], updates: null, now: 0, asked: false, newest: untried, failure: null, current: null, restart: {}, checks: { registry: null, sites: null, runs: false, now: 0 }, route: null, sitesNewest: untried }),
   update: ($, message) => {
     const without = (setting: typeof Setting.Type) => $.model.changing.filter((other) => other !== setting);
     return SettingsMessage.match(message, {
       ChangedEngine: ({ state }) => $.evolve({ current: state, restart: toRestart(observed($.model.restart, state)) }),
       SawUpdates: ({ shown, held, now }) => {
         const buttonOf = (seen: typeof UpdatesSeen.Type | null) => (seen === null ? null : updateRow(seen, { now, reached: null }).button);
-        const evolved = $.evolve({ updates: shown, now, asked: false, newest: null });
+        const evolved = $.evolve({ updates: shown, now, asked: false, newest: anew($.model.newest) });
         return held && buttonOf(shown) !== buttonOf($.model.updates) ? evolved.run(HtmlCommand.focus(VersionRow, () => SettingsMessage.Focused())) : evolved;
       },
       ClickedUpdate: ({ wanted }) => ($.model.asked ? $ : $.evolve({ asked: true }).run(ActOnUpdate.make({ wanted }))),
       AnsweredUpdate: ({ accepted }) => (accepted ? $ : $.evolve({ asked: false })),
-      ClickedNewest: () => $.run(reachNewest($.model.newest).pipe(Command.map((reached) => SettingsMessage.ReachedNewest({ reached })))),
-      ReachedNewest: ({ reached }) => $.evolve({ newest: reached }),
+      ClickedNewest: () => ($.model.newest.waits ? $ : $.evolve({ newest: begun($.model.newest) }).run(reachNewest($.model.newest).pipe(Command.map((reply) => SettingsMessage.ReachedNewest({ reply }))))),
+      ReachedNewest: ({ reply }) => $.evolve({ newest: replied($.model.newest, reply) }),
       Focused: () => $,
       ReadSettings: ({ kept }) => $.evolve({ kept, failure: null }),
       FailedRead: ({ failure }) => $.evolve({ failure }),
@@ -200,8 +200,8 @@ export const SettingsNoDeps = Html.component({
       SawChecks: ({ checks }) => $.evolve({ checks }),
       SawRoute: ({ state }) => $.evolve({ route: state }),
       ClickedCheck: () => $.evolve({}).run(CheckIntegrations.make({}).pipe(Command.asNoop)),
-      ClickedSitesNewest: () => $.run(reachNewest($.model.sitesNewest).pipe(Command.map((reached) => SettingsMessage.ReachedSitesNewest({ reached })))),
-      ReachedSitesNewest: ({ reached }) => $.evolve({ sitesNewest: reached }),
+      ClickedSitesNewest: () => ($.model.sitesNewest.waits ? $ : $.evolve({ sitesNewest: begun($.model.sitesNewest) }).run(reachNewest($.model.sitesNewest).pipe(Command.map((reply) => SettingsMessage.ReachedSitesNewest({ reply }))))),
+      ReachedSitesNewest: ({ reply }) => $.evolve({ sitesNewest: replied($.model.sitesNewest, reply) }),
     });
   },
   subscriptions: () => [
@@ -232,8 +232,8 @@ export const SettingsNoDeps = Html.component({
     const recovery = model.current === null ? undefined : recoveryRow(model.current, model.restart);
     const episode = model.current?.episode ?? 0;
     const { registry, sites, runs, now } = model.checks;
-    const version = model.updates === null ? null : updateRow(model.updates, { now: model.now, reached: model.newest });
-    const last = registry === null ? null : lastCheck(registry, { newer: newerOf(sites), runs, reached: model.sitesNewest, now });
+    const version = model.updates === null ? null : updateRow(model.updates, { now: model.now, reached: model.newest.reached });
+    const last = registry === null ? null : lastCheck(registry, { newer: newerOf(sites), runs, reached: model.sitesNewest.reached, now });
     const switchRow = (setting: typeof Setting.Type, title: string, text: string) =>
       h.div.key(setting).class("flex min-h-14 items-center gap-3 px-4 py-2").children(
         h.div.class("flex min-w-0 grow flex-col").children(
@@ -273,7 +273,7 @@ export const SettingsNoDeps = Html.component({
                 ),
                 ...WayButtons(h, [{ way: last.way, variant: "outline" }], {
                   trying: last.runs || model.current?.phase !== "running",
-                  reached: model.sitesNewest,
+                  reach: model.sitesNewest,
                   onCheck: SettingsMessage.ClickedCheck(),
                   onNewest: SettingsMessage.ClickedSitesNewest(),
                 }),

@@ -10,7 +10,7 @@ import { readLimits } from "./limits.ts";
 import { LockedNotice, Notice as PlainNotice, TryAgain } from "./locked.ts";
 import { failureLine } from "./pages/lines.ts";
 import { rereading } from "./pages/reads.ts";
-import { PlaceName, Reached, ReachPlace } from "./places.ts";
+import { anew, begun, PlaceName, PressOnce, Reach, ReachPlace, replied, Reply, untried } from "./places.ts";
 import { assistantsUnloaded } from "./registration-words.ts";
 import { dailySpentUntil, dataOf, journalIsNew, LostStore, type Notice, noticeOf, ownLimitsGone, sameLost, signInAgain, startedOf, stateOf, type Stores, subjectOf, usedText } from "./stores.ts";
 import { followStores, RenewStores, Shared, sharedStores, tryStores } from "./stores-run.ts";
@@ -142,7 +142,7 @@ const StoresMessage = UiSchema.TaggedEnum({
   Dismissed: {},
   Confirmed: { lost: Schema.Array(LostStore) },
   ClickedPlace: { place: PlaceName, address: Schema.String },
-  ReachedPlace: { reached: Reached },
+  ReachedPlace: { reply: Reply },
   Focused: {},
 });
 
@@ -215,7 +215,7 @@ const foldersOf = (path: string) => path.match(/[^\\/]*[\\/]|[^\\/]+$/gu) ?? [];
 const GuidedContent = <Msg>(
   h: Html.H<Msg>,
   dialog: DialogParts,
-  { asking: { way, lost }, sites, guide, reached, onGuide }: { readonly asking: Asking; readonly sites: ReadonlyArray<string>; readonly guide: string | null; readonly reached: Reached; readonly onGuide: (path: string) => NoInfer<Msg> },
+  { asking: { way, lost }, sites, guide, reach: { reached, waits }, onGuide }: { readonly asking: Asking; readonly sites: ReadonlyArray<string>; readonly guide: string | null; readonly reach: Reach; readonly onGuide: (path: string) => NoInfer<Msg> },
 ) => {
   const removes = way === "remove";
   const title = removes ? damaged.title(lost.length) : fresh.title;
@@ -229,7 +229,7 @@ const GuidedContent = <Msg>(
       label: title,
       footer: DialogFooter(h, { apart: true }).children(
         LeaveButton(h, dialog, copy.close),
-        guide === null ? null : Button(h, { size: "sm", onPress: onGuide(guide) }).children(reached === null ? steps.guide : reached === "copied" ? steps.copied : steps.copy),
+        guide === null ? null : Button(h, { size: "sm", props: { disabled: waits, focusableWhenDisabled: true }, onPress: onGuide(guide) }).onMount(PressOnce()).children(reached === null ? steps.guide : reached === "copied" ? steps.copied : steps.copy),
       ),
     },
     DialogHeader(h).class("pr-6").children(DialogTitle(h, dialog).class("leading-5").children(title), DialogDescription(h, dialog).class("leading-5 text-pretty").children(removes ? damaged.about : fresh.about)),
@@ -267,12 +267,12 @@ export const StoresNoticeNoDeps = Html.component({
     open: Schema.Boolean,
     used: Schema.Array(UsedLimit),
     guide: Schema.NullOr(Schema.String),
-    reached: Reached,
+    reach: Reach,
     spent: Schema.NullOr(Schema.Number),
   }),
   message: StoresMessage,
 }).make({
-  init: () => ({ stores: null, renewing: false, failure: null, now: Date.now(), trying: false, asking: null, open: false, used: [], guide: null, reached: null, spent: null }),
+  init: () => ({ stores: null, renewing: false, failure: null, now: Date.now(), trying: false, asking: null, open: false, used: [], guide: null, reach: untried, spent: null }),
   update: ($, message) => {
     const { stores: before, renewing, trying, asking, open } = $.model;
     const busy = renewing || trying || $.props.waits;
@@ -286,11 +286,11 @@ export const StoresNoticeNoDeps = Html.component({
       ReadGuide: ({ path }) => $.evolve({ guide: path }),
       ClickedAgain: () => (busy ? $ : $.evolve({ trying: true }).run(CheckStores.make({}))),
       Checked: () => $.evolve({ trying: false }),
-      ClickedWay: ({ asking }) => (busy || !isOffered(asking, before) ? $ : $.evolve({ asking, open: true, used: [], reached: null })),
+      ClickedWay: ({ asking }) => (busy || !isOffered(asking, before) ? $ : $.evolve({ asking, open: true, used: [], reach: anew($.model.reach) })),
       Dismissed: () => $.evolve({ open: false }),
       Confirmed: ({ lost }) => (busy || !open || asking?.way !== "without" || !sameLost(asking.lost, lost) ? $ : $.evolve({ open: false }).run(RenewStores.make({ lost }).pipe(Command.asNoop))),
-      ClickedPlace: ({ place, address }) => $.run(ReachPlace.make({ place, address, reached: $.model.reached }).pipe(Command.map((reached) => StoresMessage.ReachedPlace({ reached })))),
-      ReachedPlace: ({ reached }) => $.evolve({ reached }),
+      ClickedPlace: ({ place, address }) => ($.model.reach.waits ? $ : $.evolve({ reach: begun($.model.reach) }).run(ReachPlace.make({ place, address, reach: $.model.reach }).pipe(Command.map((reply) => StoresMessage.ReachedPlace({ reply }))))),
+      ReachedPlace: ({ reply }) => $.evolve({ reach: replied($.model.reach, reply) }),
       Focused: () => $,
     });
   },
@@ -308,7 +308,7 @@ export const StoresNoticeNoDeps = Html.component({
         ]
       : []),
   ],
-  view: (h, { stores, renewing, failure, now, trying, asking, open, used, guide, reached, spent }) => {
+  view: (h, { stores, renewing, failure, now, trying, asking, open, used, guide, reach, spent }) => {
     const { waits, sites, onAccount, hidesAssistants = false } = h.props;
     const notice = noticeOf(stores);
     const started = notice === null ? startedOf(stores, { now, spent, onAccount }) : null;
@@ -322,11 +322,11 @@ export const StoresNoticeNoDeps = Html.component({
         const told = (notice?.way === asking?.way ? place : dialog.finalFocus(place)).children(
           notice === null
             ? null
-            : LockedNotice(h, { text: notice.way === "remove" && guide !== null ? `${notice.text} ${damaged.exactly(notice.lost.length)}` : notice.way === "newest" && reached !== null ? `${notice.text} ${reachedNote(reached)}` : notice.text })(
+            : LockedNotice(h, { text: notice.way === "remove" && guide !== null ? `${notice.text} ${damaged.exactly(notice.lost.length)}` : notice.way === "newest" && reach.reached !== null ? `${notice.text} ${reachedNote(reach.reached)}` : notice.text })(
                 notice.way === null || (notice.way === "remove" && guide === null)
                   ? null
                   : notice.way === "newest"
-                  ? NewestButton(h, { reached, onPress: StoresMessage.ClickedPlace({ place: "newestVersion", address: newestLink }) }).key("newest")
+                  ? NewestButton(h, { reach, onPress: StoresMessage.ClickedPlace({ place: "newestVersion", address: newestLink }) }).key("newest")
                   : Button(h, {
                       variant: "outline",
                       size: "sm",
@@ -347,7 +347,7 @@ export const StoresNoticeNoDeps = Html.component({
             ? null
             : asking.way === "without"
               ? WithoutContent(h, dialog, { lost: asking.lost, used: usedText(used, now), waits: disabled, onStart: StoresMessage.Confirmed({ lost: asking.lost }) })
-              : GuidedContent(h, dialog, { asking, sites, guide, reached, onGuide: (path) => StoresMessage.ClickedPlace({ place: "freshStartGuide", address: path }) }),
+              : GuidedContent(h, dialog, { asking, sites, guide, reach, onGuide: (path) => StoresMessage.ClickedPlace({ place: "freshStartGuide", address: path }) }),
         );
       },
     });
