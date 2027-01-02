@@ -2,7 +2,7 @@ import { landsOn, type Page } from "@ownmcp.dev/format/page";
 import { Schema } from "effect";
 import type { Event } from "../supervisor.ts";
 
-const Sent = Schema.Struct({ requestId: Schema.String, loaderId: Schema.String, frameId: Schema.optionalKey(Schema.String), type: Schema.String, request: Schema.Struct({ url: Schema.String, method: Schema.String }) });
+const Sent = Schema.Struct({ requestId: Schema.String, loaderId: Schema.String, frameId: Schema.optionalKey(Schema.String), type: Schema.String, request: Schema.Struct({ url: Schema.String, method: Schema.String, hasPostData: Schema.optionalKey(Schema.Boolean), postData: Schema.optionalKey(Schema.String) }) });
 const Answered = Schema.Struct({ requestId: Schema.String, loaderId: Schema.String, frameId: Schema.optionalKey(Schema.String), type: Schema.String, response: Schema.Struct({ url: Schema.String, status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String) }) });
 const Ended = Schema.Struct({ requestId: Schema.String, canceled: Schema.optionalKey(Schema.Boolean) });
 
@@ -18,7 +18,7 @@ const cards: ReadonlySet<string> = new Set(["EventSource", "Fetch", "XHR"]);
 
 const answersWithin = 3_000;
 
-const renewedWithin = 250;
+const renewedWithin = 1_000;
 
 const throttling: ReadonlySet<number> = new Set([429, 999]);
 
@@ -31,18 +31,22 @@ export type Activity = {
   readonly asking: (loaderId: string, needed: Page["needed"], now: number) => boolean;
   readonly failed: (loaderId: string, needed: Page["needed"]) => boolean;
   readonly unanswered: (needed: Page["needed"], passed: ReadonlySet<string>, loaderId?: string) => boolean;
-  readonly begun: (loaderId: string, needed: Page["needed"], passed: ReadonlySet<string>) => number;
+  readonly begun: (loaderId: string, needed: Page["needed"], passed: ReadonlySet<string>) => Begun;
   readonly changes: () => ReadonlySet<string>;
-  readonly renewals: (held: ReadonlySet<string>, isCut: (from: number, until: number) => boolean) => ReadonlySet<string>;
+  readonly renewals: (held: ReadonlySet<string>) => ReadonlySet<string>;
   readonly refusal: (loaderId: string) => Refusal | undefined;
   readonly replies: (loaderId: string) => ReadonlyArray<string>;
 };
 
-type Change = { readonly address: string; readonly from: number; answered?: number; ended?: number };
+type Begun = { readonly all: number; readonly firsts: number };
+
+type Change = { readonly asks: string | undefined; readonly from: number; answered?: number; ended?: number };
 
 type Request = { readonly loaderId: string; readonly address: string; readonly isGet: boolean; readonly type: string };
 
 const addressOf = (url: string) => url.replace(/#.*$/su, "");
+
+const asksOf = ({ url, method, hasPostData, postData }: (typeof Sent.Type)["request"]) => (hasPostData === true && postData === undefined ? undefined : [method, addressOf(url), postData ?? ""].join("\n").replaceAll(/\d+/gu, "0"));
 
 export const activityOf = (sessionId: string, frameId: string, origin: string): Activity => {
   const documents = new Map<string, string>();
@@ -58,6 +62,8 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
   const sourceOf = ({ loaderId, address }: Request) => `${loaderId} ${URL.parse(address)?.origin}`;
   const finished = new Set<string>();
   const answeredAt = new Map<string, number>();
+  const known = new Set<string>();
+  const firsts = new Set<string>();
   const brings = ({ address }: Pick<Request, "address">, needed: NonNullable<Page["needed"]>) => landsOn({ landing: needed }, address, URL.parse(address)?.pathname ?? "");
   const holds = (loaderId: string, needed: Page["needed"]) => (request: Request) => request.loaderId === loaderId && (needed === undefined || request.type === "Script" || brings(request, needed));
   const isMissed = (needed: Page["needed"], passed: ReadonlySet<string>, loaderId?: string) => ([requestId, request]: readonly [string, Request]) =>
@@ -67,6 +73,9 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
       if (from !== sessionId) return;
       if (method === "Network.requestWillBeSent" && isSent(params)) {
         const { requestId, loaderId, type, request } = params;
+        const asks = asksOf(request);
+        if (asks === undefined || !known.has(asks)) firsts.add(requestId);
+        if (asks !== undefined) known.add(asks);
         const card = cards.has(type) && sameOrigin(request.url, origin);
         if (card || type === "Script") {
           const sent = counted.get(requestId) ?? { loaderId, address: addressOf(request.url), isGet: request.method === "GET", type };
@@ -78,7 +87,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
           const sent = asked.get(requestId) ?? { loaderId, address: addressOf(request.url), isGet: request.method === "GET", type };
           unanswered.set(requestId, sent);
           asked.set(requestId, sent);
-          if (!sent.isGet && !changed.has(requestId)) changed.set(requestId, { address: sent.address, from: now });
+          if (!sent.isGet && !changed.has(requestId)) changed.set(requestId, { asks, from: now });
         }
       }
       if (method === "Network.responseReceived" && isAnswered(params)) {
@@ -121,14 +130,17 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
     failed: (loaderId, needed) => [...failures.values()].some((request) => request.loaderId === loaderId && (needed === undefined ? sameOrigin(request.address, origin) || delivered.has(sourceOf(request)) : request.type !== "Script" && brings(request, needed))),
     changes: () => new Set([...unanswered].flatMap(([requestId, { isGet }]) => (isGet ? [] : [requestId]))),
     unanswered: (needed, passed, loaderId) => [...unanswered].some(isMissed(needed, passed, loaderId)),
-    begun: (loaderId, needed, passed) => new Set([...[...counted].filter(([, request]) => holds(loaderId, needed)(request)), ...[...asked].filter(isMissed(needed, passed, loaderId))].map(([requestId]) => requestId)).size,
-    renewals: (held, isCut) => {
+    begun: (loaderId, needed, passed) => {
+      const requests = new Set([...[...counted].filter(([, request]) => holds(loaderId, needed)(request)), ...[...asked].filter(isMissed(needed, passed, loaderId))].map(([requestId]) => requestId));
+      return { all: requests.size, firsts: [...requests].filter((requestId) => firsts.has(requestId)).length };
+    },
+    renewals: (held) => {
       const passed = new Set(held);
       const over = new Set<string>();
-      for (const [requestId, { address, from }] of changed) {
+      for (const [requestId, { asks, from }] of changed) {
         const before = passed.has(requestId) ? undefined : [...passed].find((id) => {
-          const { ended, answered = ended, address: own } = changed.get(id) ?? {};
-          return !over.has(id) && own === address && answered !== undefined && answered <= from && from - (ended ?? from) <= renewedWithin && !isCut(answered, from);
+          const { ended, answered = ended, asks: own } = changed.get(id) ?? {};
+          return !over.has(id) && asks !== undefined && own === asks && answered !== undefined && answered <= from && from - (ended ?? from) <= renewedWithin;
         });
         if (before === undefined) continue;
         over.add(before);

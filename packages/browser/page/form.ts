@@ -42,9 +42,11 @@ export type FieldSeen = {
 
 export type CodeSeen = {
   readonly key: string;
+  readonly name: string;
+  readonly label: string;
   readonly labels: ReadonlyArray<string>;
   readonly value: string;
-  readonly isTold: boolean;
+  readonly shown: string;
   readonly isShown: boolean;
 };
 
@@ -91,11 +93,10 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
   };
   const textOf = (element: Found | undefined) => (element === undefined ? "" : collapsed(wordsIn(element as Found & Written, (part) => part.matches?.(`[aria-hidden="true"], select, textarea`) === true)));
   const isHidden = ({ display, visibility, opacity }: Style) => display === "none" || visibility !== "visible" || opacity === "0";
-  const hasStar = (text: string) => /^\s*\*|\s\*+(?=\s)|\*[^\p{L}\p{N}]*$/u.test(text.replaceAll(/\(\s*(\**)\s*\)|\([^()]*\)/gu, "$1 "));
+  const hasStar = (text: string) => text.replaceAll(/\(\s*(\**)\s*\)|\([^()]*\)/gu, "$1").search(/(?<!\p{L})\*|\*(?!\p{Ll})/u) !== -1;
   const drawsStar = (element: Found): boolean =>
     !isHidden(getComputedStyle(element)) &&
-    (/^\s*\*+\s*$/u.test(element.textContent ?? "") ||
-      (["::before", "::after"] as const).map((side) => getComputedStyle(element, side)).some((style) => !isHidden(style) && hasStar(style.content.replaceAll('"', ""))) ||
+    ((["::before", "::after"] as const).map((side) => getComputedStyle(element, side)).some((style) => !isHidden(style) && hasStar(style.content)) ||
       [...element.querySelectorAll(":scope > *")].some(drawsStar));
   const isStarred = (element: Found) => hasStar(wordsIn(element as Found & Written, (part) => part.matches?.("select, textarea") === true || isHidden(getComputedStyle(part)))) || drawsStar(element);
   const shownIn = (node: Written, isPassing = false): string => {
@@ -126,7 +127,9 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
     const wrapperOf = (control: Control) => (ticked.has(control.type) ? closest(control, `[role="${control.type}"]`) : undefined);
     const labelsOf = (control: Control) => [...(control.labels ?? [])];
     const handlesOf = (control: Control) => (ticked.has(control.type) ? [...[wrapperOf(control)].flatMap((wrapper) => wrapper ?? []), ...labelsOf(control), control] : [control]);
-    const pressedAt = (control: Control) => [...new Set(wrapperOf(control) === undefined ? [control, ...handlesOf(control)] : handlesOf(control))].filter(isSeen);
+    const isList = (control: Control) => closest(control, `[role="combobox"], [aria-autocomplete="list"], [aria-autocomplete="both"]`) !== undefined;
+    const isFaded = (control: Found) => (control as Control).localName === "input" && isList(control as Control) && getComputedStyle(control).opacity === "0" && control.checkVisibility() && getComputedStyle(control).visibility === "visible" && isPresent(parentOf(control));
+    const pressedAt = (control: Control) => [...new Set(wrapperOf(control) === undefined ? [control, ...handlesOf(control)] : handlesOf(control))].filter((handle) => isSeen(handle) || isFaded(handle));
     const pointed = (element: Found | undefined, name: string) =>
       attribute(element, name).split(" ").filter((id) => id !== "").flatMap((id) => [...root.querySelectorAll(`[id="${id.replaceAll(/["\\]/gu, "\\$&")}"]`)].slice(0, 1));
     const named = (element: Found | undefined) => titled(pointed(element, "aria-labelledby"));
@@ -135,7 +138,7 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
     const isBox = (control: Control) => uncheck !== undefined && control.type === "checkbox" && [...within(control), ...handlesOf(control)].some((part) => part.matches?.(uncheck.select));
     const isOff = (control: Control) => control.matches?.(":disabled") === true;
     const isFilled = (control: Control) => (ticked.has(control.type) ? control.checked === true : control.value.trim() !== "");
-    const isShown = (control: Control) => control.type !== "file" && handlesOf(control).some(isSeen);
+    const isShown = (control: Control) => control.type !== "file" && (handlesOf(control).some(isSeen) || isFaded(control));
     const all = ([...form.querySelectorAll(fields)] as unknown as ReadonlyArray<Control>).filter((control) => !buttons.has(control.type) && (!isOff(control) || (isShown(control) && isFilled(control))));
     const shownOnes = all.filter(isShown);
     const submits = seenIn(form, dialog.submit);
@@ -170,7 +173,7 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
       if (control.type === "checkbox") return more.length > 0 ? "choices" : "checkbox";
       if (control.type === "number") return "number";
       if (!written.has(control.type)) return "unknown";
-      return closest(control, `[role="combobox"], [aria-autocomplete="list"], [aria-autocomplete="both"]`) === undefined ? "text" : "suggestion";
+      return isList(control) ? "suggestion" : "text";
     };
     const isShownBy = (question: Found, { members }: Group) =>
       members.some((member) =>
@@ -194,6 +197,17 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
     const isNeeded = ({ members, place }: Group) => [...members, ...members.map(wrapperOf), place].some((part) => attribute(part, "aria-required") === "true") || members.some(({ required }) => required);
 
     const optionsIn = (control: Control, isRequired: boolean) => [...(control.options ?? [])].filter((option) => !option.disabled && option.matches?.("[hidden]") !== true && (option.value !== "" || (!isRequired && collapsed(option.textContent) !== "")));
+    const textBeside = (control: Control) => {
+      const question = questionOf(control);
+      const titles = [...labelsOf(control), ...pointed(control, "aria-labelledby"), ...(dialog.label ?? []).flatMap((select) => [...(question?.querySelectorAll(select) ?? [])])];
+      const lists = [control, closest(control, `[role="combobox"]`)].flatMap((part) => ["aria-controls", "aria-owns", "aria-describedby"].flatMap((name) => pointed(part, name)));
+      const path = within(control).slice(1).filter(({ matches }) => matches !== undefined);
+      const end = path.findIndex((part) => part === question || [...titles, ...submits, ...all.filter((one) => one !== control)].some((one) => part.contains(one)));
+      const part = path.slice(0, end === -1 ? undefined : end).at(-1);
+      const isPassed = (one: Found) => one.matches?.(`[aria-hidden="true"], [role="listbox"], [role="status"], [aria-live], button, [role="button"], select, textarea`) === true || lists.includes(one);
+      const text = part === undefined ? "" : collapsed(wordsIn(part as Found & Written, isPassed));
+      return /[\p{L}\p{N}]/u.test(text) ? text : "";
+    };
     const fieldOf = (group: Group): FieldSeen => {
       const title = titleOf(group);
       const kind = kindOf(group);
@@ -211,7 +225,7 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
         const ticks = group.members.filter(({ checked }) => checked).map((member) => optionOf(group, member));
         return { ...seen, kind: kind === "choice" && ticks.length > 1 ? "unknown" : kind, ...valued(ticks.join("\n")), options: group.members.map((member) => optionOf(group, member)) };
       }
-      return { ...seen, kind, ...valued(control.value.trim()) };
+      return { ...seen, kind, ...valued(control.value.trim() === "" && kind === "suggestion" ? textBeside(control) : control.value.trim()) };
     };
 
     const holdsField = (part: Found | undefined) => part !== undefined && shownOnes.some((control) => part.contains(control));
@@ -245,15 +259,12 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
         const question = questionOf(control);
         const isShown = isPresent(question);
         const value = control.value.trim();
-        const beside = (isShown ? shownOnes : all).filter((one) => questionOf(one) === question);
-        if (beside.some(({ name }) => name !== "" && name === control.name)) return [];
-        return {
-          key: `${control.name} ${hidden.slice(0, index).filter(({ name }) => name === control.name).length}`,
-          labels: groups.filter((group) => group.question === question).map((group) => fieldOf(group).label),
-          value,
-          isTold: value !== "" && beside.some((one) => (!ticked.has(one.type) || one.checked === true) && one.value.trim() === value),
-          isShown,
-        };
+        if (/^(?:0|no|off|false)$/iu.test(value) && all.some((one) => one.type === "checkbox" && one.name !== "" && one.name === control.name && questionOf(one) === question)) return [];
+        const before = hidden.slice(0, index).filter(({ name }) => name === control.name);
+        const inQuestion = before.filter((one) => questionOf(one) === question).length;
+        const labels = groups.filter((group) => group.question === question).map((group) => fieldOf(group).label);
+        const name = control.name === "" ? "hidden" : control.name;
+        return { key: `${control.name} ${before.length}`, name, label: `${labels[0] ?? ""}: ${name}${inQuestion === 0 ? "" : ` ${inQuestion + 1}`}`, labels, value, shown: value, isShown };
       });
     };
     const ticks = ([...form.querySelectorAll(`input[type="checkbox"]`)] as unknown as ReadonlyArray<Control>).filter(isBox).flatMap((control) => [...within(control), ...handlesOf(control)]);

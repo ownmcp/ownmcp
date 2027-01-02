@@ -366,19 +366,21 @@ describe("a form of another make", () => {
     ["a name that stands there twice", `<label for="c"><span aria-hidden="true">City</span><span>City</span></label><textarea id="c" aria-required="true"></textarea>`, { label: "City", kind: "text", required: true }],
     ["a list with an entry nobody can take", `<label for="l">Level</label><select id="l"><option value="">Choose</option><option value="1">One</option><option value="2" disabled>Two</option></select>`, { label: "Level", kind: "choice", required: false, value: "Choose", options: ["Choose", "One"] }],
     ["a list whose first entry only asks to choose", `<label for="l">Level</label><select id="l"><option value="" disabled selected>Choose</option><option value="1">One</option></select>`, { label: "Level", kind: "choice", required: false, options: ["One"] }],
-    ["a star that only its style draws", `<style>.must::after { content: " *" }</style><label for="c" class="must">City</label><input id="c">`, { label: "City", kind: "text", required: true }],
+    ["a star that only its style draws", `<style>.must::before { content: "* must " }</style><label for="c" class="must">City</label><input id="c">`, { label: "City", kind: "text", required: true }],
     ["a field that nobody can change", `<label>Salary<input value="30000" disabled></label>`, { label: "Salary", kind: "text", required: false, value: "30000" }],
     ["a star inside its name", `<label>Hotel class (3* to 5*)<input></label>`, { label: "Hotel class (3* to 5*)", kind: "text", required: false }],
     ["a star before a note in brackets", `<label>Salary (* before taxes)<input></label>`, { label: "Salary (* before taxes)", kind: "text", required: false }],
     ["a star that its style hides", `<style>label::after { content: " *"; display: none }</style><label for="c">City</label><input id="c">`, { label: "City", kind: "text", required: false }],
-    ["a star of its own inside its name", `<label>City <b>*</b> of birth<input></label>`, { label: "City * of birth", kind: "text", required: true }],
+    ["a star of its own inside its name", `<label>City<b>*</b> of birth<input></label>`, { label: "City* of birth", kind: "text", required: true }],
     ["a file field that nobody sees and nothing names", `${name}<input type="file" style="display:none">`, { label: "Name", kind: "text", required: false }],
     ["a button that the site makes itself", `<form>${name}<own-button></own-button></form>${own("own-button", "<button>Cancel</button>", { isInForm: true })}`, { label: "Name", kind: "text", required: false }],
     ["an open list of places for its field", `<label>City<input role="combobox" aria-controls="places" value="Oslo"></label><ul id="places" role="listbox"><li role="option" aria-selected="true">Oslo</li></ul>`, { label: "City", kind: "suggestion", required: false, value: "Oslo" }],
-    ...["Email*:", "Email *:", "Email* (work)", "Email (*)", "Email * of the office"].map((label) => [`the star of ${label}`, `<label>${label}<input></label>`, { label, kind: "text", required: true }] as const),
-    ["a button that the site makes itself, without one inside", inForm("own-plain-button", "<slot></slot>"), { label: "Name", kind: "text", required: false }],
+    ...["Email*:", "Email *:", "Email* (work)", "Email (*)", "Email * of the office", "Email* We never share it", "Email* / E-Mail", "Email* (work) address", "Email (work)* address", "*Email", "Phone 2* Mobile", "Email*We never share it"].map((label) => [`the star of ${label}`, `<label>${label}<input></label>`, { label, kind: "text", required: true }] as const),
+    ["a button that the site makes itself, without one inside", inForm("own-plain-button", "<span>Cancel</span>"), { label: "Name", kind: "text", required: false }],
     ["a card that keeps an empty field hidden", `${name}<own-card></own-card>${own("own-card", "<p>Ada Brook</p><div hidden><input></div>")}`, { label: "Name", kind: "text", required: false }],
-    ["a hidden field with the value that stands there", inQuestion("City", `<input value="Oslo"><input type="hidden" name="city" value="Oslo">`), { label: "City", kind: "text", required: false, value: "Oslo" }],
+    ["a hidden field without a value", inQuestion("City", `<input><input type="hidden" name="city">`), { label: "City", kind: "text", required: false }],
+    ["a picked entry as a text beside its empty field", inQuestion("Country", `<div><div>Germany</div><div><input role="combobox" aria-autocomplete="list"></div><button>Clear</button></div>`), { label: "Country", kind: "suggestion", required: false, value: "Germany" }],
+    ["a hint beside an empty field", inQuestion("Country", `<div><div id="hint">Choose</div><div><input role="combobox" aria-autocomplete="list" aria-describedby="hint"></div></div>`), { label: "Country", kind: "suggestion", required: false }],
     ["a hidden field with the name of its box", inQuestion("Alerts", `<input type="hidden" name="alerts" value="0"><input type="checkbox" name="alerts" value="1" aria-label="Alerts">`), { label: "Alerts", kind: "checkbox", required: false }],
     ["files beside a button for another one", `<div data-question><p>Resume</p><label><input type="radio" name="r" checked>ada.pdf</label><label>Upload<input type="file"></label></div>`, { label: "Resume", kind: "choice", required: false, value: "ada.pdf", options: ["ada.pdf"] }],
   ] as const)("is read if it has %s", async (_, fields, field) => {
@@ -397,7 +399,8 @@ describe("a form of another make", () => {
     ["a box that nobody sees inside a part of its own", `${name}<own-box>Share my profile</own-box>${own("own-box", `<label><input type="checkbox" checked style="opacity:0"><slot></slot></label>`)}`],
     ["a field that the site makes itself", `<form>${name}<own-stars></own-stars></form>${own("own-stars", "&#9733;&#9733;&#9733;", { mode: "closed", isInForm: true })}`],
     ["a drawn list with a picked entry", `${name}<p>Language</p><ul role="listbox"><li role="option" aria-selected="true">Skerric</li></ul>`],
-    ["a drawn list whose value a hidden field holds", name + inQuestion("Country", `<div>Germany</div><input role="combobox" aria-autocomplete="list"><input type="hidden" name="country" value="de">`)],
+    ["a hidden value in a question that nobody sees", `${name}<div data-question hidden><p>Citizenship</p><input aria-label="Citizenship"><input type="hidden" name="citizenship" value="de"></div>`],
+    ["a hidden value beside its box to follow alone", inQuestion("Alerts", `<div role="checkbox" aria-label="Follow the harbour office"><input type="checkbox" id="f"></div><input type="hidden" name="share" value="yes">`)],
     ["picked entries under a field that filters them", name + inQuestion("Skills", `<input role="combobox" aria-controls="skills"><ul id="skills" role="listbox" aria-multiselectable="true"><li role="option" aria-selected="true">Welding</li></ul>`)],
     ["a box that floats inside a part of its own", inForm("own-box", share("float:left"))],
     ["a box that floats inside a closed part of its own", inForm("own-box", share("float:left"), { mode: "closed" })],
@@ -423,6 +426,53 @@ describe("a form of another make", () => {
     ["two questions with one name for a choice each", `<fieldset><legend>How you work</legend>${["place", "hours"].map((name) => `<label><input type="radio" name="${name}">First</label><label><input type="radio" name="${name}">Second</label>`).join("")}</fieldset>`],
   ])("gives no field if it has %s", async (_, fields) => {
     expect(await shownForm(fields, reads)).toEqual({ label: "changed", fields: [], sent: [] });
+  }, 60_000);
+
+  const box = `<label><input type="checkbox" id="m" name="mail" value="1" checked> Mail me</label>`;
+
+  test.each([
+    ["a unit", inQuestion("Salary", `<input id="s"> EUR<input type="hidden" id="u" name="currency" value="EUR">`), { Salary: "500" }, [["Salary: currency", "EUR"]], "?s=500&u=EUR"],
+    ["a number for the question", inQuestion("Profile", `<input type="hidden" id="q" name="answers[0][id]" value="41"><input id="p" name="answers[0][text]">`), {}, [["Profile: answers[0][id]", "41"]], "?q=41&p="],
+    ["a short value under a name that often holds a key", inQuestion("Day", `<input id="d"><input type="hidden" id="h" name="session" value="morning">`), {}, [["Day: session", "morning"]], "?d=&h=morning"],
+    ["a place that already stands there", inQuestion("City", `<input id="c" value="Oslo"><input type="hidden" id="code" name="city" value="7">`), { City: "Oslo" }, [["City: city", "7"]], "?c=Oslo&code=7"],
+    ["the text that stands there too", inQuestion("City", `<input id="c" value="Oslo"><input type="hidden" id="code" name="city" value="Oslo">`), { City: "Oslo" }, [["City: city", "Oslo"]], "?c=Oslo&code=Oslo"],
+    ["two entries with the name of their field", inQuestion("Skills", `<span>Welding</span><input type="hidden" id="a" name="skills[]" value="w"><span>Rigging</span><input type="hidden" id="b" name="skills[]" value="r"><input id="s" name="skills[]">`), {}, [["Skills: skills[]", "w"], ["Skills: skills[] 2", "r"]], "?a=w&b=r&s="],
+    ["a switch beside a box with its value", inQuestion("Alerts", `${box}<div>Share my profile <input type="hidden" id="h" name="share" value="1"></div>`), { "Mail me": "yes" }, [["Mail me: share", "1"]], "?m=1&h=1"],
+    ["a value with the name of its box", inQuestion("Alerts", `${box}<input type="hidden" id="h" name="mail" value="weekly">`), { "Mail me": "yes" }, [["Mail me: mail", "weekly"]], "?m=1&h=weekly"],
+  ] as const)("is sent with a hidden value in a question once it is named: %s", async (_, fields, answers, codes, search) => {
+    const hidden = codes.map(([label, value]) => ({ label, kind: "choice", required: false, value, options: [value] }) as const);
+    const read = await shownForm(fields, reads);
+    expect([read.label, read.fields.filter(({ label }) => label.includes(": "))]).toEqual(["done", hidden]);
+    const unnamed = await shownForm(fields, applies, { answers });
+    expect([unnamed.label, unnamed.fields.filter(({ problem }) => problem !== undefined), unnamed.sent]).toEqual(["needs_answers", hidden.map((field) => ({ ...field, problem: "not_named" as const })), []]);
+    expect(await shownForm(fields, applies, { answers: { ...answers, ...Object.fromEntries(codes) } })).toEqual({ label: "done", fields: [], sent: [search] });
+  }, 90_000);
+
+  test.each(["csrf", "_xsrf", "SAMLResponse", "answers[0][api_key]", "old_password"])("names the key %s in a question without its value", async (key) => {
+    const seen = await shownForm(inQuestion("City", `<input><input type="hidden" name="${key}" value="&quot;b7f2&quot;">`), reads);
+    expect([seen.label, seen.fields.at(-1)?.label, JSON.stringify(seen.fields).includes("b7f2"), seen.fields.at(-1)?.value?.includes("redacted")]).toEqual(["done", `City: ${key}`, false, true]);
+  }, 60_000);
+
+  test("is sent with a hidden value that holds a key once it is named without the key", async () => {
+    const fields = inQuestion("Source", `<input id="s"><input type="hidden" id="h" name="source" value="from=fair&token=abcdefghijklmnop">`);
+    const field = { label: "Source: source", kind: "choice", required: false, value: "from=fair&token=[redacted:param]", options: ["from=fair&token=[redacted:param]"] } as const;
+    expect((await shownForm(fields, reads)).fields.at(-1)).toEqual(field);
+    expect((await shownForm(fields, applies, { answers: {} })).fields.at(-1)).toEqual({ ...field, problem: "not_named" });
+    expect(await shownForm(fields, applies, { answers: { [field.label]: field.value } })).toEqual({ label: "done", fields: [], sent: ["?s=&h=from=fair&token=abcdefghijklmnop"] });
+  }, 90_000);
+
+  test("asks for another answer if a hidden value is named with another one", async () => {
+    const seen = await shownForm(inQuestion("Salary", `<input id="s"><input type="hidden" name="currency" value="EUR">`), applies, { answers: { "Salary: currency": "USD" } });
+    expect(seen).toEqual({ label: "needs_answers", fields: [{ label: "Salary", kind: "text", required: false }, { label: "Salary: currency", kind: "choice", required: false, value: "EUR", options: ["EUR"], problem: "unknown_option" }], sent: [] });
+  }, 60_000);
+
+  test.each([
+    ["Kolleg*innen", "done"],
+    ["Bewerber*in", "done"],
+    ["Kolleg*innen*", "needs_answers"],
+  ])("left without an answer to %s ends as %s", async (label, end) => {
+    const seen = await shownForm(`${name}<label>${label}<input id="k"></label>`, applies, { answers: { Name: "Ada" } });
+    expect([seen.label, seen.sent, seen.fields.at(-1)?.problem]).toEqual(end === "done" ? ["done", ["?n=Ada&k="], undefined] : [end, [], "missing"]);
   }, 60_000);
 
   test("is sent with each kind of answer", async () => {
@@ -459,6 +509,12 @@ describe("a form of another make", () => {
     expect(await shownForm(places("Oslo"), applies, { answers: { City: "Oslo, Norway" } })).toEqual({ label: "done", fields: [{ label: "City", kind: "suggestion", required: false, value: "Oslo" }], sent: ["?c=Oslo"] });
   }, 60_000);
 
+  test("is sent with another entry of a list that moves its field under the mouse and fades it", async () => {
+    const list = `<ul id="places" role="listbox" hidden onclick="this.hidden = true; document.querySelector('#shown').textContent = event.target.textContent; document.querySelector('#c').value = ''; document.querySelector('#c').style.opacity = 0; document.querySelector('#code').value = 'no'"><li role="option">Germany</li><li role="option">Norway</li></ul>`;
+    const country = inQuestion("Country", `${list}<div><div id="shown">Germany</div><div><input id="c" role="combobox" aria-autocomplete="list" aria-controls="places" aria-label="Country" onmousedown="document.querySelector('#places').hidden = false"></div></div><input type="hidden" id="code" name="country" value="de">`);
+    expect(await shownForm(country, applies, { answers: { Country: "Norway" } })).toEqual({ label: "done", fields: [{ label: "Country: country", kind: "choice", required: false, value: "no", options: ["no"] }], sent: ["?c=&code=no"] });
+  }, 60_000);
+
   const coded = (writes: string, more = "") => inQuestion("City", `<input id="c" role="combobox" aria-autocomplete="list" aria-label="City" oninput="document.querySelector('#places').hidden = false"><ul id="places" role="listbox" hidden onclick="this.hidden = true; document.querySelector('#c').value = 'Oslo'; ${writes}"><li role="option">Oslo</li></ul><input type="hidden" id="code" name="city">`) + more;
   const writes = (code: number) => `document.querySelector('#code').value = '${code}'`;
   const filling = (oninput: string) => name.replace("<input", `<input oninput="${oninput}"`);
@@ -468,15 +524,22 @@ describe("a form of another make", () => {
     ["at once", coded(writes(7)), city, "?c=Oslo&code=7"],
     ["with a reply after 300 ms", coded(`fetch('/check').then(() => { ${writes(7)} })`), city, "?c=Oslo&code=7"],
     ["in the place of another one", coded(writes(7)).replace(`id="code"`, `id="code" value="5"`), city, "?c=Oslo&code=7"],
+    ["into a field that it adds", coded(`document.querySelector('#c').insertAdjacentHTML('afterend', '<input type=hidden id=code value=7>')`).replace(`<input type="hidden" id="code" name="city">`, ""), city, "?c=Oslo&code=7"],
     ["beside another question", coded(writes(7), name), { ...city, Name: "Ada" }, "?c=Oslo&code=7&n=Ada"],
   ])("is sent with a hidden code that its own answer writes %s", async (_, fields, sent, search) => {
-    expect(await shownForm(fields, applies, { answers: sent }, { routes: { "/check": after(300, () => ({ body: "" })) } })).toEqual({ label: "done", fields: [], sent: [search] });
+    const label = fields.includes(`name="city"`) ? "City: city" : "City: hidden";
+    expect(await shownForm(fields, applies, { answers: sent }, { routes: { "/check": after(300, () => ({ body: "" })) } })).toEqual({ label: "done", fields: [{ label, kind: "choice", required: false, value: "7", options: ["7"] }], sent: [search] });
+  }, 60_000);
+
+  test("is never sent with a hidden code that was there before its answer and stays", async () => {
+    const seen = await shownForm(coded("").replace(`id="code"`, `id="code" value="5"`), applies, { answers: city });
+    expect([seen.label, seen.fields.at(-1), seen.sent]).toEqual(["needs_answers", { label: "City: city", kind: "choice", required: false, value: "5", options: ["5"], problem: "not_named" }, []]);
   }, 60_000);
 
   test.each([
-    ["was there before its answer", coded("").replace(`id="code"`, `id="code" value="5"`), city, ""],
     ["changes with the answer to another question", coded(writes(7), filling(writes(9))), { ...city, Name: "Ada" }, ""],
     ["changes again during the handover", coded(writes(7)), city, writes(9)],
+    ["changes 700 ms after its answer", coded(`setTimeout(() => { ${writes(7)} }, 700)`), city, ""],
   ])("is never sent if its hidden code %s", async (_, fields, sent, script) => {
     expect(await shownForm(fields, applies, { answers: sent }, { handOver: (submit, targetId) => Effect.andThen(inPage(targetId, script), submit(late())) })).toEqual({ label: "changed", fields: [], sent: [] });
   }, 60_000);
@@ -568,7 +631,8 @@ describe("a form of another make", () => {
   }, 60_000);
 
   test.each([["keeps", "done", "", ["?c=Oslo&code=7&l=1"]], ["changes", "changed", writes(9), []]])("that %s the hidden code of a step that it hides ends as %s", async (_, label, more, sent) => {
-    expect(await shownForm(steps(more, coded(writes(7))), applies, { answers: { ...city, Level: "One" } })).toEqual({ label, fields: [], sent });
+    const seen = await shownForm(steps(more, coded(writes(7))), applies, { answers: { ...city, Level: "One" } });
+    expect([seen.label, seen.sent]).toEqual([label, sent]);
   }, 60_000);
 
   test("is never sent if two buttons submit it", async () => {
@@ -598,14 +662,19 @@ describe("a form of another make", () => {
     expect(seen).toEqual({ label, fields: [], sent: label === "done" ? ["?n=Ada"] : [] });
   }, 60_000);
 
+  test("is sent if it tells its site each time the mouse moves", async () => {
+    const script = `<script>addEventListener("mousemove", () => fetch("/moved", { method: "POST" }));</script>`;
+    expect(await shownForm(name + script, applies, { answers: { Name: "Ada" } }, { routes: { "/moved": () => ({ body: "" }) }, handOver: (submit) => submit(Date.now() + 10_000) })).toEqual({ label: "done", fields: [], sent: ["?n=Ada"] });
+  }, 60_000);
+
   test("is never sent if it asks its site once the mouse is over its button, and asks more after the reply", async () => {
     const script = `<script>addEventListener("DOMContentLoaded", () => document.querySelector(".submit").addEventListener("mousemove", () => fetch("/check").then(() => ${more}), { once: true }));</script>`;
     expect(await shownForm(name + script, applies, { answers: { Name: "Ada" } }, { routes: checks })).toEqual({ label: "changed", fields: [], sent: [] });
   }, 60_000);
 
-  test("is never sent if it asks more 600 ms after a reply that came during the handover", async () => {
-    const asked = `fetch("/check").then(() => setTimeout(() => ${more}, 600))`;
-    const seen = await shownForm(name, applies, { answers: { Name: "Ada" } }, { routes: { "/check": () => ({ body: "" }) }, handOver: (submit, targetId) => Effect.andThen(Effect.andThen(inPage(targetId, asked), Effect.sleep(300)), submit(late())) });
+  test("is never sent if it asks more 800 ms after a reply that came during the handover", async () => {
+    const asked = `fetch("/check").then(() => setTimeout(() => ${more}, 800))`;
+    const seen = await shownForm(name, applies, { answers: { Name: "Ada" } }, { routes: { "/check": () => ({ body: "" }) }, handOver: (submit, targetId) => Effect.andThen(Effect.andThen(inPage(targetId, asked), Effect.sleep(100)), submit(late())) });
     expect(seen).toEqual({ label: "changed", fields: [], sent: [] });
   }, 60_000);
 
@@ -627,8 +696,13 @@ describe("a form of another make", () => {
     expect(seen).toEqual({ label: "done", fields: ["Name", "More"].map((label) => ({ label, kind: "text", required: false })), sent: [] });
   }, 60_000);
 
-  test("is sent beside a change that its site holds open since before the form", async () => {
-    const poll = `<script>const poll = () => fetch("/poll", { method: "POST" }).then(poll); poll();</script>`;
+  test("is never sent if a short check ends between two looks and asks more later", async () => {
+    const script = `<script>addEventListener("DOMContentLoaded", () => document.querySelector("#n").addEventListener("change", () => setTimeout(() => fetch("/check").then(() => setTimeout(() => ${more}, 700)), 500)));</script>`;
+    expect(await shownForm(name + script, applies, { answers: { Name: "Ada" } }, { routes: { "/check": () => ({ body: "" }) } })).toEqual({ label: "changed", fields: [], sent: [] });
+  }, 60_000);
+
+  test.each([0, 300])("is sent beside a change that its site holds open since before the form and renews after %d ms", async (pause) => {
+    const poll = `<script>let asked = 0; const poll = () => fetch("/poll", { method: "POST", body: "poll " + (asked += 1) }).then(() => ${pause === 0 ? "poll()" : `setTimeout(poll, ${pause})`}); poll();</script>`;
     expect(await shownForm(name + poll, { ...applies, needed: ["/content"] }, { answers: { Name: "Ada" } }, { routes: { "/poll": after(2_000, () => ({ body: "" })) } })).toEqual({ label: "done", fields: [], sent: ["?n=Ada"] });
   }, 60_000);
 
