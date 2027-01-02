@@ -178,6 +178,11 @@ const integrationTexts: { readonly [R in Member<"IntegrationUnavailable">["reaso
   not_saved: "OwnMCP could not save this integration on this device. Check that the disk has free space, then try again.",
 };
 
+const pageTexts: { readonly [P in NonNullable<Member<"UpstreamChanged">["page"]>]: string } = {
+  several: "Two buttons on the page fit the one that submits the form, so OwnMCP sent nothing. Updating OwnMCP can help if this stays.",
+  draft: "OwnMCP sent nothing, but the site may have kept a draft. Look for it on the site first.",
+};
+
 const texts: Texts = {
   ...sentences,
   OutcomeUnknown: (_, { again, look }) => (look === undefined ? `OwnMCP got no answer. ${again} Quit and reopen OwnMCP if this keeps happening.` : `OwnMCP did not get an answer. ${look}`),
@@ -188,7 +193,10 @@ const texts: Texts = {
     reason === "underway" ? "The same change went out less than a minute ago, so OwnMCP sent nothing now. Look on the site whether it arrived." : "The same change already went out, so OwnMCP sent nothing now.",
   RecipientMismatch: () => "The site shows another name or title here, so OwnMCP changed nothing. Check it and try again.",
   AttemptOpen: () => "Your earlier try may have arrived, so OwnMCP sent nothing now. Check on the site first, and run this tool again only if your change is missing.",
-  UpstreamChanged: (_, { again, look }) => (look === undefined ? `OwnMCP could not read the answer, and updating OwnMCP can help if this stays. ${again}` : `OwnMCP could not read the answer from the site. ${look}`),
+  UpstreamChanged: ({ page }, { again, look }) => {
+    if (page !== undefined) return `${pageTexts[page]} ${again}`;
+    return look === undefined ? `OwnMCP could not read the answer, and updating OwnMCP can help if this stays. ${again}` : `OwnMCP could not read the answer from the site. ${look}`;
+  },
   Redirected: (_, { again, look }) => `The site sent OwnMCP to another page without giving an answer. ${look ?? again}`,
   SignedOut: () => "Your account is signed out right now. Sign in to your account so this tool works again.",
   AccountPaused: () => "Your account is paused right now. This tool works again once your account is active.",
@@ -247,7 +255,7 @@ export const failureText = (error: CatalogError, place: Place, shown: ReadonlyAr
 
 const unclear: ReadonlySet<Tag> = new Set(["OutcomeUnknown", "AttemptOpen", "UpstreamChanged", "Redirected", "ResultTooLarge"]);
 
-export const mayHaveArrived = (error: CatalogError) => unclear.has(error._tag) || (error._tag === "InputInvalid" && error.reason === "intentConflict");
+export const mayHaveArrived = (error: CatalogError) => (unclear.has(error._tag) && !(error._tag === "UpstreamChanged" && error.page !== undefined)) || (error._tag === "InputInvalid" && error.reason === "intentConflict");
 
 export const missingText = "OwnMCP cannot use this tool right now. It may not be allowed, or it is no longer installed.";
 
