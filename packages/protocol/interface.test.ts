@@ -117,6 +117,7 @@ describe("the route preface", () => {
     ["an extension route with two origins", [encoder.encode(`ownmcp companion chrome-extension://${"a".repeat(32)}/ chrome\n`)], "the preface names no route"],
     ["an extension route with a profile", [encoder.encode("ownmcp companion default\n")], "the preface names no route"],
     ["an extension route with an installation", [encoder.encode(`ownmcp companion installation=${"a".repeat(26)}\n`)], "the preface names no route"],
+    ["an extension route with the key of the app", [encoder.encode(`ownmcp companion chrome-extension://${"a".repeat(32)}/ key=${"c4".repeat(32)}\n`)], "the preface names no route"],
     ["an origin of 31 letters", [companionPreface(`chrome-extension://${"a".repeat(31)}/`)], "the preface names no route"],
     ["an origin with a letter after p", [companionPreface(`chrome-extension://${"a".repeat(31)}q/`)], "the preface names no route"],
     ["an origin without its last slash", [companionPreface(`chrome-extension://${"a".repeat(32)}`)], "the preface names no route"],
