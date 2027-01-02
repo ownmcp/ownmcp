@@ -198,7 +198,13 @@ export const stopPid = async (pid: number, started = starts.get(pid), limit = 5_
 
 export const tracked = (pid: number) => {
   startedPids.push(pid);
-  starts.set(pid, startOf(pid));
+  starts.set(
+    pid,
+    startOf(pid).catch(() => {
+      starts.delete(pid);
+      return undefined;
+    }),
+  );
   onFinish(() => stopPid(pid));
   return pid;
 };
