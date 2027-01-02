@@ -9,7 +9,7 @@ const donorCount = 17;
 const longestGap = 250;
 const longest = 4_000;
 const [leastSpan, leastSteps] = [8, 5];
-const [longestRest, leastHold, longestHold] = [600, 40, 150];
+const [longestRest, longestHold] = [2_500, 300];
 
 const [folder] = process.argv.slice(2);
 if (folder === undefined) throw new Error("usage: bun scripts/pointer-movements.ts <folder with the csv files of mouse-movement-data.zip>");
@@ -41,7 +41,7 @@ const readInto = ({ movements, pauses }: Donor, text: string) => {
     } else if (event === "mousedown") pressed = ended() && last !== undefined ? { at, rest: at - last[0] } : undefined;
     else if (event === "mouseup" && pressed !== undefined) {
       const hold = at - pressed.at;
-      if (pressed.rest <= longestRest && hold >= leastHold && hold <= longestHold) pauses.push([pressed.rest, hold]);
+      if (pressed.rest <= longestRest && hold > 0 && hold <= longestHold) pauses.push([pressed.rest, hold]);
       pressed = undefined;
     } else if (event === "wheel" || event === "scroll") ended();
   }

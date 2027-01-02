@@ -33,6 +33,10 @@ const foreign = 0.5;
 
 const near = 8;
 
+const pixels = 3;
+
+const stretched = 10;
+
 const looked = 200;
 
 const nearby = 24;
@@ -102,17 +106,48 @@ const spanWithin = (start: number, size: number, limit: number) => {
 
 const normal = (random: Random) => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
 
-const movedTo = ({ steps, end }: Movement, isMirrored: boolean, from: Place, to: Place) => {
+type Moved = { readonly movement: Movement; readonly isMirrored: boolean; readonly from: Place; readonly to: Place };
+
+const missOf = ({ movement: { end }, isMirrored, from, to }: Moved): Place => ({ x: to.x - from.x - (isMirrored ? -end.x : end.x), y: to.y - from.y - end.y });
+
+const isClose = (moved: Moved) => {
+  const { x, y } = missOf(moved);
+  return Math.max(Math.abs(x), Math.abs(y)) <= pixels * moved.movement.steps.length;
+};
+
+const shareOf = (miss: number, place: number, count: number) => Math.sign(miss) * Math.max(0, Math.ceil((Math.abs(miss) - place) / count));
+
+const inWholePixels = (moved: Moved): readonly Step[] => {
+  const { movement: { steps }, isMirrored, from } = moved;
+  const miss = missOf(moved);
+  const moves = steps.map(({ at, x, y }, index) => {
+    const before = steps[index - 1] ?? { x: 0, y: 0 };
+    return { at, x: isMirrored ? before.x - x : x - before.x, y: y - before.y };
+  });
+  const places = new Map(moves.toSorted((one, other) => Math.hypot(other.x, other.y) - Math.hypot(one.x, one.y)).map((move, place) => [move, place]));
+  let { x, y } = from;
+  return moves.map((move) => {
+    const place = places.get(move) ?? 0;
+    x += move.x + shareOf(miss.x, place, steps.length);
+    y += move.y + shareOf(miss.y, place, steps.length);
+    return { at: move.at, x, y };
+  });
+};
+
+const turned = ({ movement: { steps, end }, isMirrored, from, to }: Moved): readonly Step[] => {
   const flip = isMirrored ? -1 : 1;
   const [dx, dy, ex] = [to.x - from.x, to.y - from.y, end.x * flip];
   const size = ex * ex + end.y * end.y;
   const [cos, sin] = [(dx * ex + dy * end.y) / size, (dy * ex - dx * end.y) / size];
-  let last = from;
-  return steps.flatMap(({ at, x, y }) => {
-    const step = { at, x: Math.round(from.x + x * flip * cos - y * sin), y: Math.round(from.y + x * flip * sin + y * cos) };
-    if (step.x === last.x && step.y === last.y) return [];
+  return steps.map(({ at, x, y }) => ({ at, x: Math.round(from.x + x * flip * cos - y * sin), y: Math.round(from.y + x * flip * sin + y * cos) }));
+};
+
+const movedTo = (moved: Moved) => {
+  let last = moved.from;
+  return (isClose(moved) ? inWholePixels(moved) : turned(moved)).filter((step) => {
+    const isMove = step.x !== last.x || step.y !== last.y;
     last = step;
-    return [step];
+    return isMove;
   });
 };
 
@@ -144,19 +179,20 @@ export const pathTo: PathTo = ({ from, target, view, within, habits, seed, used 
     .filter((movement) => movement.end.at <= left)
     .map((movement) => {
       const [plain, mirrored] = [turnBetween(movement.angle, angle), turnBetween(Math.PI - movement.angle, angle)];
-      return { movement, isMirrored: mirrored < plain, cost: Math.abs(Math.log(movement.span / span)) + Math.min(plain, mirrored) + (own.has(movement.donor) ? 0 : foreign) };
+      const moved = { movement, isMirrored: mirrored < plain, from: start, to: end };
+      return { moved, cost: Math.abs(Math.log(movement.span / span)) + Math.min(plain, mirrored) + (own.has(movement.donor) ? 0 : foreign) + (isClose(moved) ? 0 : stretched) };
     })
     .toSorted((one, other) => one.cost - other.cost);
-  const pathOf = ({ movement, isMirrored }: (typeof ranked)[number]): readonly Path[] => {
-    const [first, ...further] = movedTo(movement, isMirrored, start, end);
-    return first !== undefined && isInView(first) && further.every(isInView) ? [{ steps: [first, ...further], rest, hold, movement: movement.number }] : [];
+  const pathOf = ({ moved }: (typeof ranked)[number]): readonly Path[] => {
+    const [first, ...further] = movedTo(moved);
+    return first !== undefined && isInView(first) && further.every(isInView) ? [{ steps: [first, ...further], rest, hold, movement: moved.movement.number }] : [];
   };
   const paths: Path[] = [];
-  for (const fitting of ranked.filter(({ movement }) => !uses.has(movement.number)).slice(0, looked)) {
+  for (const fitting of ranked.filter(({ moved }) => !uses.has(moved.movement.number)).slice(0, looked)) {
     paths.push(...pathOf(fitting));
     if (paths.length === near) break;
   }
-  const again = () => ranked.filter(({ movement }) => uses.has(movement.number)).toSorted((one, other) => (uses.get(one.movement.number) ?? 0) - (uses.get(other.movement.number) ?? 0));
+  const again = () => ranked.filter(({ moved }) => uses.has(moved.movement.number)).toSorted((one, other) => (uses.get(one.moved.movement.number) ?? 0) - (uses.get(other.moved.movement.number) ?? 0));
   const oldest = () => again().values().flatMap(pathOf).next().value;
   return paths[Math.floor(random() * paths.length)] ?? oldest() ?? inOneStep(end);
 };
