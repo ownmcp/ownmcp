@@ -182,6 +182,33 @@ describe("an error of a connection", () => {
   });
 });
 
+describe("a write", () => {
+  const places = (["http:", "https:"] as const).flatMap((protocol) => (["DELETE", "PUT", "PATCH", "POST"] as const).map((method) => [method, protocol] as const));
+  test.each(places)("with %s over %s reaches the server once if a used connection drops before the answer", async (method, protocol) => {
+    let writes = 0;
+    const serve = (socket: net.Socket) =>
+      void socket
+        .on("error", () => undefined)
+        .on("data", (data) => {
+          if (data.toString("latin1").startsWith("GET")) return void socket.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+          writes += 1;
+          return writes === 1 ? void socket.destroy() : void socket.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+        });
+    const listener = protocol === "http:" ? net.createServer(serve) : tls.createServer({ key, cert }, serve);
+    await new Promise<void>((resolve) => listener.listen(0, here, resolve));
+    const listening = listener.address();
+    const address = SiteAddress.make(at(known, protocol, typeof listening === "object" && listening !== null ? listening.port : 0));
+    const network = networkOf({ requests: (["GET", method] as const).map((each) => ({ purpose: "test", method: each, destination: "site" })) }, address, reachOf({ site: { address, isNear: true }, lookup: to([here]) }));
+    try {
+      await textOf(network.fetch(address));
+      await Bun.sleep(20);
+      expect({ end: await outcomeOf(network.fetch(`${address}/a`, { method, ...(method === "DELETE" ? {} : { body: "{}" }) })), writes }).toEqual({ end: "ECONNRESET", writes: 1 });
+    } finally {
+      listener.close();
+    }
+  });
+});
+
 describe("an address at home", () => {
   test.each([
     ["alone", [here], "refused"],

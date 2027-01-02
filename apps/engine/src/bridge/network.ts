@@ -13,6 +13,8 @@ const forSockets: ReadonlySet<string> = new Set(["wss:", "ws:"]);
 
 const redirects: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
+const readsAlone: ReadonlySet<string> = new Set(["GET", "HEAD"]);
+
 const describesTheBody = ["content-type", "content-encoding", "content-language", "content-location"];
 
 type Sent = { readonly method: string; readonly address: string; readonly body: Exclude<RequestInit["body"], undefined> };
@@ -88,7 +90,7 @@ export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: Si
       for (let followed = 0; ; followed += 1) {
         const url = allowed(next.method, next.address, forFetch);
         const { href, tls } = await reached(url, limit, followed > 0);
-        const answered = fetch(href, { method: next.method, headers: headersOf(given, url.host), redirect: "manual", signal: limit, ...tls, ...(next.body === null ? {} : { body: next.body }) });
+        const answered = fetch(href, { method: next.method, headers: headersOf(given, url.host), redirect: "manual", keepalive: readsAlone.has(next.method), signal: limit, ...tls, ...(next.body === null ? {} : { body: next.body }) });
         const response = answerOf(
           await answered.catch((cause: unknown) => {
             limit?.throwIfAborted();
