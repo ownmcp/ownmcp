@@ -42,6 +42,7 @@ export interface Cookies {
   readonly closes: (window: string, now: number) => void;
   readonly look: CookieStore["look"];
   readonly isRead: () => boolean;
+  readonly misses: () => void;
   readonly isCompared: () => boolean;
   readonly list: () => ReadonlyArray<CookieSeen>;
   readonly sentWith: (asking: Asking) => ReadonlyArray<CookieSent> | undefined;
@@ -72,6 +73,7 @@ interface Placed extends CookieSeen {
 interface Chain {
   readonly session: string;
   readonly request: string;
+  isLate: boolean;
   readonly steps: Array<Step>;
   readonly asked: Array<ReadonlyArray<CookieTold>>;
   readonly sent: Array<ReadonlyArray<CookieSent>>;
@@ -167,12 +169,12 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
   const hosts = new Set<string>();
   const windows = new Set<string>();
   const closings: Array<number> = [];
-  let [dropped, isStopped, isWhole] = [0, false, true];
+  let [dropped, isStopped, isWhole, isHeard] = [0, false, true, true];
 
   const chainOf = (event: Event, request: string) => {
     const session = event.sessionId ?? "";
     const key = `${session}/${request}`;
-    const chain = chains.get(key) ?? { session, request, steps: [], asked: [], sent: [], answered: [], cleared: [] };
+    const chain = chains.get(key) ?? { session, request, isLate: false, steps: [], asked: [], sent: [], answered: [], cleared: [] };
     chains.set(key, chain);
     return chain;
   };
@@ -220,8 +222,10 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
   const requested = (event: Event) => {
     const sent = Option.getOrUndefined(Requested(event.params));
     if (sent === undefined) return;
-    const { steps } = chainOf(event, sent.requestId);
+    const chain = chainOf(event, sent.requestId);
+    const { steps } = chain;
     const before = steps.at(-1);
+    if (before === undefined) chain.isLate = sent.redirectResponse !== undefined;
     if (before !== undefined && sent.redirectResponse !== undefined) before.isTold = sent.redirectHasExtraInfo !== false;
     if (sent.request.isSameSite === true && event.sessionId === page) visits(sent.request.url);
     steps.push({ host: hostOf(sent.request.url), isTold: true });
@@ -284,17 +288,22 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
     }
   };
 
-  const toldIn = ({ steps }: Chain) => steps.flatMap(({ isTold }, occurrence) => (isTold ? [occurrence] : []));
+  const toldIn = ({ steps, isLate }: Chain) => isLate ? [] : steps.flatMap(({ isTold }, occurrence) => (isTold ? [occurrence] : []));
+
+  const placesIn = (chain: Chain, messages: ReadonlyArray<unknown>) => {
+    const told = toldIn(chain);
+    return isHeard || told.length === messages.length ? told : [];
+  };
 
   const cookiesIn = (chain: Chain): ReadonlyArray<Placed> => {
     const { session, request, steps } = chain;
-    const told = toldIn(chain);
-    return [chain.asked, chain.answered].flatMap((messages) =>
-      messages.flatMap((found, index) => {
+    return [chain.asked, chain.answered].flatMap((messages) => {
+      const told = placesIn(chain, messages);
+      return messages.flatMap((found, index) => {
         const occurrence = told[index];
         return found.map((one): Placed => ({ asking: occurrence === undefined ? undefined : { session, request, occurrence }, host: steps[occurrence ?? -1]?.host, ...one }));
-      }),
-    );
+      });
+    });
   };
 
   const clearedIn = (chain: Chain) => {
@@ -307,7 +316,7 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
     });
   };
 
-  const isCompared = () => store.isCompared() && dropped === 0;
+  const isCompared = () => isHeard && store.isCompared() && dropped === 0;
 
   const list = (): ReadonlyArray<CookieSeen> => {
     const told = [...chains.values()].flatMap(cookiesIn);
@@ -331,11 +340,14 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
     },
     look: (answer, now) => void (isStopped || store.look(answer, now)),
     isRead: store.isRead,
+    misses: () => {
+      isHeard = false;
+    },
     isCompared,
     list,
     sentWith: ({ session, request, occurrence }) => {
       const chain = chains.get(`${session}/${request}`);
-      return isWhole ? chain?.sent[toldIn(chain).indexOf(occurrence)] : undefined;
+      return isWhole && chain !== undefined ? chain.sent[placesIn(chain, chain.sent).indexOf(occurrence)] : undefined;
     },
     values: () => (isWhole ? values : undefined),
     dropped: () => dropped,

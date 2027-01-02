@@ -48,7 +48,7 @@ export class CaptureLost extends Schema.TaggedError<CaptureLost>()("CaptureLost"
 const WithheldState = Schema.Literals(["absent", "overLimit", "unsupported", "invalid", "unavailable", "incomplete"]);
 type WithheldState = typeof WithheldState.Type;
 
-export type RecordedBody = { readonly state: "complete" | "cut"; readonly text: RedactedText } | { readonly state: WithheldState };
+export type RecordedBody = { readonly state: "complete" | "cut" | "outline"; readonly text: RedactedText } | { readonly state: WithheldState };
 
 const Evidence = Schema.Literals(["batch", "body-unavailable", "listener", "navigation-traffic", "unlinked"]);
 export type RecordedEvidence = typeof Evidence.Type;
@@ -116,7 +116,7 @@ export interface RecordedObserved {
   readonly cookies?: typeof Compared.Type;
 }
 
-export type KeptBody = { readonly state: "complete" | "cut"; readonly text: string } | { readonly state: WithheldState };
+export type KeptBody = { readonly state: "complete" | "cut" | "outline"; readonly text: string } | { readonly state: WithheldState };
 
 export interface CaptureEntry {
   readonly at: number;
@@ -211,7 +211,7 @@ const refusedBy = (error: unknown): CaptureCause | undefined => {
   return undefined;
 };
 
-const BodyState = Schema.Union([Schema.Literals(["complete", "cut"]), WithheldState]);
+const BodyState = Schema.Union([Schema.Literals(["complete", "cut", "outline"]), WithheldState]);
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
@@ -274,7 +274,7 @@ const EntryRow = Schema.Struct({
 });
 const decodeEntry = Schema.decodeUnknownSync(EntryRow);
 
-const kept = (state: KeptBody["state"], text: string | null): KeptBody => (state === "complete" || state === "cut" ? { state, text: text ?? "" } : { state });
+const kept = (state: KeptBody["state"], text: string | null): KeptBody => (state === "complete" || state === "cut" || state === "outline" ? { state, text: text ?? "" } : { state });
 
 const entryOf = (row: object): CaptureEntry => {
   const { at, kind, detail, sentState, sent, receivedState, received } = decodeEntry(row);
