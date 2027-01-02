@@ -6,7 +6,7 @@ export const bodyLimits = { decoded: 8 * mebibyte, retained: mebibyte, held: 32 
 
 type Withheld = "absent" | "overLimit" | "unsupported" | "invalid" | "unavailable" | "incomplete";
 
-type Kind = "json" | "form" | "text";
+type Kind = "json" | "form" | "text" | "bytes";
 
 export type ObservedBody = { readonly state: "complete" | "cut"; readonly text: RedactedText } | { readonly state: Withheld };
 
@@ -17,13 +17,18 @@ const essenceOf = (type: string) => (type.split(";")[0] ?? "").trim().toLowerCas
 export const kindOf = (type: string | undefined): Kind | undefined => {
   if (type === undefined) return "text";
   const essence = essenceOf(type);
-  if (/^[\w.+-]+\/(?:[\w.+-]+\+)?json$/u.test(essence)) return "json";
+  if (/^[\w.+-]+\/(?:[\w.-]+\+)*json(?:\+[\w.-]+)*$/u.test(essence)) return "json";
+  if (essence === "application/octet-stream") return "bytes";
   if (essence === "application/x-www-form-urlencoded") return "form";
   if (/^text\/|^application\/(?:[\w.-]+\+)?xml$|^application\/(?:(?:x-)?javascript|ecmascript|graphql|(?:x-)?ndjson|json-seq|stream\+json)$/u.test(essence)) return "text";
   return undefined;
 };
 
 const strict = new TextDecoder("utf-8", { fatal: true });
+
+const binary = /[\u0000-\u0008\u000b\u000e-\u001a\u001c-\u001f]/u;
+
+export const isBinary = (text: string) => binary.test(text);
 
 export const textIn = (body: string, base64: boolean): string | undefined => {
   if (!base64) return body;
