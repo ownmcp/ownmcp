@@ -62,7 +62,8 @@ const staged = (folder: string, tree: readonly Proven[], at: Effect.Effect<void>
 export const fetchLibrary = ({ generations, lock, target, registry = npmRegistry, at = () => Effect.void }: IntakeOptions, id: string): Effect.Effect<void, NotFetched> =>
   Effect.gen(function* () {
     const placements = placementsOf(lock, id, target);
-    if (placements.length === 0) return yield* new NotFetched({ reason: "not in the lock" });
+    if (placements === undefined) return yield* new NotFetched({ reason: "not in the lock" });
+    if (placements.length === 0) return;
     const tree = yield* Effect.forEach(placements, (placement) => proven(registry, placement), { concurrency: archivesAtOnce });
     const folder = yield* generations.staging(id, placements);
     yield* Effect.gen(function* () {
