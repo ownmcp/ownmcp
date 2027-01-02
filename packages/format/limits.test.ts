@@ -16,7 +16,7 @@ const operationOf = (id: string) => {
 
 const [session, search, send] = ["session", "findConversation", "sendMessage"].map(operationOf) as [ReturnType<typeof operationOf>, ReturnType<typeof operationOf>, ReturnType<typeof operationOf>];
 
-const above = (changed: Partial<RecipeDocument>, than: RecipeDocument | undefined = released) => limitsAbove({ ...released, ...changed }, than).map((at) => at.join("."));
+const above = (changed: Partial<RecipeDocument>, than: RecipeDocument | undefined = released) => limitsAbove({ ...released, ...changed }, than).map(({ at }) => at.join("."));
 
 test("a private version may lower each limit of the public one, and raises none", () => {
   const message = { ...limits.classes["message"], window: "utcWeek", recommended: 20, maximum: 50, apartSeconds: 30 } as const;
@@ -49,13 +49,26 @@ test("a request that the public version has too keeps its class, weight and rout
     sending({ class: "read" }),
     sending({ class: "read", effect: "read" }, "renamed"),
     sending({ class: "read", path: send.path.replaceAll(/\{[^}]*\}/gu, "{other}") }, "renamed"),
+    sending({ class: "read", effect: "read", origin: `${send.origin}/` }, "renamed"),
+    sending({ class: "change", path: send.path.replace("messages", "%6Dessages").replace("api", "%61pi") }, "renamed"),
+    sending({ class: "change", path: send.path.replace("api", "{other}") }, "renamed"),
     sending({ route: "other" }),
     above({ operations: { sendMessage: { ...send, weight: 1 } } }, { ...released, operations: { ...operations, sendMessage: { ...send, weight: 2 } } }),
     above({ operations: { sendMessage: send } }, { ...released, operations: { ...operations, sendMessage: { ...send, furtherClasses: ["read"] } } }),
-  ]).toEqual([[], [], ["operations.sendMessage"], ["operations.renamed"], ["operations.renamed"], ["operations.sendMessage"], ["operations.sendMessage"], ["operations.sendMessage"]]);
+  ]).toEqual([[], [], ["operations.sendMessage"], ["operations.renamed"], ["operations.renamed"], ["operations.renamed"], ["operations.renamed"], ["operations.renamed"], ["operations.sendMessage"], ["operations.sendMessage"], ["operations.sendMessage"]]);
 });
 
-test("a new request that changes something is charged to no class that only reads", () => {
-  const adding = (changed: object, than?: RecipeDocument) => limitsAbove({ ...released, operations: { added: { ...send, path: "/api/new", ...changed } }, limits: than === undefined ? standardLimits : limits }, than).map((at) => at.join("."));
-  expect([adding({ class: "message" }, released), adding({ class: "read" }, released), adding({ class: "change" }), adding({ class: "read" }), adding({ ...search, path: "/api/new" }, released)]).toEqual([[], ["operations.added"], [], ["operations.added"], []]);
+test("a new request that can change something is charged to no class that only reads, also when it calls itself reading, and a page may read on", () => {
+  const press: NonNullable<RecipeDocument["presses"]>[string] = { origin: send.origin, path: "/new", input: {}, language: "en", effect: "read", open: [{ select: "button" }], class: "read", weight: 1, route: "api" };
+  const page = { origin: send.origin, path: "/new", input: {}, page: { regions: { main: { select: "main", characters: 100 } } }, class: "read", weight: 1, route: "api" } as const;
+  const adding = (added: Partial<RecipeDocument>, than?: RecipeDocument) => limitsAbove({ ...released, operations: {}, limits: than === undefined ? standardLimits : limits, ...added }, than).map(({ at, why }) => [at.join("."), why]);
+  const asking = (changed: object, than?: RecipeDocument) => adding({ operations: { added: { ...send, path: "/api/new", ...changed } } }, than);
+  const refused = [["operations.added", "changes"]];
+  expect({
+    toPublic: [asking({ class: "message" }, released), asking({ class: "read" }, released), asking({ class: "read", effect: "read" }, released), asking({ ...search, path: "/api/new" }, released), asking({ ...session, path: "/api/new" }, released)],
+    sameAddress: [adding({ operations: { renamed: search } }, released), asking({ ...search, request: { ...search.request, body: { kind: "json", value: { with: "{with}", send: true } } }, path: search.path }, released), asking({ ...search, class: "message", path: search.path, request: { body: { kind: "json", value: "other" } } }, released)],
+    toNew: [asking({ class: "change" }), asking({ class: "read", effect: "read" }), asking({ ...session, path: "/api/new" })],
+    presses: [adding({ presses: { added: press } }), adding({ presses: { added: { ...press, class: "change" } } })],
+    pages: adding({ pages: { added: { ...page, page: { ...page.page, press: "button" } } } }),
+  }).toEqual({ toPublic: [[], refused, refused, refused, []], sameAddress: [[], refused, []], toNew: [[], refused, []], presses: [[["presses.added", "changes"]], []], pages: [] });
 });

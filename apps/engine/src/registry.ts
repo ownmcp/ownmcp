@@ -104,6 +104,11 @@ export const installedOf = ({ copy, compiled }: Pick<Held, "copy" | "compiled">,
   return site && compiled(site.held.entry);
 };
 
+const aboveTexts = {
+  more: "This allows more than the public version, or than a new integration gets. Keep its limits, and the class, weight and route of each request it has too.",
+  changes: "This request can change something on the website, so it counts in the class for changes.",
+};
+
 type Unfit = { readonly at: ReadonlyArray<string>; readonly text: string };
 
 export const fittingIn = (held: Pick<Held, "copy" | "compiled">, integration: string, version: PrivateVersion): Result.Result<Integration, Unfit> =>
@@ -112,7 +117,7 @@ export const fittingIn = (held: Pick<Held, "copy" | "compiled">, integration: st
     const released = installedOf(held, integration);
     if (released !== undefined && Result.isFailure(released)) return yield* Result.fail<Unfit>({ at: ["integration"], text: "This version of OwnMCP cannot read the limits of the public version, so no private version runs. Update OwnMCP." });
     const [above] = limitsAbove(made.recipe.document, released?.success.recipe.document);
-    return above === undefined ? made : yield* Result.fail<Unfit>({ at: ["recipe", ...above], text: "This allows more than the public version, or than a new integration gets. Keep its limits, and the class, weight and route of each request it has too." });
+    return above === undefined ? made : yield* Result.fail<Unfit>({ at: ["recipe", ...above.at], text: aboveTexts[above.why] });
   });
 
 export const chosenOf = (held: Pick<Held, "copy" | "compiled">, { id, current, before }: PrivateRecipe): Choice | undefined => {

@@ -117,6 +117,8 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
       swapped(integration, (former) => {
         if (former === undefined) return noPrivate;
         const { rests: _, ...own } = former;
+        const fitting = fittingIn(held, integration, own.current);
+        if (version === "private" && chosenOf(held, own) === undefined && Result.isFailure(fitting)) return Result.fail(refusedAt("/version", fitting.failure.text));
         const next: PrivateRecipe = version === "public" ? { ...own, rests: true } : own;
         return Result.succeed({ next, runs: runsOf(next) });
       });

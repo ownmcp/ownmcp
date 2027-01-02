@@ -235,6 +235,17 @@ describe("a private recipe", () => {
     });
   });
 
+  test("stays at rest, with the reason, when the public one got stricter limits meanwhile", async () => {
+    const { registry, engine, account } = await connectedDevice("stricter");
+    await engine.release(ownWith(["first"]));
+    await engine.use("public");
+    registry.publish([entryOf("1.1.0", { ...withTool("public_tool"), "limits.accountPerDay": 100 })]);
+    await engine.refresh();
+    const refused = await engine.use("private").catch((error: unknown) => [Reflect.get(Object(error), "paths"), JSON.stringify(error).includes("more than the public version")]);
+    const { recipes } = await engine.shown();
+    expect({ refused, rests: recipes.map(({ rests }) => rests), answers: await answersOf(engine, account, ["first", "public_tool"]) }).toEqual({ refused: [["/version"], true], rests: [true], answers: { first: false, public_tool: true } });
+  });
+
   test("goes one step back while it rests, and the public one answers all the time", async () => {
     const { registry, engine, account } = await connectedDevice("rests-back");
     registry.publish([entryOf("1.1.0", withTool("public_tool"))]);
@@ -402,7 +413,7 @@ test("a private recipe of a site without a public one connects, answers, and is 
   const engine = await start({ shell: absentShell });
   const { base: _, ...own } = ownWith(["own_tool"]);
   const limits = { ...standardLimits, routes: { api: { perMinute: 20 }, send: { perMinute: 20 } } };
-  await engine.release({ ...own, recipe: siteTextWith({ id: integration, ...withTool("own_tool"), limits, "operations.sendMessage.class": "change", "operations.transportWrite.class": "change" }) });
+  await engine.release({ ...own, recipe: siteTextWith({ id: integration, ...withTool("own_tool"), limits, "operations.sendMessage.class": "change", "operations.transportWrite.class": "change", "operations.findConversation.class": "change" }) });
   const account = await connectedAs(engine, browser, "ann");
   const answer = await engine.call(account, "own_tool");
   await engine.use("public");
