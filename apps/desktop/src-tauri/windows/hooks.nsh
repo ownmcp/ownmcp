@@ -62,6 +62,7 @@ Var SetupLock
   !insertmacro ${action} "icudt79l.dat"
   !insertmacro ${action} "ownmcp.exe"
   !insertmacro ${action} "ownmcp-stdio.exe"
+  !insertmacro ${action} "ownmcp-native-host.exe"
   !insertmacro ${action} "ownmcp-engine.exe"
   !insertmacro ${action} "ownmcp-desktop.exe"
 !macroend
@@ -70,6 +71,7 @@ Var SetupLock
   !insertmacro ${action} "ownmcp-desktop.exe"
   !insertmacro ${action} "ownmcp-engine.exe"
   !insertmacro ${action} "ownmcp-stdio.exe"
+  !insertmacro ${action} "ownmcp-native-host.exe"
   !insertmacro ${action} "ownmcp.exe"
   !insertmacro ${action} "icudt79l.dat"
   !insertmacro ${action} "ownmcp-icu.dll"

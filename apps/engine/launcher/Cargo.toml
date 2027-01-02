@@ -19,6 +19,10 @@ path = "src/bin/ownmcp.rs"
 name = "ownmcp-stdio"
 path = "src/bin/ownmcp-stdio.rs"
 
+[[bin]]
+name = "ownmcp-native-host"
+path = "src/bin/ownmcp-native-host.rs"
+
 [profile.release]
 codegen-units = 1
 lto = true

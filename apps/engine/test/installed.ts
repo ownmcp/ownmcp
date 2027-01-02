@@ -72,7 +72,7 @@ const removal = async (label: string, target: Target, seeded: Seeded, how: Remov
   const again = await target.install();
   await row(`${label}: the reinstall brings the payload back, and the per-user value and the Claude Code entry keep their bytes`, async () => {
     const lost = changed(seeded);
-    const missing = [...target.payload, target.shell, target.engine, target.command, target.stdio].filter((file) => !fs.existsSync(file));
+    const missing = [...target.payload, target.shell, target.engine, target.command, target.stdio, target.host].filter((file) => !fs.existsSync(file));
     return verdict(again.exitCode === 0 && missing.length === 0 && lost.length === 0, `reinstall ${shown(again)}, missing payload ${JSON.stringify(missing)}, changed or missing ${JSON.stringify(lost)}`);
   });
 };
@@ -365,7 +365,7 @@ const startUpdateOverOlder = async (setup: string) => {
   return updating;
 };
 
-const programsOf = (target: Target) => [target.shell, target.engine, target.command, target.stdio, target.addon, target.unicode.library, target.unicode.data];
+const programsOf = (target: Target) => [target.shell, target.engine, target.command, target.stdio, target.host, target.addon, target.unicode.library, target.unicode.data];
 
 const identities = (files: readonly string[]) => files.map((file) => (fs.existsSync(file) ? String(fs.statSync(file, { bigint: true }).ino) : "missing"));
 
@@ -524,7 +524,7 @@ const finishedUpdateCase = async (target: Target, setup: string, interrupted: re
   const script = path.join(path.dirname(target.shell), "ownmcp-put-back-1.cmd");
   const beside = await holderOnceThere(script, "ReadWrite");
   const updating = await startUpdateOverOlder(setup);
-  await until(async () => setAside(target).length === 7 && fs.existsSync(target.shell), 120_000, "The new app in its place");
+  await until(async () => setAside(target).length === programsOf(target).length && fs.existsSync(target.shell), 120_000, "The new app in its place");
   updating.kill();
   await ended([updating]);
   const between = identities(programsOf(target));
@@ -628,6 +628,33 @@ const loadedUpdateCase = async (target: Target, setup: string, interrupted: read
     return verdict(old !== undefined && others.length === 0 && more.length === 0 && setAside(target).length === 0, `${shown(updated)}, set aside ${JSON.stringify([old, ...others])}, command ${command}, ${ran}, left ${JSON.stringify(setAside(target))}`);
   });
   for (const pid of await startedShells(target)) await stopPid(pid);
+};
+
+const nativeHostUpdateCase = async (target: Target, setup: string) => {
+  const label = "update while a browser runs the native host";
+  const before = identities(programsOf(target));
+  const host = Bun.spawn([target.host, `chrome-extension://${"a".repeat(32)}/`], { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+  tracked(host.pid);
+  await Bun.sleep(2_000);
+  const held = alive(host);
+  const updated = await updateOverOlder(setup);
+  await row(`${label}: the update replaces every program and library`, async () => {
+    const after = identities(programsOf(target));
+    return verdict(held && updated.exitCode === 0 && before.every((id, index) => id !== after[index] && after[index] !== "missing"), `held ${held}, ${shown(updated)}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`);
+  });
+  const started = await startedShells(target);
+  await row(`${label}: the old native host ends once the new app answers, and the next one runs`, async () => {
+    const [old, next] = [await ended([host]), await run([target.host])];
+    return verdict(started.length === 1 && old && next.exitCode === 1 && next.stderr.includes("names no browser extension"), `shells ${JSON.stringify(started)}, old host end ${endOf(host)}, next ${shown(next)}`);
+  });
+  for (const pid of started) await stopPid(pid);
+  await row(`${label}: no old file is left after the next logon`, async () => {
+    const [left, commands] = [setAside(target), await commandsAtLogon()];
+    for (const command of commands) await logon(command);
+    await until(async () => unfinished(target).length === 0, 15_000, "The removal of the old file").catch(() => undefined);
+    return verdict(unfinished(target).length === 0, `before ${JSON.stringify(left)}, commands ${JSON.stringify(commands)}, after ${JSON.stringify(unfinished(target))}`);
+  });
+  await endPrograms(target);
 };
 
 const setupByHandCase = async (target: Target, setup: string) => {
@@ -1027,11 +1054,12 @@ const updateCase = async (target: Target, setup: string) => {
   await failedUpdateCase(target, setup, "a new file that lost its end", () => lostFile(target, "$end = [IO.File]::Open(FILE, 'Open', 'Write', 'None'); $end.SetLength(1000); $end.Dispose()"));
   await failedUpdateCase(target, setup, "a text that nobody may write", () => readersOf(path.join(path.dirname(target.shell), "guides", "local.txt"), "Read"));
   const interrupted = await interruptedUpdateCase(target, setup, "after its first move", 1, () => readersOf(target.engine, "ReadWrite"));
-  await interruptedUpdateCase(target, setup, "before the new engine is in its place", 7, () => holderOnceThere(newFile(target, target.engine), "ReadWrite"));
+  await interruptedUpdateCase(target, setup, "before the new engine is in its place", programsOf(target).length, () => holderOnceThere(newFile(target, target.engine), "ReadWrite"));
   await finishedUpdateCase(target, setup, interrupted, "logon");
   await finishedUpdateCase(target, setup, interrupted, "failing setup");
   await heldPutBackCase(target, setup);
   await loadedUpdateCase(target, setup, interrupted);
+  await nativeHostUpdateCase(target, setup);
   await setupByHandCase(target, setup);
   await besideAnotherSetupCase(target, setup);
   await standingSetupCase(target, setup);
