@@ -943,7 +943,7 @@ const servedMixed = async (mixed: CompiledRecipe, accounts: ReadonlyArray<Enroll
     client.close();
     await daemon.stop();
   };
-  const warnings = () => daemon.logs.filter((line) => line.includes("Its tools stay off"));
+  const warnings = () => daemon.logs.filter((line) => /Its tools stay off|stays off, because/u.test(line));
   const enrol = (held: ReadonlyArray<Enrolled>) => Effect.runPromise(SubscriptionRef.set(source, held));
   const claims = () => withJournal(root, "retained", (journal) => Effect.map(journal.claims, (held) => held.length));
   return { site, target, client, replace, replaceUnannounced, logs: daemon.logs, enrol, claims, listedOnce, listedResult, stop, warnings };
@@ -1001,21 +1001,23 @@ describe("a recipe with a tool name that another integration holds", () => {
   const owned = (engine: Awaited<ReturnType<typeof servedMixed>>, account: string, input: Schema.JsonObject, intentId?: string) =>
     actionOver(engine.target, "tool call", { tool: "send_message", account, input, ...(intentId === undefined ? {} : { intentId }) }).then((result) => (Result.isFailure(result) ? result.failure : "answered"));
 
-  test("stays off as a whole: a call on its account gives GrantDenied with no request and no attempt, and the first integration sends on", async () => {
+  test("loses this one tool: a call of it on its account gives GrantDenied with no request and no attempt, its other tools answer, and the first integration sends on", async () => {
     const engine = await servedMixed(taking);
     const listed = await engine.client.listed();
-    const refused = [errorClassOf(await engine.client.called("send_message", { account: "b", ...message("hi", { intentId: "k1" }) })), await owned(engine, "b", message("hi"), "k2"), errorClassOf(await engine.client.called("mixed_whoami", { account: "b" }))];
+    const refused = [errorClassOf(await engine.client.called("send_message", { account: "b", ...message("hi", { intentId: "k1" }) })), await owned(engine, "b", message("hi"), "k2"), ];
     const before = engine.site.requests().length;
+    const other = await engine.client.called("mixed_whoami", { account: "b" });
     const sent = await engine.client.called("send_message", { account: "a", ...message("hi", { intentId: "k3" }) });
     await engine.stop();
-    expect({ mixed: listed.filter((name) => name.startsWith("mixed_")), refused, before, sent: sent.result?.["structuredContent"], mutations: engine.site.mutations(), claims: await engine.claims(), warnings: engine.warnings() }).toEqual({
-      mixed: [],
-      refused: ["GrantDenied", { _tag: "GrantDenied" }, undefined],
+    expect({ others: listed.includes("mixed_whoami"), refused, before, other: errorClassOf(other) ?? "answered", sent: sent.result?.["structuredContent"], mutations: engine.site.mutations(), claims: await engine.claims(), warnings: engine.warnings() }).toEqual({
+      others: true,
+      refused: ["GrantDenied", { _tag: "GrantDenied" }],
       before: 0,
+      other: "answered",
       sent: { id: "c-1-m2" },
       mutations: 1,
-      claims: 1,
-      warnings: ["The recipe of mixed uses the tool name send_message of site. Its tools stay off."],
+      claims: 2,
+      warnings: ["The tool send_message of mixed stays off, because site has a tool with this name."],
     });
   });
 
@@ -1030,22 +1032,22 @@ describe("a recipe with a tool name that another integration holds", () => {
       refused: ["GrantDenied", { _tag: "GrantDenied" }],
       before: 0,
       read: expect.objectContaining({ id: "c-1" }),
-      whoami: false,
+      whoami: true,
       mutations: 0,
-      warnings: ["The recipe of site uses the tool name send_message of mixed. Its tools stay off."],
+      warnings: ["The tool send_message of site stays off, because mixed has a tool with this name."],
     });
   });
 
-  test("leaves the tool list of an open and of a new client when a new recipe takes the name in the running engine, and keeps the outcome of an earlier write", async () => {
+  test("loses this tool in the list of an open and of a new client when a new recipe takes the name in the running engine, and keeps the outcome of an earlier write", async () => {
     const engine = await servedMixed(recipeOf("mixed", "none"));
     const mixedIn = (listed: ReadonlyArray<string>) => listed.filter((name) => name.startsWith("mixed_"));
     const before = mixedIn(await engine.client.listed()).length;
     const written = await actionOver(engine.target, "tool call", { tool: "mixed_send_message", account: "b", input: message("hi"), intentId: "k0" });
     const sent = engine.site.requests().length;
     await engine.replace(taking, false);
-    for (const deadline = Date.now() + 5_000; Date.now() < deadline && mixedIn(await engine.client.listed()).length > 0; ) await Bun.sleep(10);
+    for (const deadline = Date.now() + 5_000; Date.now() < deadline && mixedIn(await engine.client.listed()).includes("mixed_get_conversation"); ) await Bun.sleep(10);
     const late = await mcpAt(engine.target, "default");
-    const after = { open: mixedIn(await engine.client.listed()), late: mixedIn(await late.listed()) };
+    const after = [mixedIn(await engine.client.listed()), mixedIn(await late.listed())].map((names) => [names.includes("mixed_get_conversation"), names.includes("mixed_whoami")]);
     const refused = await owned(engine, "b", message("hi"), "k1");
     const earlier = await actionOver(engine.target, "attempt show", { tool: "mixed_send_message", account: "b", intentId: "k0" });
     late.close();
@@ -1053,7 +1055,7 @@ describe("a recipe with a tool name that another integration holds", () => {
     expect({ before: before > 0, written: Result.isSuccess(written), after, refused, earlier: Result.getOrThrow(earlier), requests: engine.site.requests().length - sent }).toEqual({
       before: true,
       written: true,
-      after: { open: [], late: [] },
+      after: [[false, true], [false, true]],
       refused: { _tag: "GrantDenied" },
       earlier: expect.objectContaining({ state: "committed" }),
       requests: 0,
