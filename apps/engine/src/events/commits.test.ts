@@ -280,8 +280,9 @@ describe("a change whose caller leaves while an assistant does not confirm", () 
         const written = await until(() => isWritten(engine));
         const before = session.tags.includes(controlTags.stop);
         await Effect.runPromise(Fiber.interrupt(caller));
-        for (let round = 0; round < 2 && !session.tags.includes(controlTags.stop); round += 1) await until(async () => session.hasEnded() && session.tags.includes(controlTags.stop));
-        return { name, written, before, ended: session.hasEnded() && session.tags.includes(controlTags.stop), kept: await isWritten(engine), shown: (await endOf(engine)) !== undefined };
+        const isOver = async () => session.hasEnded() && session.tags.includes(controlTags.stop);
+        const ended = (await until(isOver)) || (await until(isOver));
+        return { name, written, before, ended, kept: await isWritten(engine), shown: (await endOf(engine)) !== undefined };
       }),
     );
     expect(seen).toEqual(steps.map(([name]) => ({ name, written: true, before: false, ended: true, kept: true, shown: name !== "client undo" })));
