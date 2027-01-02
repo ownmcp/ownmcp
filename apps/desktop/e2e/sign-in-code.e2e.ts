@@ -172,6 +172,55 @@ test.describe("a code that runs out", () => {
     await expires(page, 5);
   });
 
+  const inSight = (page: Page, seen: boolean) =>
+    page.evaluate((state) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, seen ? "visible" : "hidden");
+
+  test("while nobody sees the window is renewed once, when somebody looks again", async ({ page }) => {
+    await page.clock.install();
+    const { dialog, code } = await linking(page);
+    await inSight(page, false);
+    await move(page, { state: "expired", source: "provider" });
+    await expect(code).toHaveCount(0);
+    await expect(dialog).toHaveAccessibleName("Scan with WhatsApp");
+    await page.clock.runFor("08:00:00");
+    expect((await calls(page)).starts).toHaveLength(1);
+    await inSight(page, true);
+    await begun(page, 2);
+    await move(page, shows("two"));
+    await expect.poll(() => scanned(page)).toBe(contents.two);
+    await inSight(page, false);
+    await inSight(page, true);
+    await settle(page);
+    expect((await calls(page)).starts).toHaveLength(2);
+    await move(page, { state: "expired", source: "provider" });
+    await begun(page, 3);
+  });
+
+  test("while nobody sees the window leaves with its dialog", async ({ page }) => {
+    const { dialog, code } = await linking(page);
+    await inSight(page, false);
+    await move(page, { state: "expired", source: "provider" });
+    await expect(code).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await inSight(page, true);
+    await settle(page);
+    expect((await calls(page)).starts).toHaveLength(1);
+  });
+
+  test("goes on behind a window that nobody sees, and the scan connects the account", async ({ page }) => {
+    const { dialog } = await linking(page);
+    await inSight(page, false);
+    await move(page, { state: "checking", step: shows("one").step });
+    await expect(dialog).toHaveAccessibleName("Checking your sign-in");
+    await move(page, { state: "connected", account: "whatsapp-1" });
+    await expect(dialog).toHaveCount(0);
+    expect((await calls(page)).cancels).toEqual([]);
+  });
+
   test("before any code was there ends the sign-in", async ({ page }) => {
     const { first, dialog } = await open(page);
     await first.click();
@@ -434,6 +483,15 @@ test.describe("the phone number", () => {
       await next.click();
       await expect.poll(() => given(page)).toEqual([{ step: "number", values: { number: "+14155550132" } }]);
     });
+
+  test("ends with its time, and no new sign-in starts", async ({ page }) => {
+    const { dialog, field } = await entering(page);
+    await field.fill("+1 415 555 0132");
+    await move(page, { state: "expired", source: "engine" });
+    await expect(dialog).toHaveAccessibleName("Sign-in to WhatsApp did not finish");
+    await settle(page);
+    expect((await calls(page)).starts).toHaveLength(1);
+  });
 
   for (const [name, written, told] of [
     ["without a number", "", start],

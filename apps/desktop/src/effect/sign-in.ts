@@ -4,7 +4,7 @@ import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 import { LackBadge, StateBadge } from "./account-state.ts";
-import { add, cancel, catchUp, change, check, choose, codeOf, coolDown, enter, follow, give, hide, known as knowns, present, reading, rest, start, untilLoaded } from "./accounts.ts";
+import { add, cancel, catchUp, change, check, choose, codeOf, coolDown, enter, follow, give, hide, known as knowns, present, reading, renewOnceSeen, rest, start, untilLoaded } from "./accounts.ts";
 import { type CodeKind, CodeWell, isDrawable, kindOf, Shown } from "./code.ts";
 import { connectCopy, endText, endTitle, pauseWords } from "./connect-copy.ts";
 import { canTryAgain, checkBegun, coolsUntil, dismissed, holderOf, isRunning, isStepped, Known, lackBehind, nothingKnown, offersWay, pausesUntil, phaseOf, shown, shownLack, shownSignIn, type SignIn as Held, signInOf, Target, targetOf, wasLeft } from "./connecting.ts";
@@ -258,6 +258,7 @@ export const SignInNoDeps = Html.component({
     ...(isLoading(known.registry) ? [Subscription.make("loading", Stream.drain(Stream.fromEffect(untilLoaded)))] : []),
     ...(known.behind ? [Subscription.make("behind", Stream.drain(Stream.fromEffect(catchUp)))] : []),
     ...known.signIns.flatMap((held) => (held.attempt === null || phaseOf(held) === undefined ? [] : [Subscription.make("follow", held.attempt, (attempt) => Stream.drain(Stream.fromEffect(follow(attempt))))])),
+    ...known.signIns.flatMap((held) => (held.step._tag !== "Lapsed" ? [] : [Subscription.make("unseen", [held.integration, held.account ?? ""], ([integration, account]) => Stream.drain(Stream.fromEffect(renewOnceSeen({ integration, account: account === "" ? null : account }))))])),
     ...[...new Set(known.signIns.flatMap((held) => pausesUntil(held) ?? []))].map((until) => Subscription.make("pausing", until, (until) => Stream.drain(Stream.fromEffect(rest(until))))),
     ...known.signIns.flatMap((held) => (coolsUntil(held) === null ? [] : [Subscription.make("cooling", [held.integration, held.account ?? ""], ([integration, account]) => Stream.drain(Stream.fromEffect(coolDown({ integration, account: account === "" ? null : account }))))])),
   ],
@@ -392,7 +393,7 @@ export const SignInNoDeps = Html.component({
       const { step } = held;
       const withAccount = (text: string) => (label === null ? text : `${text} ${connectCopy.ofAccount(label)}`);
       const isLeft = wasLeft(held, step);
-      const isOpening = step._tag === "Starting" || step._tag === "Opening";
+      const isOpening = step._tag === "Starting" || step._tag === "Opening" || step._tag === "Lapsed";
       const current = step._tag === "Stepping" || step._tag === "Checking" ? step.step : undefined;
       const asked = current === undefined || isLeft || phone === null || phone.step !== current.id ? undefined : phoneField(current);
       const offer = step._tag === "Stepping" || isLeft || asked !== undefined ? current : undefined;

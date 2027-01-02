@@ -16,6 +16,7 @@ const Step = Schema.TaggedUnion({
   Waiting: { closesItself: Schema.Boolean, pause: Schema.NullOr(Schema.Struct({ until: Schema.Number, fromSite: Schema.Boolean, over: Schema.Boolean })) },
   Stepping: { step: Schema.toType(SignInStep), cutoff: Schema.toType(StepCutoff) },
   Checking: { step: Schema.optionalKey(Schema.toType(SignInStep)) },
+  Lapsed: {},
   Closed: { by: Schema.Literals(["window", "engine", "site", "caller"]) },
   Expired: {},
   Refused: {},
@@ -74,7 +75,7 @@ const same = (one: Target, other: Target) => one.integration === other.integrati
 
 export const targetOf = ({ integration, account }: Target): Target => ({ integration, account });
 
-export const isRunning = ({ step }: SignIn) => step._tag === "Starting" || step._tag === "Opening" || step._tag === "Waiting" || step._tag === "Stepping" || step._tag === "Checking";
+export const isRunning = ({ step }: SignIn) => step._tag === "Starting" || step._tag === "Opening" || step._tag === "Waiting" || step._tag === "Stepping" || step._tag === "Checking" || step._tag === "Lapsed";
 
 export const phaseOf = ({ step }: SignIn): Exclude<ConnectPhase, "step"> | undefined => (step._tag === "Opening" ? "opening" : step._tag === "Waiting" || step._tag === "Stepping" ? "waiting" : step._tag === "Checking" ? "checking" : undefined);
 
@@ -313,7 +314,7 @@ const pauseOf = ({ cooldown }: Extract<AccountConnectState, { readonly state: "w
   return { until, fromSite: cooldown.untilOrigin === "provider", over: before._tag === "Waiting" && before.pause?.until === until && before.pause.over };
 };
 
-export const followed = (known: Known, attempt: string, end: FollowEnd): Known => {
+export const followed = (known: Known, attempt: string, end: FollowEnd, isSeen = true): Known => {
   const held = known.signIns.find((one) => one.attempt === attempt);
   if (held === undefined || !isRunning(held)) return known;
   if (end._tag === "Failure") {
@@ -339,7 +340,8 @@ export const followed = (known: Known, attempt: string, end: FollowEnd): Known =
     case "cancelled":
       return answer.by === "caller" && !held.used ? gone(known, held, held.account) : ended(known, held, { _tag: "Closed", by: answer.by });
     case "expired":
-      return isShown(known, held) && hadStep(held) && held.chosenAt === null && held.renewals < mostRenewals ? renewed(known, held) : ended(known, held, { _tag: "Expired" });
+      if (!isShown(known, held) || !showedCode(held) || held.chosenAt !== null || held.renewals >= mostRenewals) return ended(known, held, { _tag: "Expired" });
+      return isSeen ? renewed(known, held) : changed(over(known, held), held, { attempt: null, step: { _tag: "Lapsed" }, unsent: null });
     case "refused":
       return ended(known, held, { _tag: "Refused" });
   }
@@ -355,13 +357,18 @@ export const wasLeft = ({ chosenAt }: SignIn, step: Step) => step._tag === "Chec
 
 const codedAt = (step: Step) => (step._tag === "Stepping" && step.step.kind === "display" ? step.step.place.destination : null);
 
-const hadStep = ({ step }: SignIn) => step._tag === "Stepping" || tookStep(step);
+const showedCode = ({ step }: SignIn) => codedAt(step) !== null || takesCode(step);
 
 const mostRenewals = 5;
 
 const renewed = (known: Known, held: SignIn): Known => {
   const began = known.begins + 1;
   return changed(over({ ...known, begins: began }, held), held, { attempt: null, step: { _tag: "Starting" }, began, unsent: null, renewals: held.renewals + 1 });
+};
+
+export const seenAgain = (known: Known, wanted: Target): Known => {
+  const held = signInOf(known, wanted);
+  return held?.step._tag === "Lapsed" ? renewed(known, held) : known;
 };
 
 export const answered = (known: Known, started: Started, answer: AccountConnectState): Known => {
@@ -401,6 +408,8 @@ export const chosen = (known: Known, attempt: string, step: StepId | null): Know
 };
 
 export const cancelling = (known: Known, wanted: Target): Known => {
+  const unseen = signInOf(known, wanted);
+  if (unseen?.step._tag === "Lapsed") return gone(known, unseen, unseen.account);
   const held = starting(known, wanted);
   return held === null ? known : changed(known, held, { cancelling: true });
 };

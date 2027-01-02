@@ -6,7 +6,7 @@ import { Command } from "effect/ui";
 import { rereads, waitingText } from "$lib/current.ts";
 import { allowEngineFront, engine, enginePhases, openedEngine, replyToStep, shownCode } from "$lib/shell.ts";
 import { listAccountsAndSignIns } from "./access/contract.ts";
-import { adding, answered, asked, begun, cancelling, checkEnded, chosen, cooled, coolsUntil, type FollowEnd, followed, hidden, isStepped, type Known, knownState, lacksIntegration, type Listed, noted, nothingKnown, onlyOffer, opensAtOnce, phaseOf, read, refused, rested, shownLack, shownSignIn, signInOf, type Started, startedBetween, type Target, told, tried, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
+import { adding, answered, asked, begun, cancelling, checkEnded, chosen, cooled, coolsUntil, type FollowEnd, followed, hidden, isStepped, type Known, knownState, lacksIntegration, type Listed, noted, nothingKnown, onlyOffer, opensAtOnce, phaseOf, read, refused, rested, seenAgain, shownLack, shownSignIn, signInOf, type Started, startedBetween, type Target, told, tried, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
 import { forgetEnded } from "./deletion-run.ts";
 import { isLoading } from "./integration-state.ts";
 import { takingTurn } from "./pages/reads.ts";
@@ -109,18 +109,31 @@ const noResult: CatalogError = { _tag: "ReceiptUnavailable" };
 
 const showsInList = (end: FollowEnd) => (end._tag === "Answer" ? end.answer.state === "connected" : end.error._tag === "ReceiptUnavailable" || end.error._tag === "AccountLimitReached" || lacksIntegration(end.error));
 
-const renewing = (attempt: string, end: FollowEnd) =>
-  SubscriptionRef.modify(store, (held) => {
-    const next = followed(held, attempt, end);
-    const over = held.signIns.find((one) => one.attempt === attempt);
-    return [over === undefined ? null : startedBetween(held, next, over), next] as const;
-  });
+const renewing = (wanted: (known: Known) => Target | null, next: (known: Known) => Known) =>
+  Effect.uninterruptible(
+    Effect.flatMap(
+      SubscriptionRef.modify(store, (held) => {
+        const [target, after] = [wanted(held), next(held)];
+        return [target === null ? null : startedBetween(held, after, target), after] as const;
+      }),
+      (renewal) => (renewal === null ? Effect.void : Effect.forkDetach(Effect.interruptible(begin(renewal)))),
+    ),
+  );
+
+const isSeen = () => document.visibilityState === "visible";
+
+const comesIntoView = Effect.suspend(() => (isSeen() ? Effect.void : Stream.runHead(Stream.filter(Stream.fromEventListener(document, "visibilitychange"), isSeen))));
+
+export const renewOnceSeen = (wanted: Target) => Effect.andThen(comesIntoView, renewing(() => wanted, (held) => seenAgain(held, wanted)));
 
 const arrived = (attempt: string, end: FollowEnd): Effect.Effect<void> =>
   Effect.gen(function* () {
     if (end._tag === "Answer" && end.answer.state === "connected" && end.answer.account !== undefined) yield* forgetEnded(end.answer.account);
     if (showsInList(end)) yield* Effect.ignore(readAccounts);
-    yield* Effect.uninterruptible(Effect.flatMap(renewing(attempt, end), (renewal) => (renewal === null ? Effect.void : Effect.forkDetach(Effect.interruptible(begin(renewal))))));
+    yield* renewing(
+      (held) => held.signIns.find((one) => one.attempt === attempt) ?? null,
+      (held) => followed(held, attempt, end, isSeen()),
+    );
   });
 
 const running = Stream.runHead(Stream.filter(enginePhases, (phase) => phase === "running"));
