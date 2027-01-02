@@ -32,7 +32,7 @@ export type Side = "before" | "after";
 
 export type OriginName = "origin" | "transport";
 
-export type LimitForm = "retry-after" | "bare";
+export type LimitForm = "retry-after" | "bare" | "text";
 
 type Limit = { readonly form: LimitForm; readonly lasting: number; until: number | undefined };
 

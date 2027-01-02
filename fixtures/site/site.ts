@@ -40,7 +40,7 @@ import {
 } from "./state.ts";
 import { openStream } from "./stream.ts";
 import { lacksVersion, mixedId, siteVersion, strictType, versionHeader } from "./strict.ts";
-import { lateSignIn, morePosts, movingButton, postList } from "./unsteady.ts";
+import { askedTooOften, lateSignIn, morePosts, movingButton, postList } from "./unsteady.ts";
 
 export type { FeedEvent, Gap, LiveConnection, LiveRoute, NewEvent, Place } from "./feed.ts";
 export { botTokens, gatewayEvent } from "./gateway.ts";
@@ -444,14 +444,20 @@ const startPage = document("Fixture site", "<h1>Fixture site</h1>");
 const guidePage = (title: string, section: string, file: string) =>
   Effect.sync(() => document(title, `<section id="${section}">${Bun.markdown.html(readFileSync(new URL(`../../docs/guides/${file}`, import.meta.url), "utf8"))}</section>`));
 
-const unlessLimited = (state: State, answer: Answer, refusal: Answer) =>
+const unlessLimited = (state: State, answer: Answer, refusal: Answer, telling: (text: string) => Answer) =>
   Effect.map(state.limited, (limit) => {
     if (limit === undefined) return answer;
+    if (limit.form === "text") return telling(askedTooOften(limit.seconds));
     const refused = HttpServerResponse.setStatus(refusal, 429);
     return limit.form === "retry-after" ? HttpServerResponse.setHeader(refused, "retry-after", String(limit.seconds)) : refused;
   });
 
-const morePostsFrom = (state: State, from: number | undefined) => (from === undefined ? Effect.succeed(failure(400, "invalid-page")) : unlessLimited(state, HttpServerResponse.jsonUnsafe(morePosts(from), { headers: uncached }), failure(429, "rate-limited")));
+const postsPage = (state: State) => unlessLimited(state, document("Posts", postList), document("Too many requests", "<h1>Too many requests</h1>"), (text) => document("Posts", `<h1>Posts</h1><p>${text}</p>`));
+
+const morePostsFrom = (state: State, from: number | undefined) =>
+  from === undefined
+    ? Effect.succeed(failure(400, "invalid-page"))
+    : unlessLimited(state, HttpServerResponse.jsonUnsafe(morePosts(from), { headers: uncached }), failure(429, "rate-limited"), (notice) => HttpServerResponse.jsonUnsafe({ posts: [], notice }, { headers: uncached }));
 
 const stepIn = (request: HttpServerRequest.HttpServerRequest) => count(located(request).searchParams.get("step"), 1, 1000) ?? 1;
 
@@ -645,7 +651,7 @@ const routes = (state: State, csrf: CsrfOptions, strict: boolean, secondOrigin: 
     HttpRouter.route("*", "/stalled/:name", counted(state, "stalled", (request) => stalled(state, request))),
     HttpRouter.route("GET", "/unsteady/button", counted(state, "page", () => Effect.succeed(document("Moving button", movingButton)))),
     HttpRouter.route("GET", "/unsteady/sign-in", counted(state, "page", (request) => Effect.map(state.session(request.cookies[sessionCookie]), (session) => document("Late sign-in", lateSignIn(stepIn(request), Option.isSome(session)))))),
-    HttpRouter.route("GET", "/unsteady/posts", counted(state, "page", () => unlessLimited(state, document("Posts", postList), document("Too many requests", "<h1>Too many requests</h1>")))),
+    HttpRouter.route("GET", "/unsteady/posts", counted(state, "page", () => postsPage(state))),
     HttpRouter.route("GET", "/unsteady/posts/more", counted(state, "limited", (request) => morePostsFrom(state, count(located(request).searchParams.get("from"), 0, 1000)))),
     HttpRouter.route("GET", "/obeying", counted(state, "page", () => Effect.succeed(obeyingPage))),
     HttpRouter.route("GET", "/open/seen", (request) => seen(state, request.cookies)),
