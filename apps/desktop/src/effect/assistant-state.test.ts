@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Registration } from "@ownmcp.dev/actions/clients";
 import { Unlisted } from "@ownmcp.dev/contracts/unlisted";
 import { DateTime } from "effect";
-import { clientOf, isListed, type ListedProfile, type Standing, standingOf, useLine, wayBack } from "./assistant-state.ts";
+import { clientOf, isListed, type ListedProfile, type Standing, silentLines, silentOf, standingOf, useLine, wayBack } from "./assistant-state.ts";
 
 const now = Date.UTC(2026, 11, 26, 12);
 
@@ -52,6 +52,16 @@ describe("what the list says about an assistant", () => {
   test("Codex counts as connected while one of its two programs has the entry", () => {
     const codex: ListedProfile = { id: "codex-cli", programs: ["codex-cli"], desktopControl: true };
     expect(standingOf(codex, [{ client: "codex-cli", registration: absent }, { client: "codex-desktop", registration: { state: "valid", profile: "codex-cli" } }])).toBe("waiting");
+  });
+
+  test.each([
+    ["undo", "/mnt/drive/codex/config.toml", "OwnMCP removes its entry there when /mnt/drive/codex answers again."],
+    ["connect", "\\\\server\\share\\codex\\config.toml", "OwnMCP checks the connection when \\\\server\\share\\codex answers again."],
+  ] as const)("a folder that does not answer is named while the %s waits for it", (waits, destination, next) => {
+    const codex: ListedProfile = { id: "codex-cli", programs: ["codex-cli"], desktopControl: true };
+    const silent = silentOf(codex, [{ client: "codex-cli", registration: { state: "not_answering", waits, destination } }]);
+    const lines = silent === null ? null : silentLines(codex, silent);
+    expect({ reason: lines?.reason, next: lines?.next.join("") }).toEqual({ reason: "The folder of Codex's settings does not answer", next });
   });
 
   test("a program that only a newer version of OwnMCP knows does not stand in for a known one", () => {

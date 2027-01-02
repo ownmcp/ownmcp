@@ -18,7 +18,7 @@ type Opened = WorkerProcess & { readonly dispose: () => void };
 
 const neededByWindows = ["SystemDrive", "SystemRoot", "windir"] as const;
 
-const environment = (): Readonly<Record<string, string>> =>
+export const bareEnvironment = (): Readonly<Record<string, string>> =>
   system !== "win32"
     ? {}
     : Object.fromEntries(
@@ -41,7 +41,7 @@ const killGroup = (pid: number) => {
 };
 
 const inGroup = async ({ executable, args, directory }: ProcessStart): Promise<Opened> => {
-  const child = Bun.spawn([executable, ...args], { cwd: directory, env: environment(), stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true });
+  const child = Bun.spawn([executable, ...args], { cwd: directory, env: bareEnvironment(), stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true });
   const output = child.stdout.getReader();
   let isGone = false;
   const exited = child.exited.then(() => {
@@ -69,7 +69,7 @@ const inGroup = async ({ executable, args, directory }: ProcessStart): Promise<O
 
 const inJob = async ({ executable, args, directory }: ProcessStart): Promise<Opened> => {
   const { launchInJob } = await import("@ownmcp.dev/browser/job");
-  const job = launchInJob({ executable, args, environment: environment(), pipes: "standard", directory });
+  const job = launchInJob({ executable, args, environment: bareEnvironment(), pipes: "standard", directory });
   const poll = <A>(attempt: () => A | undefined): Effect.Effect<A, PipeFailed> =>
     Effect.gen(function* () {
       for (;;) {
