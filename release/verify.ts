@@ -5,6 +5,7 @@ import { type BridgeLock, decodeLock } from "../apps/engine/src/bridge/lock.ts";
 import { appRoot, codeDirectoryOf, controlFields, type Entry, type Extractor, gunzip, latin1, limits, machineOf, type Payload, peOf, plistDict, sevenZip, unar, unpack, untar } from "./formats.ts";
 import { type Artifact, type Build, decodeManifest, type Manifest } from "./manifest.ts";
 import { minisignProblem, type PublicKey, publicKeyOf } from "./minisign.ts";
+import { listVersions, publishedAt } from "./public-suffixes.ts";
 import { isBridgeId } from "./registry/bridge-ids.ts";
 import { buildMarker, type Kind, kindsOf, type Requirement, type Required, required, updaterKinds } from "./targets.ts";
 
@@ -35,7 +36,17 @@ const fileOf = (payload: Payload, member: string) => {
   return entry?.type === "file" ? entry : undefined;
 };
 
-const payloadProblems = (payload: Payload, layout: Layout, build: Build, release: readonly Requirement[]): string[] => {
+const oldestListDays = 30;
+
+const listProblems = (engine: string, text: string, now: number): string[] => {
+  const [version, ...others] = new Set(text.match(listVersions));
+  if (version === undefined) return [`${engine} has no Public Suffix List.`];
+  if (others.length > 0) return [`${engine} has several Public Suffix Lists: ${[version, ...others].join(", ")}.`];
+  const days = Math.floor((now - publishedAt(version)) / 86_400_000);
+  return days > oldestListDays ? [`The Public Suffix List is ${days} days old. Run bun release/public-suffixes.ts and merge the change.`] : [];
+};
+
+const payloadProblems = (payload: Payload, layout: Layout, build: Build, release: readonly Requirement[], now: number): string[] => {
   const problems: string[] = [];
   for (const member of layout.executables) {
     const entry = fileOf(payload, member);
@@ -45,11 +56,13 @@ const payloadProblems = (payload: Payload, layout: Layout, build: Build, release
   }
   const engine = fileOf(payload, layout.engine);
   if (engine !== undefined) {
-    const markers = [...new Set(latin1(engine.bytes).match(markerPattern))];
+    const text = latin1(engine.bytes);
+    const markers = [...new Set(text.match(markerPattern))];
     const wanted = buildMarker(build.target, build.buildId);
     if (markers.length === 0) problems.push(`${layout.engine} embeds no build identity.`);
     else if (markers.length > 1) problems.push(`${layout.engine} embeds several build identities: ${markers.join(", ")}.`);
     else if (markers[0] !== wanted) problems.push(`${layout.engine} embeds ${markers[0]}, and the manifest requires ${wanted}.`);
+    problems.push(...listProblems(layout.engine, text, now));
   }
   const listed = new Map(build.inventory.map((item) => [item.member, item]));
   const demanded = new Map(release.map((item) => [item.member, item]));
@@ -99,7 +112,7 @@ const payloadProblems = (payload: Payload, layout: Layout, build: Build, release
 
 const appShell = "ownmcp-desktop";
 
-const appProblems = (payload: Payload, build: Build, artifact: Artifact, manifest: Manifest, release: readonly Requirement[]): string[] => {
+const appProblems = (payload: Payload, build: Build, artifact: Artifact, manifest: Manifest, release: readonly Requirement[], now: number): string[] => {
   const plist = fileOf(payload, "Contents/Info.plist");
   if (plist === undefined) return ["Contents/Info.plist is missing from the payload."];
   const fields = plistDict(Buffer.from(plist.bytes).toString("utf8"));
@@ -109,7 +122,7 @@ const appProblems = (payload: Payload, build: Build, artifact: Artifact, manifes
     ...(executable === appShell ? [] : [`CFBundleExecutable is ${JSON.stringify(executable ?? null)}, and the app must start Contents/MacOS/${appShell}.`]),
     ...compare("CFBundleShortVersionString", fields.get("CFBundleShortVersionString"), manifest.version),
     ...compare("CFBundleIdentifier", fields.get("CFBundleIdentifier"), build.identity),
-    ...payloadProblems(payload, layout, build, release),
+    ...payloadProblems(payload, layout, build, release, now),
   ];
   const native = artifact.signatures.native;
   const machO = (member: string, accepts: (machine: string) => boolean) => {
@@ -139,11 +152,11 @@ const appProblems = (payload: Payload, build: Build, artifact: Artifact, manifes
   return problems;
 };
 
-export type Tools = { readonly extractor: Extractor; readonly required: Required; readonly expanded: number };
+export type Tools = { readonly extractor: Extractor; readonly required: Required; readonly expanded: number; readonly now: () => number };
 
 class NotOneApp extends Error {}
 
-export type Unpacking = Omit<Tools, "required">;
+export type Unpacking = Omit<Tools, "required" | "now">;
 
 export const payloadsOf = ({ extractor, expanded }: Unpacking): Record<Kind, (file: string, bytes: Uint8Array) => Payload> => ({
   dmg: (file) => unpack(extractor, file, { include: ["*/*.app"], root: appRoot, sizes: true }, expanded),
@@ -161,16 +174,16 @@ export const payloadsOf = ({ extractor, expanded }: Unpacking): Record<Kind, (fi
 type Inspection = { readonly problems: readonly string[]; readonly payload?: Payload };
 type Inspect = (file: string, bytes: Uint8Array, build: Build, artifact: Artifact, manifest: Manifest) => Inspection;
 
-const inspectors = ({ extractor, required: release, expanded }: Tools, payloads = payloadsOf({ extractor, expanded })): Record<Kind, Inspect> => ({
+const inspectors = ({ extractor, required: release, expanded, now }: Tools, payloads = payloadsOf({ extractor, expanded })): Record<Kind, Inspect> => ({
   dmg: (file, bytes, build, artifact, manifest) => {
     if (latin1(bytes, bytes.length - 512, 4) !== "koly") return { problems: ["the file is no UDIF disk image."] };
     const payload = payloads.dmg(file, bytes);
-    return { problems: appProblems(payload, build, artifact, manifest, release[build.target]), payload };
+    return { problems: appProblems(payload, build, artifact, manifest, release[build.target], now()), payload };
   },
   app: (file, bytes, build, artifact, manifest) => {
     try {
       const payload = payloads.app(file, bytes);
-      return { problems: appProblems(payload, build, artifact, manifest, release[build.target]), payload };
+      return { problems: appProblems(payload, build, artifact, manifest, release[build.target], now()), payload };
     } catch (error) {
       if (error instanceof NotOneApp) return { problems: ["the archive does not hold exactly one .app bundle."] };
       throw error;
@@ -185,7 +198,7 @@ const inspectors = ({ extractor, required: release, expanded }: Tools, payloads 
         ...compare("ProductVersion", pe.strings.get("ProductVersion"), manifest.version),
         ...compare("ProductName", pe.strings.get("ProductName"), build.identity),
         ...(pe.authenticode ? ["the setup carries an Authenticode signature that the manifest does not record."] : []),
-        ...payloadProblems(payload, layoutOf("ownmcp-new/", "ownmcp-desktop", ".exe", "pe/x86_64"), build, release[build.target]),
+        ...payloadProblems(payload, layoutOf("ownmcp-new/", "ownmcp-desktop", ".exe", "pe/x86_64"), build, release[build.target], now()),
       ],
     };
   },
@@ -201,7 +214,7 @@ const inspectors = ({ extractor, required: release, expanded }: Tools, payloads 
         ...compare("Package", fields.get("package"), build.identity),
         ...compare("Version", fields.get("version"), manifest.version),
         ...compare("Architecture", fields.get("architecture"), "amd64"),
-        ...payloadProblems(payload, layoutOf("usr/bin/", "ownmcp-desktop", "", "elf/x86_64"), build, release[build.target]),
+        ...payloadProblems(payload, layoutOf("usr/bin/", "ownmcp-desktop", "", "elf/x86_64"), build, release[build.target], now()),
       ],
     };
   },
@@ -309,7 +322,7 @@ const feedProblems = (manifest: Manifest, name: string, text: string, signatures
   return problems;
 };
 
-export const production: Tools = { extractor: sevenZip, required, expanded: limits.expanded };
+export const production: Tools = { extractor: sevenZip, required, expanded: limits.expanded, now: Date.now };
 
 export const verify = async (staging: string, manifestFile: string, tools: Tools = production): Promise<readonly string[]> => {
   const decoded = decodeManifest(await Bun.file(manifestFile).text());

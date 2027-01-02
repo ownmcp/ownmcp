@@ -377,8 +377,10 @@ describe.concurrent("a wrong bridge fails", () => {
   test("if one of its connections stays open", async () => {
     const leaking = candidateWith({
       connect: (host, checkpoints) => {
-        const socket = host.webSocket(`${socketOrigin}/socket`, { headers: { [clientHeader]: "1" } });
-        const isOpen = Effect.promise(() => new Promise<void>((resolve) => socket.addEventListener("open", () => resolve())));
+        const isOpen = Effect.promise(async () => {
+          const socket = await host.webSocket(`${socketOrigin}/socket`, { headers: { [clientHeader]: "1" } });
+          await new Promise<void>((resolve) => socket.addEventListener("open", () => resolve()));
+        });
         return Effect.andThen(isOpen, chatBridge.connect(host, checkpoints));
       },
     });
@@ -673,8 +675,8 @@ describe.concurrent("a right bridge passes", () => {
   test("if it takes the end of a token at once and renews beside its events", async () => {
     const beside = candidateWith({
       connect: (host, checkpoints) => {
-        const webSocket: typeof host.webSocket = (...address) => {
-          const socket = host.webSocket(...address);
+        const webSocket: typeof host.webSocket = async (...address) => {
+          const socket = await host.webSocket(...address);
           socket.addEventListener("message", ({ data }) => {
             const { number, happening } = JSON.parse(String(data));
             if (happening?._tag === "TokenEnds") socket.send(JSON.stringify({ took: number }));
@@ -695,11 +697,13 @@ describe.concurrent("a right bridge passes", () => {
     const strict = candidateWith({
       connect: (host, checkpoints) =>
         Effect.gen(function* () {
-          const answer = yield* Effect.exit(Effect.tryPromise(() => new Promise<void>((resolve, reject) => {
-            const socket = host.webSocket(`${socketOrigin}/socket`, { headers: { [clientHeader]: "1" } });
-            socket.addEventListener("open", () => (socket.close(), resolve()));
-            socket.addEventListener("error", () => reject(new Error("away")));
-          })));
+          const answer = yield* Effect.exit(Effect.tryPromise(async () => {
+            const socket = await host.webSocket(`${socketOrigin}/socket`, { headers: { [clientHeader]: "1" } });
+            await new Promise<void>((resolve, reject) => {
+              socket.addEventListener("open", () => (socket.close(), resolve()));
+              socket.addEventListener("error", () => reject(new Error("away")));
+            });
+          }));
           if (Exit.isFailure(answer)) return yield* new ChatError.ChatError({ platform: "invented", op: "connect", reason: new ChatError.PlatformUnavailable({ retry: "retry" }) });
           return yield* chatBridge.connect(host, checkpoints);
         }),

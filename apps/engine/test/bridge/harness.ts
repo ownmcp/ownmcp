@@ -61,9 +61,10 @@ const networkOver = ({ capabilities }: Bridge, reach: Reach, site: SiteAddress |
       address = next.href;
     }
   };
-  const webSocket = (address: string, { protocols, headers }: WebSocketOptions = {}) => {
+  const webSocket = async (address: string, { protocols, headers, signal }: WebSocketOptions = {}) => {
     asked += 1;
     const url = pass("GET", address);
+    signal?.throwIfAborted();
     return new WebSocket(reach(url), { headers: Object.fromEntries(headersOf(headers, url.host)), ...(protocols === undefined ? {} : { protocols: [...protocols] }) });
   };
   const traffic: Traffic = { refused, asked: () => asked };

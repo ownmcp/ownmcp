@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { field } from "../github.ts";
+import { listPath } from "../../release/public-suffixes.ts";
 import { files, writeVersion } from "./version.ts";
 
 const root = path.join(import.meta.dir, "..", "..");
@@ -42,10 +43,10 @@ test.each(["\n", "\r\n"])("a release has one version in every manifest and lockf
   ]);
 });
 
-test("the release pull request may change every file that gets the version", async () => {
+test("the release pull request may change the list of shared names and every file that gets the version", async () => {
   const workflow: unknown = Bun.YAML.parse(await Bun.file(path.join(root, ".github/workflows/release-pr.yml")).text());
   const listed = field(field(field(field(workflow, "jobs"), "release_pr"), "with"), "release-files");
-  expect(String(listed).trim().split("\n").toSorted()).toEqual(Object.keys(files).toSorted());
+  expect(String(listed).trim().split("\n").toSorted()).toEqual([listPath, ...Object.keys(files)].toSorted());
 });
 
 test.each(["", "1.2", "v1.2.3", "1.2.3-rc.1"])("the version %j is refused", (version) => {
