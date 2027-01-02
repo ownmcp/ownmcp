@@ -24,22 +24,37 @@ const chargesIn = ({ operations, pages = {}, presses = {} }: RecipeDocument) => 
 
 type Charged = ReturnType<typeof chargesIn>[number];
 
-const segmentsOf = (path: string) => path.replace(/\/$/u, "").split("/").map((segment) => (segment.includes("{") ? undefined : Result.getOrElse(Result.try(() => decodeURIComponent(segment)), () => segment)));
+const decoded = (text: string) => Result.getOrElse(Result.try(() => decodeURIComponent(text)), () => text);
+
+const spelledIn = (path: string) => path.replace(/\/$/u, "").split("/").map((segment) => (segment.includes("{") ? undefined : decoded(segment)));
+
+const slot = "\0";
+
+const servedIn = (path: string) =>
+  path
+    .replaceAll(/\{[^{}]*\}/gu, slot)
+    .split("/")
+    .flatMap((segment) => decoded(segment).split(/[\\/]/u))
+    .map((segment) => segment.replace(/;.*$/su, "").toLowerCase())
+    .filter((segment) => segment !== "")
+    .map((segment) => (segment.includes(slot) ? undefined : segment));
 
 export type ChangingRequest = readonly [kind: string, origin: string, path: string];
 
-const fits = ([, origin, path]: ChangingRequest, [, otherOrigin, otherPath]: ChangingRequest, areAlike: (segment: string | undefined, other: string | undefined) => boolean) => {
-  const [segments, others] = [segmentsOf(path), segmentsOf(otherPath)];
+type Segments = ReadonlyArray<string | undefined>;
+
+const fits = ([, origin, path]: ChangingRequest, [, otherOrigin, otherPath]: ChangingRequest, segmentsIn: (path: string) => Segments, areAlike: (segment: string | undefined, other: string | undefined) => boolean) => {
+  const [segments, others] = [segmentsIn(path), segmentsIn(otherPath)];
   return (normalizeOrigin(origin) ?? origin) === (normalizeOrigin(otherOrigin) ?? otherOrigin) && segments.length === others.length && segments.every((segment, index) => areAlike(segment, others[index]));
 };
 
-const meets = (one: ChangingRequest, other: ChangingRequest) => fits(one, other, (segment, met) => segment === undefined || met === undefined || segment === met);
+const meets = (one: ChangingRequest, other: ChangingRequest) => fits(one, other, servedIn, (segment, met) => segment === undefined || met === undefined || segment === met);
 
 const opens = ([kind]: ChangingRequest) => kind === "GET" || kind === "page";
 
 const reaches = (one: ChangingRequest, other: ChangingRequest) => (one[0] === other[0] || (opens(other) && (opens(one) || one[0] === "press"))) && meets(one, other);
 
-const isSameAddress = (one: ChangingRequest, other: ChangingRequest) => one[0] === other[0] && fits(one, other, (segment, met) => segment === met);
+const isSameAddress = (one: ChangingRequest, other: ChangingRequest) => one[0] === other[0] && fits(one, other, spelledIn, (segment, met) => segment === met);
 
 const isSameRequest = (one: Charged, other: Charged) => one.request === other.request && isSameAddress(one.address, other.address);
 
@@ -75,8 +90,10 @@ export type Above = { readonly at: ReadonlyArray<string>; readonly why: "more" |
 
 const more = (...at: ReadonlyArray<string>): Above => ({ at, why: "more" });
 
-const isForReads = (released: ReadonlyArray<Charged>, name: string) => {
+const isForReads = (released: ReadonlyArray<Charged>, { classes }: Limits, name: string) => {
   const users = released.filter(({ charge }) => charge.class === name);
+  const limit = own(classes, name);
+  if (name === "change" && limit !== undefined && !isLooser(limit, standardLimits.classes["change"])) return false;
   return users.length === 0 ? name === "read" : users.every(({ writes }) => !writes);
 };
 
@@ -86,7 +103,7 @@ export const limitsAbove = (document: RecipeDocument, released?: RecipeDocument)
   const charges = released === undefined ? [] : chargesIn(released);
   const checks = changingChecks(document, released);
   const above = (charged: Charged): Above["why"] | undefined => {
-    const isForChanges = classesOf(charged).some((name) => !isForReads(charges, name));
+    const isForChanges = classesOf(charged).some((name) => !isForReads(charges, limits, name));
     if (checks.includes(originOf(charged)) && !isForChanges) return "check";
     const equal = charges.filter((other) => isSameRequest(charged, other));
     if (equal.length > 0) {
