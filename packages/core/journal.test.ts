@@ -561,6 +561,26 @@ describe("the record of a deleted account", () => {
     });
   });
 
+  test("knows the time of its last write that may have arrived, for that account and that caller alone", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const admission = write("one");
+          const id = yield* arrived(journal, admission);
+          yield* arrived(journal, write("one", { account: "account-b" }));
+          yield* journal.release((yield* journal.admit(budgetOf(), write("one", { account: "account-c" }))).claim.id, "platformRefused");
+          yield* arrived(journal, write("two", { account: "account-c" }), undefined, { outcome: "rejected", retry: "as_is" });
+          const asked = (account: string, scope = admission.scope) => journal.emptiedAt(account, scope);
+          const before = yield* asked("account-a");
+          yield* journal.forget(["account-a", "account-c"]);
+          const settled = (yield* journal.writesOf({ limit: 5 })).writes.find(({ attemptId }) => attemptId === id)?.settledAt;
+          return { before, known: settled !== undefined && settled !== null, same: (yield* asked("account-a")) === settled, others: [yield* asked("account-b"), yield* asked("account-a", "stdio/other"), yield* asked("account-c")] };
+        }), fresh),
+      );
+      expect(seen).toEqual({ before: undefined, known: true, same: true, others: [undefined, undefined, undefined] });
+    });
+  });
+
   test("keeps the fence of a write that is still on its way until it ends, then has nothing of it", async () => {
     await scratch(async (file) => {
       const seen = await runAt(

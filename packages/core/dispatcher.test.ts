@@ -3254,6 +3254,7 @@ const attemptsIn = (journal: Journal): AttemptJournal => ({
   find: () => Effect.succeedNone,
   list: () => Effect.succeed([]),
   renewedAt: Effect.succeed(undefined),
+  emptiedAt: () => Effect.succeed(undefined),
   resolve: (scope, attemptId) =>
     Effect.flatMap(Effect.orDie(journal.attemptInScope(scope, attemptId)), (row) =>
       Option.match(row, {
