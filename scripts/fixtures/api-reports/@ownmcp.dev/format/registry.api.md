@@ -84,6 +84,16 @@ export const Registry: Schema.Struct<{
         readonly name: Schema.NonEmptyString;
         readonly logo: Schema.String;
         readonly recipe: Schema.String;
+        readonly source: Schema.optionalKey<Schema.Struct<{
+            readonly repository: Schema.String;
+            readonly commit: Schema.String;
+        }>>;
+        readonly readme: Schema.optionalKey<Schema.String>;
+        readonly files: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+            readonly path: Schema.String;
+            readonly length: Schema.Int;
+            readonly sha256: Schema.String;
+        }>>>;
     }>>;
     readonly withdrawn: Schema.$Array<Schema.Struct<{
         readonly reason: Schema.NonEmptyString;
@@ -104,6 +114,16 @@ export const RegistryEntry: Schema.Struct<{
     readonly name: Schema.NonEmptyString;
     readonly logo: Schema.String;
     readonly recipe: Schema.String;
+    readonly source: Schema.optionalKey<Schema.Struct<{
+        readonly repository: Schema.String;
+        readonly commit: Schema.String;
+    }>>;
+    readonly readme: Schema.optionalKey<Schema.String>;
+    readonly files: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly path: Schema.String;
+        readonly length: Schema.Int;
+        readonly sha256: Schema.String;
+    }>>>;
 }>;
 
 // @public (undocumented)
@@ -119,7 +139,17 @@ export const registryFormat = 1;
 export const registryLine = 1;
 
 // @public (undocumented)
-export const registrySizeLimit = 4000000;
+export const registrySizeLimit = 32000000;
+
+// @public (undocumented)
+export const ReleasedFile: Schema.Struct<{
+    readonly path: Schema.String;
+    readonly length: Schema.Int;
+    readonly sha256: Schema.String;
+}>;
+
+// @public (undocumented)
+export type ReleasedFile = typeof ReleasedFile.Type;
 
 // @public (undocumented)
 export interface SavedSignIn {

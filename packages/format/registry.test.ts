@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Result, Schema } from "effect";
+import { readmeSizeLimit } from "./directory.ts";
 import { type CompiledRecipe, validateRecipe } from "./document.ts";
 import { answerDigest, compareVersions, nameCheck, RecipeVersion, type Registry, registrySizeLimit, signInCheck, signInDigest, validateRegistry, withdrawnBy } from "./registry.ts";
 
@@ -70,11 +71,18 @@ describe("validateRegistry", () => {
     });
   });
 
-  test("reads a file of 4,000,000 bytes and refuses a larger one by its size", () => {
+  test("reads a file of 32,000,000 bytes and refuses a larger one by its size", () => {
     const sized = (size: number) => new TextEncoder().encode(JSON.stringify(registry).padEnd(size));
     const reasons = (size: number) => Result.match(validateRegistry(sized(size)), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ reason }) => reason) });
-    expect({ atLimit: reasons(registrySizeLimit), above: reasons(registrySizeLimit + 1) }).toEqual({ atLimit: [], above: ["the registry has 4000001 bytes, above the limit of 4000000 bytes"] });
+    expect({ atLimit: reasons(registrySizeLimit), above: reasons(registrySizeLimit + 1) }).toEqual({ atLimit: [], above: ["the registry has 32000001 bytes, above the limit of 32000000 bytes"] });
   });
+});
+
+test("200 recipes of 59 KB, each with the longest README, fit into one registry", () => {
+  const readme = "A line with \"quotes\".\n".repeat(3_000).slice(0, readmeSizeLimit);
+  const recipes = Array.from({ length: 200 }, (_, at) => ({ ...entry, id: `site-${at}`, recipe: source.padEnd(59_000), readme }));
+  const read = Result.getOrThrow(validateRegistry(encode({ ...registry, recipes })));
+  expect({ recipes: read.recipes.length, whole: read.recipes.every((held) => held.readme === readme) }).toEqual({ recipes: 200, whole: true });
 });
 
 describe("versions", () => {

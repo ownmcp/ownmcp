@@ -18,6 +18,7 @@
     "./json": "./json.ts",
     "./profile": "./profile.ts",
     "./registry": "./registry.ts",
+    "./release": "./release.ts",
     "./replay": "./replay.ts",
     "./request": "./request.ts",
     "./route": "./route.ts",
