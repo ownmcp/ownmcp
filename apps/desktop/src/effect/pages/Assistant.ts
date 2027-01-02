@@ -6,6 +6,7 @@ import { defaultProfile } from "@ownmcp.dev/contracts/profile";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
 import { engine } from "$lib/shell.ts";
 import { firstTurn, Turn } from "$lib/turn.ts";
 import { Holder, integrationHref } from "../access/contract.ts";
@@ -262,7 +263,7 @@ export const AssistantNoDeps = Html.component({
         )
       : null;
     const reason = shown === null ? undefined : lost(shown);
-    const noticeOf = (key: string, line: string, more: ReadonlyArray<string | Html.Element>, action: Html.Element | null = null) =>
+    const noticeOf = (key: string, line: string, more: ReadonlyArray<View.Input<typeof AssistantMessage.Type>>, action: View.Input<typeof AssistantMessage.Type> = null) =>
       h.div.key(key).attrs({ role: "alert", "data-part": key }).class("flex items-center gap-3 rounded-[10px] border px-4 py-3").children(
         h.span.class("self-start pt-0.5").children(Icon(h, AlertCircleIcon, { class: "size-4 shrink-0" })),
         h.div.class("flex min-w-0 grow flex-col").children(
