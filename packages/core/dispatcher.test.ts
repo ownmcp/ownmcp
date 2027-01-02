@@ -2750,7 +2750,7 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
     });
   });
 
-  test("a repeat of a repeatOf that was refused learns that the first attempt was refused", async () => {
+  test("a repeatOf sends until one copy arrives, so a refused one leaves it open and the next one ends it", async () => {
     const onPurpose = await fresh((journal) =>
       Effect.gen(function* () {
         const origin = makeOrigin(site(({ effect }) => (effect === "write" && origin.mutations() === 2 ? denied403 : undefined)));
@@ -2758,11 +2758,10 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
         yield* call({ text: "hello" });
         const [claim] = yield* Effect.orDie(journal.claims);
         const again = { text: "hello", repeatOf: claim?.id ?? "" };
-        yield* call(again);
-        return { second: yield* call(again), mutations: origin.mutations() };
+        return { refused: yield* call(again), next: yield* call(again), last: yield* call(again), mutations: origin.mutations() };
       }),
     );
-    expect(onPurpose).toEqual({ second: attemptRejected, mutations: 2 });
+    expect(onPurpose).toEqual({ refused: requestDenied, next: { result: { text: "sent" } }, last: { result: expect.objectContaining({ outcome: "committed" }) }, mutations: 3 });
   });
 });
 
