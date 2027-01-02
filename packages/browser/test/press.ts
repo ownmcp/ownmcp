@@ -313,6 +313,7 @@ const served = (pages: Readonly<Record<string, string>>, visit: Partial<PressVis
                 }
                 if (pages["/"] === undefined || pathname === "/held") await new Promise((resolve) => request.signal.addEventListener("abort", resolve));
                 if (pathname === "/stream") return new Response(new ReadableStream({ start: (stream) => stream.enqueue(": open\n\n") }), { headers: { "content-type": "text/event-stream" } });
+                if (pathname === "/late") return new Response(new ReadableStream({ start: async (stream) => { stream.enqueue("Clo"); await Bun.sleep(2_000); stream.enqueue("sed"); stream.close(); } }));
                 return request.method === "POST" ? new Response() : new Response(pages[pathname] ?? pages["/"], { headers: { "content-type": "text/html" } });
               },
             }),
@@ -464,8 +465,16 @@ describe("a page with a row", () => {
     expect(await served({ "/": tracker(`<script>fetch("/held")</script>`) })).toEqual(["unread", []]);
   }, 60_000);
 
-  test("is pressed while its site sends it events", async () => {
-    expect(await served({ "/": tracker(`<script>new EventSource("/stream")</script>`) })).toEqual(["done", ["/menu", "/archived"]]);
+  test.each([
+    ["sends it events", `new EventSource("/stream")`],
+    ["never ends a reply", `fetch("/stream").then((reply) => reply.text())`],
+  ])("is pressed while its site %s", async (_, script) => {
+    expect(await served({ "/": tracker(`<script>${script}</script>`) })).toEqual(["done", ["/menu", "/archived"]]);
+  }, 60_000);
+
+  test("is looked at only once a reply that takes 2 s has ended", async () => {
+    const press: Press = { ...archives, ends: [{ select: "main p", text: ["Closed"], state: "closed" }] };
+    expect(await served({ "/": tracker(`<script>fetch("/late").then((reply) => reply.text()).then((text) => document.querySelector("main").insertAdjacentHTML("beforeend", "<p>" + text + "</p>"))</script>`) }, { press })).toEqual(["closed", []]);
   }, 60_000);
 
   test("gives the state that it shows, and is never pressed", async () => {

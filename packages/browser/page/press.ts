@@ -121,7 +121,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
       const seen = yield* look(wanted);
       const now = yield* Clock.currentTimeMillis;
       const shape = JSON.stringify(seen);
-      if (seen === undefined || !seen.answer.loaded || activity.asking(seen.loaderId, undefined) || shape !== before || !isReady(seen.answer)) since = now;
+      if (seen === undefined || !seen.answer.loaded || activity.asking(seen.loaderId, undefined, now) || shape !== before || !isReady(seen.answer)) since = now;
       before = shape;
       if (seen !== undefined && isAccepted) yield* onCourse(seen.loaderId, seen.answer.standing);
       yield* inTime(notAfter);

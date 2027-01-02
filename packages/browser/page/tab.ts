@@ -53,7 +53,7 @@ export const openedTab = (generation: Generation, { account, origin, create, pre
       Effect.forever(
         Effect.gen(function* () {
           const event = yield* PubSub.take(events);
-          activity.hears(event);
+          activity.hears(event, yield* Clock.currentTimeMillis);
           if (event.sessionId !== session.id) return;
           if (event.method === "Inspector.targetCrashed") yield* Deferred.succeed(crashed, undefined);
           if (event.method === "Page.javascriptDialogOpening" && isDialog(event.params)) yield* Effect.forkScoped(Effect.ignore(session.send("Page.handleJavaScriptDialog", { accept: event.params.type === "beforeunload" })));

@@ -16,15 +16,17 @@ export type Refusal = Answer & { readonly landing: string };
 
 const cards: ReadonlySet<string> = new Set(["EventSource", "Fetch", "XHR"]);
 
+const answersWithin = 3_000;
+
 const throttling: ReadonlySet<number> = new Set([429, 999]);
 
 const sameOrigin = (url: string, origin: string) => URL.parse(url)?.origin === origin;
 
 export type Activity = {
-  readonly hears: (event: Event) => void;
+  readonly hears: (event: Event, now: number) => void;
   readonly answered: (loaderId: string) => boolean;
   readonly busy: (loaderId: string, needed: Page["needed"]) => boolean;
-  readonly asking: (loaderId: string, needed: Page["needed"]) => boolean;
+  readonly asking: (loaderId: string, needed: Page["needed"], now: number) => boolean;
   readonly failed: (loaderId: string, needed: Page["needed"]) => boolean;
   readonly unanswered: () => boolean;
   readonly refusal: (loaderId: string) => Refusal | undefined;
@@ -46,11 +48,11 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
   const delivered = new Set<string>();
   const sourceOf = ({ loaderId, address }: Request) => `${loaderId} ${URL.parse(address)?.origin}`;
   const finished = new Set<string>();
-  const streaming = new Set<string>();
+  const answeredAt = new Map<string, number>();
   const brings = ({ address }: Request, needed: NonNullable<Page["needed"]>) => landsOn({ landing: needed }, address, URL.parse(address)?.pathname ?? "");
   const holds = (loaderId: string, needed: Page["needed"]) => (request: Request) => request.loaderId === loaderId && (needed === undefined || request.type === "Script" || brings(request, needed));
   return {
-    hears: ({ method, params, sessionId: from }) => {
+    hears: ({ method, params, sessionId: from }, now) => {
       if (from !== sessionId) return;
       if (method === "Network.requestWillBeSent" && isSent(params)) {
         const { requestId, loaderId, type, request } = params;
@@ -66,7 +68,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
       if (method === "Network.responseReceived" && isAnswered(params)) {
         const { requestId, loaderId, type, response } = params;
         unanswered.delete(requestId);
-        if (type === "EventSource") streaming.add(requestId);
+        answeredAt.set(requestId, type === "EventSource" ? Number.NEGATIVE_INFINITY : now);
         const answer = { status: response.status, headers: Object.fromEntries(Object.entries(response.headers).map(([name, value]) => [name.toLowerCase(), value])) };
         if (type === "Document" && params.frameId === frameId) {
           documents.set(loaderId, response.url);
@@ -95,7 +97,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
     },
     answered: (loaderId) => documents.has(loaderId),
     busy: (loaderId, needed) => [...waiting.values()].some(holds(loaderId, needed)),
-    asking: (loaderId, needed) => [...waiting].some(([requestId, request]) => !streaming.has(requestId) && holds(loaderId, needed)(request)),
+    asking: (loaderId, needed, now) => [...waiting].some(([requestId, request]) => now - (answeredAt.get(requestId) ?? now) <= answersWithin && holds(loaderId, needed)(request)),
     failed: (loaderId, needed) => [...failures.values()].some((request) => request.loaderId === loaderId && (needed === undefined ? sameOrigin(request.address, origin) || delivered.has(sourceOf(request)) : request.type !== "Script" && brings(request, needed))),
     unanswered: () => unanswered.size > 0,
     refusal: (loaderId) => {
