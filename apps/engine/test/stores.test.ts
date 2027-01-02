@@ -21,7 +21,7 @@ import { Unicode, UnicodeUnavailable } from "@ownmcp.dev/mirror/unicode";
 import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, type Schema, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { always, granted, limitsOf, session, site, writeBinding } from "../../../packages/core/test/dispatch.ts";
-import { budgetOf, writeOf } from "../../../packages/core/test/journal-store.ts";
+import { budgetOf, sealed, writeOf } from "../../../packages/core/test/journal-store.ts";
 import { makeOrigin } from "../../../packages/core/test/origin.ts";
 import { type Enrolled, Installed, layerAccounts } from "../src/accounts.ts";
 import { actionTools, platformToolOf } from "../src/actions.ts";
@@ -527,7 +527,7 @@ test("the log text of a full journal and of a journal without a table tells whic
           Effect.gen(function* () {
             const sql = yield* stores.journal(journalFile(root), "retained");
             yield* sql.unsafe(statement);
-            const journal = makeJournal(sql);
+            const journal = makeJournal(sql, { sealed });
             const failed = yield* Effect.exit(Effect.forEach(Array.from({ length: 200 }, (_, index) => `i-${index}`), (intent) => Effect.flatMap(claimed(journal, intent), (id) => journal.handoff(id, Effect.void))));
             return traceOf(errorOf(failed));
           }),

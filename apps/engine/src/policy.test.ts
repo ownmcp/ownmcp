@@ -16,7 +16,7 @@ import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { layerZones } from "../../../packages/core/schedule.ts";
 import { always, fixture, jsonRole, limitsOf, send, session, site, writeBinding } from "../../../packages/core/test/dispatch.ts";
-import { runAt, start, withSql } from "../../../packages/core/test/journal-store.ts";
+import { runAt, sealed, start, withSql } from "../../../packages/core/test/journal-store.ts";
 import { makeOrigin } from "../../../packages/core/test/origin.ts";
 import { siteRecipeWith, storedPeople } from "../test/edited-recipe.ts";
 import { scratch } from "../test/harness.ts";
@@ -121,7 +121,7 @@ const policed = <A, E>(setup: Setup, use: (stage: Stage) => Effect.Effect<A, E, 
       (sql) =>
         Effect.gen(function* () {
           yield* regranted(opened);
-          const journal = makeJournal(sql);
+          const journal = makeJournal(sql, { sealed });
           const origin = makeOrigin(site());
           const events: Array<readonly [string, number]> = [];
           const note: Note = (label) => Effect.flatMap(since, (at) => Effect.sync(() => void events.push([label, at])));

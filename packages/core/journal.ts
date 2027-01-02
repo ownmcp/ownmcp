@@ -15,7 +15,7 @@ export const renewalHold = 3_600_000;
 
 const longestWindow = 7 * 86_400_000;
 
-export const unclearSpan = 30 * 86_400_000;
+export const sealedSpan = 30 * 86_400_000;
 
 export type StoredAttempt = AttemptRecord | { readonly state: "incomplete" };
 
@@ -185,6 +185,7 @@ export const journalMigrations = {
     yield* sql`CREATE TABLE held_send (attempt TEXT NOT NULL REFERENCES claim (id), scope TEXT NOT NULL, intent TEXT NOT NULL, asked_at INTEGER, PRIMARY KEY (attempt, scope, intent))`;
     yield* sql`CREATE INDEX held_send_intent ON held_send (scope, intent)`;
     yield* sql`CREATE TABLE deleted_account (account TEXT PRIMARY KEY, at INTEGER NOT NULL)`;
+    yield* sql`CREATE TABLE deleted_intent (seal TEXT NOT NULL, account TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (seal, account))`;
   }),
 };
 
@@ -374,7 +375,7 @@ export type ActionMark = { readonly origin: string; readonly capture: string; re
 
 export interface JournalOptions {
   readonly at?: (step: Step) => Effect.Effect<void>;
-  readonly sealed?: (content: string) => string;
+  readonly sealed: (content: string) => string;
 }
 
 type ClaimRow = {
@@ -403,16 +404,17 @@ const resolved = (row: ClaimRow): Entry => ({ _tag: row.state === "claimed" ? "R
 
 const places = (limit: number) => Array.from({ length: Math.max(0, limit) }, (_, place) => place);
 
-export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = {}) => {
-  const at = options.at ?? (() => Effect.void);
-  const sealed = options.sealed ?? ((content: string) => content);
+export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, sealed }: JournalOptions) => {
+
+  const sealOf = (scope: string, intent: string) => sealed(JSON.stringify({ intent, scope }));
 
   const lapse = (now: number) =>
     Effect.gen(function* () {
-      const lapsed = sql`(SELECT account FROM deleted_account WHERE at <= ${now - unclearSpan})`;
+      const lapsed = sql`(SELECT account FROM deleted_account WHERE at <= ${now - sealedSpan})`;
       yield* sql`DELETE FROM held_send WHERE attempt IN (SELECT id FROM claim WHERE account IN ${lapsed} AND content IS NOT NULL)`;
       yield* sql`UPDATE claim SET content = NULL, unique_values = NULL WHERE account IN ${lapsed} AND content IS NOT NULL`;
       yield* sql`DELETE FROM deleted_account WHERE account IN ${lapsed}`;
+      yield* sql`DELETE FROM deleted_intent WHERE at <= ${now - sealedSpan}`;
     });
   const columns = sql.literal("id, account, scope, operation, effect, identity, state, outcome, repeat_of");
 
@@ -674,7 +676,12 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
     );
 
   const accountsOf = (scope: string, intent: string) =>
-    Effect.map(sql<{ readonly account: string }>`SELECT account FROM claim WHERE scope = ${scope} AND intent = ${intent} ORDER BY account`, (rows) => rows.map(({ account }) => account));
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      Effect.map(
+        sql<{ readonly account: string }>`SELECT account FROM claim WHERE scope = ${scope} AND intent = ${intent} UNION SELECT account FROM deleted_intent WHERE seal = ${sealOf(scope, intent)} AND at > ${now - sealedSpan} ORDER BY account`,
+        (rows) => rows.map(({ account }) => account),
+      ),
+    );
 
   const attemptsOf = (account: string, scope: string, tool: string, limit: number) =>
     Effect.map(
@@ -824,10 +831,17 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       if (written?.busy === 0) yield* sql`UPDATE claim SET identity = NULL WHERE ${claims} AND identity = ${swept}`;
     });
 
-  const sweeping = (claims: Statement.Fragment, alsoGone: Effect.Effect<unknown, SqlError.SqlError>) =>
+  const sweeping = (claims: Statement.Fragment, alsoGone: Effect.Effect<unknown, SqlError.SqlError>, first: Effect.Effect<unknown, SqlError.SqlError> = Effect.void) =>
     Effect.gen(function* () {
-      const isSwept = sql.withTransaction(Effect.andThen(sweptOf(claims), Effect.andThen(alsoGone, Effect.map(sql`SELECT id FROM claim WHERE ${claims} AND identity = ${swept} LIMIT 1`, (rows) => rows.length > 0))));
+      const isSwept = sql.withTransaction(Effect.andThen(Effect.andThen(first, sweptOf(claims)), Effect.andThen(alsoGone, Effect.map(sql`SELECT id FROM claim WHERE ${claims} AND identity = ${swept} LIMIT 1`, (rows) => rows.length > 0))));
       if (yield* isSwept) yield* vacuumed(claims);
+    });
+
+  const intentsSealed = (claims: Statement.Fragment) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const arrived = yield* sql<{ readonly account: string; readonly scope: string; readonly intent: string }>`SELECT account, scope, intent FROM claim WHERE ${claims} AND intent IS NOT NULL AND outcome IN ('committed', 'maybe_committed')`;
+      for (const { account, scope, intent } of arrived) yield* sql`INSERT INTO deleted_intent (seal, account, at) VALUES (${sealOf(scope, intent)}, ${account}, ${now}) ON CONFLICT DO NOTHING`;
     });
 
   const emptied = (accounts: ReadonlyArray<string>) => {
@@ -844,6 +858,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         yield* sql`DELETE FROM invalidation WHERE claim IN ${ended}`;
         yield* sql`DELETE FROM fence WHERE ${theirs} AND NOT EXISTS (SELECT 1 FROM claim JOIN invalidation ON invalidation.claim = claim.id WHERE claim.account = fence.account AND invalidation.entity = fence.entity)`;
       }),
+      intentsSealed(theirs),
     );
   };
 

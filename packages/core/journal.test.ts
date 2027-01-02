@@ -8,8 +8,8 @@ import { Cause, Effect, Exit, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import type { Cooldown } from "./executor.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
-import { type Admission, type Budget, type Budgets, type Journal, type Settlement, journalMigrations, type ListedAttempt, markRenewed, type RoleReservation, type Step, unclearSpan } from "./journal.ts";
-import { advance, budgetOf, carrier, day, hour, journalKey, migrationsBefore, readOf, runAt, start, withJournal, withOlderJournal, withSql, writeOf } from "./test/journal-store.ts";
+import { type Admission, type Budget, type Budgets, type Journal, type Settlement, journalMigrations, type ListedAttempt, markRenewed, type RoleReservation, sealedSpan, type Step } from "./journal.ts";
+import { advance, budgetOf, carrier, day, hour, journalKey, migrationsBefore, readOf, runAt, sealed, start, withJournal, withOlderJournal, withSql, writeOf } from "./test/journal-store.ts";
 import { dataVersion, offsetAt, offsetChanges, type TimeZone } from "./time.ts";
 import { periodWindow, zonedBudget } from "./windows.ts";
 
@@ -553,13 +553,13 @@ describe("the record of a deleted account", () => {
       const seen = await runAt(
         withJournal(file, (journal) => Effect.gen(function* () {
           const cells = (...words: ReadonlyArray<string>) => Effect.promise(() => runAt(tellingCells(file, words)));
-          const left = Effect.map(Effect.all([cells(mark("lost"), "unique-lost"), cells(person), cells(mark("other"))]), ([lost, held, other]) => [...lost, ...held.filter((cell) => cell.startsWith("held_send")), ...other.map((cell) => `other ${cell}`)]);
+          const left = Effect.map(Effect.all([cells(sealed(mark("lost")), "unique-lost"), cells(person), cells(sealed(mark("other")))]), ([lost, held, other]) => [...lost, ...held.filter((cell) => cell.startsWith("held_send")), ...other.map((cell) => `other ${cell}`)]);
           yield* messaged(journal, "account-a", "lost", { outcome: "maybe_committed" });
           yield* messaged(journal, "account-c", "other", { outcome: "maybe_committed" });
           yield* journal.forget(["account-a"]);
           yield* journal.takeOver("account-b", ["account-a"]);
           yield* messaged(journal, "account-b", "lost", answered);
-          yield* advance(unclearSpan - 1);
+          yield* advance(sealedSpan - 1);
           yield* journal.forget(["account-a"]);
           const before = yield* left;
           yield* advance(1);
@@ -578,7 +578,7 @@ describe("the record of a deleted account", () => {
           const cells = (...words: ReadonlyArray<string>) => Effect.promise(() => runAt(tellingCells(file, words)));
           const went = [yield* messaged(journal, "account-a", "arrived", answered), yield* messaged(journal, "account-a", "lost", { outcome: "maybe_committed" })];
           yield* journal.forget(["account-a"]);
-          const left = { arrived: yield* cells(mark("arrived"), "unique-arrived"), lost: yield* cells(mark("lost"), "unique-lost") };
+          const left = { arrived: yield* cells(sealed(mark("arrived")), "unique-arrived"), lost: yield* cells(sealed(mark("lost")), "unique-lost") };
           yield* journal.takeOver("account-b", ["account-a"]);
           went.push(yield* messaged(journal, "account-b", "lost", answered));
           const held = yield* cells(person);
@@ -720,6 +720,44 @@ describe("the record of a deleted account", () => {
         }), fresh),
       );
       expect(seen).toMatchObject({ kept: [true, true], listed: seen.steps, after: [] });
+    });
+  });
+
+  test("still names the account for the intent of a message that arrived or may have, to the caller that sent it alone, until 30 days after the deletion", async () => {
+    await scratch(async (file) => {
+      const named = (journal: Journal) =>
+        Effect.all({
+          arrived: journal.accountsOf("profile-1", "arrived"),
+          unclear: journal.accountsOf("profile-1", "unclear"),
+          late: journal.accountsOf("profile-1", "late"),
+          refused: journal.accountsOf("profile-1", "refused"),
+          stranger: journal.accountsOf("profile-2", "arrived"),
+        });
+      const seen = await runAt(
+        Effect.gen(function* () {
+          const before = yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* arrived(journal, write("arrived", { intent: "arrived" }));
+              yield* arrived(journal, write("unclear", { intent: "unclear" }), undefined, { outcome: "maybe_committed" });
+              yield* arrived(journal, write("refused", { intent: "refused" }), undefined, { outcome: "rejected" });
+              const { claim } = yield* journal.admit(budgetOf(), write("late", { intent: "late" }));
+              yield* journal.handoff(claim.id, Effect.void);
+              yield* journal.forget(["account-a"]);
+              yield* journal.settle(claim.id, answered, "succeeded");
+              yield* arrived(journal, write("other", { account: "account-b", intent: "arrived" }));
+              return yield* named(journal);
+            }), fresh);
+          yield* advance(sealedSpan - 1);
+          const last = yield* withJournal(file, (journal) => Effect.andThen(journal.forget(["account-a"]), named(journal)));
+          yield* advance(1);
+          const after = yield* withJournal(file, named);
+          yield* withJournal(file, (journal) => journal.forget([]));
+          const rows = yield* withSql(file, journalMigrations, (sql) => sql`SELECT * FROM deleted_intent`);
+          return { before, last, after, rows };
+        }),
+      );
+      const held = { arrived: ["account-a", "account-b"], unclear: ["account-a"], late: ["account-a"], refused: [], stranger: [] };
+      expect(seen).toEqual({ before: held, last: held, after: { arrived: ["account-b"], unclear: [], late: [], refused: [], stranger: [] }, rows: [] });
     });
   });
 

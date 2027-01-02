@@ -24,7 +24,7 @@ import { MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones, type Schedule } from "./schedule.ts";
 import type { TimeZone } from "./time.ts";
 import { periodWindow } from "./windows.ts";
-import { advance, budgetOf, carrier, day, hour, journalKey, runAt, start, withJournal, withSql } from "./test/journal-store.ts";
+import { advance, budgetOf, carrier, day, hour, journalKey, runAt, sealed, start, withJournal, withSql } from "./test/journal-store.ts";
 import { type Answer, makeOrigin, ok, type Sent } from "./test/origin.ts";
 import type { ReadTool, ToolDefinition } from "./tool.ts";
 import type { RoleSummary, ToolSummary } from "@ownmcp.dev/format/summary";
@@ -1494,7 +1494,7 @@ describe("the dispatcher over the journal and the session executor", () => {
             yield* killedAt(file, cut, limits, sent);
             const start = yield* Effect.exit(
               withSql(file, journalMigrations, (sql) =>
-                Effect.andThen(sql`CREATE TEMP TRIGGER cut BEFORE UPDATE OF held ON claim WHEN OLD.held > 0 AND NEW.held = 0 BEGIN SELECT RAISE(ABORT, 'cut'); END`, makeJournal(sql).recover),
+                Effect.andThen(sql`CREATE TEMP TRIGGER cut BEFORE UPDATE OF held ON claim WHEN OLD.held > 0 AND NEW.held = 0 BEGIN SELECT RAISE(ABORT, 'cut'); END`, makeJournal(sql, { sealed }).recover),
               ),
             );
             yield* advance(1_000);
@@ -3277,7 +3277,7 @@ const switchedJournal = <A, E>(file: string, use: (journal: Journal, arm: (failu
   return Effect.scoped(
     Effect.gen(function* () {
       const sql = yield* open({ path: file, key: journalKey, identity: "dispatch", generation: "fresh", migrations: journalMigrations });
-      const journal = makeJournal(sql);
+      const journal = makeJournal(sql, { sealed });
       let failure: CommitFailure | undefined;
       const marking: Journal = {
         ...journal,
