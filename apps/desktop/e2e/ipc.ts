@@ -135,6 +135,7 @@ export type MockedShell = {
   settingChanges: unknown[];
   signInRefusal: Refused | null;
   signInOpens: SignInMove;
+  signInSite: string | null;
   codes: Readonly<Record<string, { readonly code: { readonly qr: string } | { readonly text: string } } | Refused>>;
   savingSignIn: boolean;
   followsWithin: number;
@@ -484,7 +485,7 @@ const runningSignIns = (): ReadonlyArray<RunningConnect> =>
   mockedSignIns.flatMap(({ attempt, target, state }) => {
     if ("refused" in state) return [];
     const phase: ConnectPhase | undefined = state.state === "opening" || state.state === "waiting" || state.state === "step" || state.state === "checking" ? state.state : undefined;
-    return phase === undefined ? [] : [{ attempt, ...target, state: phase }];
+    return phase === undefined ? [] : [{ attempt, ...target, ...(window.ownmcpShell.signInSite === null ? {} : { site: window.ownmcpShell.signInSite }), state: phase }];
   });
 
 const stepIn = (state: SignInMove) => ("step" in state ? state.step?.id : undefined);
@@ -874,6 +875,7 @@ window.ownmcpShell = {
   settingChanges: [],
   signInRefusal: null,
   signInOpens: { state: "opening" },
+  signInSite: null,
   codes: {},
   savingSignIn: false,
   followsWithin: 1_000,

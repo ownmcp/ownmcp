@@ -34,7 +34,7 @@ export type Target = typeof Target.Type;
 
 const Unsent = Schema.NullOr(Schema.Literals(["cancel", "present"]));
 
-export const SignIn = Schema.Struct({ ...target, attempt: Attempt, step: Step, began: Schema.NullOr(Schema.Number), cancelling: Schema.Boolean, unsent: Unsent, dismissed: Schema.Boolean, before: Schema.NullOr(AccountState), coded: Schema.NullOr(Schema.String), used: Schema.Boolean, renewals: Schema.Number, chosenAt: Schema.NullOr(StepId) });
+export const SignIn = Schema.Struct({ ...target, attempt: Attempt, step: Step, began: Schema.NullOr(Schema.Number), cancelling: Schema.Boolean, unsent: Unsent, dismissed: Schema.Boolean, before: Schema.NullOr(AccountState), coded: Schema.NullOr(Schema.String), used: Schema.Boolean, renewals: Schema.Number, chosenAt: Schema.NullOr(StepId), site: Schema.optionalKey(Schema.NullOr(Schema.String)) });
 
 export type SignIn = typeof SignIn.Type;
 
@@ -203,6 +203,16 @@ const adopted = (known: Known, { attempt, integration, account: repaired, state,
   return { ...known, signIns: [...known.signIns.filter((one) => !same(one, added)), added] };
 };
 
+const placed = (known: Known, attempts: Listed["attempts"]): Known => ({
+  ...known,
+  signIns: known.signIns.map((held) => {
+    const listed = held.site === undefined ? attempts.find(({ attempt }) => attempt === held.attempt) : undefined;
+    return listed === undefined ? held : { ...held, site: listed.site ?? null };
+  }),
+});
+
+export const lacksPlace = (known: Known, attempt: string) => known.signIns.some((held) => held.attempt === attempt && held.site === undefined);
+
 const arrivedAt = (known: Known, held: SignIn) => {
   if (held.account === null) return holderOf(known, held.integration)?.selector;
   return usable(stateOf(known, held.account)) && !usable(held.before) ? held.account : undefined;
@@ -222,7 +232,7 @@ const caughtUp = (known: Known, held: SignIn): Known => {
 };
 
 export const read = (known: Known, { accounts, asked, attempts, sites }: Listed): Known => {
-  const listed = attempts.reduce(adopted, { ...known, accounts, asked, sites: sites ?? known.sites, unread: null, behind: false });
+  const listed = placed(attempts.reduce(adopted, { ...known, accounts, asked, sites: sites ?? known.sites, unread: null, behind: false }), attempts);
   return settled(listed.signIns.reduce(caughtUp, listed));
 };
 

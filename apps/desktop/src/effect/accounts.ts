@@ -6,7 +6,7 @@ import { Command } from "effect/ui";
 import { rereads, waitingText } from "$lib/current.ts";
 import { allowEngineFront, engine, enginePhases, openedEngine, replyToStep, shownCode } from "$lib/shell.ts";
 import { listAccountsAndSignIns } from "./access/contract.ts";
-import { adding, answered, asked, begun, cancelling, checkEnded, chosen, cooled, coolsUntil, type FollowEnd, followed, hidden, isStepped, type Known, knownState, lacksIntegration, type Listed, noted, nothingKnown, onlyOffer, opensAtOnce, phaseOf, read, refused, rested, seenAgain, shownLack, shownSignIn, signInOf, type Started, startedBetween, type Target, told, tried, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
+import { adding, answered, asked, begun, cancelling, checkEnded, chosen, cooled, coolsUntil, type FollowEnd, followed, hidden, isStepped, type Known, knownState, lacksIntegration, lacksPlace, type Listed, noted, nothingKnown, onlyOffer, opensAtOnce, phaseOf, read, refused, rested, seenAgain, shownLack, shownSignIn, signInOf, type Started, startedBetween, type Target, told, tried, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
 import { forgetEnded } from "./deletion-run.ts";
 import { isLoading } from "./integration-state.ts";
 import { takingTurn } from "./pages/reads.ts";
@@ -148,6 +148,8 @@ export const catchUp = Effect.gen(function* () {
 
 const triesUnanswered = 3;
 
+const asksFields = (reply: FollowEnd) => reply._tag === "Answer" && reply.answer.state === "step" && "fields" in reply.answer.step;
+
 export const follow = (attempt: string) =>
   Effect.gen(function* () {
     let seen: ReturnType<typeof knownState> = {};
@@ -166,6 +168,7 @@ export const follow = (attempt: string) =>
         seen = {};
         continue;
       }
+      if (asksFields(reply) && lacksPlace(now(), attempt)) yield* Effect.ignore(readAccounts);
       yield* arrived(attempt, reply);
       const held = now().signIns.find((one) => one.attempt === attempt);
       seen = held === undefined ? {} : knownState(held);

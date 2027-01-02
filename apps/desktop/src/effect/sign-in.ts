@@ -6,15 +6,15 @@ import type * as View from "effect/ui/View";
 import { LackBadge, StateBadge } from "./account-state.ts";
 import { add, cancel, catchUp, change, check, choose, codeOf, coolDown, enter, follow, give, hide, known as knowns, present, reading, renewOnceSeen, rest, start, untilLoaded } from "./accounts.ts";
 import { type CodeKind, CodeWell, isDrawable, kindOf, Shown } from "./code.ts";
-import { connectCopy, endText, endTitle, pauseWords } from "./connect-copy.ts";
+import { connectCopy, entryCopy, endText, endTitle, pauseWords } from "./connect-copy.ts";
 import { canTryAgain, checkBegun, coolsUntil, dismissed, holderOf, isRunning, isStepped, Known, lackBehind, nothingKnown, offersWay, pausesUntil, phaseOf, shown, shownLack, shownSignIn, type SignIn as Held, signInOf, Target, targetOf, wasLeft } from "./connecting.ts";
 import { CopyText } from "./copy.ts";
+import { againId, againWord, askingIn, Entry, entryIn, EntryWell, focusIn, isShort, repeated, shortTile, submitted, turned, typed, unsent, type Values } from "./entry.ts";
 import { frame } from "./frame.ts";
 import { failures, integrationCopy, lackSentence, lackWords, missingSites, newestLink, noteOf } from "./integration-copy.ts";
 import { asksInSteps, isLoading, type Lack, lackOf, listedSites, listState, onlySite, siteIn } from "./integration-state.ts";
 import { Notice } from "./locked.ts";
 import { Logo } from "./logo.ts";
-import { FocusNumber, isRefused, Phone, phoneField, phoneIn, PhoneWell, submitted, typed, unsent } from "./phone.ts";
 import { timeOf } from "./catalog.ts";
 import { Button } from "./ui/button.ts";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, dialogHeaderClass, type DialogParts, DialogTitle } from "./ui/dialog.ts";
@@ -48,7 +48,7 @@ const CancelSignIn = Command.make("ownmcp/CancelSignIn", { args: aimed }, ({ tar
 
 const ChooseWay = Command.make("ownmcp/ChooseWay", { args: { attempt: Schema.String, step: StepId, way: StepId } }, ({ attempt, step, way }) => choose(attempt, step, way));
 
-const GiveNumber = Command.make("ownmcp/GiveNumber", { args: { attempt: Schema.String, step: StepId, field: Schema.String, number: Schema.Redacted(Schema.String) } }, ({ attempt, step, field, number }) => give(attempt, step, { [field]: number }));
+const GiveValues = Command.make("ownmcp/GiveValues", { args: { attempt: Schema.String, step: StepId, values: Schema.Record(Schema.String, Schema.Redacted(Schema.String)) } }, ({ attempt, step, values }) => give(attempt, step, values));
 
 const ShowWindow = Command.make("ownmcp/ShowWindow", { args: { attempt: Schema.String } }, ({ attempt }) => present(attempt));
 
@@ -124,9 +124,11 @@ const Message = UiSchema.TaggedEnum({
   ClickedCancel: aimed,
   ClickedShow: { attempt: Schema.String },
   ClickedWay: { attempt: Schema.String, step: StepId, way: StepId },
-  TypedNumber: { number: Schema.String },
-  SubmittedNumber: { field: Schema.String },
-  SentNumber: { step: StepId, reached: Schema.Boolean },
+  Typed: { name: Schema.String, text: Schema.Redacted(Schema.String) },
+  TurnedEye: {},
+  Submitted: {},
+  ClickedAgain: aimed,
+  Sent: { step: StepId, reached: Schema.Boolean },
   ClickedCheck: {},
   ClickedCopy: {},
   Copied: { done: Schema.Boolean },
@@ -207,23 +209,28 @@ const codeWanted = (known: Known) => {
 
 const codeTitles: { readonly [K in CodeKind]: (site: string) => string } = { qr: connectCopy.scanTitle, text: connectCopy.typeTitle };
 
+const giving = ({ attempt, step }: Entry, values: Values) => GiveValues.make({ attempt, step, values }).pipe(Command.map((reached) => Message.Sent({ step, reached })));
+
 const skeletonNames = ["w-18", "w-14", "w-22"] as const;
 
 export const SignInNoDeps = Html.component({
   name: "SignIn",
   props: Schema.Struct({ waiting: Schema.Boolean }),
-  model: Schema.Struct({ known: Known, drawn: Known, copied: Schema.NullOr(Schema.Boolean), code: Schema.NullOr(Code), codeCopied: Schema.NullOr(Schema.Boolean), phone: Schema.NullOr(Phone) }),
+  model: Schema.Struct({ known: Known, drawn: Known, copied: Schema.NullOr(Schema.Boolean), code: Schema.NullOr(Code), codeCopied: Schema.NullOr(Schema.Boolean), entry: Schema.NullOr(Entry) }),
   message: Message,
 }).make({
-  init: () => ({ known: nothingKnown, drawn: nothingKnown, copied: null, code: null, codeCopied: null, phone: null }),
+  init: () => ({ known: nothingKnown, drawn: nothingKnown, copied: null, code: null, codeCopied: null, entry: null }),
   update: ($, message) =>
     Message.match(message, {
       Changed: ({ known }) => {
         const before = $.model.known;
-        const phone = phoneIn(known, $.model.phone, (integration) => connectCopy.numberRefused(siteIn(known, integration)?.label ?? integration));
-        const next = $.evolve({ known, drawn: known.screen === null ? $.model.drawn : known, copied: known.screen === before.screen ? $.model.copied : null, ...(known.screen === null || before.screen !== null ? {} : { code: null, codeCopied: null }), phone });
+        const former = $.model.entry;
+        const shown = entryIn(known, former, (integration) => siteIn(known, integration)?.label ?? integration);
+        const isNew = shown !== null && known.screen !== null && (shown.step !== former?.step || (before.screen === null && shown.told !== null) || (shown.state === "over" && former.state !== "over"));
+        const { entry, values } = isNew && shown.state === "again" ? submitted(shown) : { entry: shown, values: null };
+        const next = $.evolve({ known, drawn: known.screen === null ? $.model.drawn : known, copied: known.screen === before.screen ? $.model.copied : null, ...(known.screen === null || before.screen !== null ? {} : { code: null, codeCopied: null }), entry });
         if (before.screen !== null && known.screen === null) return next.run(FocusAfterSignIn.make(known.left).pipe(Command.asNoop));
-        if (phone !== null && phone.step !== $.model.phone?.step && isRefused(phone)) return next.run(FocusNumber.make({}).pipe(Command.asNoop));
+        if (entry !== null && isNew) return values === null ? next.run(focusIn(entry).pipe(Command.asNoop)) : next.run(giving(entry, values));
         return offersWay(before) && !offersWay(known) && (known.screen?.of === "sites" || shownSignIn(known) === null) ? next.run(FocusFirstButton.make({}).pipe(Command.asNoop)) : next;
       },
       Closed: () => $.evolve({}).run(HideSignIn.make({ leaves: false }).pipe(Command.asNoop)),
@@ -232,16 +239,20 @@ export const SignInNoDeps = Html.component({
       ClickedCancel: ({ target }) => $.evolve({}).run(CancelSignIn.make({ target }).pipe(Command.asNoop)),
       ClickedShow: ({ attempt }) => $.evolve({}).run(ShowWindow.make({ attempt }).pipe(Command.asNoop)),
       ClickedWay: (choice) => $.evolve({}).run(ChooseWay.make(choice).pipe(Command.asNoop)),
-      TypedNumber: ({ number }) => $.evolve({ phone: $.model.phone === null ? null : typed($.model.phone, number) }),
-      SubmittedNumber: ({ field }) => {
-        if ($.model.phone === null || $.model.phone.sending) return $.evolve({});
-        const { phone, number } = submitted($.model.phone);
-        const next = $.evolve({ phone });
-        return number === null ? next.run(FocusNumber.make({}).pipe(Command.asNoop)) : next.run(GiveNumber.make({ attempt: phone.attempt, step: phone.step, field, number: Redacted.make(number) }).pipe(Command.map((reached) => Message.SentNumber({ step: phone.step, reached }))));
+      Typed: ({ name, text }) => $.evolve({ entry: $.model.entry === null ? null : typed($.model.entry, name, text) }),
+      TurnedEye: () => $.evolve({ entry: $.model.entry === null ? null : turned($.model.entry) }),
+      Submitted: () => {
+        if ($.model.entry === null || $.model.entry.sending || $.model.entry.state !== "open") return $.evolve({});
+        const { entry, values } = submitted($.model.entry);
+        const next = $.evolve({ entry });
+        if (values === null) return next.run(focusIn(entry).pipe(Command.asNoop));
+        return next.run(giving(entry, values));
       },
-      SentNumber: ({ step, reached }) => {
-        if (reached || $.model.phone?.step !== step) return $.evolve({});
-        return $.evolve({ phone: unsent($.model.phone) }).run(FocusNumber.make({}).pipe(Command.asNoop));
+      ClickedAgain: ({ target }) => $.evolve({ entry: $.model.entry === null ? null : repeated($.model.entry) }).run(StartSignIn.make({ target, opener: null }).pipe(Command.asNoop)),
+      Sent: ({ step, reached }) => {
+        if (reached || $.model.entry?.step !== step) return $.evolve({});
+        const entry = unsent($.model.entry);
+        return $.evolve({ entry }).run(focusIn(entry).pipe(Command.asNoop));
       },
       ClickedCheck: () => $.evolve({ copied: null }).run(CheckIntegrations.make({}).pipe(Command.asNoop)),
       ClickedCopy: () => $.evolve({ copied: null }).run(CopyNewestLink.pipe(Command.map((done) => Message.Copied({ done })))),
@@ -262,7 +273,7 @@ export const SignInNoDeps = Html.component({
     ...[...new Set(known.signIns.flatMap((held) => pausesUntil(held) ?? []))].map((until) => Subscription.make("pausing", until, (until) => Stream.drain(Stream.fromEffect(rest(until))))),
     ...known.signIns.flatMap((held) => (coolsUntil(held) === null ? [] : [Subscription.make("cooling", [held.integration, held.account ?? ""], ([integration, account]) => Stream.drain(Stream.fromEffect(coolDown({ integration, account: account === "" ? null : account }))))])),
   ],
-  view: (h, { known, drawn, copied, code, codeCopied, phone }) => {
+  view: (h, { known, drawn, copied, code, codeCopied, entry }) => {
     const { waiting } = h.props;
     const { screen } = drawn;
     const quiet = { variant: "outline", size: "sm" } as const;
@@ -338,11 +349,11 @@ export const SignInNoDeps = Html.component({
 
     const lowerEdge = screen !== null && screen.of !== "sites" && asksInSteps(drawn, screen.of.integration) ? "16.25rem" : "9.25rem";
 
-    const framed = (dialog: DialogParts, { logo }: Named, { title, text, unsent }: Words, buttons: View.Content<typeof Message.Type>, about: View.Content<typeof Message.Type> | null = null) =>
+    const framed = (dialog: DialogParts, { logo }: Named, { title, text, unsent }: Words, buttons: View.Content<typeof Message.Type>, about: View.Content<typeof Message.Type> | null = null, tileClass = "") =>
       DialogContent(
         h,
         dialog,
-        { closeLabel: connectCopy.close, label: title, below: lowerEdge, logo: tile(h, logo), footer: buttons },
+        { closeLabel: connectCopy.close, label: title, below: lowerEdge, logo: tile(h, logo, { class: tileClass }), footer: buttons },
         DialogHeader(h).attr("aria-live", "polite").children(
           h.div.key([title, text, unsent].join(" ")).class(cn(dialogHeaderClass, arriving)).children(DialogTitle(h, dialog).children(title), DialogDescription(h, dialog).class("text-pretty").children(...wholeWords(h, text)), unsent === undefined ? null : h.p.key("unsent").attr("data-slot", "sign-in-unsent").class("text-destructive text-sm text-pretty").children(unsent)),
         ),
@@ -395,30 +406,41 @@ export const SignInNoDeps = Html.component({
       const isLeft = wasLeft(held, step);
       const isOpening = step._tag === "Starting" || step._tag === "Opening" || step._tag === "Lapsed";
       const current = step._tag === "Stepping" || step._tag === "Checking" ? step.step : undefined;
-      const asked = current === undefined || isLeft || phone === null || phone.step !== current.id ? undefined : phoneField(current);
-      const offer = step._tag === "Stepping" || isLeft || asked !== undefined ? current : undefined;
-      const asksPhone = asked !== undefined;
-      const isSending = asksPhone && (phone?.sending === true || step._tag === "Checking");
-      const otherWays = (offer?.ways ?? (isOpening ? code?.ways : undefined) ?? []).map(({ id, label }, index) =>
+      const isOver = step._tag === "Expired";
+      const isAsked = entry?.state === "again" ? isOpening || isOver : isOver || (!isLeft && entry?.step === current?.id);
+      const asks = entry !== null && isAsked ? entry : undefined;
+      const offer = step._tag === "Stepping" || isLeft || asks !== undefined ? current : undefined;
+      const isSending = asks !== undefined && (asks.sending || asks.state === "again" || step._tag === "Checking");
+      const otherWays = (offer?.ways ?? (isOpening && asks === undefined ? code?.ways : undefined) ?? []).map(({ id, label }, index) =>
         Button(h, {
           size: "sm",
-          variant: asksPhone ? "ghost" : "outline",
-          class: asksPhone ? "text-muted-foreground max-sm:order-first max-sm:w-full sm:ml-auto" : undefined,
+          variant: asks === undefined ? "outline" : "ghost",
+          class: asks === undefined ? undefined : "text-muted-foreground max-sm:order-first max-sm:w-full sm:ml-auto",
           props: { disabled: waiting || isSending || step._tag !== "Stepping", focusableWhenDisabled: true },
           onPress: offer === undefined || held.attempt === null ? undefined : Message.ClickedWay({ attempt: held.attempt, step: offer.id, way: id }),
         }).key(`way ${index}`).children(label),
       );
-      const continues = asked === undefined ? null : Button(h, { size: "sm", props: { disabled: waiting || isSending, focusableWhenDisabled: true }, onPress: Message.SubmittedNumber({ field: asked.name }) }).key("continue").children(connectCopy.continue);
-      const buttons = DialogFooter(h, { apart: true, wraps: asksPhone }).key("footer").children(leave(dialog, connectCopy.cancel), ...otherWays, continues);
+      const continues = asks === undefined ? null : Button(h, { size: "sm", props: { disabled: waiting || isSending, focusableWhenDisabled: true }, onPress: isOver ? Message.ClickedAgain({ target: targetOf(held) }) : Message.Submitted() }).key("continue").attr("id", againId).children(isOver ? againWord(asks) : connectCopy.continue);
+      const buttons = DialogFooter(h, { apart: true, wraps: asks !== undefined }).key("footer").children(leave(dialog, connectCopy.cancel), ...otherWays, continues);
       const unsent = held.unsent === "cancel" ? connectCopy.cancelUnsent : undefined;
-      if (asked !== undefined && phone !== null)
+      if (asks !== undefined) {
+        const { title, text } = entryCopy.words(site, held.site ?? site, asks);
         return framed(
           dialog,
           named,
-          { title: connectCopy.numberTitle, text: withAccount(connectCopy.numberText(site)), unsent },
+          { title, text: asks.kind === "unlock" ? text : withAccount(text), unsent },
           buttons,
-          PhoneWell(h, { phone, label: asked.label, asking: isSending ? connectCopy.askingCode(site) : null, onType: (number) => Message.TypedNumber({ number }), onSubmit: Message.SubmittedNumber({ field: asked.name }) }),
+          EntryWell(h, {
+            entry: asks,
+            asking: isSending ? askingIn(asks, site) : null,
+            exposed: held.site?.startsWith("http:") === true,
+            onType: (name, text) => Message.Typed({ name, text: Redacted.make(text) }),
+            onTurn: Message.TurnedEye(),
+            onSubmit: Message.Submitted(),
+          }),
+          isShort(asks) ? shortTile : "",
         );
+      }
       const isCurrent = code !== null && code.attempt === held.attempt && step._tag === "Stepping" && step.step.id === code.step;
       if (isCurrent && code.shown === null) return framed(dialog, named, { title: connectCopy.unshownTitle, text: connectCopy.unshownText }, buttons);
       if (step._tag === "Stepping" && step.step.kind !== "display") return framed(dialog, named, { title: connectCopy.connectTitle(site), text: withAccount(step.step.place.action) }, buttons);
@@ -461,7 +483,7 @@ export const SignInNoDeps = Html.component({
       if (screen.of.asks || lack !== null) return ask(dialog, targetOf(screen.of), named, lack);
       const held = shownSignIn(drawn);
       if (held === null) return null;
-      if (isStepped(drawn, held)) return stepped(dialog, held, named);
+      if (isStepped(drawn, held) || (held.step._tag === "Expired" && entry !== null && entry.state !== "open")) return stepped(dialog, held, named);
       return isRunning(held) ? running(dialog, held, named) : ended(dialog, held, named);
     };
 

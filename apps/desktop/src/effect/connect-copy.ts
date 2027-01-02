@@ -1,4 +1,5 @@
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { SignInStep, StepField } from "@ownmcp.dev/contracts/connect";
 import { DateTime } from "effect";
 import { mac } from "$lib/platform.ts";
 import type { NextStep } from "./account-state.ts";
@@ -53,7 +54,7 @@ export const connectCopy = {
   askingCode: (site: string) => `Asking ${site} for your code.`,
   numberRefused: (site: string) => `${site} gave no code. Check the number and try again.`,
   checkNumber: "Check the number and try again.",
-  numberUnsent: 'OwnMCP got no answer. Select "Continue" again.',
+  unsent: 'OwnMCP got no answer. Select "Continue" again.',
   savingTitle: "Saving your sign-in",
   leftOnPhone: (destination: string) => `If your phone already lists OwnMCP under ${destination}, remove it there before you try again.`,
   checkingTitle: "Checking your sign-in",
@@ -78,6 +79,45 @@ export const connectCopy = {
   show: "Show the window",
   forget: "Remove this row",
   dismiss: "Dismiss",
+};
+
+type Asked = Pick<StepField, "kind" | "label">;
+
+type Asking = Pick<Extract<SignInStep, { readonly kind: "input" | "unlock" }>, "kind" | "fields" | "place">;
+
+const nouns: Readonly<Record<string, string>> = { user_name: "user name", password: "password", code: "code", pin: "PIN" };
+
+const isPair = (fields: ReadonlyArray<Asked>) => fields.length === 2 && fields.some(({ kind }) => kind === "user_name") && fields.some(({ kind }) => kind === "password");
+
+export const entryCopy = {
+  exposed: "Others in your network can read this password.",
+  expired: (time: string) => `The code expired at ${time}.`,
+  tookTooLong: "This sign-in took too long.",
+  newCode: "Get a new code",
+  empty: ({ kind = "", label }: Asked) => (nouns[kind] === undefined ? `Fill in "${label}".` : `Type the ${nouns[kind]}.`),
+  allDigits: (length: number) => `Type all ${length} digits.`,
+  digits: (label: string, length: number) => `${label}, ${length} digits`,
+  eye: (readable: boolean, what: string) => `${readable ? "Hide" : "Show"} ${what}`,
+  refused: (site: string, fields: readonly [Asked, ...ReadonlyArray<Asked>]) => {
+    if (fields.length > 1) return `${site} did not sign you in. Check ${fields.length === 2 ? "both" : "every field"} and try again.`;
+    const [{ kind = "" }] = fields;
+    if (kind === "phone") return connectCopy.numberRefused(site);
+    return nouns[kind] === undefined ? `${site} did not accept this. Check it and try again.` : `${site} refused the ${nouns[kind]}. Check it and try again.`;
+  },
+  refusedAgain: (site: string, { kind = "", label }: Asked) => `${site} did not sign you in. Type ${nouns[kind] === undefined ? `"${label}"` : `the ${nouns[kind]}`} again.`,
+  asking: (site: string, { kind, fields }: Asking) => {
+    if (fields[0].kind === "phone") return connectCopy.askingCode(site);
+    return kind === "unlock" ? `Asking ${site} to open your chats.` : `Asking ${site} to sign you in.`;
+  },
+  words: (site: string, address: string, { fields, place }: Asking) => {
+    if (isPair(fields)) return { title: place.action, text: `Use your user name and password for ${address.replace(/^https:\/\//, "")}.` };
+    const [{ kind }] = fields;
+    if (fields.length > 1) return { title: connectCopy.connectTitle(site), text: place.action };
+    if (kind === "phone") return { title: connectCopy.numberTitle, text: connectCopy.numberText(site) };
+    if (kind === "password") return { title: `Enter your ${site} password`, text: place.action };
+    if (kind === "code") return { title: `Enter the code from ${site}`, text: place.action };
+    return { title: kind === "pin" ? `Enter your PIN for ${site}` : connectCopy.connectTitle(site), text: place.action };
+  },
 };
 
 const minute = 60_000;

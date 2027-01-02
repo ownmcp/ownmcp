@@ -2,8 +2,9 @@ import type { Locator, Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import jsQR from "jsqr";
 import { account, enroll, set, sites } from "./accounts.ts";
-import { clipboard, copiedTexts, expect, running, settle, test } from "./fixture.ts";
+import { clipboard, copiedTexts, expect, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
+import { begun, calls, move, open as openedWith } from "./sign-in-steps.ts";
 
 const chats = { whatsapp: { ...sites.whatsapp, auth: "steps" } } as const;
 
@@ -28,31 +29,10 @@ const shows = (id: string, action = scanText) =>
 
 const codes = { one: { code: { qr: contents.one } }, two: { code: { qr: contents.two } }, three: { code: { qr: contents.three } }, typed: { code: { text: "K7QM-4XTD" } } };
 
-const move = (page: Page, state: Parameters<MockedShell["moveSignIn"]>[0]) => page.evaluate((state) => window.ownmcpShell.moveSignIn(state), state);
-
-const calls = (page: Page) => page.evaluate(() => window.ownmcpShell.signIns);
-
-const begun = (page: Page, times = 1) => expect.poll(async () => (await calls(page)).starts.length).toBe(times);
-
-const view = (page: Page) => {
-  const dialog = page.getByRole("dialog");
-  return {
-    dialog,
-    press: (name: string) => dialog.locator("[data-slot=dialog-footer]").getByRole("button", { name, exact: true }),
-    code: dialog.getByRole("img", { name: "QR code" }),
-    add: page.locator("header").getByRole("button", { name: "Add account", exact: true }),
-    first: page.locator("[data-location]").getByRole("button", { name: "Add account", exact: true }),
-    row: (label: string) => page.locator("[data-location]").getByRole("listitem").filter({ has: page.getByText(label, { exact: true }) }),
-  };
-};
-
-const open = async (page: Page, accounts: MockedShell["access"]["accounts"] = [], integrations: MockedShell["access"]["integrations"] = chats) => {
-  await page.goto("/accounts");
-  await enroll(page, accounts, integrations);
+const open = async (page: Page, accounts?: MockedShell["access"]["accounts"], integrations: MockedShell["access"]["integrations"] = chats) => {
+  const shown = await openedWith(page, integrations, accounts);
   await set(page, { codes });
-  await running(page);
-  await expect(page.getByText("Starting OwnMCP", { exact: true })).toHaveCount(0);
-  return view(page);
+  return shown;
 };
 
 const scanned = async (page: Page) => {
@@ -487,13 +467,21 @@ test.describe("the phone number", () => {
       await expect.poll(() => given(page)).toEqual([{ step: "number", values: { number: "+14155550132" } }]);
     });
 
-  test("ends with its time, and no new sign-in starts", async ({ page }) => {
-    const { dialog, field } = await entering(page);
+  test("waits for the person after its time ran out, and goes nowhere by itself", async ({ page }) => {
+    const { dialog, field, next, press } = await entering(page);
     await field.fill("+1 415 555 0132");
     await move(page, { state: "expired", source: "engine" });
-    await expect(dialog).toHaveAccessibleName("Sign-in to WhatsApp did not finish");
+    await expect(dialog.getByRole("status")).toHaveText("This sign-in took too long.");
     await settle(page);
     expect((await calls(page)).starts).toHaveLength(1);
+    await press("Try again").click();
+    await begun(page, 2);
+    await move(page, asks("number"));
+    await expect(field).toHaveValue("+1 415 555 0132");
+    await settle(page);
+    expect(await given(page)).toEqual([]);
+    await next.click();
+    await expect.poll(() => given(page)).toHaveLength(1);
   });
 
   test("is no text that the window remembers", async ({ page }) => {
@@ -614,16 +602,6 @@ test.describe("the phone number", () => {
     await begun(page);
     await move(page, asks("number"));
     await expect(dialog).toHaveAccessibleDescription("Use the number of your WhatsApp account. Sign in with your account +1 415 555 0132.");
-  });
-
-  test("of a field that this version does not know is asked for nowhere", async ({ page }) => {
-    const { first, dialog, press } = await open(page);
-    await first.click();
-    await begun(page);
-    const known = asks("number");
-    await move(page, { ...known, step: { ...known.step, fields: [{ name: "extension", label: "Extension", secret: false, kind: "extension" }] } });
-    await expect(dialog).toHaveAccessibleDescription("Enter your phone number.");
-    await expect(press("Continue")).toHaveCount(0);
   });
 
   test("fits a narrow window, and the hint moves nothing there", async ({ page }) => {
