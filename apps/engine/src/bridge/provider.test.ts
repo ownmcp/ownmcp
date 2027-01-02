@@ -129,6 +129,11 @@ test("a bridge whose tool has no limits is off", () => {
   expect(offeredTo([inRoom("c")], { ...chatWith([listRooms]), costs: {} })).toEqual([[chat, "declares no limits for list_rooms of the tool list_rooms"]]);
 });
 
+test("a bridge that declares the lookup of a post and no limits for it is off once a tool posts", () => {
+  const { findPost: _, ...costs } = chatWith().costs;
+  expect([listRooms, postToRoom].map((tool) => offeredTo([inRoom("c")], { ...chatWith([tool]), costs }))).toEqual([[[chat, "on"]], [[chat, "declares no limits for findPost of the tool post_to_room"]]]);
+});
+
 test("a bridge with a tool whose input is no JSON object is off, and the engine keeps running", async () => {
   const { target, daemon } = await started(chatWith([{ ...listRooms, definition: { ...listRooms.definition, input: Schema.Struct({}) } }]));
   expect(Result.isSuccess(await actionOver(target, "tool call", { tool: "whoami", account: "a", input: {} }))).toBe(true);

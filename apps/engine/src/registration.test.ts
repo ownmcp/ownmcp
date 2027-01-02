@@ -83,6 +83,7 @@ const everyRead = (client: Client) =>
     "attempt show": asked(client["attempt show"]({ attemptId: "h1" })),
     "attempt show by intent": asked(client["attempt show"]({ tool: send.name, account: "a1", intentId: "k1" })),
     "attempt list": asked(client["attempt list"]({ tool: send.name, account: "a1" })),
+    "attempt check": asked(client["attempt check"]({ attemptId: "h1" })),
     "activity list": asked(client["activity list"]({ account: "a1" })),
     "activity writes": asked(client["activity writes"]({})),
     "activity device": asked(client["activity device"]({})),
@@ -116,6 +117,7 @@ describe("a registration that this device knows", () => {
       "attempt show": "answered",
       "attempt show by intent": "answered",
       "attempt list": "answered",
+      "attempt check": "answered",
       "activity list": "answered",
       "activity writes": "GrantDenied",
       "activity device": "GrantDenied",
@@ -123,9 +125,9 @@ describe("a registration that this device knows", () => {
       "client access": "InputInvalid",
       "client grant": "InputInvalid",
     });
-    expect([answers["attempt show"], answers["attempt show by intent"], answers["attempt list"]]).toEqual([{ state: "absent" }, { state: "absent" }, { attempts: [] }]);
+    expect([answers["attempt show"], answers["attempt show by intent"], answers["attempt list"], answers["attempt check"]]).toEqual([{ state: "absent" }, { state: "absent" }, { attempts: [] }, { state: "absent" }]);
     expect(answers["activity list"]).toMatchObject({ changes: [{ by: { kind: "otherAssistant" } }] });
-    expect(["attempt_show", "attempt_list", "activity_list", "activity_writes", "activity_device", "client_list", "client_access", "client_grant"].filter((name) => mcpTools.includes(`ownmcp_${name}`))).toEqual(["attempt_show", "attempt_list", "activity_list", "client_list"]);
+    expect(["attempt_show", "attempt_list", "attempt_check", "activity_list", "activity_writes", "activity_device", "client_list", "client_access", "client_grant"].filter((name) => mcpTools.includes(`ownmcp_${name}`))).toEqual(["attempt_show", "attempt_list", "attempt_check", "activity_list", "client_list"]);
     expect({ lines: lines.length, naming: lines.filter(names) }).toEqual({ lines: 2, naming: [] });
   });
 
