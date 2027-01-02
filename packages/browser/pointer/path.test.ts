@@ -75,6 +75,50 @@ describe("pathTo", () => {
     expect(timeOf(680)).toBeLessThan(timeOf(20) * 0.7);
   });
 
+  const sharesIn = (box: Asked["target"], change: Partial<Asked> = {}) =>
+    Array.from({ length: 400 }, (_, seed) => endOf(pathTo({ ...asked, within: 0, habits: seed % 20, seed, ...change, target: box }))).map(({ x, y }) => ({ x: (x - box.left) / (box.width / 2) - 1, y: (y - box.top) / (box.height / 2) - 1 }));
+  const spreadOf = (values: readonly number[]) => Math.sqrt(values.reduce((sum, value) => sum + value ** 2, 0) / values.length);
+
+  test.each([
+    ["a small button", { left: 600, top: 300, width: 30, height: 30 }],
+    ["a wide button", { left: 300, top: 300, width: 420, height: 36 }],
+  ])("spreads the presses over %s like people, in proportion to its width and height", (_, box) => {
+    const shares = sharesIn(box);
+    for (const spread of [spreadOf(shares.map(({ x }) => x)), spreadOf(shares.map(({ y }) => y))]) {
+      expect(spread).toBeGreaterThan(0.33);
+      expect(spread).toBeLessThan(0.44);
+    }
+  });
+
+  test.each([
+    ["a round button", 160, 40, 2],
+    ["a button of 14 px", 14, 14, 2],
+    ["a large area", 400, 300, 14],
+  ])("keeps away from the edge and the round corners of %s, also when the pointer is on it already", (_, width, height, least) => {
+    const box = { left: 300, top: 300, width, height };
+    const round = Math.min(width, height) / 2;
+    for (const from of [{ x: 90, y: 110 }, { x: 301, y: 301 }])
+      for (const { x, y } of sharesIn(box, { from })) {
+        const [across, down] = [Math.abs(x) * (width / 2), Math.abs(y) * (height / 2)];
+        expect(Math.hypot(Math.max(0, across - width / 2 + round), Math.max(0, down - height / 2 + round))).toBeLessThanOrEqual(round - least + 0.75);
+      }
+  });
+
+  test("takes the middle of a side shorter than 12 px", () => {
+    const ends = Array.from({ length: 60 }, (_, seed) => endOf(pathTo({ ...asked, seed, habits: seed, target: { left: 600, top: 300, width: 80, height: 10 } })));
+    expect(new Set(ends.map(({ y }) => y))).toEqual(new Set([305]));
+    expect(new Set(ends.map(({ x }) => x)).size).toBeGreaterThan(20);
+  });
+
+  test("keeps the spread of an installation and gives another one its own", () => {
+    const box = { left: 300, top: 200, width: 400, height: 400 };
+    const spreadFor = (habits: number, from: number) => spreadOf(Array.from({ length: 1_500 }, (_, seed) => endOf(pathTo({ ...asked, within: 0, target: box, habits, seed: from + seed }))).flatMap(({ x, y }) => [(x - 500) / 200, (y - 400) / 200]));
+    const early = Array.from({ length: 12 }, (_, habits) => spreadFor(habits, 0));
+    const late = early.map((_, habits) => spreadFor(habits, 50_000));
+    expect(Math.max(...early.map((spread, habits) => Math.abs(spread - (late[habits] ?? 0))))).toBeLessThan(0.03);
+    expect(Math.max(...early) - Math.min(...early)).toBeGreaterThan(0.06);
+  });
+
   test("gives the same path for the same question and another one for each press", () => {
     expect(pathTo(asked)).toEqual(pathTo(asked));
     expect(new Set(pathsOf({ habits: 1 }).map((path) => JSON.stringify(path))).size).toBe(seeds.length);

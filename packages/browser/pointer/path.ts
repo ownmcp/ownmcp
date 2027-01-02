@@ -47,6 +47,14 @@ const frame = 16;
 
 const plainHold = 60;
 
+const spread = { clicks: 0.44, people: 0.1 };
+
+const reach = 0.9;
+
+const edge = 2;
+
+const smallest = 12;
+
 const clamped = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
 const randomOf = (...parts: readonly number[]) => {
@@ -90,21 +98,31 @@ let kept: ReturnType<typeof read> | undefined;
 
 const collection = () => (kept ??= read());
 
+const normal = (random: Random) => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
+
 const habitsOf = (habits: number, donors: readonly number[]) => {
   const random = randomOf(habits);
   const left = [...donors];
-  return new Set(Array.from({ length: preferred }, () => left.splice(Math.floor(random() * left.length), 1)[0]));
+  const own = new Set(Array.from({ length: preferred }, () => left.splice(Math.floor(random() * left.length), 1)[0]));
+  return { own, width: spread.clicks * Math.exp(spread.people * normal(random)) };
 };
 
 const turnBetween = (one: number, other: number) => Math.abs(Math.atan2(Math.sin(one - other), Math.cos(one - other)));
 
-const spanWithin = (start: number, size: number, limit: number) => {
-  const [low, high] = [Math.max(0, Math.ceil(start)), Math.min(limit, Math.ceil(start + size)) - 1];
-  const middle = clamped(Math.floor(start + size / 2), 0, limit - 1);
-  return low <= high ? { low, high, middle } : { low: middle, high: middle, middle };
+const sideWithin = (start: number, size: number, limit: number) => {
+  const [low, high] = [Math.max(0, start), Math.min(limit, start + size)];
+  const middle = clamped(Math.floor((low + high) / 2), 0, limit - 1);
+  return { middle, half: high - low < smallest ? 0 : (high - low) / 2, holds: (value: number) => value >= low && value < high };
 };
 
-const normal = (random: Random) => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
+type Side = ReturnType<typeof sideWithin>;
+
+const reachIn = (...sides: readonly Side[]) => Math.min(reach, ...sides.flatMap(({ half }) => (half === 0 ? [] : [1 - edge / half])));
+
+const placeIn = (across: Side, down: Side, { x, y }: Place): Place => {
+  const share = Math.min(1, reachIn(across, down) / Math.hypot(x, y));
+  return { x: across.middle + Math.round(x * share * across.half), y: down.middle + Math.round(y * share * down.half) };
+};
 
 type Moved = { readonly movement: Movement; readonly isMirrored: boolean; readonly from: Place; readonly to: Place };
 
@@ -154,8 +172,8 @@ const movedTo = (moved: Moved) => {
 export const pathTo: PathTo = ({ from, target, view, within, habits, seed, used }) => {
   const { donors, movements, pauses } = collection();
   const random = randomOf(habits, seed);
-  const own = habitsOf(habits, donors);
-  const [across, down] = [spanWithin(target.left, target.width, view.width), spanWithin(target.top, target.height, view.height)];
+  const { own, width } = habitsOf(habits, donors);
+  const [across, down] = [sideWithin(target.left, target.width, view.width), sideWithin(target.top, target.height, view.height)];
   const isInView = ({ x, y }: Place) => x >= 0 && y >= 0 && x < view.width && y < view.height;
   const start = from === undefined ? { x: Math.floor(random() * view.width), y: 0 } : { x: clamped(Math.round(from.x), 0, view.width - 1), y: clamped(Math.round(from.y), 0, view.height - 1) };
 
@@ -164,13 +182,17 @@ export const pathTo: PathTo = ({ from, target, view, within, habits, seed, used 
   const left = Math.max(0, within - rest - hold);
   const inOneStep = ({ x, y }: Place): Path => ({ steps: [{ at: Math.min(frame, left), x, y }], rest, hold });
 
-  if (start.x >= across.low && start.x <= across.high && start.y >= down.low && start.y <= down.high) {
+  if (across.holds(start.x) && down.holds(start.y)) {
     const [turn, away] = [2 * Math.PI * random(), nearby * random() ** 2];
-    return inOneStep({ x: clamped(Math.round(start.x + away * Math.cos(turn)), across.low, across.high), y: clamped(Math.round(start.y + away * Math.sin(turn)), down.low, down.high) });
+    const shareOn = ({ middle, half }: Side, value: number) => (half === 0 ? 0 : (value - middle) / half);
+    return inOneStep(placeIn(across, down, { x: shareOn(across, start.x + away * Math.cos(turn)), y: shareOn(down, start.y + away * Math.sin(turn)) }));
   }
 
-  const placed = ({ low, high, middle }: typeof across) => clamped(Math.round(middle + (normal(random) * (high - low)) / 6), low, high);
-  const end = { x: placed(across), y: placed(down) };
+  const drawn = (): Place => {
+    const share = { x: width * normal(random), y: width * normal(random) };
+    return Math.hypot(share.x, share.y) > reachIn(across, down) ? drawn() : share;
+  };
+  const end = placeIn(across, down, drawn());
   const [span, angle] = [Math.hypot(end.x - start.x, end.y - start.y), Math.atan2(end.y - start.y, end.x - start.x)];
   if (span < shortest) return inOneStep(end);
 
