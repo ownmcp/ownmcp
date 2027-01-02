@@ -193,4 +193,12 @@ describe("the network of a bridge", () => {
     expect(await refusalOf(() => call(() => Promise.reject(new DOMException("late", "TimeoutError")), null))).toEndWith(" TimeoutError");
     expect(await refusalOf(() => call(({ origin }) => Promise.reject(new RequestRefused({ origin })), null))).toStartWith("refused ");
   });
+
+  test("never says that nothing was sent once a server has answered with a redirect", async () => {
+    answer = () => new Response(null, { status: 307, headers: { location: "/b" } });
+    const unknown = Object.assign(new Error("no such name"), { code: "ENOTFOUND" });
+    const reach: Reach = (url, signal) => (url.pathname === "/b" ? Promise.reject(unknown) : toServer(url, signal));
+    const error = await network(reach).fetch(`${home}/a`, { method: "POST", body: "text" }).catch((cause: unknown) => cause);
+    expect({ error, sent: seen.map(({ method, path }) => `${method} ${path}`) }).toEqual({ error: unknown, sent: ["POST /a"] });
+  });
 });

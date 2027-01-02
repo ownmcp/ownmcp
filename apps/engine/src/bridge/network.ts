@@ -46,12 +46,12 @@ export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: Si
     return new URL(address);
   };
 
-  const reached = async (url: URL, signal: AbortSignal | null) => {
+  const reached = async (url: URL, signal: AbortSignal | null, hasSent = false) => {
     try {
       return await within(reach(url, signal), signal);
     } catch (cause) {
       signal?.throwIfAborted();
-      throw cause instanceof RequestRefused ? cause : new NotConnected({ origin: url.origin, code: codeOf(cause) });
+      throw hasSent || cause instanceof RequestRefused ? cause : new NotConnected({ origin: url.origin, code: codeOf(cause) });
     }
   };
 
@@ -64,7 +64,7 @@ export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: Si
       let next: Sent = { method: (method ?? request?.method ?? "GET").toUpperCase(), address: request?.url ?? String(input), body: body ?? request?.body ?? null };
       for (let followed = 0; ; followed += 1) {
         const url = allowed(next.method, next.address, forFetch);
-        const { href } = await reached(url, limit);
+        const { href } = await reached(url, limit, followed > 0);
         const response = await fetch(href, { method: next.method, headers: headersOf(given, url.host), redirect: "manual", signal: limit, ...(next.body === null ? {} : { body: next.body }) });
         if (!redirects.has(response.status) || mode === "manual") return response;
         if (mode === "error") {
