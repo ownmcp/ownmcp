@@ -31,6 +31,7 @@ export type Front = {
   readonly onError?: (error: Error) => void;
   readonly onClient?: (name: Option.Option<string>) => Effect.Effect<void>;
   readonly visible?: (name: string) => Effect.Effect<boolean>;
+  readonly isWithdrawn?: (view: View) => boolean;
   readonly added?: Added;
   readonly listens?: Listens;
 };
@@ -205,12 +206,19 @@ const follower = (front: Front, id: string, report: Report, calls: Calls | undef
       const held = Metric.withAttributes(registrations, { connection: id });
       const visible = front.visible ?? (() => Effect.succeed(true));
       const offered = new Set<string>();
+      const readable = new Map<string, Map<string, View>>();
+      const isWithdrawn = front.isWithdrawn ?? (() => false);
+      const readableBy = (target: string) =>
+        [...readable].flatMap(([name, views]) => {
+          const view = views.get(target);
+          return view === undefined || isWithdrawn(view) ? [] : [name];
+        });
       const linked = () => [...registered].flatMap(([name, { view }]) => (view === undefined || retired.has(name) ? [] : [{ name, uri: uriOf(view) }]));
       const shown = (method: string, target: string) => {
         if (method.startsWith("tools/")) return retired.has(target) ? Effect.succeed(false) : visible(target);
         if (!method.startsWith("resources/")) return Effect.succeed(true);
-        const links = linked().filter(({ uri }) => uri === target);
-        return links.length === 0 && front.added !== undefined ? front.added.visible(method, target) : Effect.map(Effect.findFirst(links, ({ name }) => visible(name)), Option.isSome);
+        const names = method === "resources/read" ? readableBy(target) : linked().flatMap(({ name, uri }) => (uri === target ? [name] : []));
+        return names.length === 0 && front.added !== undefined ? front.added.visible(method, target) : Effect.map(Effect.findFirst(names, visible), Option.isSome);
       };
       yield* Layer.build(McpServer.visibility(({ method, target }) => shown(method, target), { global: true }));
       yield* McpServer.registerResource({ uri: alwaysHidden, name: "hidden", content: Effect.succeed("") });
@@ -232,6 +240,7 @@ const follower = (front: Front, id: string, report: Report, calls: Calls | undef
           const shownBefore = new Set(linked().map(({ uri }) => uri));
           let changed = false;
           for (const [name, definition] of tools) {
+            if (definition.view !== undefined) readable.set(name, new Map(readable.get(name)).set(uriOf(definition.view), definition.view));
             if (registered.get(name) === definition) continue;
             yield* registry.addTool(yield* registrationOf(registry, front.dispatcher, report, calls, definition));
             registered.set(name, definition);
@@ -242,8 +251,10 @@ const follower = (front: Front, id: string, report: Report, calls: Calls | undef
           for (const name of registered.keys()) {
             const retire = !tools.has(name);
             if (retire === retired.has(name)) continue;
-            if (retire) retired.add(name);
-            else retired.delete(name);
+            if (retire) {
+              retired.add(name);
+              readable.delete(name);
+            } else retired.delete(name);
             changed = true;
           }
           yield* Metric.update(held, registered.size);

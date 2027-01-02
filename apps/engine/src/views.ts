@@ -10,6 +10,10 @@ export type RecipeViews = { readonly built: ReadonlyMap<string, View>; readonly 
 
 const known = new WeakMap<CompiledRecipe, RecipeViews>();
 
+const recipes = new WeakMap<View, CompiledRecipe>();
+
+export const recipeOfView = (view: View) => recipes.get(view);
+
 export const viewsOf = (recipe: CompiledRecipe): RecipeViews => {
   const held = known.get(recipe);
   if (held !== undefined) return held;
@@ -21,6 +25,7 @@ export const viewsOf = (recipe: CompiledRecipe): RecipeViews => {
     if (Result.isSuccess(view)) built.set(entity, { name: entity, read: view.success.read, meta: view.success.meta, refusal: view.success.refusal });
     else refused.push({ entity, reason: view.failure });
   }
+  for (const view of built.values()) recipes.set(view, recipe);
   const made = { built, refused };
   known.set(recipe, made);
   return made;

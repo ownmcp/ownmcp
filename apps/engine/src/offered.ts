@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { IntegrationAction, IntegrationList } from "@ownmcp.dev/contracts/grant";
 import { type Binding, type Dispatcher, makeSession } from "@ownmcp.dev/core/dispatcher";
 import type { CurrentTool } from "@ownmcp.dev/core/grant";
@@ -41,8 +42,10 @@ export type Provider = {
 export const toolsOf = (integration: string, recipe: CompiledRecipe): ReadonlyArray<CurrentTool> =>
   Object.entries(recipe.document.tools).map(([name, tool]) => ({ name, effect: changes(recipe.document, tool.task) ? "write" : "read", integration }));
 
+export const generationOf = ({ document }: CompiledRecipe) => createHash("sha256").update(JSON.stringify(document)).digest().readUIntBE(0, 6);
+
 const compiled = (recipe: CompiledRecipe, account: string, device: string, subject: string | undefined) =>
-  Result.match(compileRecipe(recipe, { account, device, generation: 0, subject }), {
+  Result.match(compileRecipe(recipe, { account, device, generation: generationOf(recipe), subject }), {
     onSuccess: Effect.succeed,
     onFailure: (failure) => Effect.die(said`The recipe does not compile`.because({ _tag: failure._tag })),
   });
