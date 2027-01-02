@@ -24,6 +24,7 @@ export type Version = { readonly product: string; readonly revision: string; rea
 export type Event = { readonly method: string; readonly params?: unknown; readonly sessionId?: string; readonly skipped?: never } | SkippedEvent;
 
 export type Generation = {
+  readonly connection: WeakKey;
   readonly pid: number;
   readonly directory: string;
   readonly crashDumps: string;
@@ -342,6 +343,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       }),
     );
     return {
+      connection: {},
       pid: launched.pid,
       directory,
       crashDumps,

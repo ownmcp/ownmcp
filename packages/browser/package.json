@@ -8,9 +8,12 @@
     "test": "bun test --timeout 60000"
   },
   "exports": {
+    "./address-gate": "./page/gate.ts",
     "./authoring/names-only": "./authoring/names-only.ts",
+    "./authoring/reconciliation": "./authoring/reconciliation.ts",
     "./authoring/recorder": "./authoring/recorder.ts",
     "./authoring/runner": "./authoring/runner.ts",
+    "./authoring/snapshot": "./authoring/snapshot.ts",
     "./display": "./display.ts",
     "./empty-extension": "./empty-extension.ts",
     "./errors": "./errors.ts",

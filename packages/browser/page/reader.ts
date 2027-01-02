@@ -7,6 +7,7 @@ import type { Refusal } from "./activity.ts";
 import { barOf, extract, look, seeing, spotOf } from "./document.ts";
 import { answerWithin, asked as askedIn, drawn as drawnIn, mouse as mouseIn, navigated, openedTab, type OpenTab, type PageFailure, type PageTab, type Point } from "./tab.ts";
 
+export { inTurn } from "./guard.ts";
 export { type PageFailure, PageNotDrawn, type PageTab } from "./tab.ts";
 
 export type PageVisit = Pick<Visit, "operation" | "url" | "page" | "limit" | "pager"> & { readonly notAfter?: number };

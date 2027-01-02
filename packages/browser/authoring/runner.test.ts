@@ -467,8 +467,7 @@ describe("a changing action", () => {
   ] as ReadonlyArray<readonly [string, string, (keys: Keys) => void, Partial<Desk>]>)("sends nothing, changes no file and leaves its predecessor free while %s", async (_, cause, breaks, limits) => {
     const root = place();
     const keys = makeKeys();
-    const own = await run(at({ root, keys }, ({ act, session: opened }) => Effect.as(act(snapshot), opened)));
-    const kept = new Map(keys.keys);
+    await run(at({ root, keys }, ({ act }) => act(snapshot)));
     breaks(keys);
     const creates = keys.state.creates;
     const files = async (): Promise<Readonly<Record<string, string>>> => {
@@ -478,17 +477,20 @@ describe("a changing action", () => {
     const before = await files();
     const refused = await run(
       Effect.flatMap(makePage, (browser) =>
-        seated(browser.tab, { root, keys, ...limits }, ({ runner }) => Effect.flatMap(ready(browser, runner()), (act) => Effect.map(Effect.forEach([changing.click(own), snapshot], (input) => told(act(input))), (answered) => ({ answered, calls: [...browser.calls] }))), own),
+        seated(browser.tab, { root, keys, ...limits }, ({ runner, chain, session: own }) =>
+          Effect.gen(function* () {
+            const act = yield* ready(browser, runner());
+            const answered = yield* Effect.forEach([changing.click(own), snapshot], (input) => told(act(input)));
+            return { answered, calls: [...browser.calls], predecessor: (yield* chain.lookup({ session: own, after: own, tool: "page_click", command: {} }))._tag };
+          }),
+        ),
       ),
     );
+    expect(refused.predecessor).toBe("Free");
     expect(refused.answered.map(brief)).toEqual([["CaptureUnavailable", cause, "not-started"], ["CaptureUnavailable", cause, "not-started"]]);
     expect(refused.answered.map(({ next }) => next.read)).toEqual(cause === "storeFull" || cause === "diskFull" ? ["storage show", "storage show"] : [undefined, undefined]);
     expect(new Set(refused.calls)).toEqual(new Set(["Target.attachToTarget", "Page.getFrameTree", "Target.detachFromTarget"]));
     expect([await files(), keys.state.creates]).toEqual([before, creates]);
-    keys.state.service = "open";
-    for (const [name, key] of kept) keys.keys.set(name, key);
-    const after = await run(Effect.flatMap(makePage, (browser) => seated(browser.tab, { root, keys }, ({ runner }) => Effect.flatMap(runner(), (act) => told(act(changing.click(own)))), own)));
-    expect(brief(after)).toEqual(["delivered", "sent", "complete"]);
   });
 
   test("sends nothing when the journal has no room for its marker, is locked or gives no acknowledgement, and its predecessor stays usable", async () => {
@@ -732,7 +734,7 @@ describe("a changing action", () => {
         ),
       ),
     );
-    expect(later).toEqual({ id: idOf(cut.again), step: { kind: "check_outcome", after: idOf(cut.again) }, again: ["OutcomeUnknown", "unknown", "complete"], attempt: { state: "maybe_committed", retry: "check_first" }, calls: [], next: ["delivered", "sent", "complete"] });
+    expect(later).toEqual({ id: idOf(cut.again), step: { kind: "check_outcome", after: idOf(cut.again) }, again: ["OutcomeUnknown", "unknown", "complete"], attempt: { state: "maybe_committed", retry: "check_first" }, calls: [], next: ["SessionEnded", "not-started"] });
   });
 
   test("whose caller goes away during the send keeps its recording, reads unknown and is not sent again", async () => {
@@ -1578,7 +1580,7 @@ describe("a website that asks for a wait", () => {
         );
       }),
     );
-    const kept = { refused: ["StorageFull", "diskFull", "sent"], free: "Success", looked: "sent", wait: { status: 429, retryAfter: "120" }, cools: "Failure", next: ["CoolingDown", "not-started"] };
+    const kept = { refused: ["StorageFull", "diskFull", "sent"], free: "Success", looked: "sent", wait: { status: 429, retryAfter: "120" }, cools: "Failure", next: ["delivered", "sent", "complete"] };
     expect(seen).toEqual([kept, kept]);
   });
 
@@ -1589,29 +1591,20 @@ describe("a website that asks for a wait", () => {
   test.each([
     ["began before the call", "before"],
     ["begins between the lookup and the marker", "between"],
-  ] as const)("refuses each changing action with its end when it %s, sends nothing, keeps the position free and lets the page be looked at", async (_, begins) => {
+  ] as const)("holds no changing action of the recording back when it %s, and stays for the other tools", async (_, begins) => {
     const seen = await run(
-      at({}, ({ act, session: own, browser, journal, chain, thaws }) =>
-        Effect.gen(function* () {
-          if (begins === "before") yield* cools({ journal });
-          else browser.during.before = (method) => (method === "Network.enable" ? cools({ journal }) : Effect.void);
-          const refused = yield* Effect.forEach(Object.values(changing), (input) => told(act(input(own))));
-          const sent = browser.sent();
-          const looks = [yield* act(snapshot), yield* act({ action: "wait", upTo: 1, target: { selector: "#save" } })].map(brief);
-          browser.during.before = () => Effect.void;
-          yield* thaws;
-          const free = yield* Effect.map(chain.lookup({ session: own, after: own, tool: "page_click", command: {} }), ({ _tag }) => _tag);
-          return { refused, sent, free, looks, after: brief(yield* told(act(changing.click(own)))) };
-        }),
+      Effect.forEach(Object.values(changing), (input) =>
+        at({}, ({ act, session: own, browser, journal }) =>
+          Effect.gen(function* () {
+            if (begins === "before") yield* cools({ journal });
+            else browser.during.before = (method) => (method === "Network.enable" ? cools({ journal }) : Effect.void);
+            const { dispatch } = yield* told(act(input(own)));
+            return { dispatch, cooled: (yield* Effect.result(journal.cooled(session.account, fixture)))._tag };
+          }),
+        ),
       ),
     );
-    expect(seen).toEqual({
-      refused: Array.from({ length: 4 }, () => ({ refused: { _tag: "CoolingDown", ...waiting }, dispatch: "not-started", standing: "signedIn", next: { kind: "wait_until", until: waiting.until } })),
-      sent: 0,
-      free: "Free",
-      looks: [["observed", "sent", "complete"], ["found", "sent", "complete"]],
-      after: ["delivered", "sent", "complete"],
-    });
+    expect(seen).toEqual(Object.keys(changing).map(() => ({ dispatch: "sent", cooled: "Failure" })));
   });
 
   test.each(["keeps", "refuses"])("after the outcome of an action leaves that outcome as it is when the store %s the wait, and a refusal is logged", async (how) => {
@@ -1694,7 +1687,7 @@ describe("a tab between two calls", () => {
     ["a worker", "of a worker"],
     ["a service worker", "of a service"],
     ["a frame of another process", "of a frame"],
-  ] as const)("keeps a wait that the site answers %s with, and the next action stays back until its end", async (_, sessionId) => {
+  ] as const)("keeps a wait that the site answers %s with, and the next action of the recording goes on", async (_, sessionId) => {
     const seen = await run(
       at({}, ({ act, session: own, browser, journal }) =>
         Effect.gen(function* () {
@@ -1703,14 +1696,14 @@ describe("a tab between two calls", () => {
           const before = browser.sent();
           yield* browser.publish([{ ...asksToWait, sessionId }]);
           const next = yield* told(act(changing.click(first.id)));
-          return { first: brief(first), next: brief(next), asks: next.next.kind, sent: browser.sent() - before, cools: (yield* Effect.result(journal.cooled(session.account, fixture)))._tag };
+          return { first: brief(first), next: brief(next), asks: next.next.kind, sent: browser.sent() > before, cools: (yield* Effect.result(journal.cooled(session.account, fixture)))._tag };
         }),
       ),
     );
-    expect(seen).toEqual({ first: ["delivered", "sent", "complete"], next: ["CoolingDown", "not-started"], asks: "wait_until", sent: 0, cools: "Failure" });
+    expect(seen).toEqual({ first: ["delivered", "sent", "complete"], next: ["delivered", "sent", "complete"], asks: "continue", sent: true, cools: "Failure" });
   });
 
-  test("stops the next action with the cause of a store that cannot keep the wait, and with the wait once it can", async () => {
+  test("stops the next action with the cause of a store that cannot keep the wait, and lets it out once it can", async () => {
     let fault: Error | undefined;
     const seen = await run(
       at({ intercept: (text) => (fault !== undefined && text.trim().startsWith("INSERT INTO cooldown") ? { when: "before", error: fault } : undefined) }, ({ act, session: own, browser }) =>
@@ -1719,12 +1712,13 @@ describe("a tab between two calls", () => {
           yield* browser.publish([asksToWait]);
           const refused = [brief(yield* told(act(changing.click(own)))), brief(yield* told(act(changing.click(own))))];
           fault = undefined;
-          return { refused, kept: brief(yield* told(act(changing.click(own)))), sent: browser.sent() };
+          const sent = browser.sent();
+          return { refused, sent, kept: brief(yield* told(act(changing.click(own)))) };
         }),
       ),
     );
     const full = ["StorageFull", "diskFull", "not-started"];
-    expect(seen).toEqual({ refused: [full, full], kept: ["CoolingDown", "not-started"], sent: 0 });
+    expect(seen).toEqual({ refused: [full, full], kept: ["delivered", "sent", "complete"], sent: 0 });
   });
 
   test.each([
@@ -1788,7 +1782,7 @@ describe("a tab between two calls", () => {
       }),
     );
     const refused = ["SessionUnavailable", "not-started"];
-    expect(seen).toEqual({ refused: [refused, refused], sent: 0, clicked: ["delivered", "sent", "complete"], next: ["CoolingDown", "not-started"] });
+    expect(seen).toEqual({ refused: [refused, refused], sent: 0, clicked: ["delivered", "sent", "complete"], next: ["delivered", "sent", "complete"] });
   });
 
   test("keeps no queue of events while no call runs", async () => {

@@ -28,7 +28,7 @@ export interface Bound extends Place {
 
 const Attached = Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String }));
 
-const Tree = Schema.decodeUnknownEffect(Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ id: Schema.String, loaderId: Schema.String, securityOrigin: Schema.String }) }) }));
+const Tree = Schema.decodeUnknownEffect(Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ id: Schema.String, loaderId: Schema.String, securityOrigin: Schema.String, url: Schema.optionalKey(Schema.String) }) }) }));
 
 const unavailable: Lost = { _tag: "SessionUnavailable" };
 
@@ -141,8 +141,9 @@ export const bind = ({ generation, current, target, origin }: Tab): Effect.Effec
       yield* connected;
       const { frame } = (yield* Effect.mapError(Effect.flatMap(call("Page.getFrameTree"), Tree), () => unavailable)).frameTree;
       const effective = originOf(frame.securityOrigin);
-      if (effective === undefined) return yield* Effect.fail(unavailable);
-      if (effective !== origin) return yield* Effect.fail<Lost>({ _tag: "OriginDenied" });
+      const isEmpty = effective === undefined && frame.url === "about:blank";
+      if (effective === undefined && !isEmpty) return yield* Effect.fail(unavailable);
+      if (effective !== origin && !isEmpty) return yield* Effect.fail<Lost>({ _tag: "OriginDenied" });
       return { frame: frame.id, loader: frame.loaderId };
     });
     const { frame, loader } = yield* place;
