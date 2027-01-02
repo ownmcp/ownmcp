@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { AuthorInput, AuthorReceipt } from "@ownmcp.dev/contracts/authoring";
+import { AuthorInput, AuthorReceipt, type PageStructure } from "@ownmcp.dev/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp.dev/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
 import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, PubSub, References, Result, Schema, Scope } from "effect";
@@ -60,7 +60,7 @@ const makePage = Effect.gen(function* () {
     () => Effect.sync(() => void (listeners -= 1)),
   );
   const feed = yield* makeFeed(ended);
-  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object>, state: "complete", hovers: false, scrolled: 0, isAtEnd: false };
+  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object>, state: "complete", hovers: false, scrolled: 0, isAtEnd: false, place: { role: "button", name: "Save" } as Readonly<Record<string, string>> | null, verdict: "clicked" };
   const during: { before: (method: string, index: number, params: object | undefined, sessionId: string | undefined) => Effect.Effect<void, BrowserFailure>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
   const calls: Array<string> = [];
   const seen = { view: { width: 1000, height: 800 }, left: 0, top: 0 };
@@ -77,6 +77,12 @@ const makePage = Effect.gen(function* () {
         return Effect.succeed({ result: { objectId: "held" } });
       case "findInPage":
         return answered(page.matches);
+      case "placeInPage":
+        return answered(page.place);
+      case "guardInPage":
+        return answered(true);
+      case "judgeInPage":
+        return answered(page.verdict);
       case "fieldInPage":
         return answered({ role: "textbox", isEditable: page.editable, isPassword: page.password });
       case "areaInPage":
@@ -185,7 +191,7 @@ const closedOf = (entries: ReadonlyArray<{ readonly kind: string; readonly detai
 describe("the inputs of an author", () => {
   test("take a predecessor in each changing action and in no observation, a wait of at most 30 s and one form of a target", () => {
     const isInput = Schema.is(AuthorInput);
-    const accepted = [changing.navigate("a"), changing.click("a"), changing.hover("a"), changing.scroll("a"), { ...changing.scroll("a"), target: { selector: "main" } }, changing.type("a"), changing.press("a"), snapshot, { action: "wait", upTo: 30_000 }, { action: "click", after: "a", target: { role: "button", name: "Save" } }];
+    const accepted = [changing.navigate("a"), changing.click("a"), changing.hover("a"), changing.scroll("a"), { ...changing.scroll("a"), target: { selector: "main" } }, changing.type("a"), changing.press("a"), snapshot, { action: "wait", upTo: 30_000 }, { action: "click", after: "a", target: { role: "button", name: "Save" } }, { action: "click", after: "a", target: { ref: "abc1" } }];
     const refused = [
       { action: "snapshot", after: "a" },
       { action: "wait", after: "a", upTo: 1 },
@@ -196,6 +202,8 @@ describe("the inputs of an author", () => {
       { action: "hover", after: "a" },
       { action: "scroll", after: "a", direction: "left" },
       { action: "click", after: "a", target: { selector: "#save", role: "button", name: "Save" } },
+      { action: "click", after: "a", target: { ref: "abc1", selector: "#save" } },
+      { action: "wait", upTo: 1, target: { ref: "abc1" } },
       { action: "drag", after: "a" },
     ];
     expect([accepted.map((input) => isInput(input)), refused.map((input) => isInput(input))]).toEqual([accepted.map(() => true), refused.map(() => false)]);
@@ -1207,6 +1215,59 @@ describe("the binding of an action", () => {
       });
     return sent;
   };
+
+  test.each([
+    ["stopped before the page", "stopped", ["notSent", "not-started", "complete", "TargetMissing"]],
+    ["cut after its first event", "cut", ["OutcomeUnknown", "unknown", "complete"]],
+    ["lost with its page", "none", ["delivered", "sent", "complete"]],
+  ])("says what the page got of a press that was %s", async (_, verdict, answer) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.page.verdict = verdict;
+          return brief(yield* act(changing.click(own)));
+        }),
+      ),
+    );
+    expect(seen).toEqual(answer);
+  });
+
+  test.each([
+    ["a number that no list named", (): void => undefined, "zzz999"],
+    ["a number of the page before", ({ page }: Page) => void (page.loader = "l9"), undefined],
+  ] as const)("looks for no element by %s and answers with a list whose number works", async (_, changes, unknown) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.page.nodes = [{ depth: 1, role: "button", name: "Save", ref: 0 }];
+          const numbers = (answer: object) => (Reflect.get(answer, "structure") as PageStructure).elements.flatMap(({ ref }) => (ref === undefined ? [] : [ref]));
+          const [first = ""] = numbers(yield* act(snapshot));
+          changes(browser);
+          browser.calls.splice(0);
+          const refused = yield* told(act({ action: "click", after: own, target: { ref: unknown ?? first } }));
+          const looked = browser.calls.filter((name) => name === "findInPage" || name === "mouseMoved").length;
+          const [fresh = ""] = numbers(refused);
+          return { refused: brief(refused), looked, isNew: fresh !== first, pressed: brief(yield* act({ action: "click", after: own, target: { ref: fresh } })) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ refused: ["TargetMissing", "not-started"], looked: 0, isNew: true, pressed: ["delivered", "sent", "complete"] });
+  });
+
+  test("masks the surroundings of an element before it shortens them, and stores no credential and no part of one", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, entries }) =>
+        Effect.gen(function* () {
+          browser.page.place = { role: "button", name: `Copy ${secret}`, heading: secret, row: `${"x ".repeat(253)}${secret}`, links: `/in/${secret}` };
+          const clicked = yield* act(changing.click(own));
+          return (yield* entries(clicked.capture.id)).find(({ kind }) => kind === "click")?.detail;
+        }),
+      ),
+    );
+    expect(Object.keys(Object(seen)).toSorted()).toEqual(["heading", "links", "name", "role", "row", "selector"]);
+    expect(Reflect.get(Object(seen), "selector")).toBe("#save");
+    expect(JSON.stringify(seen)).not.toContain(secret.slice(0, 5));
+  });
 
   test("follows the path to its end at the times it names, rests there, holds the button and starts the next path from there", async () => {
     const asked: Array<Press> = [];
@@ -2376,7 +2437,7 @@ describe("the text of a page", () => {
       ),
     );
     const mark = "[value:s:1]";
-    expect(seen).toEqual({ pairs: [`/typing/path/${mark}`, `/next?invite=${mark}`, "/plain?page=2"].map((place) => [`${fixture}${place}`, `${fixture}${place}`]), targets: [{ selector: `[data-key="${mark}"]` }, { role: "button", name: `Copy ${mark}` }] });
+    expect(seen).toEqual({ pairs: [`/typing/path/${mark}`, `/next?invite=${mark}`, "/plain?page=2"].map((place) => [`${fixture}${place}`, `${fixture}${place}`]), targets: [{ selector: `[data-key="${mark}"]`, role: "button", name: "Save" }, { role: "button", name: `Copy ${mark}` }] });
   });
 
   test("a credential, an address and a typed text stay out of receipts, failures and logs, where the same place shows an ordinary word", async () => {

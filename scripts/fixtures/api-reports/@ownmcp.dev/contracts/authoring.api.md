@@ -120,6 +120,7 @@ export const AuthorFailure: Schema.TaggedStruct<"AuthorFailure", {
             readonly depth: Schema.Int;
             readonly role: Schema.String;
             readonly name: Schema.optionalKey<Schema.String>;
+            readonly ref: Schema.optionalKey<Schema.String>;
         }>>;
         readonly cut: Schema.Boolean;
     }>>;
@@ -143,10 +144,17 @@ export const AuthorInput: Schema.toTaggedUnion<"action", readonly [Schema.Struct
         readonly selector: Schema.NonEmptyString;
         readonly role: Schema.optionalKey<Schema.Never>;
         readonly name: Schema.optionalKey<Schema.Never>;
+        readonly ref: Schema.optionalKey<Schema.Never>;
     }>, Schema.Struct<{
         readonly role: Schema.NonEmptyString;
         readonly name: Schema.NonEmptyString;
         readonly selector: Schema.optionalKey<Schema.Never>;
+        readonly ref: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly ref: Schema.NonEmptyString;
+        readonly selector: Schema.optionalKey<Schema.Never>;
+        readonly role: Schema.optionalKey<Schema.Never>;
+        readonly name: Schema.optionalKey<Schema.Never>;
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"hover">;
@@ -155,10 +163,17 @@ export const AuthorInput: Schema.toTaggedUnion<"action", readonly [Schema.Struct
         readonly selector: Schema.NonEmptyString;
         readonly role: Schema.optionalKey<Schema.Never>;
         readonly name: Schema.optionalKey<Schema.Never>;
+        readonly ref: Schema.optionalKey<Schema.Never>;
     }>, Schema.Struct<{
         readonly role: Schema.NonEmptyString;
         readonly name: Schema.NonEmptyString;
         readonly selector: Schema.optionalKey<Schema.Never>;
+        readonly ref: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly ref: Schema.NonEmptyString;
+        readonly selector: Schema.optionalKey<Schema.Never>;
+        readonly role: Schema.optionalKey<Schema.Never>;
+        readonly name: Schema.optionalKey<Schema.Never>;
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"scroll">;
@@ -167,10 +182,17 @@ export const AuthorInput: Schema.toTaggedUnion<"action", readonly [Schema.Struct
         readonly selector: Schema.NonEmptyString;
         readonly role: Schema.optionalKey<Schema.Never>;
         readonly name: Schema.optionalKey<Schema.Never>;
+        readonly ref: Schema.optionalKey<Schema.Never>;
     }>, Schema.Struct<{
         readonly role: Schema.NonEmptyString;
         readonly name: Schema.NonEmptyString;
         readonly selector: Schema.optionalKey<Schema.Never>;
+        readonly ref: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly ref: Schema.NonEmptyString;
+        readonly selector: Schema.optionalKey<Schema.Never>;
+        readonly role: Schema.optionalKey<Schema.Never>;
+        readonly name: Schema.optionalKey<Schema.Never>;
     }>]>>;
     readonly direction: Schema.Literals<readonly ["down", "up"]>;
 }>, Schema.Struct<{
@@ -180,10 +202,17 @@ export const AuthorInput: Schema.toTaggedUnion<"action", readonly [Schema.Struct
         readonly selector: Schema.NonEmptyString;
         readonly role: Schema.optionalKey<Schema.Never>;
         readonly name: Schema.optionalKey<Schema.Never>;
+        readonly ref: Schema.optionalKey<Schema.Never>;
     }>, Schema.Struct<{
         readonly role: Schema.NonEmptyString;
         readonly name: Schema.NonEmptyString;
         readonly selector: Schema.optionalKey<Schema.Never>;
+        readonly ref: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly ref: Schema.NonEmptyString;
+        readonly selector: Schema.optionalKey<Schema.Never>;
+        readonly role: Schema.optionalKey<Schema.Never>;
+        readonly name: Schema.optionalKey<Schema.Never>;
     }>]>;
     readonly text: Schema.NonEmptyString;
 }>, Schema.Struct<{
@@ -197,10 +226,12 @@ export const AuthorInput: Schema.toTaggedUnion<"action", readonly [Schema.Struct
         readonly selector: Schema.NonEmptyString;
         readonly role: Schema.optionalKey<Schema.Never>;
         readonly name: Schema.optionalKey<Schema.Never>;
+        readonly ref: Schema.optionalKey<Schema.Never>;
     }>, Schema.Struct<{
         readonly role: Schema.NonEmptyString;
         readonly name: Schema.NonEmptyString;
         readonly selector: Schema.optionalKey<Schema.Never>;
+        readonly ref: Schema.optionalKey<Schema.Never>;
     }>]>>;
     readonly upTo: Schema.Int;
 }>]>;
@@ -317,6 +348,7 @@ export const AuthorReceipt: Schema.Struct<{
             readonly depth: Schema.Int;
             readonly role: Schema.String;
             readonly name: Schema.optionalKey<Schema.String>;
+            readonly ref: Schema.optionalKey<Schema.String>;
         }>>;
         readonly cut: Schema.Boolean;
     }>>;
@@ -336,14 +368,37 @@ export const AuthorTarget: Schema.Union<readonly [Schema.Struct<{
     readonly selector: Schema.NonEmptyString;
     readonly role: Schema.optionalKey<Schema.Never>;
     readonly name: Schema.optionalKey<Schema.Never>;
+    readonly ref: Schema.optionalKey<Schema.Never>;
 }>, Schema.Struct<{
     readonly role: Schema.NonEmptyString;
     readonly name: Schema.NonEmptyString;
     readonly selector: Schema.optionalKey<Schema.Never>;
+    readonly ref: Schema.optionalKey<Schema.Never>;
+}>, Schema.Struct<{
+    readonly ref: Schema.NonEmptyString;
+    readonly selector: Schema.optionalKey<Schema.Never>;
+    readonly role: Schema.optionalKey<Schema.Never>;
+    readonly name: Schema.optionalKey<Schema.Never>;
 }>]>;
 
 // @public (undocumented)
 export type AuthorTarget = typeof AuthorTarget.Type;
+
+// @public (undocumented)
+export const AwaitedTarget: Schema.Union<readonly [Schema.Struct<{
+    readonly selector: Schema.NonEmptyString;
+    readonly role: Schema.optionalKey<Schema.Never>;
+    readonly name: Schema.optionalKey<Schema.Never>;
+    readonly ref: Schema.optionalKey<Schema.Never>;
+}>, Schema.Struct<{
+    readonly role: Schema.NonEmptyString;
+    readonly name: Schema.NonEmptyString;
+    readonly selector: Schema.optionalKey<Schema.Never>;
+    readonly ref: Schema.optionalKey<Schema.Never>;
+}>]>;
+
+// @public (undocumented)
+export type AwaitedTarget = typeof AwaitedTarget.Type;
 
 // @public (undocumented)
 export const CaptureCause: Schema.Literals<readonly ["locked", "keyMissing", "unreadable", "storeFull", "diskFull"]>;
@@ -407,6 +462,7 @@ export const PageStructure: Schema.Struct<{
         readonly depth: Schema.Int;
         readonly role: Schema.String;
         readonly name: Schema.optionalKey<Schema.String>;
+        readonly ref: Schema.optionalKey<Schema.String>;
     }>>;
     readonly cut: Schema.Boolean;
 }>;

@@ -363,7 +363,107 @@ describe("an author action in Chrome", () => {
         );
       }),
     );
-    expect(seen).toEqual({ answers: [["TargetMissing", "not-started"], works, works, works, works], hits: "mousemove open,mousemove item,click item,mousemove ,mousemove delete,click delete", kept: [["hover", { role: "button", name: "Menu" }]] });
+    expect(seen).toEqual({ answers: [["TargetMissing", "not-started"], works, works, works, works], hits: "mousemove open,mousemove item,click item,mousemove ,mousemove delete,click delete", kept: [["hover", { role: "button", name: "Menu", selector: `button[id="open"]` }]] });
+  });
+
+  const rooms = `<aside><ul><li><button>Alice Ng</button></li><li><button>Bob Ito</button></li></ul></aside>
+<main><h2 id="who">Alice Ng</h2><p id="log">Hi</p><button id="send">Send</button></main>
+<section aria-label="Notes"><button id="note">Send</button></section>
+<ul id="people">${[1, 2, 3].map((number) => `<li><a href="/in/${number}?key=k${number}">Member</a> <span>${number} min ago</span> <em>Engineer</em> <button id="c${number}">Connect</button></li>`).join("")}</ul>
+<div id="cards">${["Anna", "Ben"].map((person) => `<div><div><b>${person}</b></div><div><button id="to${person}">Message</button></div></div>`).join("")}</div>`;
+  const asked = `event.target.closest("li")?.querySelector("a")?.getAttribute("href").replace(/[?].*/, "") ?? event.target.id + " " + who.textContent`;
+
+  const meant: ReadonlyArray<readonly [what: string, name: string, nth: number, change: string, when: "before" | "moving" | "pressing", reached: string]> = [
+    ["the second of two with one name", "Send", 1, "", "before", "note Alice Ng"],
+    ["a row whose clock went on", "Connect", 1, `people.children[1].querySelector("span").textContent = "9 min ago"`, "before", "/in/2"],
+    ["a row that moved up", "Connect", 2, `people.children[0].remove()`, "before", "/in/3"],
+    ["a row that got a button under the pointer", "Connect", 1, `people.children[1].querySelector("em").insertAdjacentHTML("afterend", "<button>More</button>")`, "moving", "/in/2"],
+    ["a row that took the links of the next one", "Connect", 0, `people.children[0].querySelector("a").setAttribute("href", "/in/2"); people.children[1].remove()`, "before", ""],
+    ["a row that took the text of another person", "Connect", 0, `people.children[0].querySelector("em").textContent = "Designer"`, "before", ""],
+    ["a row that took the clock of the next one", "Connect", 0, `people.children[0].querySelector("span").textContent = "2 min ago"`, "before", ""],
+    ["the second of two plain cards", "Message", 1, "", "before", "toBen Alice Ng"],
+    ["a plain card that was used again for another person", "Message", 0, `cards.querySelector("b").textContent = "Carl"`, "before", ""],
+    ["a row that came with a second button of its name", "Bob Ito", 0, `document.body.insertAdjacentHTML("beforeend", "<div role=button>Bob Ito</div>")`, "before", ""],
+    ["a row that went with the second button of its name", "Send", 0, `note.remove()`, "before", ""],
+    ["a button that was drawn anew", "Send", 0, `send.replaceWith(send.cloneNode(true))`, "before", ""],
+    ["a button with another name", "Alice Ng", 0, `document.querySelector("aside button").setAttribute("aria-label", "Delete")`, "before", ""],
+    ["another conversation at another address", "Send", 0, `history.pushState({}, "", "/thread/bob"); who.textContent = "Bob Ito"`, "before", ""],
+    ["another address under the same heading", "Send", 0, `history.pushState({}, "", "/thread/bob")`, "before", ""],
+    ["another heading at the same address", "Connect", 0, `who.textContent = "Bob Ito"`, "before", ""],
+    ["another name of the region", "Send", 1, `document.querySelector("section").setAttribute("aria-label", "Messages")`, "before", ""],
+    ["another conversation under the moving pointer", "Send", 0, `who.textContent = "Bob Ito"`, "moving", ""],
+    ["another conversation in the press itself", "Send", 0, `who.textContent = "Bob Ito"`, "pressing", ""],
+  ];
+
+  test.each(meant)("presses by its number only the meant element: %s", async (_, name, nth, change, when, reached) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        const event = { before: "", moving: "mousemove", pressing: "pointerdown" }[when];
+        yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(rooms)}; window.reached = [];
+          const changes = () => { ${change} };
+          if (${JSON.stringify(event)} !== "") addEventListener(${JSON.stringify(event)}, changes, { capture: true, once: true });
+          window.changes = changes;
+          for (const type of ["mousedown", "click"]) document.addEventListener(type, (event) => event.target.matches("button") && reached.push(type + " " + (${asked}))); 1`);
+        return yield* desk(({ act, session: own, entries }) =>
+          Effect.gen(function* () {
+            const list = (yield* act({ action: "snapshot" })).structure?.elements ?? [];
+            const ref = list.filter((element) => element.name === name && element.role === "button")[nth]?.ref ?? "none";
+            if (when === "before") yield* page.evaluate("changes(); 1");
+            const answer = (yield* told(act({ action: "click", after: own, target: { ref } }))) as { readonly outcome?: string; readonly cause?: { readonly _tag: string }; readonly refused?: { readonly _tag: string }; readonly dispatch: string; readonly structure?: PageStructure; readonly capture?: { readonly id: string } };
+            const detail = answer.capture === undefined ? undefined : (yield* entries(answer.capture.id)).find(({ kind }) => kind === "click")?.detail;
+            return { reached: yield* page.evaluate("reached.join()"), cause: (answer.cause ?? answer.refused)?._tag, dispatch: answer.dispatch, hasList: answer.structure?.elements.some(({ ref: fresh }) => fresh !== undefined && fresh !== ref) === true, isStored: JSON.stringify(detail ?? {}).includes(ref) };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual(reached === "" ? { reached: "", cause: "TargetMissing", dispatch: "not-started", hasList: true, isStored: false } : { reached: `mousedown ${reached},click ${reached}`, cause: undefined, dispatch: "sent", hasList: false, isStored: false });
+  });
+
+  test("records the surroundings of a pressed element without a part of a credential, without the words of an editor and without hidden text", async () => {
+    const detail = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        const long = (length: number) => "word ".repeat(length / 5);
+        const extra = `<div contenteditable>Draft for Eve</div><textarea>Letter to Eve</textarea><i hidden>Unseen one</i><i style="visibility:hidden">Unseen two</i>`;
+        const html = `<h1>${long(1990)}${secret}</h1><h2>Shown <span contenteditable>Title by hand</span><i hidden>Unseen three</i></h2><section aria-labelledby="by"><p id="by">Region <span contenteditable>Named by hand</span></p><ul><li>First ${long(185)}${secret} ${extra} <button>Copy</button></li><li>Second <button>Copy</button></li></ul></section>`;
+        yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(html)}; 1`);
+        return yield* desk(({ act, session: own, entries }) =>
+          Effect.gen(function* () {
+            const ref = (yield* act({ action: "snapshot" })).structure?.elements.find(({ name }) => name === "Copy")?.ref ?? "none";
+            const clicked = yield* act({ action: "click", after: own, target: { ref } });
+            return (yield* entries(clicked.capture.id)).find(({ kind }) => kind === "click")?.detail;
+          }),
+        );
+      }),
+    );
+    const said = JSON.stringify(detail);
+    expect([secret.slice(0, 5), "Eve", "by hand", "Unseen"].filter((text) => said.includes(text))).toEqual([]);
+    expect([Reflect.get(Object(detail), "region"), said.includes("First word"), said.includes("[redacted"), said.includes("Shown")]).toEqual(["region Region", true, true, true]);
+  });
+
+  test("keeps the surroundings of a pressed element in the recording, and takes numbers from the last list alone", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(rooms)}; window.pressed = 0; people.addEventListener("click", () => pressed += 1); 1`);
+        return yield* desk(({ act, session: own, entries }) =>
+          Effect.gen(function* () {
+            const numbers = (structure?: PageStructure) => structure?.elements.flatMap(({ name, ref }) => (name === "Connect" && ref !== undefined ? [ref] : [])) ?? [];
+            const first = numbers((yield* act({ action: "snapshot" })).structure);
+            const second = numbers((yield* act({ action: "snapshot" })).structure);
+            const old = yield* told(act({ action: "click", after: own, target: { ref: first[1] ?? "" } }));
+            const third = numbers(Reflect.get(old, "structure") as PageStructure);
+            const before = yield* told(act({ action: "click", after: own, target: { ref: second[1] ?? "" } }));
+            const fourth = numbers(Reflect.get(before, "structure") as PageStructure);
+            const pressed = yield* act({ action: "click", after: own, target: { ref: fourth[1] ?? "" } });
+            return { answers: [old, before, pressed].map(brief), isNew: new Set([...first, ...second, ...third, ...fourth]).size, pressed: yield* page.evaluate("pressed"), detail: (yield* entries(pressed.capture.id)).find(({ kind }) => kind === "click")?.detail };
+          }),
+        );
+      }),
+    );
+    const refused = ["TargetMissing", "not-started"];
+    expect(seen).toEqual({ answers: [refused, refused, works], isNew: 12, pressed: 1, detail: { role: "button", name: "Connect", selector: `button[id="c2"]`, heading: "Alice Ng", row: "Member 2 min ago Engineer Connect", links: "/in/2" } });
   });
 
   test("scrolls the part under the middle or the one that is named, by the wheel, and says when a list that loads more is at its end", async () => {
@@ -735,7 +835,7 @@ describe("an author action in Chrome", () => {
                 if ("id" in answer) after = answer.id;
                 outcomes.push(brief(answer));
               }
-              answers.push({ structure, told: outcomes, hits: yield* page.evaluate("hits.length"), value: yield* page.evaluate(`document.querySelector("#field").value`) });
+              answers.push({ structure: { ...structure, elements: structure?.elements.map(({ ref: _, ...element }) => element) }, told: outcomes, hits: yield* page.evaluate("hits.length"), value: yield* page.evaluate(`document.querySelector("#field").value`) });
             }
             return answers;
           }),

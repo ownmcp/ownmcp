@@ -1,14 +1,14 @@
-import { AuthorCause, type AuthorFailure, type AuthorInput, type AuthorNext, type AuthorOutcome, type AuthorReceipt, type AuthorStanding, type AuthorTarget, type CaptureCause, type CaptureDisposition, type CaptureHoldings, type ChangingAction, type ChangingInput, type DispatchState, type PageChange, type PageStructure } from "@ownmcp.dev/contracts/authoring";
+import { AuthorCause, type AuthorFailure, type AuthorInput, type AuthorNext, type AuthorOutcome, type AuthorReceipt, type AuthorStanding, type AwaitedTarget, type CaptureCause, type CaptureDisposition, type CaptureHoldings, type ChangingAction, type ChangingInput, type DispatchState, type PageChange } from "@ownmcp.dev/contracts/authoring";
 import type { Acted, ActionReceipt, AuthorAction, AuthorChain, Settlement } from "@ownmcp.dev/core/dispatcher";
 import type { Cooldown } from "@ownmcp.dev/core/executor";
 import { type Custodian, CustodianUnavailable, type RedactedJson, type RedactedText } from "@ownmcp.dev/core/redact";
 import { Clock, Duration, Effect, Exit, Option, Predicate, Schema, type Scope } from "effect";
-import { areaOf, click, fieldOf, find, focusOf, focusing, type Handoff, hover, isInFront, navigate, password, type Pointer, press, scroll, sought, type } from "./actions.ts";
+import { areaOf, click, fieldOf, find, focusOf, focusing, type Handoff, hover, isInFront, navigate, password, type Pointer, press, scroll, sought, type, type Wanted } from "./actions.ts";
 import { bind, type Bound, originOf, type Tab, type World, worldOf } from "./binding.ts";
 import { type Answers, type Listener, type Look, looks, makeListener } from "./listener.ts";
 import type { PathFailure, PathFor } from "./path.ts";
 import { type CookieObservation, type Marks, type Observation, type Observed, type Receipt, record } from "./recorder.ts";
-import { makeRedacted, type PageRead, readPage, structureOf } from "./snapshot.ts";
+import { makeRedacted, type PageRead, readPage, structureOf, type View } from "./snapshot.ts";
 import { type Masking, maskingOf, type Taught } from "./taught.ts";
 
 export type { Tab } from "./binding.ts";
@@ -249,10 +249,17 @@ const unsent: Settlement = { outcome: "rejected", retry: "as_is" };
 
 const commandOf = ({ after: _, ...command }: ChangingInput): AuthorAction["command"] => ({ ...command, ...("target" in command && command.target !== undefined ? { target: { ...command.target } } : {}) });
 
+const lettersOf = () => Array.from(crypto.getRandomValues(new Uint8Array(3)), (byte) => String.fromCharCode(97 + (byte % 26))).join("");
+
 const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
   const { chain, session, tab, offered, toolOf, invalidates, allows, standing, open, required, custodians, marks, taught, masksEarlier, isSessionOpen } = options;
 
   const pointer: Pointer = {};
+
+  const letters = lettersOf();
+  let count = 0;
+  const numbered = () => `${letters}${(count += 1)}`;
+  let listed: (View & { readonly loader: string }) | undefined;
 
   const allowed = (action: AuthorInput["action"]) => Effect.flatMap(allows(action), (isAllowed) => (isAllowed ? Effect.void : refuse({ _tag: "GrantDenied" })));
 
@@ -266,7 +273,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
     return isMasked && taught.learnt() !== undefined;
   });
 
-  const shows = (read: PageRead) => Effect.suspend(() => (taught.late().length > 0 ? Effect.succeed(undefined) : Effect.flatMap(redacting, ({ page }) => structureOf(read, page))));
+  const shows = (read: PageRead) => Effect.suspend(() => (taught.late().length > 0 ? Effect.succeed(undefined) : Effect.flatMap(redacting, ({ page }) => structureOf(read, page, numbered))));
 
   const recording = (input: AuthorInput, bound: Bound, restore: Restore) =>
     Effect.gen(function* () {
@@ -332,7 +339,16 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
 
   const reached = <A, R>(seen: Effect.Effect<A, unknown, R>) => Effect.mapError(seen, (error): AuthorCause => (isCause(error) ? error : unreachable));
 
-  const targeted = (world: World, target: AuthorTarget) => reached(sought(world, target));
+  const targeted = (world: World, target: Wanted) => reached(sought(world, target));
+
+  const aimed = (bound: Bound, input: ChangingInput) =>
+    Effect.gen(function* () {
+      const target = "target" in input ? input.target : undefined;
+      if (target?.ref === undefined) return { world: yield* reached(worldOf(bound)), ...(target === undefined ? {} : { target }) };
+      const at = listed?.loader === bound.loader ? listed.refs.get(target.ref) : undefined;
+      if (at === undefined || listed === undefined) return yield* Effect.fail(missing);
+      return { world: yield* reached(worldOf(bound, listed.context)), target: { at } };
+    });
 
   const freshList = (live: Live) =>
     Effect.gen(function* () {
@@ -345,35 +361,34 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
       const read = yield* readPage(world);
       yield* bound.check;
       yield* live.isOpen;
-      return { read, looked: watching.looked, answers: yield* watching.answers };
+      return { read, loader: bound.loader, looked: watching.looked, answers: yield* watching.answers };
     }).pipe(Effect.timeoutOption(lookedWithin), Effect.match({ onFailure: () => undefined, onSuccess: Option.getOrUndefined }));
 
   type Redacted = Effect.Success<Live["prepared"]>;
 
-  const planned = (live: Live, redacted: Redacted, world: World, input: ChangingInput) =>
+  const planned = (live: Live, redacted: Redacted, { world, target }: { readonly world: World; readonly target?: Wanted }, input: ChangingInput) =>
     Effect.gen(function* () {
+      const around = target === undefined ? {} : yield* targeted(world, target);
+      const given = target === undefined || "at" in target ? {} : target;
       switch (input.action) {
         case "navigate":
           yield* live.names({ kind: "navigate", address: yield* redacted.text(input.address) });
           return (handoff: Handoff) => navigate(handoff, input.address);
         case "click":
         case "hover": {
-          yield* targeted(world, input.target);
-          if ((yield* reached(areaOf(world))) === "hidden") return yield* Effect.fail(missing);
-          yield* live.names({ kind: input.action, target: yield* redacted.fields({ ...input.target }) });
-          return input.action === "hover" ? hover : (handoff: Handoff) => click(handoff, input.target);
+          if (target === undefined || (yield* reached(areaOf(world))) === "hidden") return yield* Effect.fail(missing);
+          yield* live.names({ kind: input.action, target: yield* redacted.fields({ ...given }, around) });
+          return (handoff: Handoff) => (input.action === "hover" ? hover : click)(handoff, target);
         }
         case "scroll":
-          if (input.target !== undefined) yield* targeted(world, input.target);
-          yield* live.names({ kind: "scroll", target: yield* redacted.fields({ direction: input.direction, ...input.target }) });
-          return (handoff: Handoff) => scroll(handoff, input.direction);
+          yield* live.names({ kind: "scroll", target: yield* redacted.fields({ direction: input.direction, ...given }, around) });
+          return (handoff: Handoff) => scroll(handoff, input.direction, target);
         case "type": {
-          yield* targeted(world, input.target);
           const { role, isEditable, isPassword } = yield* reached(fieldOf(world));
           if (isPassword) return yield* Effect.fail(password);
-          if (!isEditable) return yield* Effect.fail(missing);
+          if (!isEditable || target === undefined) return yield* Effect.fail(missing);
           yield* live.names({ kind: "type", role: yield* redacted.text(role), number: live.number });
-          return (handoff: Handoff) => type(handoff, input.text);
+          return (handoff: Handoff) => type(handoff, target, input.text);
         }
         case "press":
           if (input.key === "Space" && (yield* reached(focusOf({ bound: live.bound, world }))) === "password") return yield* Effect.fail(password);
@@ -408,8 +423,9 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
             const watching = yield* Effect.mapError(listener.watch(bound), refused);
             heard = watching.answers;
             const redacted = yield* Effect.mapError(live.prepared, refused);
-            const world = yield* Effect.mapError(reached(worldOf(bound)), refused);
-            const plan = yield* Effect.mapError(planned(live, redacted, world, input), refused);
+            const aim = yield* Effect.mapError(aimed(bound, input), refused);
+            const { world } = aim;
+            const plan = yield* Effect.mapError(planned(live, redacted, aim, input), refused);
             yield* Effect.mapError(listener.kept, (error) => refused(causeOf(error)));
             yield* Effect.mapError(bound.check, refused);
 
@@ -426,7 +442,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
                     return bound.call(method, params, within);
                   }),
                 );
-              const performed = Effect.flatMap(plan({ bound, world, check, halted: live.halted, pointer, pathFor: (press) => Effect.mapError(options.pathFor(press), causeOf), left: Effect.map(Clock.currentTimeMillis, (now) => notAfter - now), preparing, acting }), (ended) => ended(watching));
+              const performed = Effect.flatMap(plan({ bound, world, check, halted: live.halted, pointer, pathFor: (press) => Effect.mapError(options.pathFor(press), causeOf), left: Effect.map(Clock.currentTimeMillis, (now) => notAfter - now), preparing, acting, withdrawn: Effect.sync(() => void (hasLeft = false)) }), (ended) => ended(watching));
               const shown = Effect.gen(function* () {
                 yield* check;
                 const { outcome, loader, atEnd } = yield* preparing(bound.call(...focusing(true))).pipe(Effect.andThen(performed), Effect.ensuring(Effect.ignore(bound.call(...focusing(false)))));
@@ -464,11 +480,14 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           const ending: Ending = own !== undefined ? { ...endingOf(own), ...named } : Exit.isSuccess(exit) ? { dispatch: "not-started", cause: refusalOf(exit.value) } : stoppedBy(exit, acted === undefined ? "unknown" : "not-started");
           const { disposition, holds } = yield* ends(ending);
           const kept: CaptureDisposition = own === undefined ? disposition : yield* Effect.match(chain.captureEnded(own.id, disposition), { onFailure: () => "pending" as const, onSuccess: () => disposition });
-          const structure = fresh !== undefined && (yield* allows("snapshot")) ? yield* shows(fresh.read) : undefined;
-          if (fresh !== undefined && structure !== undefined) yield* fresh.looked;
-          const shown = structure === undefined ? {} : { structure };
+          const seen = fresh !== undefined && (yield* allows("snapshot")) ? yield* shows(fresh.read) : undefined;
+          if (fresh !== undefined && seen !== undefined) {
+            yield* fresh.looked;
+            listed = { ...seen, loader: fresh.loader };
+          }
+          const list = seen === undefined ? {} : { structure: seen.structure };
           if (Exit.isFailure(exit)) {
-            if (refusal !== undefined && structure !== undefined) return yield* Effect.fail<AuthorFailure>({ ...refusal, ...shown, ...site, next: { kind: "correct_input", after: input.after } });
+            if (refusal !== undefined && seen !== undefined) return yield* Effect.fail<AuthorFailure>({ ...refusal, ...list, ...site, next: { kind: "correct_input", after: input.after } });
             if (refusal === undefined) return yield* Effect.failCause(exit.cause);
             if (refusal.cause._tag !== "OutcomeUnknown") return yield* Effect.fail(sited(refusal, site));
             return yield* Effect.fail(sited(refused(refusal.cause, "unknown", own?.attempt.state === "pending" ? { kind: "look_then_open_session" } : nextOf(refusal.cause)), site));
@@ -478,9 +497,9 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           return {
             ...receipt,
             ...named,
-            ...shown,
+            ...list,
             ...site,
-            ...(structure !== undefined ? { next: { kind: "correct_input", after: receipt.id } } : {}),
+            ...(seen !== undefined ? { next: { kind: "correct_input", after: receipt.id } } : {}),
             capture: { ...receipt.capture, ...(holds === undefined ? {} : { holds }) },
             ...(named.cause?._tag === "PasswordField" ? { next: { ...nextOf(named.cause), after: receipt.id } } : {}),
           } satisfies AuthorReceipt;
@@ -496,7 +515,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
         const live = yield* Effect.mapError(recording(input, bound, restore), refused);
         let [hasLooked, heard, looked]: [boolean, Heard, Effect.Effect<void>] = [false, nothing, Effect.void];
 
-        const waited = (first: World, target: AuthorTarget, until: number, seen: Effect.Effect<Look>) =>
+        const waited = (first: World, target: AwaitedTarget, until: number, seen: Effect.Effect<Look>) =>
           Effect.gen(function* () {
             let world: World | undefined = first;
             const looked = Effect.gen(function* () {
@@ -549,8 +568,9 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
         );
         const { disposition, holds } = yield* ends(Exit.isSuccess(judged) ? { dispatch: "sent", outcome: judged.value.outcome } : stoppedBy(judged, hasLooked ? "sent" : "not-started"));
         const { outcome, look, loader, read } = yield* Effect.mapError(judged, (failure) => sited(failure, site));
-        const structure = read === undefined ? undefined : yield* shows(read);
+        const view = read === undefined ? undefined : yield* shows(read);
         yield* looked;
+        if (view !== undefined) listed = { ...view, loader };
         return {
           id: crypto.randomUUID(),
           page: yield* bound.pageOf(loader),
@@ -559,7 +579,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           capture: { id: live.id, disposition, ...(holds === undefined ? {} : { holds }) },
           change: look.change,
           settled: look.settled,
-          ...(structure === undefined ? {} : { structure }),
+          ...(view === undefined ? {} : { structure: view.structure }),
           ...site,
           next: { kind: "continue" },
         } satisfies AuthorReceipt;

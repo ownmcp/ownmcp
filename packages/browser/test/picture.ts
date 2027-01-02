@@ -67,7 +67,7 @@ const looking = (screen: Screen) =>
     const compared = yield* comparing;
     const call = (method: string, params: object = {}) => browser.call(method, params, page.sessionId);
     const inPage = <A, E>(use: (bound: Bound) => Effect.Effect<A, E>) => Effect.scoped(Effect.flatMap(bind({ generation: browser, current: Effect.succeed(Option.some(browser)), target: page.targetId, origin: site.origin }), use));
-    const named = (world: World, copied: Copied) => Effect.map(Effect.flatMap(readPage(world), (read) => structureOf(read, copied)), (structure) => structure?.elements.map(({ name = "" }) => name) ?? []);
+    const named = (world: World, copied: Copied) => Effect.map(Effect.flatMap(readPage(world), (read) => structureOf(read, copied, () => "")), (view) => view?.structure.elements.map(({ name = "" }) => name) ?? []);
     const readOn = (asked: Page) =>
       Effect.gen(function* () {
         const metrics = yield* call("Page.getLayoutMetrics");

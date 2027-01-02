@@ -2,6 +2,7 @@ import type { AuthorCause } from "@ownmcp.dev/contracts/authoring";
 import { type Duration, Effect, Option, Schema, type Scope } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { Generation } from "../supervisor.ts";
+import { placesInPage } from "./place.ts";
 import { outlinesInPage } from "./pseudo.ts";
 
 export type Lost = Extract<AuthorCause, { readonly _tag: "OriginDenied" | "SessionChanged" | "SessionUnavailable" }>;
@@ -50,6 +51,7 @@ export interface Given {
 }
 
 export interface World {
+  readonly context: number;
   readonly ask: <A>(look: Function, answer: Schema.Decoder<A>, given?: ReadonlyArray<Given | { readonly value: unknown }>, within?: Duration.Duration) => Effect.Effect<A, BrowserFailure | Schema.SchemaError | Lost>;
   readonly named: Effect.Effect<void, BrowserFailure | Schema.SchemaError | Lost>;
   readonly held: (name: "found" | "active") => Effect.Effect<Given, BrowserFailure | Schema.SchemaError | Lost>;
@@ -107,15 +109,16 @@ function heldInPage(this: { readonly [name: string]: unknown }, name: string) {
   return this[name];
 }
 
-export const worldOf = ({ call: calls, frame, check }: Bound): Effect.Effect<World, BrowserFailure | Schema.SchemaError | Lost> =>
+export const worldOf = ({ call: calls, frame, check }: Bound, known?: number): Effect.Effect<World, BrowserFailure | Schema.SchemaError | Lost> =>
   Effect.gen(function* () {
     const call = (method: string, params: object, within?: Duration.Duration) => Effect.catch(calls(method, params, within), (failure) => Effect.andThen(check, Effect.fail(failure)));
-    const { executionContextId } = yield* Effect.flatMap(call("Page.createIsolatedWorld", { frameId: frame }), World);
+    const executionContextId = known ?? (yield* Effect.flatMap(call("Page.createIsolatedWorld", { frameId: frame }), World)).executionContextId;
     const evaluated = (expression: string) => Effect.map(Effect.flatMap(call("Runtime.evaluate", { expression, contextId: executionContextId, includeCommandLineAPI: true }), Held), ({ result }) => result.objectId);
-    const objectId = yield* evaluated(`({ role: getAccessibleRole, name: getAccessibleName, bare: ${bareInPage.toString()}, apart: ${apartInPage.toString()}, outlines: ${outlinesInPage.toString()} })`);
+    const objectId = yield* evaluated(`({ role: getAccessibleRole, name: getAccessibleName, bare: ${bareInPage.toString()}, apart: ${apartInPage.toString()}, outlines: ${outlinesInPage.toString()}, places: ${placesInPage.toString()} })`);
     const run = (look: Function, given: ReadonlyArray<object>, returnByValue: boolean, within?: Duration.Duration) =>
       call("Runtime.callFunctionOn", { objectId, functionDeclaration: look.toString(), arguments: given, returnByValue, awaitPromise: true }, within);
     return {
+      context: executionContextId,
       ask: (look, answer, given = [], within) =>
         Effect.map(Effect.flatMap(run(look, given, true, within), Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ value: answer }), exceptionDetails: Schema.optionalKey(Schema.Never) }))), ({ result }) => result.value),
       named: Effect.flatMap(evaluated("document.head ?? document.documentElement ?? document"), (single) => Effect.asVoid(call("Accessibility.getPartialAXTree", { objectId: single, fetchRelatives: false }))),

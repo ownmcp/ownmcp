@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect";
 import type { Apart, Bare, Given, World } from "./binding.ts";
 import { markerOf, type Marks, withMarks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
+import type { Kept, Lookalike, Places } from "./place.ts";
 import { isProtectedText, protectedMark } from "./protected.ts";
 import type { Taught } from "./taught.ts";
 
@@ -38,7 +39,10 @@ export const makeRedacted = ({ required, custodians, marks, taught }: Redaction)
     const text = (written: string) => Effect.flatMap(page(written), (copy) => (copy === undefined ? nothing : Effect.succeed(copy as RedactedText)));
     return {
       text,
-      fields: (fields: Readonly<Record<string, string>>) => Effect.map(Effect.all(Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, text(value)]))), (copies: Schema.Json) => copies as RedactedJson),
+      fields: (fields: Readonly<Record<string, string>>, around: Readonly<Record<string, string>> = {}) => {
+        const copies = Object.entries({ ...around, ...fields }).map(([name, value]) => [name, name in fields ? text(value) : Effect.map(text(value), shortened)] as const);
+        return Effect.map(Effect.all(Object.fromEntries(copies)), (copied: Schema.Json) => copied as RedactedJson);
+      },
       page,
     };
   });
@@ -51,7 +55,9 @@ export interface WalkLimits {
 
 export const structureLimits = { elements: 1500, name: 512, characters: 65_536, read: 262_144 } as const;
 
-const Read = Schema.Struct({ nodes: Schema.Array(Schema.Struct({ depth: Schema.Number, role: Schema.String, name: Schema.String })), cut: Schema.Boolean, isDone: Schema.Boolean, isChanging: Schema.Boolean });
+const shortened = (copy: string) => (copy.length > structureLimits.name ? `${copy.slice(0, structureLimits.name)}…` : copy);
+
+const Read = Schema.Struct({ nodes: Schema.Array(Schema.Struct({ depth: Schema.Number, role: Schema.String, name: Schema.String, ref: Schema.optionalKey(Schema.Number) })), cut: Schema.Boolean, isDone: Schema.Boolean, isChanging: Schema.Boolean });
 
 const Said = Schema.Array(Schema.Array(Schema.String));
 
@@ -76,6 +82,7 @@ interface Walked {
   readonly depth: number;
   readonly role: string;
   readonly name: string;
+  ref?: number;
 }
 
 interface Names {
@@ -92,6 +99,7 @@ interface Names {
   readonly role: (node: PageNode) => string | null;
   readonly name: (node: PageNode) => string | null;
   readonly apart: Apart;
+  readonly places: Places;
 }
 
 declare const performance: { readonly now: () => number };
@@ -125,6 +133,8 @@ function readInPage(this: Names, limits: WalkLimits, within: number | null, isFi
   const { walk } = this;
   const { nodes, shown, open } = walk;
   let isChanging = isKept && (this.hasChanged || (document.visibilityState === "visible" && this.lastFrame !== document.timeline.currentTime));
+  const taking = new Set(["button", "checkbox", "combobox", "link", "listbox", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "radio", "searchbox", "slider", "spinbutton", "switch", "tab", "textbox", "treeitem"]);
+  const taken = new Map<object, Lookalike & { readonly at: number }>();
   const isApart = this.apart();
   const silent = new Set(["", "none", "generic"]);
   const plain = (text: string) => {
@@ -162,11 +172,25 @@ function readInPage(this: Names, limits: WalkLimits, within: number | null, isFi
     if (isNamed && !show(depth, role, name)) break;
     const inner = isNamed && isKept ? [...above, nodes.length - 1] : above;
     if (isKept && element.shadowRoot !== null) isChanging ||= element.shadowRoot.querySelector(":active-view-transition") !== null;
+    if (isNamed && !isKept && (taking.has(role) || element.matches("a[href], button, summary, input, select, textarea, [contenteditable]"))) taken.set(node, { at: nodes.length - 1, node, role, name });
     if (contentVisibility === "hidden" || element.isContentEditable === true || element.matches("input, textarea, video, audio")) continue;
     const slotted = localName === "slot" ? element.assignedNodes?.({ flatten: true }) ?? [] : [];
     const all = [...(slotted.length > 0 ? slotted : (element.shadowRoot ?? element).childNodes)];
     const children = element.matches("details:not([open])") ? all.filter(({ localName: of }) => of === "summary").slice(0, 1) : all;
     for (const child of children.reverse()) open.push({ node: child, depth: isNamed ? depth + 1 : depth, said: name, isShown: isSeen && role !== null, above: inner });
+  }
+  if (!isKept) {
+    const view = new Map<number, Kept>();
+    const places = this.places(true);
+    for (const group of places.alike([...taken.values()])) {
+      for (const [index, kept] of places.kept(group).entries()) {
+        const numbered = nodes[taken.get(group[index]?.node ?? {})?.at ?? -1];
+        if (kept === undefined || numbered === undefined) continue;
+        numbered.ref = view.size;
+        view.set(numbered.ref, kept);
+      }
+    }
+    Object.assign(globalThis, { seenByAuthor: view });
   }
   return { nodes: isKept ? [] : nodes, cut: walk.cut, isDone: open.length === 0, isChanging };
 }
@@ -199,21 +223,31 @@ export const areClear = <E>(world: World, texts: ReadonlyArray<ShownText>, isCha
     );
   });
 
-export type PageRead = typeof Read.Type;
+export type PageRead = typeof Read.Type & Pick<World, "context">;
 
-export const readPage = (world: World) => Effect.andThen(world.named, world.ask(readInPage, Read, [{ value: structureLimits }, { value: null }, { value: true }]));
+export const readPage = (world: World) => Effect.map(Effect.andThen(world.named, world.ask(readInPage, Read, [{ value: structureLimits }, { value: null }, { value: true }])), (read): PageRead => ({ ...read, context: world.context }));
 
-export const structureOf = (read: PageRead, copied: Copied) =>
+export interface View {
+  readonly structure: PageStructure;
+  readonly context: number;
+  readonly refs: ReadonlyMap<string, number>;
+}
+
+export const structureOf = (read: PageRead, copied: Copied, numbered: () => string) =>
   Effect.gen(function* () {
     const elements: Array<PageStructure["elements"][number]> = [];
+    const refs = new Map<string, number>();
+    const seen = (cut: boolean): View => ({ structure: { elements, cut }, context: read.context, refs });
     let characters = 0;
-    for (const { depth, role, name } of read.nodes) {
+    for (const { depth, role, name, ref } of read.nodes) {
       const copy = name === "" ? "" : yield* copied(name);
       if (copy === undefined) return undefined;
-      const short = copy.length > structureLimits.name ? `${copy.slice(0, structureLimits.name)}…` : copy;
+      const short = shortened(copy);
       characters += role.length + short.length;
-      if (characters > structureLimits.characters) return { elements, cut: true } satisfies PageStructure as PageStructure;
-      elements.push({ depth, role, ...(short === "" ? {} : { name: short }) });
+      if (characters > structureLimits.characters) return seen(true);
+      const shown = ref === undefined ? undefined : numbered();
+      if (ref !== undefined && shown !== undefined) refs.set(shown, ref);
+      elements.push({ depth, role, ...(short === "" ? {} : { name: short }), ...(shown === undefined ? {} : { ref: shown }) });
     }
-    return { elements, cut: read.cut } satisfies PageStructure as PageStructure;
+    return seen(read.cut);
   });

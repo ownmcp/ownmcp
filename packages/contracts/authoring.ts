@@ -8,9 +8,17 @@ const named = (longest: number) => Schema.NonEmptyString.check(Schema.isMaxLengt
 
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-export const AuthorTarget = Schema.Union([Schema.Struct({ selector: named(4096), role: absent, name: absent }), Schema.Struct({ role: named(64), name: named(4096), selector: absent })]);
+const bySelector = Schema.Struct({ selector: named(4096), role: absent, name: absent, ref: absent });
+
+const byName = Schema.Struct({ role: named(64), name: named(4096), selector: absent, ref: absent });
+
+export const AuthorTarget = Schema.Union([bySelector, byName, Schema.Struct({ ref: named(16), selector: absent, role: absent, name: absent })]);
 
 export type AuthorTarget = typeof AuthorTarget.Type;
+
+export const AwaitedTarget = Schema.Union([bySelector, byName]);
+
+export type AwaitedTarget = typeof AwaitedTarget.Type;
 
 export const ScrollDirection = Schema.Literals(["down", "up"]);
 
@@ -30,7 +38,7 @@ export const AuthorInput = Schema.Union([
   Schema.Struct({ action: Schema.Literal("scroll"), after: AttemptId, target: Schema.optionalKey(AuthorTarget), direction: ScrollDirection }),
   Schema.Struct({ action: Schema.Literal("type"), after: AttemptId, target: AuthorTarget, text: named(32_768) }),
   Schema.Struct({ action: Schema.Literal("press"), after: AttemptId, key: AuthorKey }),
-  Schema.Struct({ action: Schema.Literal("wait"), after: absent, target: Schema.optionalKey(AuthorTarget), upTo: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: longestWait })) }),
+  Schema.Struct({ action: Schema.Literal("wait"), after: absent, target: Schema.optionalKey(AwaitedTarget), upTo: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: longestWait })) }),
 ]).pipe(Schema.toTaggedUnion("action"));
 
 export type AuthorInput = typeof AuthorInput.Type;
@@ -83,7 +91,7 @@ export const AuthorCause = Schema.TaggedUnion({
 export type AuthorCause = typeof AuthorCause.Type;
 
 export const PageStructure = Schema.Struct({
-  elements: Schema.Array(Schema.Struct({ depth: count, role: Schema.String, name: Schema.optionalKey(Schema.String) })),
+  elements: Schema.Array(Schema.Struct({ depth: count, role: Schema.String, name: Schema.optionalKey(Schema.String), ref: Schema.optionalKey(Schema.String) })),
   cut: Schema.Boolean,
 });
 
