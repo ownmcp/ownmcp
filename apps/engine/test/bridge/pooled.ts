@@ -42,7 +42,6 @@ export const pooled = async (options: Partial<PoolOptions> = {}, change: (accoun
         library: place.worker.library,
         workingFolders: path.join(folder, "working"),
         program: programWith({ bridge: "probe", mark, starts, ...entry }),
-        admits: (id) => id === bridge,
         restartMillis: 20,
         accountOf: (account) => Effect.sync(() => change({ bridge, route: RouteId.make("linked"), folders: { directory: directoryOf(account), assets: folder }, keeper: keeperOf(account).keeper })),
         ...options,

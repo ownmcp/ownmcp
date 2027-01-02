@@ -1,10 +1,12 @@
 import { appendFileSync, existsSync } from "node:fs";
-import { type Bridge, type Network, NotConnected, RequestRefused, SiteAnswer } from "@ownmcp.dev/bridge-sdk";
+import { type Bridge, type Network, NotConnected, SiteAnswer } from "@ownmcp.dev/bridge-sdk";
 import { Effect, Stream } from "effect";
 import { ChatError } from "effect/chat";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 
-const endOf = (error: unknown) => (error instanceof RequestRefused ? "refused" : error instanceof NotConnected ? `not connected, ${error.code}` : error instanceof Error && "code" in error ? String(error.code) : String(error));
+const isRefusal = (error: unknown) => error instanceof Error && "_tag" in error && error._tag === "RequestRefused";
+
+const endOf = (error: unknown) => (isRefusal(error) ? "refused" : error instanceof NotConnected ? `not connected, ${error.code}` : error instanceof Error && "code" in error ? String(error.code) : String(error));
 
 const opens = async (network: Network, address: string) => {
   const socket = await network.webSocket(address);

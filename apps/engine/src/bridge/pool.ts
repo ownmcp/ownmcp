@@ -6,7 +6,6 @@ import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Result
 import { FolderKept } from "../dispatch.ts";
 import { leaveWithin } from "../running-calls.ts";
 import type { RunningSignIn } from "../sign-in-steps.ts";
-import { isAdmitted } from "./admitted.ts";
 import { removedOnceFree } from "./generation.ts";
 import { limits as standard } from "./limits.ts";
 import type { BridgeCalls, BridgeNews, Health } from "./remote.ts";
@@ -18,7 +17,6 @@ export type BridgeAccount = { readonly bridge: string; readonly route: RouteId; 
 
 export type PoolOptions = Pick<WorkerOptions, "library" | "workingFolders" | "program" | "limits"> & {
   readonly accountOf: (account: string) => Effect.Effect<BridgeAccount | undefined>;
-  readonly admits?: (bridge: string) => boolean;
   readonly isStopped?: (bridge: string) => boolean;
   readonly isDevelopment?: boolean;
   readonly takes?: (binding: Binding, news: BridgeNews) => Effect.Effect<void>;
@@ -56,7 +54,7 @@ const stateOf = (state: Health["state"], until?: number): Health => ({ _tag: "He
 
 const shownOf = ({ health, symptom }: Held): Health => (health.state === "ready" || health.symptom !== undefined || symptom === undefined ? health : { ...health, symptom });
 
-export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => false, isDevelopment = false, takes = () => Effect.void, restartMillis = standard.restartMillis, ...options }: PoolOptions) =>
+export const makePool = ({ accountOf, isStopped = () => false, isDevelopment = false, takes = () => Effect.void, restartMillis = standard.restartMillis, ...options }: PoolOptions) =>
   Effect.gen(function* () {
     const accounts = new Map<string, Held>();
     const underWay = new Set<Fiber.Fiber<unknown, unknown>>();
@@ -110,7 +108,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         );
       });
 
-    const isOffered = (bridge: string, development?: string) => (development === undefined ? admits(bridge) : isDevelopment);
+    const mayUse = (development?: string) => development === undefined || isDevelopment;
 
     const closed = (slot: Slot) => Effect.uninterruptible(Effect.andThen(Scope.close(slot.scope, Exit.void), Deferred.await(slot.closed)));
 
@@ -120,7 +118,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         if (plan === undefined) return "disconnected";
         const { bridge: id, folders, keeper, site, isNear, development } = plan;
         slot.bridge = id;
-        if (!isOffered(id, development)) return "incompatible";
+        if (!mayUse(development)) return "incompatible";
         if (isStopped(id)) return "disconnected";
         const now = yield* Clock.currentTimeMillis;
         held.starts = [...recent(held, now), now];
@@ -277,7 +275,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
       Effect.gen(function* () {
         const held = heldOf(account);
         const { retirements } = held;
-        const mayRun = () => !isStopping && held.deletions === 0 && held.retirements === retirements && isOffered(id, development) && !isStopped(id);
+        const mayRun = () => !isStopping && held.deletions === 0 && held.retirements === retirements && mayUse(development) && !isStopped(id);
         const { turn, scope } = yield* signInOf(account, mayRun);
         const starting = Effect.suspend((): Effect.Effect<RunningSignIn, SessionUnavailable, Scope.Scope> => {
           if (!mayRun()) return Effect.fail(unavailable(account));
@@ -290,7 +288,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
 
     const checkSites = ({ bridge: id, assets, development }: { readonly bridge: string; readonly assets: string; readonly development?: string }): Effect.Effect<RunningSiteCheck, WorkerFailed, Scope.Scope> =>
       Effect.gen(function* () {
-        const mayRun = () => !isStopping && isOffered(id, development) && !isStopped(id);
+        const mayRun = () => !isStopping && mayUse(development) && !isStopped(id);
         const taken = Effect.map(Effect.scope, (scope) => {
           const mine = visitOf(scope, mayRun);
           siteChecks.add(mine);

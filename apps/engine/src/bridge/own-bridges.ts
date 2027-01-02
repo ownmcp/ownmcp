@@ -4,7 +4,7 @@ import type { BridgeOptions } from "./loader.ts";
 import type { PoolOptions } from "./pool.ts";
 import { memoryKeeper, type SessionKeeper } from "./session.ts";
 
-export type OwnBridges = Pick<BridgeOptions, "lock" | "target"> & Pick<PoolOptions, "admits" | "program"> & { readonly openSession: (account: string) => SessionKeeper };
+export type OwnBridges = Pick<BridgeOptions, "lock" | "target"> & Pick<PoolOptions, "program"> & { readonly openSession: (account: string) => SessionKeeper };
 
 export const ownBridges: OwnBridges = { lock: { mappings: [] }, target: build.target, openSession: () => memoryKeeper().keeper };
 
