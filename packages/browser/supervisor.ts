@@ -273,9 +273,9 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
         waiters.delete(id);
         return waiter === undefined ? Effect.void : Effect.asVoid(Deferred.done(waiter, answer));
       });
-    const readPaused = pausedReader(options.signIn);
+    const readPaused = options.signIn === undefined ? undefined : pausedReader(options.signIn);
     const heard = (event: typeof EventMessage.Type) => {
-      if (event.method !== pausedMethod) return Effect.asVoid(PubSub.publish(published, event));
+      if (event.method !== pausedMethod || readPaused === undefined) return Effect.asVoid(PubSub.publish(published, event));
       const paused = readPaused(event.params);
       return paused === undefined ? settle(new PipeEnded({ detail: "a held request without an id" })) : Effect.asVoid(PubSub.publish(published, { ...event, params: paused }));
     };
