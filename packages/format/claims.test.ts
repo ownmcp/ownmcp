@@ -50,7 +50,7 @@ describe("evidence entries of replay cases", () => {
   });
 
   test("fail for a changed case, a changed expectation, a failing case and a missing case, each with its reason", async () => {
-    const served = { ...found, exchanges: found.exchanges.map((exchange) => (exchange.reply === undefined ? exchange : { ...exchange, reply: { ...exchange.reply, headers: { "x-served-by": "b" } } })) };
+    const served = { ...found, exchanges: found.exchanges.map((exchange) => (!("request" in exchange) || exchange.reply === undefined ? exchange : { ...exchange, reply: { ...exchange.reply, headers: { "x-served-by": "b" } } })) };
     const other = renamed("Pat and Eve");
     const failing = { ...found, exchanges: other.exchanges };
     const failed = (reason: string) => [{ state: "failed" as const, reasons: [reason] }];

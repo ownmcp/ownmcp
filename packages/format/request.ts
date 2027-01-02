@@ -4,6 +4,7 @@ import type { Operation } from "./document.ts";
 import { canonicalJson } from "./json.ts";
 import { type RouteRefused, routeOf } from "./route.ts";
 import type { Json } from "./source.ts";
+import type { TupleValue } from "./values.ts";
 
 export interface ConcreteRequest {
   readonly method: Operation["method"];
@@ -34,7 +35,7 @@ class Missing {
 
 const textOf = (value: Json) => (typeof value === "string" ? value : JSON.stringify(value));
 
-export const buildRequest = (operation: Operation, origin: string, valueOf: (slot: string) => Json | undefined): Result.Result<ConcreteRequest, BuildFailure> => {
+export const buildRequest = (operation: Pick<Operation, "method" | "path"> & { readonly request?: Omit<NonNullable<Operation["request"]>, "slots"> }, origin: string, valueOf: (slot: string) => Json | undefined): Result.Result<ConcreteRequest, BuildFailure> => {
   const required = (slot: string) => {
     const value = valueOf(slot);
     if (value === undefined) throw new Missing(slot);
@@ -61,6 +62,27 @@ export const buildRequest = (operation: Operation, origin: string, valueOf: (slo
     }
     return value;
   };
+  const tuple = (entries: Readonly<Record<string, TupleValue>>) =>
+    Object.entries(entries).flatMap(([name, value]) => {
+      const filled = nested(value);
+      return filled === undefined ? [] : [`${name}:${filled}`];
+    });
+  const items = (value: TupleValue): ReadonlyArray<string> => {
+    const slot = typeof value === "string" ? whole.exec(value)?.[1] : undefined;
+    const given = slot === undefined ? undefined : valueOf(slot);
+    if (Array.isArray(given)) return given.map((item) => escaped(textOf(item)));
+    const filled = nested(value);
+    return filled === undefined ? [] : [filled];
+  };
+  const nested = (value: TupleValue): string | undefined => {
+    if (typeof value === "string") {
+      const filled = optional(value);
+      return filled === undefined ? undefined : escaped(filled);
+    }
+    const list = Array.isArray(value);
+    const parts = list ? value.flatMap(items) : tuple(value as Readonly<Record<string, TupleValue>>);
+    return parts.length === 0 ? undefined : `${list ? "List" : ""}(${parts.join(",")})`;
+  };
   try {
     const route = routeOf(origin, operation.path, required);
     if (Result.isFailure(route)) return Result.fail(route.failure);
@@ -69,11 +91,7 @@ export const buildRequest = (operation: Operation, origin: string, valueOf: (slo
         const filled = optional(entry.value);
         return filled === undefined ? [] : [pair(entry.name, filled)];
       }
-      const variables = Object.entries(entry.tuple).flatMap(([name, template]) => {
-        const filled = optional(template);
-        return filled === undefined ? [] : [`${name}:${escaped(filled)}`];
-      });
-      return [`${escaped(entry.name)}=(${variables.join(",")})`];
+      return [`${escaped(entry.name)}=(${tuple(entry.tuple).join(",")})`];
     });
     const url = extended(route.success, pieces);
     const headers = Object.fromEntries(
@@ -117,7 +135,7 @@ const sameQuery = (expected: ReadonlyArray<string>, observed: ReadonlyArray<stri
     return isTuple(piece) || isTuple(recorded) ? recorded === piece : sameJson(entryOf(recorded), entryOf(piece));
   });
 
-const sameUrl = (expected: string, observed: string) => {
+export const sameUrl = (expected: string, observed: string) => {
   if (!URL.canParse(expected)) return false;
   const left = new URL(expected);
   const right = new URL(observed);

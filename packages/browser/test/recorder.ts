@@ -363,6 +363,9 @@ describe("a recording in Chrome", () => {
       Effect.gen(function* () {
         const site = yield* FixtureSite;
         const browser = yield* started(yield* data);
+        const settings = yield* opened(browser, "chrome://settings");
+        yield* settings.until(`typeof chrome.settingsPrivate === "object"`);
+        yield* settings.evaluate(`chrome.settingsPrivate.setPref("net.network_prediction_options", 1, "")`);
         const { targetId } = yield* Effect.flatMap(browser.call("Target.createTarget", { url: `${site.origin}/prerender` }), Schema.decodeUnknownEffect(Schema.Struct({ targetId: Schema.String })));
         yield* waitFor("the page of the rule", site.count("page"), ({ requests: served }) => served >= 2, Duration.seconds(10));
         yield* Effect.sleep(Duration.millis(400));

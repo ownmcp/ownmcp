@@ -53,6 +53,8 @@ export interface RoleSummary {
     // (undocumented)
     readonly effect: "read" | "write";
     // (undocumented)
+    readonly furtherClasses?: ReadonlyArray<string>;
+    // (undocumented)
     readonly maxHandoffs: number;
     // (undocumented)
     readonly maxOriginRequests: number;
@@ -79,6 +81,9 @@ export const spentClasses: (summary: ToolSummary, performed: ReadonlyMap<RoleNam
 
 // @public (undocumented)
 export const summarize: (recipe: CompiledRecipe, policy?: unknown) => Result.Result<ReadonlyArray<ToolSummary>, SummaryFailure>;
+
+// @public (undocumented)
+export const summarizeTask: (recipe: CompiledRecipe, tool: string, declared: Pick<Tool, "task" | "group">, input?: unknown) => Result.Result<ToolSummary, SummaryFailure>;
 
 // @public (undocumented)
 export const summarizeTool: (recipe: CompiledRecipe, tool: string, input?: unknown) => Result.Result<ToolSummary, SummaryFailure>;
