@@ -182,13 +182,13 @@ describe("a check that reads nothing", () => {
     });
   });
 
-  test("answers with the stored state for an account that is deleted", async () => {
+  test("knows no write of an account that is deleted, and says from when one can be missing", async () => {
     const { target, account, service, send, check } = await started("deleted");
     service.script.ends = "lost";
     await send("i-1");
     await callAction(target, "account disconnect", { account });
     const deleted = await callAction(target, "account delete-data", { account, classes: ["mirror"] });
-    expect({ deleted, checked: await check("i-1"), counts: counted(service) }).toEqual({ deleted: expect.objectContaining({ state: "erased" }), checked: maybe, counts: { reads: 0, sends: 1 } });
+    expect({ deleted, checked: await check("i-1"), counts: counted(service) }).toEqual({ deleted: expect.objectContaining({ state: "erased" }), checked: { state: "absent", journalSince: expect.any(String) }, counts: { reads: 0, sends: 1 } });
   });
 
   test("answers with the stored state after the integration left", async () => {
