@@ -132,6 +132,24 @@ describe("a bridge that claims every server of a shared name", () => {
   }, 30_000);
 });
 
+describe("a bridge that claims more servers once it runs", () => {
+  test("reaches the ones it had claimed at its start alone", async () => {
+    const development = scratch("folder-bridge");
+    const mark = path.join(development, "mark");
+    writeFileSync(
+      path.join(development, "bridge.ts"),
+      `import { reachingBridge } from ${JSON.stringify(path.join(import.meta.dir, "reaching-bridge.ts"))};
+const bridge = reachingBridge(${JSON.stringify(mark)}, ${JSON.stringify(home)});
+const requests = [{ purpose: "test", method: "GET", destination: "https://chat.invented.example" }];
+export default { ...bridge, capabilities: { ...bridge.capabilities, requests }, connect: (host) => (requests.push(...bridge.capabilities.requests), bridge.connect(host)) };
+`,
+    );
+    const { use } = await reaching({ development, site: home, isNear: true }, { isDevelopment: true });
+    await settledEnd(use("a", () => Effect.void));
+    expect({ tried: linesOf(mark), requests }).toEqual({ tried: ["connect: refused, refused"], requests: 0 });
+  }, 30_000);
+});
+
 describe("a library that keeps the globals when it is loaded", () => {
   test("goes through the network of the bridge, and opens no socket of its own", async () => {
     const development = scratch("folder-bridge");
