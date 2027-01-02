@@ -3,6 +3,7 @@ import { type CatalogError, invalidInput } from "@ownmcp.dev/contracts/errors";
 import { Context, Effect, Latch, Layer, Option, Predicate, Result, Schedule, Schema, Scope } from "effect";
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, type RpcMessage, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
+import { inItsOwnFiber } from "./own-fiber.ts";
 import { type ActionName, actions, type Declared, effectOf, type Input, type Output } from "./registry.ts";
 
 export type Client = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError> };
@@ -76,7 +77,7 @@ const layerProtocol = (group: RpcGroup.RpcGroup<Wire>, methods: Methods) =>
   Layer.effect(RpcClient.Protocol)(Effect.map(RpcClient.makeProtocolSocket({ pingTimeout: "30 seconds", retryPolicy: Schedule.recurs(0) }), readable(group, methods))).pipe(Layer.provide(RpcSerialization.layerNdjson));
 
 const answered = (rpc: Wire, call: Effect.Effect<unknown, CatalogError | RpcClientError.RpcClientError>): Effect.Effect<unknown, CatalogError> =>
-  Effect.scoped(Effect.flatMap(Effect.scope, (scope) => Effect.provideService(call, Call, scope))).pipe(
+  Effect.scoped(Effect.flatMap(Effect.scope, (scope) => inItsOwnFiber(Effect.provideService(call, Call, scope)))).pipe(
     Effect.catchTag("RpcClientError", () => Effect.fail(unanswered(rpc))),
     Effect.catchDefect(() => Effect.fail(lost)),
   );
