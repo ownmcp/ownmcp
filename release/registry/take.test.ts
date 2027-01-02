@@ -1,0 +1,135 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { RecipeVersion } from "../../packages/format/registry.ts";
+import { fixtureOf } from "../../scripts/check-boundaries-licences.ts";
+import { type Ask, differences, take as takeVersion } from "./take.ts";
+
+const root = path.join(import.meta.dir, "..", "..");
+const fixture = path.join(root, "fixtures", "site", "recipe");
+const id = "fixture-site";
+const source = { repository: "ownmcp-integrations/fixture", commit: "a".repeat(40) };
+const [recipe = "", logo = "", cases = "", licence = "", mit = ""] = await Promise.all([...["recipe.json", "icon.svg", "cases.json"].map((name) => path.join(fixture, name)), fixtureOf("Elastic-2.0"), fixtureOf("MIT")].map((file) => readFile(file, "utf8")));
+const take = (ask: Ask, registry: string, from: typeof source, version: string) => takeVersion(ask, registry, from, RecipeVersion.make(version));
+const held = { LICENSE: licence, "README.md": "Text.\n", "recipe/recipe.json": recipe, "recipe/icon.svg": logo, "recipe/cases.json": cases, "recipe/README.md": "Text.\n" };
+
+type Host = {
+  readonly status?: string;
+  readonly runs?: ReadonlyArray<{ readonly name: string; readonly conclusion: string | null }>;
+  readonly files?: Readonly<Record<string, string | undefined>>;
+  readonly modes?: Readonly<Record<string, string>>;
+  readonly truncated?: boolean;
+};
+
+const hostOf =
+  ({ status = "behind", runs = [{ name: "recipe", conclusion: "success" }], files = {}, modes = {}, truncated = false }: Host = {}): Ask =>
+  async (address) => {
+    const place = address.replace(`repos/${source.repository}/`, "");
+    const present = Object.entries({ ...held, ...files }).flatMap(([name, text]) => (text === undefined ? [] : [{ name, text }]));
+    if (place === `compare/main...${source.commit}`) return { status };
+    if (place === `commits/${source.commit}/check-runs?per_page=100`) return { total_count: runs.length, check_runs: runs };
+    if (place === `git/trees/${source.commit}?recursive=1`) return { truncated, tree: present.map(({ name }) => ({ path: name, mode: modes[name] ?? "100644", sha: Buffer.from(name).toString("hex") })) };
+    const blob = present.find(({ name }) => place === `git/blobs/${Buffer.from(name).toString("hex")}`);
+    if (blob === undefined) throw new Error(`The host has no ${address}.`);
+    return { encoding: "base64", content: Buffer.from(blob.text).toString("base64").replace(/.{60}/gu, "$&\n") };
+  };
+
+const folders: string[] = [];
+afterEach(async () => {
+  await Promise.all(folders.splice(0).map((folder) => rm(folder, { recursive: true, force: true })));
+});
+
+const other = { id: "another-site", version: "1.0.0", source, sameId: [] };
+const entryOf = (version: string) => ({ id, version, source, sameId: [{ digest: "b".repeat(64), read: "Synthetic." }] });
+const registryWith = async (recipes: ReadonlyArray<object>) => {
+  const registry = await mkdtemp(path.join(tmpdir(), "ownmcp-take-"));
+  folders.push(registry);
+  await writeFile(path.join(registry, "registry.json"), JSON.stringify({ recipes, withdrawn: [] }));
+  return registry;
+};
+const entriesIn = async (registry: string) => (JSON.parse(await readFile(path.join(registry, "registry.json"), "utf8")) as { readonly recipes: ReadonlyArray<unknown> }).recipes;
+const namesIn = (registry: string) => readdir(registry, { recursive: true }).then((names) => names.map((name) => name.replaceAll(path.sep, "/")).sort());
+
+describe("taking a recipe", () => {
+  test("writes the files of the commit and its entry, and leaves the README in its repository", async () => {
+    const registry = await registryWith([other]);
+    expect(await take(hostOf(), registry, source, "1.0.0")).toBe(id);
+    const texts = await Promise.all(["recipe.json", "icon.svg", "cases.json"].map((name) => readFile(path.join(registry, "recipes", id, name), "utf8")));
+    expect({ names: await namesIn(registry), same: texts.map((text, index) => text === [recipe, logo, cases][index]), entries: await entriesIn(registry) }).toEqual({
+      names: ["recipes", `recipes/${id}`, `recipes/${id}/cases.json`, `recipes/${id}/icon.svg`, `recipes/${id}/recipe.json`, "registry.json"],
+      same: [true, true, true],
+      entries: [other, { id, version: "1.0.0", source, sameId: [] }],
+    });
+  });
+
+  test("keeps the place and the known sign-in requests of an entry, and drops a reason to wait and cases that are gone", async () => {
+    const registry = await registryWith([{ ...entryOf("1.0.0"), accountsWait: "Synthetic." }, other]);
+    await take(hostOf(), registry, source, "1.0.0");
+    await take(hostOf({ files: { "recipe/cases.json": undefined } }), registry, source, "1.1.0");
+    expect({ entries: await entriesIn(registry), files: await readdir(path.join(registry, "recipes", id)) }).toEqual({ entries: [entryOf("1.1.0"), other], files: expect.not.arrayContaining(["cases.json"]) });
+  });
+
+  test("ends with the same registry after a stop before the entry", async () => {
+    const [stopped, whole] = await Promise.all([registryWith([other]), registryWith([other])]);
+    const blocked = path.join(stopped, "recipes", id, "icon.svg");
+    await mkdir(blocked, { recursive: true });
+    await expect(take(hostOf(), stopped, source, "1.0.0")).rejects.toThrow();
+    expect(await entriesIn(stopped)).toEqual([other]);
+    await rm(blocked, { recursive: true });
+    await Promise.all([take(hostOf(), stopped, source, "1.0.0"), take(hostOf(), whole, source, "1.0.0")]);
+    expect({ names: await namesIn(stopped), entries: await entriesIn(stopped) }).toEqual({ names: await namesIn(whole), entries: await entriesIn(whole) });
+  });
+
+  test("writes nothing for an id that belongs to another repository", async () => {
+    const held = { ...entryOf("1.0.0"), source: { ...source, repository: "ownmcp-integrations/first" } };
+    const registry = await registryWith([held]);
+    await expect(take(hostOf(), registry, source, "1.1.0")).rejects.toThrow("comes from ownmcp-integrations/first");
+    expect({ names: await namesIn(registry), entries: await entriesIn(registry) }).toEqual({ names: ["registry.json"], entries: [held] });
+  });
+
+  const refusals: ReadonlyArray<readonly [name: string, host: Host, text: string]> = [
+    ["a commit beside main", { status: "diverged" }, "is not on main"],
+    ["a commit ahead of main", { status: "ahead" }, "is not on main"],
+    ["a commit without a check", { runs: [] }, "has 0 checks"],
+    ["a failed check", { runs: [{ name: "recipe", conclusion: "success" }, { name: "scan", conclusion: "failure" }] }, "scan failure"],
+    ["a running check", { runs: [{ name: "recipe", conclusion: null }] }, "recipe runs"],
+    ["a file list that GitHub cut", { truncated: true }, "does not list every file"],
+    ["a link", { modes: { "recipe/recipe.json": "120000" } }, "recipe/recipe.json (120000)"],
+    ["a program", { modes: { "recipe/cases.json": "100755" } }, "recipe/cases.json (100755)"],
+    ["a folder", { files: { "recipe/more": "" }, modes: { "recipe/more": "040000" } }, "recipe/more (040000)"],
+    ["a foreign file", { files: { "recipe/run.sh": "true" } }, "recipe/run.sh (100644)"],
+    ["another licence", { files: { LICENSE: mit } }, "not the reviewed text of Elastic-2.0"],
+    ["a licence with an added clause", { files: { LICENSE: `${licence}\nNobody hosts this recipe.\n` } }, "not the reviewed text of Elastic-2.0"],
+    ["a missing licence", { files: { LICENSE: undefined } }, "not the reviewed text of Elastic-2.0"],
+    ["a missing logo", { files: { "recipe/icon.svg": undefined } }, "no recipe/icon.svg"],
+    ["a recipe that does not load", { files: { "recipe/recipe.json": "{}" } }, "does not load"],
+  ];
+  test.each(refusals)("writes nothing for %s", async (_name, host, text) => {
+    const registry = await registryWith([other]);
+    await expect(take(hostOf(host), registry, source, "1.0.0")).rejects.toThrow(text);
+    expect({ names: await namesIn(registry), entries: await entriesIn(registry) }).toEqual({ names: ["registry.json"], entries: [other] });
+  });
+});
+
+describe("checking a registry against the commits that it names", () => {
+  test("names each file that differs, is absent or is absent in the commit", async () => {
+    const registry = await registryWith([]);
+    await take(hostOf(), registry, source, "1.0.0");
+    const place = (name: string) => path.join(registry, "recipes", id, name);
+    expect(await differences(hostOf(), registry)).toEqual([]);
+    await Promise.all([writeFile(place("recipe.json"), `${recipe} `), rm(place("cases.json")), writeFile(place("README.md"), "Text.\n")]);
+    expect(await differences(hostOf(), registry)).toEqual(["recipe.json", "cases.json", "README.md"].map((name) => `${path.join("recipes", id, name)} differs from ${source.repository}@${source.commit}`));
+  });
+
+  test("names an entry whose commit holds another recipe", async () => {
+    expect(await differences(hostOf(), await registryWith([other]))).toEqual([`another-site: the recipe of its commit has the id ${id}`]);
+  });
+});
+
+test("the command asks for a repository of the project, a full commit and a version", async () => {
+  const registry = await registryWith([]);
+  const run = (...words: ReadonlyArray<string>) => Bun.spawn([process.execPath, "release/registry/take.ts", ...words], { cwd: root, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
+  expect(await Promise.all([run(), run(registry, source.repository, "abcdef0", "1.0.0"), run(registry, source.repository, source.commit, "one"), run(registry, "another-owner/fixture", source.commit, "1.0.0"), run("check")])).toEqual([2, 2, 2, 2, 2]);
+  expect(await entriesIn(registry)).toEqual([]);
+});

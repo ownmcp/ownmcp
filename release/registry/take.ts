@@ -1,0 +1,128 @@
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { Result, Schema } from "effect";
+import { oneLine } from "../../apps/engine/src/terminal.ts";
+import { checkRecipe } from "../../packages/core/recipe-check.ts";
+import { logoFile } from "../../packages/format/brand.ts";
+import { casesFile, optionalFiles, readmeFile, recipeFile, requiredFiles } from "../../packages/format/directory.ts";
+import type { RecipeVersion } from "../../packages/format/registry.ts";
+import { optional, type RecipeFiles, sourceFile } from "./bytes.ts";
+import { decodeSource, type RegistrySource, SourceEntry } from "./candidate.ts";
+import { isOwnLicence, licenceFile, ownLicence } from "./licences.ts";
+
+export type Ask = (address: string) => Promise<unknown>;
+export type Origin = SourceEntry["source"];
+
+const folder = "recipe";
+const regularFile = "100644";
+const pageSize = 100;
+
+const Comparison = Schema.Struct({ status: Schema.String });
+const Runs = Schema.Struct({ total_count: Schema.Number, check_runs: Schema.Array(Schema.Struct({ name: Schema.String, conclusion: Schema.NullOr(Schema.String) })) });
+const Tree = Schema.Struct({ truncated: Schema.Boolean, tree: Schema.Array(Schema.Struct({ path: Schema.String, mode: Schema.String, sha: Schema.String })) });
+const Blob = Schema.Struct({ content: Schema.String, encoding: Schema.Literal("base64") });
+
+const textOf = (bytes: Uint8Array) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+
+const refuse = (detail: string): never => {
+  throw new Error(detail);
+};
+
+export const filesAt = async (ask: Ask, { repository, commit }: Origin): Promise<{ readonly id: string; readonly files: RecipeFiles }> => {
+  const named = `${repository}@${commit}`;
+  const [comparison, runs, { truncated, tree }] = await Promise.all([
+    ask(`repos/${repository}/compare/main...${commit}`).then(Schema.decodeUnknownSync(Comparison)),
+    ask(`repos/${repository}/commits/${commit}/check-runs?per_page=${pageSize}`).then(Schema.decodeUnknownSync(Runs)),
+    ask(`repos/${repository}/git/trees/${commit}?recursive=1`).then(Schema.decodeUnknownSync(Tree)),
+  ]);
+  if (comparison.status !== "behind" && comparison.status !== "identical") refuse(`${named} is not on main.`);
+  if (runs.total_count === 0 || runs.total_count > runs.check_runs.length) refuse(`${named} has ${runs.total_count} checks, and the command reads 1 to ${pageSize}.`);
+  const open = runs.check_runs.filter(({ conclusion }) => conclusion !== "success" && conclusion !== "skipped");
+  if (open.length > 0) refuse(`${named} has checks without success: ${open.map(({ name, conclusion }) => `${name} ${conclusion ?? "runs"}`).join(", ")}.`);
+  if (truncated) refuse(`GitHub does not list every file of ${named}.`);
+
+  const held = new Map(tree.map((entry) => [entry.path, entry]));
+  const inFolder = tree.filter((entry) => entry.path.startsWith(`${folder}/`)).map((entry) => ({ ...entry, name: entry.path.slice(folder.length + 1) }));
+  const foreign = inFolder.filter(({ name, mode }) => mode !== regularFile || !(requiredFiles.includes(name) || optionalFiles.includes(name)));
+  if (foreign.length > 0) refuse(`${named} has something else than the regular files of a recipe: ${foreign.map(({ path: place, mode }) => `${place} (${mode})`).join(", ")}.`);
+
+  const read = async (place: string) => {
+    const entry = held.get(place);
+    if (entry?.mode !== regularFile) return undefined;
+    const { content } = Schema.decodeUnknownSync(Blob)(await ask(`repos/${repository}/git/blobs/${entry.sha}`));
+    return new Uint8Array(Buffer.from(content, "base64"));
+  };
+  const [licence, recipe, logo, cases] = await Promise.all([licenceFile, ...[recipeFile, logoFile, casesFile].map((name) => `${folder}/${name}`)].map(read));
+  if (licence === undefined || !isOwnLicence(textOf(licence))) return refuse(`${licenceFile} of ${named} is not the reviewed text of ${ownLicence}.`);
+  if (recipe === undefined || logo === undefined) return refuse(`${named} has no ${folder}/${recipeFile} or no ${folder}/${logoFile}.`);
+  const checked = checkRecipe({ recipe, logo });
+  if (Result.isFailure(checked)) return refuse(`The recipe of ${named} does not load: ${checked.failure.map(({ file, pointer, reason }) => `${file} ${pointer} ${reason}`).join("; ")}`);
+  return { id: checked.success.document.id, files: { recipe, logo, ...(cases === undefined ? {} : { cases }) } };
+};
+
+const sourceIn = async (registry: string): Promise<RegistrySource> => {
+  const bytes = await optional(path.join(registry, sourceFile));
+  if (bytes === undefined) return refuse(`${registry} has no ${sourceFile}.`);
+  return Result.getOrElse(decodeSource(bytes), (refusals) => refuse(`${sourceFile} is invalid: ${refusals.map(({ pointer, reason }) => `${pointer} ${reason}`).join("; ")}`));
+};
+
+const placesOf = (registry: string, id: string, { recipe, logo, cases }: RecipeFiles) =>
+  [
+    { name: recipeFile, bytes: recipe },
+    { name: logoFile, bytes: logo },
+    { name: casesFile, bytes: cases },
+    { name: readmeFile, bytes: undefined },
+  ].map(({ name, bytes }) => ({ place: path.join(registry, "recipes", id, name), bytes }));
+
+export const take = async (ask: Ask, registry: string, source: Origin, version: RecipeVersion): Promise<string> => {
+  const [{ recipes, withdrawn }, { id, files }] = await Promise.all([sourceIn(registry), filesAt(ask, source)]);
+  const before = recipes.find((entry) => entry.id === id);
+  if (before !== undefined && before.source.repository !== source.repository) refuse(`${id} comes from ${before.source.repository}, and ${source.repository} holds a recipe with the same id.`);
+  const entry: SourceEntry = { id, version, source, sameId: before?.sameId ?? [] };
+  const next: RegistrySource = { recipes: before === undefined ? [...recipes, entry] : recipes.map((held) => (held === before ? entry : held)), withdrawn };
+  await mkdir(path.join(registry, "recipes", id), { recursive: true });
+  await Promise.all(placesOf(registry, id, files).map(({ place, bytes }) => (bytes === undefined ? rm(place, { force: true }) : writeFile(place, bytes))));
+  await writeFile(path.join(registry, sourceFile), `${JSON.stringify(next, undefined, 2)}\n`);
+  return id;
+};
+
+export const differences = async (ask: Ask, registry: string): Promise<ReadonlyArray<string>> => {
+  const { recipes } = await sourceIn(registry);
+  const found = await Promise.all(
+    recipes.map(async ({ id, source }) => {
+      const { id: taken, files } = await filesAt(ask, source);
+      if (taken !== id) return [`${id}: the recipe of its commit has the id ${taken}`];
+      const places = await Promise.all(placesOf(registry, id, files).map(async ({ place, bytes }) => ({ place, same: Bun.deepEquals(await optional(place), bytes) })));
+      return places.filter(({ same }) => !same).map(({ place }) => `${path.relative(registry, place)} differs from ${source.repository}@${source.commit}`);
+    }),
+  );
+  return found.flat();
+};
+
+const askGitHub: Ask = async (address) => {
+  const child = Bun.spawn(["gh", "api", address], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [answer, problem, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
+  if (exitCode !== 0) throw new Error(`gh api ${address}: ${problem.trim()}`);
+  return JSON.parse(answer) as unknown;
+};
+
+const isEntry = Schema.is(SourceEntry.mapFields(({ version, source }) => ({ version, source })));
+
+if (import.meta.main) {
+  const [first = "", second = "", commit = "", version = ""] = process.argv.slice(2);
+  const wanted = { source: { repository: second, commit }, version };
+  try {
+    if (first === "check" && second !== "" && commit === "") {
+      const found = await differences(askGitHub, second);
+      if (found.length > 0) refuse(found.join("; "));
+      console.log(`Each recipe in ${second} has the files of its commit.`);
+    } else if (isEntry(wanted)) console.log(`recipes/${await take(askGitHub, first, wanted.source, wanted.version)} has the files of ${second}@${commit}, and ${sourceFile} names it as ${version}.`);
+    else {
+      console.error("Usage: bun release/registry/take.ts <registry repository> <owner/repository> <full commit> <version>\n       bun release/registry/take.ts check <registry repository>");
+      process.exitCode = 2;
+    }
+  } catch (error) {
+    console.error(oneLine(error instanceof Error ? error.message : String(error), 2_000));
+    process.exitCode = 1;
+  }
+}
