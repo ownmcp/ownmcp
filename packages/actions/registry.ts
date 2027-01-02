@@ -53,7 +53,7 @@ const ActionReport = Context.Reference<Reported>("ownmcp/actions/ActionReport", 
 
 export type Exits<Result> = { readonly reply: (result: Result) => number; readonly failure: number };
 
-const ActionSecretStdin = Context.Reference<boolean>("ownmcp/actions/ActionSecretStdin", { defaultValue: () => false });
+const ActionStepFlags = Context.Reference<boolean>("ownmcp/actions/ActionStepFlags", { defaultValue: () => false });
 
 const ActionExits = Context.Reference<Exits<unknown> | undefined>("ownmcp/actions/ActionExits", { defaultValue: () => undefined });
 
@@ -85,7 +85,7 @@ export type ActionOptions<Payload extends Schema.Top, Success extends Schema.Top
   readonly revisionRead?: SettingsRead;
   readonly report?: (result: Success["Type"], request: Payload["Type"]) => string;
   readonly exits?: Exits<Success["Type"]>;
-  readonly secretStdin?: true;
+  readonly stepFlags?: true;
 };
 
 const strict = { onExcessProperty: "error" } as const;
@@ -103,7 +103,7 @@ const exiting = <Success extends Schema.Top>(success: Success, { reply, failure 
 
 export const action = <const Name extends string, Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top & { readonly Type: CatalogError }>(
   name: Name & ActionNameForm<Name>,
-  { description, effect, audience, mcp, payload, success, error, journaled, envelope, cli, revisionRead, report, exits, secretStdin }: ActionOptions<Payload, Success, Error>,
+  { description, effect, audience, mcp, payload, success, error, journaled, envelope, cli, revisionRead, report, exits, stepFlags }: ActionOptions<Payload, Success, Error>,
 ) =>
   Rpc.make(name, { payload, success, error })
     .annotate(OpenRpc.Description, description)
@@ -117,14 +117,14 @@ export const action = <const Name extends string, Payload extends Schema.Top, Su
     .annotate(RevisionRead, revisionRead)
     .annotate(ActionReport, report === undefined ? () => undefined : reporting(payload, success, report))
     .annotate(ActionExits, exits === undefined ? undefined : exiting(success, exits))
-    .annotate(ActionSecretStdin, secretStdin === true)
+    .annotate(ActionStepFlags, stepFlags === true)
     .annotate(Rpc.ParseOptions, strict);
 
 export const reportOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionReport);
 
 export const exitsOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionExits);
 
-export const takesSecretStdin = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionSecretStdin);
+export const takesStepFlags = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionStepFlags);
 
 export const revisionReadOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, RevisionRead);
 
@@ -435,7 +435,7 @@ export const accountConnect = action("account connect", {
   success: AccountConnectState,
   error: CatalogError,
   exits: { reply: (reply) => (reply.state === "step" ? stepExits[reply.step.kind] : connectExits[reply.state]), failure: 1 },
-  secretStdin: true,
+  stepFlags: true,
 });
 
 export const accountDeleteData = action("account delete-data", {

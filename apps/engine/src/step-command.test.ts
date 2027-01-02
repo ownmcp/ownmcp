@@ -7,7 +7,7 @@ import { type ConnectEngine, connectEngineAt, heldClock, type Reply, scriptedBro
 import { compiledCommand } from "../test/compiled-command.ts";
 import { scratch } from "../test/harness.ts";
 import { type ChildEnvironment, childEnvironment, testEngine } from "../test/platform-engine.ts";
-import { codeStep, pinStep, type ScriptedBridge, scriptedBridge } from "../test/scripted-steps.ts";
+import { codeStep, pageStep, pinStep, type ScriptedBridge, scriptedBridge, withWays } from "../test/scripted-steps.ts";
 import { endsInput, inTerminal } from "../test/terminal.ts";
 
 const canary = "c4nary\u00e4";
@@ -297,6 +297,43 @@ describe("a follow that names its step", () => {
     const seen = await fromPipe(env, ["--input", "-", "--json"], JSON.stringify({ form: "follow", attempt, step, values: { pin: "1" } }));
     expect({ exit: seen.exitCode, answers: run.answers }).toEqual({ exit: 1, answers: [] });
   });
+});
+
+describe("a person who picks another way to sign in", () => {
+  test("names its id and gets the first step of that way, from a code, a page and a secret", async () => {
+    const { env, begins } = await settingOf("steps-way");
+    const from = { "a code": codeStep("qr-code"), "a page": pageStep(), "a secret": pinStep() };
+    const picks = Object.values(from).map(async (first) => {
+      const { attempt, run, step } = await begins(withWays(first, "number", "code"));
+      const child = fromPipe(env, ["--form", "follow", "--attempt", attempt, "--step", step, "--way", "number", "--json"], `${canary}\n`);
+      await awaited(() => run.answers.length > 0);
+      run.offers(withWays(nameStep, "code"));
+      const { exitCode, left, said } = await child;
+      return { exitCode, left, state: JSON.parse(said), answers: run.answers };
+    });
+    const picked = {
+      exitCode: 7,
+      left: process.platform === "win32" ? undefined : secretBytes,
+      state: expect.objectContaining({ state: "step", step: expect.objectContaining({ kind: "input", ways: [{ id: "code", label: "Use the code instead" }] }) }),
+      answers: [[0, "way number"] as const],
+    };
+    expect(await Promise.all(picks)).toEqual([picked, picked, picked]);
+  }, 60_000);
+
+  test("gets an error for a way that the step does not offer, without a step and beside a secret, and the step stays open", async () => {
+    const { env, begins, engine } = await settingOf("steps-way-wrong");
+    const { attempt, run, step } = await begins(withWays(codeStep("qr-code"), "number"));
+    const follow = ["--form", "follow", "--attempt", attempt];
+    const calls: ReadonlyArray<readonly [ReadonlyArray<string>, number]> = [
+      [[...follow, "--step", step, "--way", "other"], 1],
+      [[...follow, "--way", "number"], 1],
+      [["--form", "present", "--attempt", attempt, "--step", step, "--way", "number"], 1],
+      [["--integration", "site-unstarted", "--way", "number"], 1],
+      [[...follow, "--step", step, "--way", "number", "--secret-stdin"], 2],
+    ];
+    const seen = await inParts(calls, ([args]) => closed(env, [...args, "--json"]));
+    expect({ exits: seen.map(({ exitCode }) => exitCode), answers: run.answers, open: stepIn(await engine.follow(attempt)) }).toEqual({ exits: calls.map(([, exit]) => exit), answers: [], open: step });
+  }, 60_000);
 });
 
 describe("the exit of the command", () => {

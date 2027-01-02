@@ -42,6 +42,8 @@ A script can read the state from the exit code of ownmcp account connect:
 
 - 0: the account is connected
 - 1: the command failed, and its output has the reason
+- 3: the time for the sign-in is over
+- 4: the site refused the sign-in
 - 5: the sign-in was cancelled
 - 6: a person has to finish the sign-in in the Chrome window
 - 7: OwnMCP is still working, so follow the attempt again
@@ -57,6 +59,10 @@ Some sites ask for a password or a PIN in a step of the sign-in. A script can ta
     op read "op://Private/Example School/password" | ownmcp account connect --form follow --attempt ATTEMPT --step STEP --secret-stdin
 
 A step that asks for two values, such as an address and a password, needs a terminal or the OwnMCP app.
+
+Some sites offer more than one way to sign in, such as a phone number in place of a code to scan. The step in the answer then has ways, each with an id and a label. Pick one by its id:
+
+    ownmcp account connect --form follow --attempt ATTEMPT --step STEP --way ID
 
 ## 3. Connect an assistant
 
