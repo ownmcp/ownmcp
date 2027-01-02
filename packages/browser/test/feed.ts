@@ -4,7 +4,7 @@ import { type ActionSeen, type CookieObservation, makeMarks, type Observation, t
 import { type BrowserFailure, Refused } from "../errors.ts";
 import type { Event, Generation } from "../supervisor.ts";
 
-export const tab = { target: "t", session: "s", frame: "main", loader: "l1" } as const;
+export const tab = { target: "t", session: "s", frame: "main", loader: "l1", host: "shop.example" } as const;
 
 export const site = "https://shop.example";
 
@@ -43,6 +43,7 @@ export const exchange = (options: Exchange): ReadonlyArray<Event> => {
   const event = (name: string, params: object): Event => ({ method: `Network.${name}`, params: { requestId: id, ...params }, sessionId: session });
   const request = {
     url,
+    isSameSite: new URL(url).protocol.startsWith("http") && new URL(url).hostname.endsWith(tab.host),
     method,
     headers,
     ...(sent === undefined ? {} : { hasPostData: true }),
@@ -83,6 +84,17 @@ export const withCookies = (id: string, { session = tab.session, sets = [], refu
     ? { method: "Network.responseReceivedExtraInfo", params: { requestId: id, headers: { "set-cookie": [...sets, ...refused.map(([line]) => line)].join("\n") }, blockedCookies: refused.map(([cookieLine, reason]) => ({ cookieLine, blockedReasons: [reason] })) }, sessionId: session }
     : { method: "Network.requestWillBeSentExtraInfo", params: { requestId: id, headers: {}, associatedCookies: withheld.map(([name, value, reason]) => ({ cookie: { name, value, domain: "shop.example", path: "/", expires: -1 }, blockedReasons: reason === "" ? [] : [reason] })) }, sessionId: session };
 
+export interface StoredCookie {
+  readonly name: string;
+  readonly value: string;
+  readonly domain: string;
+  readonly path: string;
+  readonly expires: number;
+  readonly httpOnly: boolean;
+}
+
+export const stored = (name: string, value: string, more: Partial<StoredCookie> = {}): StoredCookie => ({ name, value, domain: "shop.example", path: "/", expires: -1, httpOnly: false, ...more });
+
 export const navigated = (loader: string, frame: string = tab.frame): Event => ({ method: "Page.frameNavigated", params: { frame: { id: frame, loaderId: loader } }, sessionId: tab.session });
 
 const watcher = "watcher";
@@ -105,6 +117,7 @@ export interface Feed {
   readonly earlier: Array<Event>;
   readonly replies: Map<string, Effect.Effect<object, BrowserFailure>>;
   readonly loses: Set<string>;
+  readonly stored: Array<StoredCookie>;
   readonly generation: Pick<Generation, "call" | "events" | "ended">;
   readonly publish: (events: ReadonlyArray<Event>) => Effect.Effect<void>;
   readonly answer: (id: string, body: string | Uint8Array | Effect.Effect<never>) => void;
@@ -119,6 +132,7 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
     const earlier: Feed["earlier"] = [listed("targetCreated", tab.target, { url: site }), listed("targetCreated", "other", { url: "" })];
     const replies: Feed["replies"] = new Map();
     const loses: Feed["loses"] = new Set();
+    const cookies: Feed["stored"] = [];
     const documents = new Map<string, { id: string; loaderId: string; url: string }>([[tab.session, { id: tab.frame, loaderId: tab.loader, url: site }]]);
     const targets = new Map<string, { readonly targetId: string; readonly type: string; readonly parentFrameId: string }>();
     const follows = ({ method, params, sessionId, skipped }: Event) => {
@@ -150,6 +164,7 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
       earlier,
       replies,
       loses,
+      stored: cookies,
       answer: (id, body) => void bodies.set(id, body),
       publish: (list) => Effect.asVoid(publishAll(list)),
       generation: {
@@ -163,6 +178,7 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
             if (method === "Target.attachToTarget") targets.clear();
             if (method === "Target.setDiscoverTargets") return Effect.as(publishAll(earlier), {});
             if (method === "Target.attachToTarget" && Reflect.get(params ?? {}, "targetId") !== tab.target) return Effect.succeed({ sessionId: `session of ${Reflect.get(params ?? {}, "targetId")}` });
+            if (method === "Storage.getCookies") return Effect.succeed({ cookies: [...cookies] });
             if (method === "Target.getTargets") return Effect.succeed({ targetInfos: [...targets.values()] });
             if (method === "Page.getFrameTree") return Effect.succeed({ frameTree: { frame: documents.get(sessionId ?? "") ?? { id: String(sessionId).replace("session of ", ""), loaderId: `first of ${sessionId}`, url: site } } });
             if (method !== "Network.getResponseBody") return Effect.succeed(usual[method] ?? {});

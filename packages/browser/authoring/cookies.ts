@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
 import type { Event } from "../supervisor.ts";
+import { type CookieStore, makeCookieStore, type StoreChange } from "./cookie-store.ts";
 import { expiryOf, serverTimeOf } from "./expiry.ts";
 import { type CookieSent, formsOf } from "./header-values.ts";
 import { HeaderFields } from "./headers.ts";
@@ -8,6 +9,8 @@ import { issuing } from "./names.ts";
 import type { Room } from "./room.ts";
 
 export type CookieChange = "set" | "deleted" | "refused" | "withheld";
+
+export type CookieChanger = "reply" | "browser" | "expiry" | "unheard";
 
 export interface Asking {
   readonly session: string;
@@ -17,12 +20,14 @@ export interface Asking {
 
 export interface CookieTold {
   readonly at: number;
+  readonly by: CookieChanger;
   readonly change: CookieChange;
   readonly name: string;
   readonly value: string;
   readonly domain?: string;
   readonly path?: string;
   readonly expires?: number;
+  readonly httpOnly: boolean;
   readonly reasons: ReadonlyArray<string>;
 }
 
@@ -32,24 +37,36 @@ export interface CookieSeen extends CookieTold {
 
 export interface Cookies {
   readonly see: (event: Event, now: number) => void;
+  readonly visits: (address: string) => void;
+  readonly opens: (window: string) => void;
+  readonly closes: (window: string, now: number) => void;
+  readonly look: CookieStore["look"];
+  readonly isRead: () => boolean;
+  readonly isCompared: () => boolean;
   readonly list: () => ReadonlyArray<CookieSeen>;
-  readonly sentWith: (asking: Asking) => ReadonlyArray<CookieSent>;
+  readonly sentWith: (asking: Asking) => ReadonlyArray<CookieSent> | undefined;
   readonly values: () => ReadonlySet<string> | undefined;
   readonly dropped: () => number;
   readonly stop: () => void;
 }
 
-const Requested = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, redirectResponse: Schema.optionalKey(Schema.Unknown), redirectHasExtraInfo: Schema.optionalKey(Schema.Boolean) }));
+const Requested = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, request: Schema.Struct({ url: Schema.String, isSameSite: Schema.optionalKey(Schema.Boolean) }), redirectResponse: Schema.optionalKey(Schema.Unknown), redirectHasExtraInfo: Schema.optionalKey(Schema.Boolean) }));
+const Navigated = Schema.decodeUnknownOption(Schema.Struct({ frame: Schema.Struct({ url: Schema.String, parentId: Schema.optionalKey(Schema.String) }) }));
 const Responded = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, hasExtraInfo: Schema.optionalKey(Schema.Boolean) }));
 const Reasons = Schema.Array(Schema.String);
 const Received = Schema.decodeUnknownOption(
   Schema.Struct({ requestId: Schema.String, headers: HeaderFields, blockedCookies: Schema.optionalKey(Schema.Array(Schema.Struct({ cookieLine: Schema.String, blockedReasons: Reasons }))) }),
 );
-const Stored = Schema.Struct({ name: Schema.String, value: Schema.String, domain: Schema.optionalKey(Schema.String), path: Schema.optionalKey(Schema.String), expires: Schema.optionalKey(Schema.Number) });
+const Stored = Schema.Struct({ name: Schema.String, value: Schema.String, domain: Schema.optionalKey(Schema.String), path: Schema.optionalKey(Schema.String), expires: Schema.optionalKey(Schema.Number), httpOnly: Schema.optionalKey(Schema.Boolean) });
 const Sent = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, associatedCookies: Schema.optionalKey(Schema.Array(Schema.Struct({ cookie: Stored, blockedReasons: Reasons }))) }));
 
 interface Step {
+  readonly host: string | undefined;
   isTold: boolean;
+}
+
+interface Placed extends CookieSeen {
+  readonly host: string | undefined;
 }
 
 interface Chain {
@@ -59,7 +76,14 @@ interface Chain {
   readonly asked: Array<ReadonlyArray<CookieTold>>;
   readonly sent: Array<ReadonlyArray<CookieSent>>;
   readonly answered: Array<ReadonlyArray<CookieTold>>;
+  readonly cleared: Array<number | undefined>;
 }
+
+const sameMoment = 1500;
+
+const sameLook = 500;
+
+const sameEnd = 5_000;
 
 const elsewhere = new Set(["NotOnPath", "DomainMismatch"]);
 
@@ -74,13 +98,34 @@ const readLine = (line: string, now: number, server: number) => {
   const attributes = new Map(rest.map((field) => fieldOf(field, field.trim())).map(([key, of]) => [key.toLowerCase(), of]));
   const [expires, domain, path] = [expiryOf(attributes, now, server), attributes.get("domain"), attributes.get("path")];
   const isOver = expires !== undefined && expires <= now;
-  return { isOver, cookie: { name, value, ...(domain === undefined ? {} : { domain }), ...(path === undefined ? {} : { path }), ...(expires === undefined || isOver ? {} : { expires }) } };
+  return { isOver, cookie: { name, value, ...(domain === undefined ? {} : { domain }), ...(path === undefined ? {} : { path }), ...(expires === undefined || isOver ? {} : { expires }), httpOnly: attributes.has("httponly") } };
 };
 
 const written = (bytes: string) => {
   const text = /^[\0-\u00ff]*$/u.test(bytes) ? Buffer.from(bytes, "latin1").toString() : bytes;
   return text.includes("\ufffd") ? bytes : text;
 };
+
+const clears = (headers: Readonly<Record<string, string>>) => Object.entries(headers).some(([name, value]) => name.toLowerCase() === "clear-site-data" && /"(?:cookies|\*)"/u.test(value));
+
+const hostOf = (address: string) => (URL.canParse(address) ? new URL(address).hostname : undefined);
+
+const bareDomain = (domain: string) => domain.replace(/^\./u, "").toLowerCase();
+
+const isSentTo = (domain: string, host: string) => host === bareDomain(domain) || (domain.startsWith(".") && host.endsWith(`.${bareDomain(domain)}`));
+
+const isAround = (at: number, { from, at: until }: Pick<StoreChange, "from" | "at">, within = sameMoment) => at >= from - within && at <= until + within;
+
+const isSameEnd = (told: number | undefined, found: number | undefined) => (told === undefined || found === undefined ? told === found : Math.abs(told - found) <= sameEnd);
+
+const explains = (told: Placed, change: StoreChange) =>
+  told.by === "reply" &&
+  told.change === change.change &&
+  told.name === change.name &&
+  (told.change === "deleted" || (told.value === change.value && isSameEnd(told.expires, change.expires))) &&
+  (told.domain === undefined || told.domain === "" ? told.host === undefined || told.host === change.domain : bareDomain(told.domain) === bareDomain(change.domain)) &&
+  (told.path?.startsWith("/") !== true || told.path === change.path) &&
+  isAround(told.at, change);
 
 const linesIn = (headers: Readonly<Record<string, string>>) =>
   Object.entries(headers)
@@ -89,24 +134,45 @@ const linesIn = (headers: Readonly<Record<string, string>>) =>
     .map((line) => written(line).trim())
     .filter((line) => line !== "");
 
+const withOneRenewal = (changes: ReadonlyArray<StoreChange>): ReadonlyArray<StoreChange> => {
+  const kept: Array<StoreChange> = [];
+  const renewed = new Map<string, number>();
+  for (const change of changes) {
+    const at = renewed.get(change.place);
+    const before = kept[at ?? -1];
+    if (change.isRenewal && at !== undefined && before !== undefined) {
+      const { expires: _, ...rest } = before;
+      kept[at] = { ...rest, ...(change.expires === undefined ? {} : { expires: change.expires }) };
+      continue;
+    }
+    if (change.isRenewal) renewed.set(change.place, kept.length);
+    else renewed.delete(change.place);
+    kept.push(change);
+  }
+  return kept;
+};
+
 const sizeOf = (told: ReadonlyArray<CookieTold>) => told.reduce((sum, one) => sum + JSON.stringify(one).length, 0);
 
 const sameness = ({ name, value, domain, path, reasons }: CookieTold) => createHash("sha256").update(JSON.stringify([name, value, domain, path, reasons])).digest("base64");
 
 const samenessSize = 44;
 
-export const makeCookies = (room: Room, learn: (name: string, value: string) => void): Cookies => {
+export const makeCookies = (room: Room, page: string, learn: (name: string, value: string) => void): Cookies => {
   const chains = new Map<string, Chain>();
   const withheld = new Set<string>();
   const learnt = new Map<string, boolean>();
   const jar = new Map<string, CookieSent>();
   const values = new Set<string>();
+  const hosts = new Set<string>();
+  const windows = new Set<string>();
+  const closings: Array<number> = [];
   let [dropped, isStopped, isWhole] = [0, false, true];
 
   const chainOf = (event: Event, request: string) => {
     const session = event.sessionId ?? "";
     const key = `${session}/${request}`;
-    const chain = chains.get(key) ?? { session, request, steps: [], asked: [], sent: [], answered: [] };
+    const chain = chains.get(key) ?? { session, request, steps: [], asked: [], sent: [], answered: [], cleared: [] };
     chains.set(key, chain);
     return chain;
   };
@@ -123,6 +189,13 @@ export const makeCookies = (room: Room, learn: (name: string, value: string) => 
       for (const form of forms) values.add(form);
     }
     return learnt.has(value);
+  };
+
+  const store = makeCookieStore(room, noted);
+
+  const visits = (address: string) => {
+    const host = hostOf(address);
+    if (host !== undefined && host !== "") hosts.add(host);
   };
 
   const shared = ({ name, value }: CookieSent): ReadonlyArray<CookieSent> => {
@@ -150,7 +223,8 @@ export const makeCookies = (room: Room, learn: (name: string, value: string) => 
     const { steps } = chainOf(event, sent.requestId);
     const before = steps.at(-1);
     if (before !== undefined && sent.redirectResponse !== undefined) before.isTold = sent.redirectHasExtraInfo !== false;
-    steps.push({ isTold: true });
+    if (sent.request.isSameSite === true && event.sessionId === page) visits(sent.request.url);
+    steps.push({ host: hostOf(sent.request.url), isTold: true });
   };
 
   const responded = (event: Event) => {
@@ -164,7 +238,7 @@ export const makeCookies = (room: Room, learn: (name: string, value: string) => 
     if (sent === undefined) return;
     const told = (sent.associatedCookies ?? [])
       .filter(({ blockedReasons }) => blockedReasons.some((reason) => !elsewhere.has(reason)))
-      .map(({ cookie: { expires = -1, ...cookie }, blockedReasons }): CookieTold => ({ at: now, change: "withheld", ...cookie, ...(expires < 0 ? {} : { expires: expires * 1000 }), reasons: blockedReasons }))
+      .map(({ cookie: { expires = -1, httpOnly = false, ...cookie }, blockedReasons }): CookieTold => ({ at: now, by: "browser", change: "withheld", ...cookie, httpOnly, ...(expires < 0 ? {} : { expires: expires * 1000 }), reasons: blockedReasons }))
       .filter((one) => !withheld.has(sameness(one)));
     const kept = held(told, told.length * samenessSize);
     for (const one of kept) withheld.add(sameness(one));
@@ -182,12 +256,14 @@ export const makeCookies = (room: Room, learn: (name: string, value: string) => 
     const told = [
       ...taken.map((line): CookieTold => {
         const { isOver, cookie } = readLine(line, now, server);
-        return { at: now, change: isOver ? "deleted" : "set", ...cookie, reasons: [] };
+        return { at: now, by: "reply", change: isOver ? "deleted" : "set", ...cookie, reasons: [] };
       }),
-      ...refused.map(({ line, reasons }): CookieTold => ({ at: now, change: "refused", ...readLine(line, now, server).cookie, reasons })),
+      ...refused.map(({ line, reasons }): CookieTold => ({ at: now, by: "browser", change: "refused", ...readLine(line, now, server).cookie, reasons })),
     ];
     told.forEach(noted);
-    chainOf(event, reply.requestId).answered.push(held(told));
+    const chain = chainOf(event, reply.requestId);
+    chain.answered.push(held(told));
+    chain.cleared.push(clears(reply.headers) ? now : undefined);
   };
 
   const see = (event: Event, now: number) => {
@@ -201,6 +277,8 @@ export const makeCookies = (room: Room, learn: (name: string, value: string) => 
         return asked(event, now);
       case "Network.responseReceivedExtraInfo":
         return answered(event, now);
+      case "Page.frameNavigated":
+        return event.sessionId === page ? Option.map(Navigated(event.params), ({ frame }) => (frame.parentId === undefined ? visits(frame.url) : undefined)) : undefined;
       default:
         return undefined;
     }
@@ -208,23 +286,56 @@ export const makeCookies = (room: Room, learn: (name: string, value: string) => 
 
   const toldIn = ({ steps }: Chain) => steps.flatMap(({ isTold }, occurrence) => (isTold ? [occurrence] : []));
 
-  const cookiesIn = (chain: Chain): ReadonlyArray<CookieSeen> => {
-    const { session, request } = chain;
+  const cookiesIn = (chain: Chain): ReadonlyArray<Placed> => {
+    const { session, request, steps } = chain;
     const told = toldIn(chain);
     return [chain.asked, chain.answered].flatMap((messages) =>
       messages.flatMap((found, index) => {
         const occurrence = told[index];
-        return found.map((one): CookieSeen => ({ asking: occurrence === undefined ? undefined : { session, request, occurrence }, ...one }));
+        return found.map((one): Placed => ({ asking: occurrence === undefined ? undefined : { session, request, occurrence }, host: steps[occurrence ?? -1]?.host, ...one }));
       }),
     );
   };
 
+  const clearedIn = (chain: Chain) => {
+    const { session, request, steps, cleared } = chain;
+    const told = toldIn(chain);
+    return cleared.flatMap((at, index) => {
+      const occurrence = told[index];
+      const host = steps[occurrence ?? -1]?.host;
+      return at === undefined || occurrence === undefined || host === undefined ? [] : [{ at, host, asking: { session, request, occurrence } }];
+    });
+  };
+
+  const isCompared = () => store.isCompared() && dropped === 0;
+
+  const list = (): ReadonlyArray<CookieSeen> => {
+    const told = [...chains.values()].flatMap(cookiesIn);
+    if (!isCompared()) return told;
+    const cleared = [...chains.values()].flatMap(clearedIn);
+    const unexplained = store.changes().filter((change) => [...hosts].some((host) => isSentTo(change.domain, host)) && !told.some((one) => explains(one, change)));
+    const found = withOneRenewal(unexplained).map(({ isOfLastWindow, isRenewal: _, place: __, ...change }): CookieSeen => {
+      const by = change.change === "deleted" ? cleared.find(({ at, host }) => isSentTo(change.domain, host) && isAround(at, change)) : undefined;
+      if (by !== undefined) return { ...change, by: "reply", asking: by.asking };
+      return { ...change, ...(isOfLastWindow && closings.some((at) => isAround(at, change, sameLook)) ? { by: "browser", reasons: ["LastWindowClosed"] } : {}), asking: undefined };
+    });
+    return [...told, ...found];
+  };
+
   return {
     see,
-    list: () => [...chains.values()].flatMap(cookiesIn),
+    visits,
+    opens: (window) => void windows.add(window),
+    closes: (window, now) => {
+      if (windows.delete(window) && windows.size === 0) closings.push(now);
+    },
+    look: (answer, now) => void (isStopped || store.look(answer, now)),
+    isRead: store.isRead,
+    isCompared,
+    list,
     sentWith: ({ session, request, occurrence }) => {
       const chain = chains.get(`${session}/${request}`);
-      return (isWhole ? chain?.sent[toldIn(chain).indexOf(occurrence)] : undefined) ?? [];
+      return isWhole ? chain?.sent[toldIn(chain).indexOf(occurrence)] : undefined;
     },
     values: () => (isWhole ? values : undefined),
     dropped: () => dropped,
@@ -235,6 +346,10 @@ export const makeCookies = (room: Room, learn: (name: string, value: string) => 
       learnt.clear();
       jar.clear();
       values.clear();
+      hosts.clear();
+      windows.clear();
+      closings.length = 0;
+      store.stop();
     },
   };
 };

@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import type { Evidence } from "./attribution.ts";
 import { bodyLimits, type HeldBody, isBinary, kindOf, type ObservedBody } from "./body.ts";
 import { type Headers, keptAnswers, keptHeaders, typeOf } from "./headers.ts";
-import type { CookieChange, CookieTold } from "./cookies.ts";
+import type { CookieChange, CookieChanger, CookieTold } from "./cookies.ts";
 import { cookieIn, type CookieSent, isSimple } from "./header-values.ts";
 import type { Failure, Hop } from "./hops.ts";
 import { isUnmarked, type Marks, valueMark, withMarks } from "./marks.ts";
@@ -30,13 +30,14 @@ export interface Observation {
   readonly address: RedactedText | null;
   readonly status: number | null;
   readonly headers: RedactedJson | null;
+  readonly cookies?: ReadonlyArray<RedactedText>;
   readonly sent: ObservedBody;
   readonly received: ObservedBody;
 }
 
 export interface CookieObservation {
   readonly at: number;
-  readonly by: "reply" | "browser";
+  readonly by: CookieChanger;
   readonly change: CookieChange;
   readonly request?: number;
   readonly name: RedactedText;
@@ -44,6 +45,7 @@ export interface CookieObservation {
   readonly domain?: RedactedText;
   readonly path?: RedactedText;
   readonly expires?: number;
+  readonly httpOnly: boolean;
   readonly reasons: ReadonlyArray<string>;
 }
 
@@ -112,7 +114,7 @@ export interface Observing {
   readonly marker: Marker;
   readonly marks: Marks;
   readonly typed: Typed;
-  readonly cookies: { readonly sentWith: (hop: Hop) => ReadonlyArray<CookieSent>; readonly values: () => ReadonlySet<string> | undefined };
+  readonly cookies: { readonly sentWith: (hop: Hop) => ReadonlyArray<CookieSent> | undefined; readonly values: () => ReadonlySet<string> | undefined };
 }
 
 export const observing = ({ comparison, marker, marks, typed, cookies }: Observing) => {
@@ -208,7 +210,7 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
   const linksIn = (hop: Hop) =>
     Effect.gen(function* () {
       const links: Record<string, RedactedText> = {};
-      const sent = cookies.sentWith(hop);
+      const sent = cookies.sentWith(hop) ?? [];
       for (const [name, value] of Object.entries(hop.headers)) {
         const found = keptHeaders.has(name.toLowerCase()) ? undefined : cookieIn(value, sent);
         if (found !== undefined) links[name] = marked(`${found.scheme}[cookie:${yield* inName(found.cookie)}:${found.form}]`);
@@ -230,13 +232,14 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
 
   const inPlace = (text: string) => Effect.map(inName(text), (copy) => marked(withMarks(copy, marks) ?? unreadMark));
 
-  const cookie = ({ at, change, name, value, domain, path, expires, reasons }: CookieTold, request: number | undefined): Effect.Effect<CookieObservation> => {
+  const cookie = ({ at, by, change, name, value, domain, path, expires, httpOnly, reasons }: CookieTold, request: number | undefined): Effect.Effect<CookieObservation> => {
     const bare: CookieObservation = {
       at,
-      by: change === "set" || change === "deleted" ? "reply" : "browser",
+      by,
       change,
       ...(request === undefined ? {} : { request }),
       name: marked(unreadMark),
+      httpOnly,
       reasons: reasons.filter((reason) => /^[A-Za-z]{1,40}$/u.test(reason)),
     };
     return Effect.gen(function* () {
@@ -254,10 +257,19 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
     );
   };
 
+  const names = new Map<string, RedactedText>();
+
+  const namesOf = (sent: ReadonlyArray<CookieSent>) =>
+    Effect.forEach([...new Set(sent.map(({ name }) => name))], (name) => {
+      const before = names.get(name);
+      return before === undefined ? Effect.tap(inName(name), (read) => Effect.sync(() => void names.set(name, read))) : Effect.succeed(before);
+    });
+
   const request = (hop: Hop, evidence: Evidence, positions: number | undefined): Effect.Effect<Observation, CustodianUnavailable> =>
     Effect.gen(function* () {
       const sent = yield* headersOf(hop.headers, (name) => keptHeaders.has(name), inMasked);
       const { address, argument } = yield* inAddress(hop.address);
+      const withCookies = cookies.sentWith(hop);
       const received = yield* headersOf(hop.answered, (name) => keptAnswers.has(name));
       const body = yield* bodyOf(hop.received, typeOf(hop.answered), isRemote(hop.address), argument);
       return {
@@ -266,6 +278,7 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
         ...(positions === undefined ? {} : { positions }),
         address,
         headers: linked(yield* redact({ sent, received }, comparison, [], marker), yield* linksIn(hop)),
+        ...(withCookies === undefined ? {} : { cookies: yield* namesOf(withCookies) }),
         sent: yield* bodyOf(hop.sent, typeOf(hop.headers), isRemote(hop.address)),
         received: body,
       };

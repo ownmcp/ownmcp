@@ -4,7 +4,7 @@ import { Deferred, Duration, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { NoAnswer, PipeEnded, Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
-import { alone, exchange, type Feed, gone, makeFeed, mixed, navigated, opened, recorded, recordedOn, recordingOn, requested, shared, site, slashed, tab, windowOpened, withCookies, written } from "../test/feed.ts";
+import { alone, exchange, type Exchange, type Feed, gone, makeFeed, mixed, navigated, opened, recorded, recordedOn, recordingOn, requested, shared, site, slashed, stored, type StoredCookie, tab, type Taken, windowOpened, withCookies, written } from "../test/feed.ts";
 import { makeMarks, type Observation, type ObservedBody, record, type Recorder } from "./recorder.ts";
 import { framesIn, unreported } from "./reported.ts";
 
@@ -828,6 +828,206 @@ describe("a cookie in a recording", () => {
       withCookies("r", { sets: [over] }),
     ]);
     expect([receipt.excluded, cookies.map(({ request, name }): unknown => [request, String(name)])]).toEqual([1, [[9, "li_at"]]]);
+  });
+});
+
+describe("the end of a session in a recording", () => {
+  const over = "li_at=; Path=/; Max-Age=0";
+  const session = stored("li_at", mixed, { httpOnly: true });
+
+  const ending = (before: ReadonlyArray<StoredCookie>, after: ReadonlyArray<StoredCookie>, events: ReadonlyArray<Exchange | Event> = [], setup: Parameters<typeof recorded>[0] = {}, windows: ReadonlyArray<string> = []) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.earlier.push(alone("window"), alone("hidden"));
+        for (const window of windows) feed.replies.set(`Browser.getWindowForTarget ${window}`, Effect.succeed({ windowId: 1 }));
+        feed.stored.push(...before);
+        return yield* recordedOn(feed, setup, () =>
+          Effect.andThen(
+            feed.publish(events.flatMap((item) => ("id" in item ? exchange(item) : [item]))),
+            Effect.sync(() => void feed.stored.splice(0, feed.stored.length, ...after)),
+          ),
+        );
+      }),
+    );
+
+  const told = ({ cookies }: Taken) => cookies.map(({ request, by, change, name, httpOnly }): unknown => [request, by, change, String(name), httpOnly]);
+
+  test("is the deletion in a reply, once, when a reply deleted the cookie", async () => {
+    const taken = await ending([session], [], [{ id: "a" }, { id: "b" }, withCookies("b", { sets: [over] })]);
+    expect([told(taken), taken.observed?.cookies]).toEqual([[[2, "reply", "deleted", "li_at", false]], "compared"]);
+  });
+
+  test("is the reply that cleared all cookies of its site", async () => {
+    const taken = await ending([session, stored("other", "1", { domain: ".elsewhere.example" })], [], [{ id: "a" }, { id: "b" }, { method: "Network.responseReceivedExtraInfo", params: { requestId: "b", headers: { "Clear-Site-Data": '"cache", "cookies"' } }, sessionId: tab.session }]);
+    expect(told(taken)).toEqual([[2, "reply", "deleted", "li_at", true]]);
+  });
+
+  test("has no reply when no reply deleted the cookie, and tells whether a script can", async () => {
+    const taken = await ending([session, stored("theme", "dark")], [], [{ id: "a" }, withCookies("a", { sets: ["theme=dark; Path=/", "li_at=; Path=/deep; Max-Age=0", "li_at=; Domain=other.example; Max-Age=0"] })]);
+    expect(told(taken).slice(3)).toEqual([[undefined, "unheard", "deleted", "li_at", true], [undefined, "unheard", "deleted", "theme", false]]);
+  });
+
+  test("is the expiry of the cookie when its time is over", async () => {
+    const taken = await ending([stored("li_at", mixed, { expires: 1 }), stored("kept", "1", { expires: 99_999_999_999 })], []);
+    expect(told(taken)).toEqual([[undefined, "expiry", "deleted", "li_at", false], [undefined, "unheard", "deleted", "kept", false]]);
+  });
+
+  test("is Chrome's own when the last window closed and took every cookie without an expiry with it", async () => {
+    const [dated, other] = [stored("dated", "1", { expires: 99_999_999_999 }), stored("other", "1", { domain: ".elsewhere.example" })];
+    const taken = await ending([session, dated, other], [dated], [gone("window")], {}, ["window"]);
+    expect(taken.cookies.map(({ by, change, name, reasons, expires }): unknown => [by, change, String(name), reasons, expires])).toEqual([["browser", "deleted", "li_at", ["LastWindowClosed"], undefined]]);
+    expect(told(await ending([session, dated], [dated]))).toEqual([[undefined, "unheard", "deleted", "li_at", true]]);
+    for (const [after, closed, windows] of [[[other], "window", ["window"]], [[dated], "window", ["window", "other"]], [[dated], "window", ["window", tab.target]], [[dated], "hidden", ["window"]]] as const) expect(told(await ending([session, dated, other], [...after], [gone(closed)], {}, windows)).at(0)).toEqual([undefined, "unheard", "deleted", "li_at", true]);
+    const late = await ending([session, dated], [], [gone("window")], {}, ["window"]);
+    expect(late.cookies.map(({ by, name, expires }): unknown => [by, String(name), expires])).toEqual([["browser", "li_at", undefined], ["unheard", "dated", 99_999_999_999_000]]);
+  });
+
+  test("has no change of a cookie when the cookie is still there, and the request names it", async () => {
+    const taken = await ending([session, stored("held", "1")], [session, stored("held", "1")], [
+      { id: "a", status: 401 },
+      withCookies("a", { withheld: [["li_at", mixed, ""], ["li_at", mixed, ""], [slashed, "1", ""], ["held", "1", "SameSiteLax"]] }),
+      { id: "b" },
+    ], { holds: [slashed] });
+    expect(taken.requests.map(({ status, cookies }): unknown => [status, cookies?.map(String)])).toEqual([[401, ["li_at", expect.stringMatching(/^\[redacted:/u)]], [200, undefined]]);
+    expect([told(taken), taken.observed?.cookies]).toEqual([[[1, "browser", "withheld", "held", false]], "compared"]);
+  });
+
+  test("names a cookie that a script set, with a mark in place of its value", async () => {
+    const taken = await ending([], [stored("fresh", mixed), stored("replied", "1")], [{ id: "a" }, withCookies("a", { sets: ["replied=1; Path=/"] })]);
+    expect(told(taken)).toEqual([[1, "reply", "set", "replied", false], [undefined, "unheard", "set", "fresh", false]]);
+    expect(taken.cookies[1]?.value).toMatch(/^\[value:s:\d+\]$/u);
+    expect(JSON.stringify(taken)).not.toContain(mixed);
+  });
+
+  const member = written("48392", "01748");
+  const asks = [{ id: "a", body: JSON.stringify({ member, shown: "kept" }) }, { id: "b", url: `${site}/api/users/${member}/inbox?of=${member}` }] as const;
+
+  test.each([
+    ["a script sets for another path", [], [stored("sid", member, { path: "/app" })], {}],
+    ["has no name", [], [stored("", member)], {}],
+    ["is set behind the last request", [], [stored("sid", member)], { behind: true }],
+    ["was there before the action and no request carries", [stored("sid", member, { path: "/app" })], [stored("sid", member, { path: "/app" })], {}],
+    ["went away during the action", [stored("sid", member, { path: "/app" })], [], {}],
+  ] as const)("holds no value of a cookie that %s, in a body or an address", async (_, before, after, { behind = false }: { readonly behind?: boolean }) => {
+    const { requests } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.answer("a", asks[0].body);
+        feed.stored.push(...before);
+        const changes = Effect.sync(() => void feed.stored.splice(0, feed.stored.length, ...after));
+        const asked = Effect.andThen(feed.publish(asks.flatMap(exchange)), Effect.sleep("300 millis"));
+        return yield* recordedOn(feed, {}, () => (behind ? Effect.andThen(asked, changes) : Effect.andThen(changes, asked)));
+      }),
+    );
+    expect(textOf(requests[0]?.received)).toContain("kept");
+    expect(JSON.stringify(requests)).not.toContain(member);
+  });
+
+  test("masks a header that is the short value of a cookie only Chrome's list has", async () => {
+    const shown = async (cookies: ReadonlyArray<StoredCookie>) => JSON.stringify((await ending(cookies, cookies, [{ id: "a", headers: { "x-shop-check": "Ab3!x" } }])).requests[0]?.headers);
+    expect(await shown([])).toContain("Ab3!x");
+    expect(await shown([stored("guard", '"Ab3!x"')])).not.toContain("Ab3!x");
+  });
+
+  const inSeconds = (seconds: number) => Date.now() / 1000 + seconds;
+
+  const ends = ({ cookies }: Taken) => cookies.map(({ by, change, name, expires }): unknown => [by, change, String(name), expires === undefined ? undefined : Math.round((expires - Date.now()) / 60_000)]);
+
+  test("names a new end that a script gives a cookie, and none that a reply gave it", async () => {
+    const renewed = (seconds: number) => ending([session], [{ ...session, expires: inSeconds(seconds) }], [{ id: "a" }, withCookies("a", { sets: [`li_at=${mixed}; Path=/; Max-Age=3600`] })]);
+    expect(ends(await ending([session], [{ ...session, expires: inSeconds(3600) }]))).toEqual([["unheard", "set", "li_at", 60]]);
+    expect(ends(await ending([{ ...session, expires: inSeconds(3600) }], [session]))).toEqual([["unheard", "set", "li_at", undefined]]);
+    expect(ends(await renewed(3600))).toEqual([["reply", "set", "li_at", 60]]);
+    expect(ends(await renewed(7200))).toEqual([["reply", "set", "li_at", 60], ["unheard", "set", "li_at", 120]]);
+  });
+
+  test("has one change with the last end for a cookie that a script renews all the time, and the next value apart", async () => {
+    const long = `${mixed}${"x".repeat(4_000)}`;
+    const at = (end: number, value = long) => stored("sliding", value, { expires: end });
+    const taken = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.stored.push(at(10_000));
+        return yield* recordedOn(feed, {}, () =>
+          Effect.gen(function* () {
+            for (let turn = 1; turn <= 2_500; turn += 1) {
+              feed.stored.splice(0, 1, at(10_000 + turn, turn > 2_490 ? "next" : long));
+              yield* TestClock.adjust("250 millis");
+            }
+          }),
+        );
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect(taken.observed?.cookies).toBe("compared");
+    expect(taken.cookies.map(({ by, change, expires }): unknown => [by, change, expires])).toEqual([["unheard", "set", 12_490_000], ["unheard", "set", 12_491_000], ["unheard", "set", 12_500_000]]);
+  });
+
+  const plain = written("harbor", "lights");
+
+  test("has no text when Chrome did not list its cookies at the start, though it does at the end", async () => {
+    const taken = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.replies.set("Storage.getCookies undefined", Effect.fail(new Refused({ method: "Storage.getCookies", detail: "" })));
+        feed.answer("a", JSON.stringify({ name: plain }));
+        return yield* recordedOn(feed, {}, () =>
+          Effect.andThen(
+            feed.publish(exchange({ id: "a", body: JSON.stringify({ name: plain }) })),
+            Effect.sync(() => void feed.replies.delete("Storage.getCookies undefined")),
+          ),
+        );
+      }),
+    );
+    expect([taken.observed?.cookies, taken.requests.length, JSON.stringify(taken).includes(plain)]).toEqual(["unread", 1, false]);
+  });
+
+  test("has no random part of the domain of a cookie", async () => {
+    const taken = await ending([], [stored("sid", "1", { domain: `.${mixed.toLowerCase()}.shop.example` })], [{ id: "a", url: `https://${mixed.toLowerCase()}.shop.example/items` }]);
+    expect(taken.cookies.map(({ domain }) => String(domain))).toEqual([expect.stringMatching(/^\.\[[^\]]+\]\.shop\.example$/u)]);
+  });
+
+  test("names no cookie that the recorded website cannot receive, also when the page asks another site", async () => {
+    const before = [stored("foreign", "1", { domain: ".elsewhere.example" }), stored("near", "1", { domain: "deep.shop.example" }), stored("api", "1", { domain: "api.shop.example" }), stored("wide", "1", { domain: ".shop.example" }), stored("host", "1")];
+    const taken = await ending(before, [], [{ id: "a", url: "https://www.elsewhere.example/pixel" }, { id: "b", url: "https://api.shop.example/items" }]);
+    expect(taken.cookies.map(({ name }) => String(name))).toEqual(["api", "wide", "host"]);
+  });
+
+  test("reads unread, without a guess and without a text that could hold an unknown cookie, when Chrome did not list its cookies", async () => {
+    const taken = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.stored.push(session);
+        feed.answer("a", JSON.stringify({ name: plain }));
+        return yield* recordedOn(feed, {}, () =>
+          Effect.gen(function* () {
+            feed.stored.splice(0, 1, stored("sid", plain));
+            feed.replies.set("Storage.getCookies undefined", Effect.fail(new Refused({ method: "Storage.getCookies", detail: "" })));
+            yield* feed.publish(exchange({ id: "a", url: `${site}/people/${plain}`, body: JSON.stringify({ name: plain }) }));
+          }),
+        );
+      }),
+    );
+    expect([taken.receipt.closed, taken.observed?.cookies, taken.cookies, taken.requests.length]).toEqual(["ended", "unread", [], 1]);
+    expect(JSON.stringify(taken)).not.toContain(plain);
+  });
+
+  test("has the time of the change, also when a reply deletes the same cookie later", async () => {
+    const taken = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.stored.push(session);
+        return yield* recordedOn(feed, {}, () =>
+          Effect.gen(function* () {
+            feed.stored.length = 0;
+            yield* Effect.sleep("2500 millis");
+            yield* feed.publish([...exchange({ id: "a" }), withCookies("a", { sets: [over] })]);
+          }),
+        );
+      }),
+    );
+    expect(told(taken)).toEqual([[1, "reply", "deleted", "li_at", false], [undefined, "unheard", "deleted", "li_at", true]]);
+    expect(Number(taken.cookies[0]?.at) - Number(taken.cookies[1]?.at)).toBeGreaterThan(1_500);
   });
 });
 
