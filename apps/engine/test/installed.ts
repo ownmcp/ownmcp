@@ -8,7 +8,7 @@ import { fail, onFinish, open, type Outcome, requestLines, row, run, script, sto
 import { version } from "../src/version.ts";
 import { standingOn, withPages } from "./setup-pages.ts";
 import { dataIn, entryArguments, stdioIn } from "./stdio-arguments.ts";
-import { launch, long, type Removal, read, type Shell, shown, type Startup, type Target, targets } from "./installed-targets.ts";
+import { engineIds, launch, long, type Removal, read, type Shell, shown, type Startup, type Target, targets } from "./installed-targets.ts";
 
 const link = "ownmcp://integration/github";
 const pair = ["ownmcp://integration/notion", "ownmcp://integration/linear"] as const;
@@ -281,9 +281,9 @@ const heldShimCase = async (target: Target) => {
   const { update } = target;
   if (update !== undefined) {
     await row("held shim: an update over the installed version ends neither the app, its engine nor the shim", async () => {
-      const before = { shell: await pidsOf(target.shell), engine: await pidsOf(target.engine) };
+      const before = { shell: await pidsOf(target.shell), engine: await engineIds(target) };
       const updated = await update();
-      const later = { shell: await pidsOf(target.shell), engine: await pidsOf(target.engine) };
+      const later = { shell: await pidsOf(target.shell), engine: await engineIds(target) };
       return verdict(updated.exitCode === 0 && before.shell.length === 1 && isDeepStrictEqual(before, later), `${shown(updated)}, processes before ${JSON.stringify(before)}, after ${JSON.stringify(later)}`);
     });
   }

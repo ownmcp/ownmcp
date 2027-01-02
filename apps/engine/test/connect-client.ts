@@ -15,6 +15,7 @@ import { system } from "../src/system.ts";
 import { daclOf, othersIn } from "../src/windows/acl.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";
 import {
+  alwaysAnswers,
   bytesOf,
   configuratorIn,
   connectIn,
@@ -317,7 +318,7 @@ describe("the build behind a vacant creation", () => {
     const rows: ReadonlyArray<QualifiedOperation> = [
       { client: "codex-cli", build: "0.172.0", system, filesystem: filesystemOf(system, path.dirname(destination)), route: "localStdio", scope: "personal", operation: "creation", date: "2026-12-09" },
     ];
-    const outcome = await connectIn({ ...where, surroundings }, "codex-cli", { qualifies: qualifiedBy(rows, system, buildsOf(system, surroundings)) });
+    const outcome = await connectIn({ ...where, surroundings }, "codex-cli", { qualifies: qualifiedBy(rows, system, buildsOf(system, surroundings, alwaysAnswers)) });
     return { state: stateOf(outcome), reason: field(outcome, "reason") ?? null, written: fs.existsSync(destination) };
   };
 
@@ -369,7 +370,7 @@ describe.skipIf(!posix)("the copies of a program", () => {
     const observed: ReadonlyArray<QualifiedOperation> = [
       { client: "codex-cli", build: "0.172.0", system: on, filesystem: filesystemOf(on, prepareDirectory(where, definition("codex-cli"))), route: "localStdio", scope: "personal", operation: "creation", date: "2026-12-09" },
     ];
-    const outcome = await connectIn(where, "codex-cli", { on, qualifies: qualifiedBy(observed, on, buildsOf(on, where.surroundings)) });
+    const outcome = await connectIn(where, "codex-cli", { on, qualifies: qualifiedBy(observed, on, buildsOf(on, where.surroundings, alwaysAnswers)) });
     return { where, outcome, written: bytesOf(destinationIn(where, definition("codex-cli"))) !== undefined, started: bytesOf(starts)?.trimEnd().split("\n").toSorted() ?? [] };
   };
 
@@ -745,7 +746,7 @@ describe("process cuts on each side of each phase", () => {
   });
 
   const undoCases: ReadonlyArray<readonly [Point, ReadonlyArray<string>]> = [
-    ["undo:intent", ["unresolved own_fingerprint", "removed"]],
+    ["undo:intent", ["removed"]],
     ["undo:moved", ["removed"]],
     ["undo:removed", ["removed"]],
     ["undo:verified", ["removed"]],
@@ -776,6 +777,27 @@ describe("process cuts on each side of each phase", () => {
       again: ["ClientRegistrationChanged", undefined],
       survivor: recreated,
     });
+  });
+
+  const rightAfterTheStart = async (point: Point, click: (configurator: Configurator) => Effect.Effect<unknown, CatalogError>) => {
+    const where = rootIn("cut-clicked", moved);
+    const client = definition("grok-terminal");
+    prepareDirectory(where, client);
+    await connectIn(where, "grok-terminal");
+    const cut = await cutAt(where, "grok-terminal", "undo", point);
+    const outcome = outcomeOf(await using(where, (configurator) => Effect.andThen(configurator.reconcile, Effect.tap(click(configurator), () => Effect.sleep("300 millis")))));
+    const file = destinationIn(where, client);
+    return { where, killed: cut.killed, state: stateOf(outcome), leftovers: leftovers(file), bytes: bytesOf(file) };
+  };
+
+  test.each(undoCases.map(([point]) => point))("a click on Disconnect right after the start ends an undo stopped after %s", async (point) => {
+    const { where, ...seen } = await rightAfterTheStart(point, (configurator) => configurator.undo({ client: definition("grok-terminal") }));
+    expect({ ...seen, again: stateOf(await undoIn(where, "grok-terminal")) }).toEqual({ killed: true, state: "already_absent", leftovers: [], bytes: undefined, again: "already_absent" });
+  });
+
+  test.each(undoCases.map(([point]) => point))("a click on Connect right after the start, with an undo stopped after %s, leaves the entry that it reports", async (point) => {
+    const { where, ...seen } = await rightAfterTheStart(point, (configurator) => configurator.connect({ client: definition("grok-terminal"), profile: "default" }));
+    expect({ ...seen, bytes: seen.bytes !== undefined, again: stateOf(await connectIn(where, "grok-terminal")) }).toEqual({ killed: true, state: "applied", leftovers: [], bytes: true, again: "already_registered" });
   });
 });
 
@@ -1771,7 +1793,7 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       write(destinationIn(where, definition(id)), text === undefined ? beforeOf[id] : text(where));
       for (const [index, build] of builds.entries()) installVendor(where, id, { build, ...(index === 0 ? {} : { folder: path.join(base.root, "other") }) });
       const passed: ReadonlyArray<QualifiedOperation> = [{ client: id, build: { "claude-code": "2.1.358", "codex-cli": "0.180.0", "antigravity-cli": "1.6.7" }[id], system, route: "localStdio", scope: "personal", operation: "vendorWrite", date: "2026-12-24" }];
-      const outcome = await connectIn(where, id, { qualifies: qualifiedBy(passed, system, buildsOf(system, where.surroundings)) });
+      const outcome = await connectIn(where, id, { qualifies: qualifiedBy(passed, system, buildsOf(system, where.surroundings, alwaysAnswers)) });
       return { where, outcome };
     };
 
