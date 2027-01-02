@@ -55,6 +55,12 @@ export type RecordedEvidence = typeof Evidence.Type;
 
 const Closed = Schema.Literals(["ended", "lost"]);
 
+const Failed = Schema.Struct({ error: Schema.optionalKey(Schema.String), blocked: Schema.optionalKey(Schema.String), cors: Schema.optionalKey(Schema.String), canceled: Schema.optionalKey(Schema.Literal(true)) });
+type RecordedFailure = typeof Failed.Type;
+
+const CookieChanger = Schema.Literals(["reply", "browser"]);
+const CookieChange = Schema.Literals(["set", "deleted", "refused", "withheld"]);
+
 export type RecordedAction =
   | { readonly kind: "navigate"; readonly address: RedactedText }
   | { readonly kind: "type"; readonly role: RedactedText }
@@ -70,6 +76,12 @@ export interface Opening {
 
 export interface RecordedRequest {
   readonly reference: number;
+  readonly at: number;
+  readonly until?: number;
+  readonly kind?: string;
+  readonly size?: number;
+  readonly redirectedFrom?: number;
+  readonly failed?: RecordedFailure;
   readonly evidence: RecordedEvidence;
   readonly positions?: number;
   readonly method: RedactedText;
@@ -78,7 +90,19 @@ export interface RecordedRequest {
   readonly headers: RedactedJson | null;
   readonly sent: RecordedBody;
   readonly received: RecordedBody;
-  readonly size?: number;
+}
+
+export interface RecordedCookie {
+  readonly at: number;
+  readonly by: typeof CookieChanger.Type;
+  readonly change: typeof CookieChange.Type;
+  readonly request?: number;
+  readonly name: RedactedText;
+  readonly value?: RedactedText;
+  readonly domain?: RedactedText;
+  readonly path?: RedactedText;
+  readonly expires?: number;
+  readonly reasons: ReadonlyArray<string>;
 }
 
 export interface RecordedObserved {
@@ -116,6 +140,7 @@ export interface Recording {
   readonly id: string;
   readonly action: (action: RecordedAction) => Effect.Effect<void, CaptureLost>;
   readonly request: (request: RecordedRequest) => Effect.Effect<void, CaptureLost>;
+  readonly cookie: (cookie: RecordedCookie) => Effect.Effect<void, CaptureLost>;
   readonly observed: (observed: RecordedObserved) => Effect.Effect<void, CaptureLost>;
   readonly outcome: (outcome: RecordedOutcome) => Effect.Effect<void, CaptureLost>;
   readonly stopped: Effect.Effect<void>;
@@ -191,11 +216,27 @@ const RequestDetail = Schema.Struct({
   reference: Count,
   evidence: Evidence,
   positions: Schema.optionalKey(Count),
+  until: Schema.optionalKey(Count),
+  kind: Schema.optionalKey(Schema.String),
+  size: Schema.optionalKey(Count),
+  redirectedFrom: Schema.optionalKey(Count),
+  failed: Schema.optionalKey(Failed),
   method: Schema.String,
   address: Schema.NullOr(Schema.String),
   status: Schema.NullOr(Schema.Number),
   headers: Schema.Unknown,
-  size: Schema.optionalKey(Count),
+});
+
+const CookieDetail = Schema.Struct({
+  by: CookieChanger,
+  change: CookieChange,
+  request: Schema.optionalKey(Count),
+  name: Schema.String,
+  value: Schema.optionalKey(Schema.String),
+  domain: Schema.optionalKey(Schema.String),
+  path: Schema.optionalKey(Schema.String),
+  expires: Schema.optionalKey(Schema.Number),
+  reasons: Schema.Array(Schema.String),
 });
 
 const ObservedDetail = Schema.Struct({ sockets: Schema.Struct({ sent: Count, received: Count }), excluded: Count, closed: Closed });
@@ -212,6 +253,7 @@ const storedObserved = Schema.decodeUnknownOption(Schema.fromJsonString(Observed
 const details: { readonly [kind: string]: (detail: unknown) => unknown } = {
   source: Schema.decodeUnknownSync(SourceDetail),
   request: Schema.decodeUnknownSync(RequestDetail),
+  cookie: Schema.decodeUnknownSync(CookieDetail),
   observed: Schema.decodeUnknownSync(ObservedDetail),
   outcome: Schema.decodeUnknownSync(OutcomeDetail),
 };
@@ -398,8 +440,10 @@ export const makeCaptures = (options: CaptureOptions) =>
         return {
           id,
           action: (action) => Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, action.kind, actionDetail(action)))),
-          request: ({ sent, received, reference, evidence, positions, method, address, status, headers, size }) =>
-            Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, "request", JSON.stringify({ reference, evidence, positions, method, address, status, headers, size }), { sent, received }))),
+          request: ({ sent, received, at, until, kind, size, reference, evidence, positions, redirectedFrom, failed, method, address, status, headers }) =>
+            inTurn(entry(at, "request", JSON.stringify({ reference, until, kind, size, evidence, positions, redirectedFrom, failed, method, address, status, headers }), { sent, received })),
+          cookie: ({ at, by, change, request, name, value, domain, path: of, expires, reasons }) =>
+            inTurn(entry(at, "cookie", JSON.stringify({ by, change, request, name, value, domain, path: of, expires, reasons }))),
           observed: ({ sockets: { sent, received }, excluded, closed }) =>
             Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, "observed", JSON.stringify({ sockets: { sent, received }, excluded, closed })))),
           outcome: (outcome) =>

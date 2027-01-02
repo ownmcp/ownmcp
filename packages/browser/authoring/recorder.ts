@@ -7,11 +7,12 @@ import { type ActionSeen, attribute, automaticOperation } from "./attribution.ts
 import { bodyLimits, kindOf, textIn } from "./body.ts";
 import { type Candidate, candidateOf } from "./candidates.ts";
 import { makeCompared } from "./compared.ts";
+import { type Asking, makeCookies } from "./cookies.ts";
 import { declaresBody, typeOf } from "./headers.ts";
 import { heldIn, type Hop, makeHops } from "./hops.ts";
 import { markerOf, type Marks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
-import { bareOf, batchesIn, type Observation, observing } from "./observation.ts";
+import { bareOf, batchesIn, type CookieObservation, type Observation, observing } from "./observation.ts";
 import { makePosted } from "./posted.ts";
 import { type Document, makeProofs } from "./proofs.ts";
 import { framesIn, reportedTypes, unreported } from "./reported.ts";
@@ -24,7 +25,7 @@ export type { ActionSeen, Evidence, Listener } from "./attribution.ts";
 export type { ObservedBody } from "./body.ts";
 export type { Candidate } from "./candidates.ts";
 export { makeMarks, type Marks } from "./marks.ts";
-export type { Observation } from "./observation.ts";
+export type { CookieObservation, Observation } from "./observation.ts";
 
 export interface Observed {
   readonly sockets: { readonly sent: number; readonly received: number };
@@ -41,6 +42,7 @@ export interface Receipt extends Observed {
 
 export interface Sink<E> {
   readonly request: (observation: Observation) => Effect.Effect<void, E>;
+  readonly cookie: (cookie: CookieObservation) => Effect.Effect<void, E>;
   readonly observed: (observed: Observed) => Effect.Effect<void, E>;
   readonly stopped: Effect.Effect<void>;
 }
@@ -108,7 +110,13 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const proofs = makeProofs(session);
     proofs.joins(session, { frame: frame.id, document: frame.loaderId, goesOn: navigates });
     const hops = makeHops(scope, { bodies, entries }, compared);
-    yield* Effect.addFinalizer(() => Effect.sync(hops.clear));
+    const cookies = makeCookies(entries, compared.cookie);
+    const readsCookies = (event: Event) => Effect.map(Clock.currentTimeMillis, (now) => (scope.hears(event) ? cookies.see(event, now) : undefined));
+    const forgets = Effect.sync(() => {
+      hops.stop();
+      cookies.stop();
+    });
+    yield* Effect.addFinalizer(() => forgets);
 
     const responseCeiling = Math.floor((ceiling - envelope) / escapedSize);
     const requestCeiling = Math.floor((ceiling - envelope) / (escapedSize + 2));
@@ -166,11 +174,12 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
 
     const fetched = (hop: Hop) =>
       Effect.gen(function* () {
-        if (hop.size > bodyLimits.decoded) {
+        const size = hop.size ?? 0;
+        if (size > bodyLimits.decoded) {
           hop.received = { state: "overLimit" };
           return;
         }
-        if (hop.size > responseCeiling) return;
+        if (size > responseCeiling) return;
         const reply = Option.getOrUndefined(Body(yield* generation.call("Network.getResponseBody", { requestId: hop.request }, hop.session)));
         if (reply === undefined || hops.list()[hop.reference - 1] !== hop) return;
         const { body, base64Encoded } = reply;
@@ -215,6 +224,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         tabs.see(event);
         yield* leftBy(event);
         yield* reads(event);
+        yield* readsCookies(event);
         const finished = hops.see(event);
         if (finished !== undefined) yield* FiberSet.run(work, fetched(finished));
       });
@@ -239,6 +249,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         counted(event);
         const other = scope.see(event);
         proofs.see(event);
+        yield* readsCookies(event);
         hops.overhear(event);
         tabs.see(event);
         yield* leftBy(event);
@@ -299,7 +310,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         }),
       ),
     );
-    yield* Effect.forkScoped(Effect.andThen(sink.stopped, Effect.sync(hops.stop)));
+    yield* Effect.forkScoped(Effect.andThen(sink.stopped, forgets));
 
     const settled = Effect.gen(function* () {
       yield* Fiber.interrupt(loop);
@@ -333,18 +344,25 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         const positions = batchesIn(list);
         const { evidence, proposed } = attribute(list, positions, { ...action, frame: frame.id, loader: frame.loaderId }, automatic);
         const observe = missed > 0 ? undefined : yield* established;
+        const placeOf = ({ session, request, occurrence }: Asking) => JSON.stringify([session, request, occurrence]);
+        const references = new Map(list.map((hop) => [placeOf(hop), hop.reference]));
+        const changes = observe === undefined ? [] : yield* Effect.forEach(cookies.list(), ({ asking, ...seen }) => observe.cookie(seen, asking === undefined ? undefined : references.get(placeOf(asking))));
+        const changed = Map.groupBy(changes, ({ request }) => request);
+        const keeps = (reference: number | undefined) => Effect.forEach(changed.get(reference) ?? [], sink.cookie, { discard: true });
         const candidates: Array<Candidate> = [];
         for (const hop of list) {
           const label = evidence.get(hop.reference) ?? "unlinked";
           const bare = Effect.sync(() => bareOf(hop, label));
-          const observation = yield* observe === undefined || isBefore(hop) ? bare : Effect.catchTag(observe(hop, label, positions.get(hop.reference)), "CustodianUnavailable", () => bare);
+          const observation = yield* observe === undefined || isBefore(hop) ? bare : Effect.catchTag(observe.request(hop, label, positions.get(hop.reference)), "CustodianUnavailable", () => bare);
           yield* sink.request(observation);
+          yield* keeps(hop.reference);
           candidates.push(candidateOf(observation));
         }
-        const observed: Observed = { sockets: { ...hops.sockets() }, excluded: hops.excluded(), closed: missed > 0 ? "lost" : "ended" };
+        yield* keeps(undefined);
+        const observed: Observed = { sockets: { ...hops.sockets() }, excluded: hops.excluded() + cookies.dropped(), closed: missed > 0 ? "lost" : "ended" };
         yield* sink.observed(observed);
         return { ...observed, hops: list.length, unheard: missed, candidates, ...(proposed === undefined ? {} : { proposed }) };
-      }).pipe(Effect.ensuring(Effect.sync(hops.clear)));
+      }).pipe(Effect.ensuring(forgets));
 
     return { frame: frame.id, loader: frame.loaderId, held: Effect.sync(() => bodies.used() + entries.used() + compared.used()), end };
   });
