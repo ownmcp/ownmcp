@@ -315,5 +315,5 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
       };
     }).pipe(Effect.catchDefect(() => Effect.succeed(bareOf(hop, evidence))));
 
-  return { request, outlined, cookie };
+  return { address: (written: string) => Effect.map(inAddress(written), ({ address }) => address), request, outlined, cookie };
 };
