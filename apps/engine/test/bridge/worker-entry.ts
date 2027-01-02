@@ -59,4 +59,4 @@ const withLibrary = (open: WorkerBridge): WorkerBridge => (start) =>
 
 const implementations = { chat: withLibrary(() => Effect.succeed(chatBridge)), probe: withLibrary(() => Effect.succeed(probeBridge(mark ?? ""))), own, signing: withLibrary(() => Effect.succeed(signingBridge(mark ?? ""))) } satisfies Record<string, WorkerBridge>;
 
-await runWorker({ [bridge]: chosen === undefined ? withLibrary(reported) : implementations[chosen] }, ({ protocol, pathname, search, href }) => (service === undefined ? href : `${protocol === "wss:" ? "ws" : "http"}://${service}${pathname}${search}`));
+await runWorker({ [bridge]: chosen === undefined ? withLibrary(reported) : implementations[chosen] }, ({ protocol, pathname, search, href }) => Promise.resolve({ href: service === undefined ? href : `${protocol === "wss:" ? "ws" : "http"}://${service}${pathname}${search}` }));

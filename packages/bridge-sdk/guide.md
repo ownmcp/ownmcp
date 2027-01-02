@@ -73,7 +73,7 @@ This package has the types that a bridge and OwnMCP share. The rules behind them
 
 | Import | What it has |
 | --- | --- |
-| `@ownmcp.dev/bridge-sdk` | `Bridge`, `Host`, `Network`, `SiteAnswer`, `RequestRefused`, `defineBridge`, `ChatError` |
+| `@ownmcp.dev/bridge-sdk` | `Bridge`, `Host`, `Network`, `SiteAnswer`, `RequestRefused`, `NotConnected`, `defineBridge`, `ChatError` |
 | `@ownmcp.dev/bridge-sdk/attempt` | the steps of a sign-in, and `allowsStep` |
 | `@ownmcp.dev/bridge-sdk/capabilities` | the format of `capabilities.json`, and `allowsRequest` |
 | `@ownmcp.dev/bridge-sdk/connect` | the connection, its events and changes |

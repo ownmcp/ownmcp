@@ -1,4 +1,4 @@
-import { type Bridge, ChatError, defineBridge, type Host, RequestRefused } from "@ownmcp.dev/bridge-sdk";
+import { type Bridge, ChatError, defineBridge, type Host, NotConnected, RequestRefused } from "@ownmcp.dev/bridge-sdk";
 import type { InputField, SignIn, StepPlace, WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
 import type { BridgeEvent, BridgeFailure, Change, Checkpoint, Connection, HealthState, ThreadInfo } from "@ownmcp.dev/bridge-sdk/connect";
 import { HistoryRequestId, type HistoryAnswer, type HistoryRequest } from "@ownmcp.dev/bridge-sdk/history";
@@ -64,20 +64,24 @@ const away = (op: string) => failure(op, new ChatError.PlatformUnavailable({ ret
 
 const readFrame = Schema.decodeUnknownOption(Frame);
 
+const isNotConnected = Schema.is(NotConnected);
+
 const opened = (host: Host, hello: (typeof Hello.Type)["hello"], origin = socketOrigin) =>
   Effect.gen(function* () {
     const frames = yield* Queue.unbounded<Frame, Cause.Done>();
     const socket = yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        const made = host.webSocket(`${origin}/socket`, { headers: { [clientHeader]: "1" } });
+      Effect.tryPromise(async (signal) => {
+        const made = await host.webSocket(`${origin}/socket`, { headers: { [clientHeader]: "1" }, signal });
         made.addEventListener("open", () => made.send(JSON.stringify({ hello })));
         made.addEventListener("message", ({ data }) => Option.match(readFrame(data), { onNone: () => Queue.endUnsafe(frames), onSome: (frame) => Queue.offerUnsafe(frames, frame) }));
         for (const end of ["close", "error"]) made.addEventListener(end, () => Queue.endUnsafe(frames));
+        signal.addEventListener("abort", () => made.close(), { once: true });
         return made;
-      }),
-      (held) => Effect.sync(() => held.close()),
+      }).pipe(Effect.catchIf(({ cause }) => isNotConnected(cause), () => Effect.as(Queue.end(frames), undefined)), Effect.orDie),
+      (held) => Effect.sync(() => held?.close()),
+      { interruptible: true },
     );
-    return { frames, send: (frame: Schema.Json) => Effect.sync(() => socket.send(JSON.stringify(frame))) };
+    return { frames, send: (frame: Schema.Json) => Effect.sync(() => socket?.send(JSON.stringify(frame))) };
   });
 
 const saved = (host: Host) => Effect.map(host.store.get(sessionKey), Option.map((bytes) => Schema.decodeUnknownSync(Session)(new TextDecoder().decode(bytes))));
@@ -435,7 +439,10 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
           Effect.tryPromise((signal) => {
             mayHaveLeft = true;
             return call(path, signal, given, { ...body, key: id, chat: thread.id }, "manual");
-          }).pipe(Effect.tap(({ status }) => Effect.sync(() => void (mayHaveLeft = status !== 401))));
+          }).pipe(
+            Effect.tap(({ status }) => Effect.sync(() => void (mayHaveLeft = status !== 401))),
+            Effect.tapError(({ cause }) => Effect.sync(() => void (mayHaveLeft = !isNotConnected(cause)))),
+          );
         const answered = Effect.gen(function* () {
           const response = yield* signed(send);
           const reason = response.ok ? undefined : reasonOf(response);

@@ -1,18 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { RequestRefused } from "@ownmcp.dev/bridge-sdk";
+import { NotConnected, RequestRefused } from "@ownmcp.dev/bridge-sdk";
 import type { DeclaredRequest } from "@ownmcp.dev/bridge-sdk/capabilities";
-import { networkOf } from "./network.ts";
+import { networkOf, type Reach } from "./network.ts";
 
 const home = "https://chat.invented.example";
 const requests: readonly DeclaredRequest[] = [...(["GET", "POST", "PUT"] as const).map((method) => ({ purpose: "test", method, destination: home })), { purpose: "test", method: "GET", destination: "wss://chat.invented.example" }];
 
 type Seen = { readonly method: string; readonly path: string; readonly host: string | null; readonly headers: Headers; readonly body: string };
 let seen: Seen[] = [];
+let opened = 0;
 let answer: (request: Request, url: URL) => Response | undefined = () => undefined;
 let server: ReturnType<typeof Bun.serve>;
 
 beforeEach(() => {
   seen = [];
+  opened = 0;
   answer = () => undefined;
   server = Bun.serve({
     port: 0,
@@ -23,13 +25,22 @@ beforeEach(() => {
       seen.push({ method: request.method, path: `${url.pathname}${url.search}`, host: request.headers.get("host"), headers: request.headers, body: url.pathname === "/early" ? "" : await request.text() });
       return answer(request, url) ?? new Response("ok");
     },
-    websocket: { open: (socket) => void socket.send("hello"), message: () => undefined },
+    websocket: {
+      open: (socket) => {
+        opened += 1;
+        socket.send("hello");
+      },
+      message: () => undefined,
+    },
   });
 });
 afterEach(() => server.stop(true));
 
-const network = () => networkOf({ requests }, undefined, ({ protocol, pathname, search }) => `${protocol === "wss:" ? "ws" : "http"}://127.0.0.1:${server.port}${pathname}${search}`);
-const refusalOf = (call: () => Promise<unknown>) => call().then(() => "answered", (error: unknown) => (error instanceof RequestRefused ? `refused ${error.origin}` : String(error)));
+const toServer: Reach = ({ protocol, pathname, search }) => Promise.resolve({ href: `${protocol === "wss:" ? "ws" : "http"}://127.0.0.1:${server.port}${pathname}${search}` });
+const network = (reach = toServer) => networkOf({ requests }, undefined, reach);
+const refusalOf = (call: () => Promise<unknown>) =>
+  call().then(() => "answered", (error: unknown) => (error instanceof RequestRefused ? `refused ${error.origin}` : error instanceof NotConnected ? `not connected ${error.origin} ${error.code}` : String(error)));
+const socketHome = "wss://chat.invented.example/socket";
 
 describe("the network of a bridge", () => {
   const refused: readonly (readonly [string, string, RequestInit, string])[] = [
@@ -129,11 +140,57 @@ describe("the network of a bridge", () => {
   });
 
   test("opens a socket to a declared place alone", async () => {
-    expect(() => network().webSocket("wss://other.example/socket")).toThrow(RequestRefused);
-    expect(() => network().webSocket(`${home}/socket`)).toThrow(RequestRefused);
-    const socket = network().webSocket("wss://chat.invented.example/socket");
-    const said = await new Promise((resolve) => socket.addEventListener("message", ({ data }) => resolve(data)));
-    socket.close();
-    expect(said).toBe("hello");
+    expect(await refusalOf(() => network().webSocket("wss://other.example/socket"))).toBe("refused wss://other.example");
+    expect(await refusalOf(() => network().webSocket(`${home}/socket`))).toBe("refused https://chat.invented.example");
+  });
+
+  test("hands a socket over before its first message, 100 times", async () => {
+    const said: unknown[] = [];
+    for (let round = 0; round < 100; round += 1) {
+      const socket = await network().webSocket(socketHome);
+      said.push(await new Promise((resolve) => socket.addEventListener("message", ({ data }) => resolve(data))));
+      socket.close();
+    }
+    expect(said).toEqual(said.map(() => "hello"));
+    expect(opened).toBe(100);
+  });
+
+  const places = [
+    ["a request", (reach: Reach, signal: AbortSignal | null) => network(reach).fetch(`${home}/a`, { signal })],
+    ["a socket", (reach: Reach, signal: AbortSignal | null) => network(reach).webSocket(socketHome, { signal })],
+  ] as const;
+
+  test.each(places)("ends %s at once with its signal while the address is still looked up", async (_, call) => {
+    const ending = new AbortController();
+    const waiting = refusalOf(() => call(() => new Promise(() => undefined), ending.signal));
+    ending.abort(new Error("enough"));
+    expect(await waiting).toBe("Error: enough");
+    expect(await refusalOf(() => call(toServer, ending.signal))).toBe("Error: enough");
+    expect([seen.length, opened]).toEqual([0, 0]);
+  });
+
+  test.each(places)("leaves no error behind for %s whose signal ended before a lookup that fails", async (_, call) => {
+    const lookup = Promise.withResolvers<never>();
+    expect(await refusalOf(() => call(() => lookup.promise, AbortSignal.abort(new Error("enough"))))).toBe("Error: enough");
+    lookup.reject(new Error("no such name"));
+    await Bun.sleep(1);
+  });
+
+  test.each(places)("opens no connection for %s whose signal ends with the lookup", async (_, call) => {
+    const ending = new AbortController();
+    const reach: Reach = async (url, signal) => {
+      const found = await toServer(url, signal);
+      queueMicrotask(() => ending.abort(new Error("enough")));
+      return found;
+    };
+    expect(await refusalOf(() => call(reach, ending.signal))).toBe("Error: enough");
+    expect([seen.length, opened]).toEqual([0, 0]);
+  });
+
+  test.each(places)("says for %s that nothing was sent if no connection came about", async (_, call) => {
+    const unknown = Object.assign(new Error("getaddrinfo ENOTFOUND chat.invented.example"), { code: "ENOTFOUND" });
+    expect(await refusalOf(() => call(() => Promise.reject(unknown), null))).toMatch(/^not connected (?:https|wss):\/\/chat\.invented\.example ENOTFOUND$/u);
+    expect(await refusalOf(() => call(() => Promise.reject(new DOMException("late", "TimeoutError")), null))).toEndWith(" TimeoutError");
+    expect(await refusalOf(() => call(({ origin }) => Promise.reject(new RequestRefused({ origin })), null))).toStartWith("refused ");
   });
 });
