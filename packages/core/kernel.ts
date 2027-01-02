@@ -44,7 +44,7 @@ import {
   Unwanted,
 } from "./executor.ts";
 import { type Authorities, authorize, type Effect as Access, Expired, type Fenced, grantDenied, type GrantDenied, isWrite as grantsWrite, type Scope, scopeOf } from "./grant.ts";
-import { type Call, calling } from "./call-order.ts";
+import { ArrivedCall, type Call, calling } from "./call-order.ts";
 import type { Outgoing } from "./change-task.ts";
 import { identityOf } from "./identity.ts";
 import { type ActionMark, type Apart, type AttemptHeld, type ActionReceipt, type Admission, Admitted, type Budget, type CaptureDisposition, type Claim, type Content, type CoolingDown, type HandoffRules, type HistoryResult, type Journal, type Keys, LimitReached, type LimitsGone, type Marker, type NamedAction, NotDispatchable, type Position, type RoleReservation, type Settlement, type SpentClasses, TooSoon, type Unit } from "./journal.ts";
@@ -1068,7 +1068,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         isWrite(binding)
           ? Effect.andThen(verified(tool, effect), running((admittedAs) => write(tool, binding, input, call, admittedAs)))
           : Effect.andThen(Effect.andThen(verified(tool, effect), unpaused), running(() => ("pagesRead" in binding ? readPages(tool, binding, input) : read(tool, binding, input))));
-      return Effect.mapError(calling((call) => Effect.provideContext(answered(call), context)), named);
+      return Effect.mapError(calling((call) => answered(call).pipe(Effect.provideContext(context), Effect.updateContext((current: Context.Context<never>) => Context.omit(ArrivedCall)(current)))), named);
     };
 
     const dispatcherOf = (operationFor: (tool: string, input: Schema.Json) => Effect.Effect<Operation, ToolResultError>): Dispatcher => ({
