@@ -189,6 +189,7 @@ describe("several addresses of a name", () => {
     const connect = connectBut(() => outside);
     const reach = reachOf({ lookup: to([outside[0], outside[2]]), connect });
     expect(await outcomeOf(networkOf({ requests: [{ purpose: "test", method: "GET", destination: "https://a.example" }] }, undefined, reach).fetch("https://a.example"))).toBe("not connected, ECONNREFUSED");
+    expect(await reach(new URL("https://a.example"), null).catch(String)).toBe("Error: No address of the name opened a connection.");
   });
 
   test("the last winner is tried first, and loses its place once it is gone", async () => {

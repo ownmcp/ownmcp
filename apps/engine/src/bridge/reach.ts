@@ -65,7 +65,7 @@ const firstToOpen = async (hosts: readonly string[], port: number, connect: Conn
   try {
     return await within(Promise.any(tries), signal);
   } catch (error) {
-    throw error instanceof AggregateError ? error.errors[0] : error;
+    throw error instanceof AggregateError ? Object.assign(new Error("No address of the name opened a connection."), { code: error.errors[0].code }) : error;
   } finally {
     isOver = true;
     for (const socket of sockets) socket.destroy();
