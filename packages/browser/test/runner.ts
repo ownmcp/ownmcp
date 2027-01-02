@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import type { AuthorInput, AuthorTarget } from "@ownmcp.dev/contracts/authoring";
+import type { AuthorInput, AuthorTarget, PageStructure } from "@ownmcp.dev/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp.dev/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
 import { FixtureSite, type Hold } from "@ownmcp.dev/fixture-site";
@@ -199,6 +199,32 @@ describe("an author action in Chrome", () => {
     );
     const isWhole = name === "a post of 8 MiB";
     expect(seen).toEqual({ told: [["delivered", "sent", isWhole], ["delivered", "sent", true]], closed: [isWhole ? "ended" : "lost", "ended"], isDone: true, other: 2, count: 2 });
+  });
+
+  test("answers a click on a button that an animation took away with the page as it is now, and the next click works", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk, effects } = yield* at();
+        return yield* desk(({ act, session: own, entries }) =>
+          Effect.gen(function* () {
+            yield* page.evaluate(`void (() => {
+              const button = Object.assign(document.createElement("button"), { id: "leaves", textContent: "Leaves soon" });
+              document.body.prepend(button);
+              document.body.append(Object.assign(document.createElement("style"), { textContent: "@keyframes leave { to { opacity: 0; } } .leaving { animation: leave 50ms forwards; }" }));
+              button.addEventListener("animationend", () => button.remove());
+            })()`);
+            const names = (answer: { readonly structure?: PageStructure }) => answer.structure?.elements.filter(({ role }) => role === "button").map(({ name }) => name) ?? [];
+            const before = names(yield* act({ action: "snapshot" }));
+            yield* page.evaluate(`document.querySelector("#leaves").classList.add("leaving")`);
+            yield* page.until(`document.querySelector("#leaves") === null`);
+            const missed = yield* told(act({ action: "click", after: own, target: { role: "button", name: "Leaves soon" } }));
+            const next = yield* act({ action: "click", after: own, target: { role: "button", name: "Save" } });
+            return { before: before.includes("Leaves soon"), missed: brief(missed), now: names(missed).includes("Leaves soon"), offers: names(missed).includes("Save"), advice: missed.next.kind, next: brief(next), count: yield* effects, closed: closedOf(yield* entries(next.capture.id)) };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ before: true, missed: ["TargetMissing", "not-started"], now: false, offers: true, advice: "correct_input", next: works, count: 1, closed: "ended" });
   });
 
   test.each(largePageNames)("counts %s as a document that it does not know, and another tab goes on", async (name) => {

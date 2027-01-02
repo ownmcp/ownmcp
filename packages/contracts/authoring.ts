@@ -76,7 +76,14 @@ export const AuthorCause = Schema.TaggedUnion({
 
 export type AuthorCause = typeof AuthorCause.Type;
 
-export const AuthorFailure = Schema.TaggedStruct("AuthorFailure", { dispatch: DispatchState, cause: AuthorCause, next: AuthorNext });
+export const PageStructure = Schema.Struct({
+  elements: Schema.Array(Schema.Struct({ depth: count, role: Schema.String, name: Schema.optionalKey(Schema.String) })),
+  cut: Schema.Boolean,
+});
+
+export type PageStructure = typeof PageStructure.Type;
+
+export const AuthorFailure = Schema.TaggedStruct("AuthorFailure", { dispatch: DispatchState, cause: AuthorCause, structure: Schema.optionalKey(PageStructure), next: AuthorNext });
 
 export type AuthorFailure = typeof AuthorFailure.Type;
 
@@ -109,13 +116,6 @@ export const CaptureHoldings = Schema.Struct({
 });
 
 export type CaptureHoldings = typeof CaptureHoldings.Type;
-
-export const PageStructure = Schema.Struct({
-  elements: Schema.Array(Schema.Struct({ depth: count, role: Schema.String, name: Schema.optionalKey(Schema.String) })),
-  cut: Schema.Boolean,
-});
-
-export type PageStructure = typeof PageStructure.Type;
 
 export const AuthorReceipt = Schema.Struct({
   id: AttemptId,

@@ -160,4 +160,4 @@ export const seated = <A, E, R>(tab: Tab, { root, keys = makeKeys(), available =
 };
 
 export const told = <A, R>(ran: Effect.Effect<A, AuthorFailure, R>) =>
-  Effect.map(Effect.result(ran), (result) => (Result.isSuccess(result) ? result.success : { refused: result.failure.cause, dispatch: result.failure.dispatch, next: result.failure.next }));
+  Effect.map(Effect.result(ran), (result) => (Result.isSuccess(result) ? result.success : { refused: result.failure.cause, dispatch: result.failure.dispatch, next: result.failure.next, ...(result.failure.structure === undefined ? {} : { structure: result.failure.structure }) }));
