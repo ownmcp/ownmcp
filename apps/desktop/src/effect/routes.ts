@@ -14,6 +14,7 @@ const released = {
   AccountActivity: Route.make("/activity/:account", { params: { account: Schema.String } }),
   Accounts: Route.make("/accounts"),
   Account: Route.make("/accounts/:selector", { params: { selector: Schema.String } }),
+  Recording: Route.make("/accounts/:selector/recordings/:recording", { params: { selector: Schema.String, recording: Schema.String } }),
   Assistants: Route.make("/assistants"),
   Registration: Route.make("/assistants/:registration", { params: { registration: Schema.String } }),
   RegistrationIntegration: Route.make("/assistants/:registration/:integration", { params: { registration: Schema.String, integration: Schema.String } }),

@@ -91,6 +91,12 @@ export const places = {
   appAccess: reading("What OwnMCP itself can use did not load."),
   openTool: reading("This tool could not be loaded."),
   storage: reading(""),
+  recordings: reading("The recordings did not load."),
+  deleteRecording: {
+    failed: "Deleting this recording did not finish.",
+    again: 'You can select "Delete" to try again.',
+    look: "It may already be deleted. Close this question to see its real state within a minute.",
+  },
   privateNetwork: { failed: "The state of your private network did not load.", again: "This page loads again by itself." },
   settings: { failed: "The Settings page did not load.", again: "Leave Settings and open it again." },
   openAtLogin: {

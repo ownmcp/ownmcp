@@ -28,6 +28,7 @@ import { Limits } from "../limits.ts";
 import { Logo } from "../logo.ts";
 import { panel, row, status, texts } from "../panel.ts";
 import { RemovalContent } from "../removal.ts";
+import { Recordings } from "../recordings-list.ts";
 import { AppRoute } from "../routes.ts";
 import { AskSignIn, CheckIntegrations, CopyNewestLink, DismissSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
 import { StoresNotice } from "../stores-notice.ts";
@@ -448,6 +449,7 @@ export const AccountNoDeps = Html.component({
                     ),
             ),
         hidden === null ? null : panel(h).key("hidden").children(row(h).children(texts(h).children(h.p.class("text-sm leading-5 font-medium").children(hidden.title), h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children(hidden.text)))),
+        account === null || state === "deleting" || state === "removing" ? null : Recordings(h, { key: `recordings ${account.selector}`, props: { account: account.selector } }),
         !connected || site === null || lack !== null || !limitsOpen(stores) ? null : Limits(h, { key: `limits ${account.selector}`, props: { account: account.selector, state: account.state } }),
         !connected || site === null || lack !== null || !areOpen(stores, "settings") ? null : Times(h, { key: `times ${account.selector}`, props: { account: account.selector, state: account.state, waits: waiting !== null } }),
         account === null ? null : DataParts(h, seen),

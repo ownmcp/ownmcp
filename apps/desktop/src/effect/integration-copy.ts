@@ -98,12 +98,16 @@ export const noteOf = ({ checking: runs, checked }: Pick<Known, "checking" | "ch
 
 const dayAndMonth = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" });
 
-export const momentOf = (at: number, now: number) => {
+export const dayOf = (at: number, now: number) => {
   const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
   const day = new Date(at).toDateString();
-  const word = day === new Date(now).toDateString() ? "today" : day === yesterday.toDateString() ? "yesterday" : `on ${dayAndMonth.format(at)}`;
-  return `${word} at ${clock(at)}`;
+  return day === new Date(now).toDateString() ? "today" : day === yesterday.toDateString() ? "yesterday" : dayAndMonth.format(at);
+};
+
+export const momentOf = (at: number, now: number) => {
+  const day = dayOf(at, now);
+  return `${day === "today" || day === "yesterday" ? day : `on ${day}`} at ${clock(at)}`;
 };
 
 export type Way = "again" | "check" | "copy" | "update";

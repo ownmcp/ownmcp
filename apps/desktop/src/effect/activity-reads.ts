@@ -222,9 +222,9 @@ const listChanges = (account: string) =>
     Effect.map(asked((client) => client["activity list"]({ account, limit, ...(cursor === undefined ? {} : { cursor }) })), ({ changes, cursor: next }: ActivityPage) => ({ entries: changes.map((change) => ({ ...change, id: change.change })), cursor: next })),
   );
 
-const listDevice = Effect.map(asked((client) => client["activity device"]({})), ({ attempts, registrations = [] }) => ({ attempts, registrations }));
+export const listDevice = Effect.map(asked((client) => client["activity device"]({})), ({ attempts, registrations = [] }) => ({ attempts, registrations }));
 
-const listProfiles = Effect.map(asked((client) => client["client list"]({ profilesOnly: true })), ({ profiles }) => profiles);
+export const listProfiles = Effect.map(asked((client) => client["client list"]({ profilesOnly: true })), ({ profiles }) => profiles);
 
 const orNone = <A>(effect: Effect.Effect<ReadonlyArray<A>, CatalogError>) => Effect.orElseSucceed(effect, (): ReadonlyArray<A> => []);
 

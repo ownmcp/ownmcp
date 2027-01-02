@@ -33,10 +33,12 @@ import { Assistants, connectLabel } from "./pages/Assistants.ts";
 import { ConnectionDetails } from "./pages/ConnectionDetails.ts";
 import { Inbox } from "./pages/Inbox.ts";
 import { PrivateNetwork } from "./pages/PrivateNetwork.ts";
+import { Recording } from "./pages/Recording.ts";
 import { rereadingAside } from "./pages/reads.ts";
 import { Settings } from "./pages/Settings.ts";
 import { Storage } from "./pages/Storage.ts";
 import { Tool } from "./pages/Tool.ts";
+import { recordingCopy } from "./recordings.ts";
 import { readRegistrations } from "./registration-reads.ts";
 import { removeLabel } from "./registration-remove.ts";
 import { anyUnseen } from "./registration-seen.ts";
@@ -104,9 +106,11 @@ const AppMessage = UiSchema.TaggedEnum({
   AskedDisconnect: { client: ConnectRequest.fields.client },
   EndedDisconnect: {},
   DismissedDisconnect: {},
+  NamedRecording: { holder: Schema.NullOr(Schema.String), label: Schema.NullOr(Schema.String), ended: Schema.Boolean },
   AskedRemove: {},
   DismissedRemove: {},
   EndedRemove: {},
+  DeletedRecording: {},
   SawDeleted: { account: Schema.NullOr(Schema.String) },
   ChangedDisconnections: { disconnections: Schema.Array(Running) },
 });
@@ -162,7 +166,7 @@ class LeaveDeletedAccount extends Command.Service<LeaveDeletedAccount>()("ownmcp
   );
 }
 
-const named = (route: AppRoute) => route._tag === "Account" || route._tag === "Assistant" || route._tag === "AssistantIntegration" || route._tag === "Registration" || route._tag === "RegistrationIntegration" || route._tag === "AccessIntegration";
+const named = (route: AppRoute) => route._tag === "Account" || route._tag === "Recording" || route._tag === "Assistant" || route._tag === "AssistantIntegration" || route._tag === "Registration" || route._tag === "RegistrationIntegration" || route._tag === "AccessIntegration";
 
 const integrationEvents = {
   Named: ({ holder, label }: Parameters<typeof AppMessage.NamedIntegration>[0]) => AppMessage.NamedIntegration({ holder, label }),
@@ -286,6 +290,7 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
     AccountActivity: () => "Activity",
     Accounts: () => accounts.label,
     Account: () => assistant ?? accountCopy.title,
+    Recording: () => assistant ?? recordingCopy.title,
     Assistants: () => "Assistants",
     Assistant: () => assistant ?? "Assistant",
     AssistantIntegration: ({ params }) => assistant ?? params.integration,
@@ -309,7 +314,7 @@ const stepOf = (disconnections: ReadonlyArray<typeof Running.Type>, client: type
 const inSettings = (route: AppRoute) => route._tag === "Access" || route._tag === "Storage" || route._tag === "PrivateNetwork" || route._tag === "ConnectionDetails";
 
 const sectionOf = (route: AppRoute) =>
-  route._tag === "Message" ? "Inbox" : inSettings(route) || route._tag === "AccessIntegration" ? "Settings" : route._tag === "Account" ? "Accounts" : route._tag === "AccountActivity" ? "Activity" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag;
+  route._tag === "Message" ? "Inbox" : inSettings(route) || route._tag === "AccessIntegration" ? "Settings" : route._tag === "Account" || route._tag === "Recording" ? "Accounts" : route._tag === "AccountActivity" ? "Activity" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag;
 
 const listsRegistrations = (route: AppRoute) => route._tag === "Assistants" || route._tag === "Registration" || route._tag === "RegistrationIntegration";
 
@@ -318,6 +323,7 @@ type Parent = Pick<Entry, "label" | "href">;
 const parentsOf = (route: AppRoute, holder: string | null): ReadonlyArray<Parent> => {
   const label = holder ?? "Assistant";
   if (route._tag === "Account") return [accounts];
+  if (route._tag === "Recording") return [accounts, { label: holder ?? accountCopy.title, href: AppRoute.Account.href({ params: { selector: route.params.selector } }) }];
   if (route._tag === "Assistant" || route._tag === "Registration") return [assistants];
   if (route._tag === "AssistantIntegration") return [assistants, { label, href: AppRoute.Assistant.href({ params: { id: route.params.id } }) }];
   if (route._tag === "RegistrationIntegration") return [assistants, { label, href: AppRoute.Registration.href({ params: { registration: route.params.registration } }) }];
@@ -363,6 +369,7 @@ export const App = Html.component({
     leaving: Schema.NullOr(ConnectRequest.fields.client),
     asksToLeave: Schema.Boolean,
     asksToRemove: Schema.Boolean,
+    hasEnded: Schema.Boolean,
     toList: Schema.Boolean,
     disconnections: Schema.Array(Running),
     tellsDeleted: Schema.Boolean,
@@ -399,6 +406,7 @@ export const App = Html.component({
       leaving: null,
       asksToLeave: false,
       asksToRemove: false,
+      hasEnded: false,
       toList: false,
       disconnections: [],
       tellsDeleted: false,
@@ -411,7 +419,7 @@ export const App = Html.component({
     return AppMessage.match(message, {
       ChangedRoute: ({ route, location }) => {
         const next = { ...$.model, route, location };
-        return $.evolve({ route, location, assistant: null, holder: null, naming: named(route), editing: null, pressed: null, offers: [], renews: null, removal: "closed", choosing: false, leaves: null, asksToRemove: false, asksToLeave: $.model.toList && route._tag === "Assistants", toList: false, arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? goHome() : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
+        return $.evolve({ route, location, assistant: null, holder: null, naming: named(route), editing: null, pressed: null, offers: [], renews: null, removal: "closed", choosing: false, leaves: null, asksToRemove: false, hasEnded: false, asksToLeave: $.model.toList && route._tag === "Assistants", toList: false, arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? goHome() : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
       },
       ChangedSidebar: ({ open }) => {
         const next =
@@ -466,9 +474,14 @@ export const App = Html.component({
       },
       EndedDisconnect: () => ($.model.route._tag === "Assistants" ? $ : $.evolve({ toList: true }).run(Navigate.make({ href: AppRoute.Assistants.href(), replace: false }).pipe(Command.asNoop))),
       DismissedDisconnect: () => $.evolve({ asksToLeave: false, toList: false }),
+      NamedRecording: ({ holder, label, ended }) => $.evolve({ holder, assistant: label, naming: false, leaves: null, hasEnded: ended }),
       AskedRemove: () => $.evolve({ asksToRemove: true }),
       DismissedRemove: () => $.evolve({ asksToRemove: false }),
       EndedRemove: () => $.evolve({ asksToRemove: false }).run(Navigate.make({ href: AppRoute.Assistants.href(), replace: true }).pipe(Command.asNoop)),
+      DeletedRecording: () => {
+        const { route } = $.model;
+        return route._tag === "Recording" ? $.evolve({ asksToRemove: false }).run(Navigate.make({ href: AppRoute.Account.href({ params: { selector: route.params.selector } }), replace: true }).pipe(Command.asNoop)) : $;
+      },
       SawDeleted: ({ account }) => {
         const seen = $.evolve({ tellsDeleted: account !== null });
         return account === null ? seen : seen.run(LeaveDeletedAccount.make({ selector: account }).pipe(Command.asNoop));
@@ -584,12 +597,12 @@ export const App = Html.component({
                 }).attrs({ "aria-label": openerName(shown ? 0 : model.needs), "aria-controls": "sidebar" }),
                 Separator(h, { orientation: "vertical", class: "data-[orientation=vertical]:h-4 self-center" }),
                 ...parents.map(({ label, href }, at) =>
-                  h.div.key(`parent ${at}`).class(cn("-mr-0.5 flex items-center gap-1.5 text-sm", at === 0 ? "shrink-0 pl-2" : "min-w-0", model.editing !== null && "max-md:hidden")).children(
+                  h.div.key(`parent ${at}`).class(cn("-mr-0.5 flex items-center gap-1.5 text-sm", at === 0 ? "shrink-0 pl-2" : "min-w-0", (model.editing !== null || model.route._tag === "Recording") && "max-md:hidden")).children(
                     h.a.class("text-muted-foreground hover:text-foreground truncate rounded-sm").attr("href", href).children(h.bdi.children(label)),
                     Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-3.5 shrink-0" }),
                   ),
                 ),
-                h.h1.key("heading").ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", parents.length > 0 ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 && !(model.route._tag === "Accounts" && model.tellsDeleted) ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(model.route._tag === "Registration" ? h.bdi.children(title) : title),
+                h.h1.key("heading").ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", parents.length > 0 ? "font-normal" : "pl-2 font-semibold", model.route._tag === "Recording" && "max-md:pl-2")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 && !(model.route._tag === "Accounts" && model.tellsDeleted) ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(model.route._tag === "Registration" ? h.bdi.children(title) : title),
                 model.offers.length > 0
                   ? h.div.attr("data-part", "more").class("ml-auto shrink-0").children(
                       AccountPageMenu(h, {
@@ -608,6 +621,9 @@ export const App = Html.component({
                   : null,
                 model.route._tag === "Registration" && model.assistant !== null
                   ? Button(h, { variant: "outline", size: "sm", class: "ml-auto shrink-0", onPress: AppMessage.AskedRemove() }).attr("aria-haspopup", "dialog").children(removeLabel)
+                  : null,
+                model.route._tag === "Recording" && model.hasEnded
+                  ? Button(h, { variant: "outline", size: "sm", class: "ml-auto shrink-0", props: { disabled: waiting !== null, focusableWhenDisabled: true }, onPress: AppMessage.AskedRemove() }).attr("aria-haspopup", "dialog").children(recordingCopy.delete)
                   : null,
                 leaves !== null && (!leaves.ended || leavingStep !== undefined)
                   ? Button(h, { variant: "outline", size: "sm", class: "ml-auto shrink-0", onPress: AppMessage.AskedDisconnect({ client: leaves.client }) })
@@ -650,6 +666,12 @@ export const App = Html.component({
                       key: location,
                       props: { selector: params.selector, waiting, asking: model.removal === "dialog", entry: model.entry },
                       onEmit: { Named: ({ label, offers, renews }) => AppMessage.NamedAccount({ label, offers, renews }), Asked: ({ entry }) => AppMessage.AskedEntry({ entry }), Dismissed: () => AppMessage.DismissedDialog() },
+                    }),
+                  Recording: ({ params }) =>
+                    Recording(h, {
+                      key: location,
+                      props: { account: params.selector, recording: params.recording, waiting, asking: model.asksToRemove },
+                      onEmit: { Named: ({ holder, label, ended }) => AppMessage.NamedRecording({ holder, label, ended }), Deleted: () => AppMessage.DeletedRecording(), Dismissed: () => AppMessage.DismissedRemove() },
                     }),
                   Assistants: () =>
                     Assistants(h, {
