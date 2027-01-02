@@ -100,6 +100,7 @@ export class FixtureSite extends Context.Service<
     readonly dropReply: Effect.Effect<void>;
     readonly dropReplyAndSwitch: (account: AccountId | undefined) => Effect.Effect<void>;
     readonly limitRepeats: (retryAfter: string) => Effect.Effect<void>;
+    readonly slowDown: (by: Duration.Input) => Effect.Effect<void>;
     readonly limit: (lasting: Duration.Input, form: LimitForm) => Effect.Effect<void>;
     readonly sendSignedOutAway: Effect.Effect<void>;
     readonly stop: Effect.Effect<void>;
@@ -660,8 +661,8 @@ const routes = (state: State, csrf: CsrfOptions, strict: boolean, secondOrigin: 
     HttpRouter.route("GET", "/unsteady/check", counted(state, "page", (request) => Effect.succeed(document("Person check", personCheck(stepIn(request), request.cookies[checkCookie] === "asked"))))),
     HttpRouter.route("GET", "/unsteady/code", counted(state, "page", () => Effect.succeed(document("One-time code", codeButton)))),
     HttpRouter.route("POST", "/unsteady/code", counted(state, "controls", ({ headers }) => Effect.succeed(headers[codeHeader] === oneTimeCode ? HttpServerResponse.jsonUnsafe({ confirmed: true }, { headers: uncached }) : failure(403, "code")))),
-    HttpRouter.route("GET", "/unsteady/posts", counted(state, "page", () => postsPage(state))),
-    HttpRouter.route("GET", "/unsteady/posts/more", counted(state, "limited", (request) => morePostsFrom(state, count(located(request).searchParams.get("from"), 0, 1000)))),
+    HttpRouter.route("GET", "/unsteady/posts", counted(state, "page", () => Effect.andThen(state.slowly, postsPage(state)))),
+    HttpRouter.route("GET", "/unsteady/posts/more", counted(state, "limited", (request) => Effect.andThen(state.slowly, morePostsFrom(state, count(located(request).searchParams.get("from"), 0, 1000))))),
     HttpRouter.route("GET", "/obeying", counted(state, "page", () => Effect.succeed(obeyingPage))),
     HttpRouter.route("GET", "/open/seen", (request) => seen(state, request.cookies)),
     HttpRouter.route(
@@ -938,6 +939,7 @@ export const make = (options: SiteOptions = {}) =>
       dropReply: state.dropReply,
       dropReplyAndSwitch: state.dropReplyAndSwitch,
       limitRepeats: state.limitRepeats,
+      slowDown: state.slowDown,
       limit: state.limit,
       sendSignedOutAway: Effect.sync(() => {
         signedOutLeaves = true;

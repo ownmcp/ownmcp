@@ -125,7 +125,7 @@ export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
   const receipts = new Map<string, Receipt>();
   const tokens = new Map<string, { readonly account: AccountId; readonly conversationId: string; readonly spent: boolean }>();
   const connections = new WeakSet<object>();
-  const armed: { misdirections: number; drops: Array<(session: string | undefined) => void>; repeatsAfter: string | undefined; secondOriginRequests: number; limit: Limit | undefined } = { misdirections: 0, drops: [], repeatsAfter: undefined, secondOriginRequests: 0, limit: undefined };
+  const armed: { misdirections: number; drops: Array<(session: string | undefined) => void>; repeatsAfter: string | undefined; secondOriginRequests: number; limit: Limit | undefined; slowness: Duration.Input } = { misdirections: 0, drops: [], repeatsAfter: undefined, secondOriginRequests: 0, limit: undefined, slowness: 0 };
   const secondOriginPaths: string[] = [];
   const streamEnds = { cancelled: 0, completed: 0 };
 
@@ -299,6 +299,11 @@ export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
         armed.repeatsAfter = retryAfter;
       }),
     repeatsAfter: Effect.sync(() => armed.repeatsAfter),
+    slowDown: (by: Duration.Input) =>
+      Effect.sync(() => {
+        armed.slowness = by;
+      }),
+    slowly: Effect.suspend(() => Effect.sleep(armed.slowness)),
     limit: (lasting: Duration.Input, form: LimitForm) =>
       Effect.sync(() => {
         armed.limit = { form, lasting: Duration.toMillis(lasting), until: undefined };
