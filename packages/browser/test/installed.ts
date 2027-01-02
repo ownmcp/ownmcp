@@ -13,7 +13,7 @@ import { foreground } from "./foreground.ts";
 import { suspend, suspended } from "./hold.ts";
 import { echo, largeNames, largePageNames, largePages, larges, largeText } from "./large.ts";
 import { removeOnceReleased } from "./removal.ts";
-import { alive, holders, run, withData } from "./support.ts";
+import { alive, holders, run, withData, withEnvironment } from "./support.ts";
 
 const userDumps =
   process.platform === "win32"
@@ -580,6 +580,11 @@ describe("the installed Google Chrome Stable", () => {
     );
     expect(ended).toEqual({ seen: "FrameTooLarge", left: [] });
   }, 120_000);
+
+  test.skipIf(process.platform !== "linux")("a start without a display fails and names the missing display", async () => {
+    const failure = await withEnvironment({ DISPLAY: "", WAYLAND_DISPLAY: "" }, () => withData((_, layout) => run(Effect.flip(Effect.scoped(generation({ executable, layout, admission: Effect.void }))))));
+    expect(failure).toMatchObject({ _tag: "SetupFailed", setup: "the first answer of Chrome", detail: expect.stringContaining("no display, DISPLAY is not set") });
+  }, 60_000);
 
   test("a first answer over the budget fails the start, and no process of the profile remains", async () => {
     await withData(async (_data, layout) => {
