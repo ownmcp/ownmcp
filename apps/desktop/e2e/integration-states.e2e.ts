@@ -357,6 +357,20 @@ test.describe("a site whose part in OwnMCP is switched off", () => {
     const line = await main.getByText(title, { exact: true }).evaluate((words) => words.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(words).lineHeight));
     expect(line).toBe(1);
   });
+
+  test("keeps its buttons beside its words at its account after a check", async ({ page }) => {
+    await page.setViewportSize({ width: 640, height: 760 });
+    const { row } = await toldOff(page, [held]);
+    await becomes(page, "ready");
+    await row("+1 415 555 0132").getByRole("link").click();
+    const main = page.getByRole("main");
+    await main.getByRole("button", { name: "Check again", exact: true }).click();
+    const words = main.getByRole("status").filter({ hasText: /still off$/u });
+    await expect(words).toHaveCount(1);
+    const [told, button] = await Promise.all([words, main.getByRole("button", { name: "Update OwnMCP", exact: true })].map((part) => part.boundingBox()));
+    if (!told || !button) throw new Error("The account shows no words or no button.");
+    expect(button.x).toBeGreaterThanOrEqual(told.x + told.width);
+  });
 });
 
 test("a list without a site says so and can be checked", async ({ page }) => {
