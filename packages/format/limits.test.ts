@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Result } from "effect";
 import { mayChange, type RecipeDocument, validateRecipe } from "./document.ts";
-import { changingChecks, limitsAbove, standardLimits } from "./limits.ts";
+import { canMeet, changingChecks, limitsAbove, standardLimits } from "./limits.ts";
 
 const released = Result.getOrThrow(validateRecipe(readFileSync(new URL("../../fixtures/site/recipe/recipe.json", import.meta.url)))).document;
 
@@ -95,7 +95,32 @@ test("a request that can reach addresses of the public version costs what each o
     pages: [visiting({}), visiting({ class: "read" }), visiting({ weight: 1 }), why({ operations: { added: { ...read, path: page.path, class: "read" } } })],
     presses: [why({ presses: { added: press } }), why({ presses: { added: { ...press, furtherClasses: ["profile"] } } })],
     fixed: reading({ path: "/api/{kind}/new", class: "read", route: "api" }),
-  }).toEqual({ oneAddress: [[], ["more"], []], each: [[], ["more"], ["more"], ["more"]], pages: [[], ["more"], ["more"], ["more"]], presses: [["more"], []], fixed: ["more"] });
+    partly: reading({ path: "/api/rec{kind}/{id}", class: "read" }),
+  }).toEqual({ oneAddress: [[], ["more"], []], each: [[], ["more"], ["more"], ["more"]], pages: [[], ["more"], ["more"], ["more"]], presses: [["more"], []], fixed: ["more"], partly: ["more"] });
+});
+
+test("a new request that can change something may always count as a change within the usual limit, also if the public version only reads in that class", () => {
+  const change = { window: "utcDay", recommended: 20, maximum: 50 } as const;
+  const adding = (publicLimit: typeof change | { window: "utcDay"; recommended: number; maximum: number }, ownLimit = publicLimit) => {
+    const than: RecipeDocument = { ...released, limits: { ...standardLimits, classes: { ...standardLimits.classes, change: publicLimit } }, operations: { session, search: { ...search, class: "change" } } };
+    return limitsAbove({ ...than, limits: { ...than.limits, classes: { ...than.limits.classes, change: ownLimit } }, operations: { added: { ...send, path: "/api/new", class: "change" } } }, than).map(({ why }) => why);
+  };
+  const wide = { ...change, maximum: 1_000 };
+  expect({ usual: adding(change), wide: adding(wide), lowered: adding(wide, change) }).toEqual({ usual: [], wide: ["changes"], lowered: [] });
+});
+
+test.each([
+  ["an empty segment", "/api//receipts/{id}"],
+  ["an encoded slash", "/api%2Freceipts/{id}"],
+  ["an encoded backslash", "/api%5Creceipts/{id}"],
+  ["capital letters", "/api/Receipts/{id}"],
+  ["a parameter of a segment", "/api/receipts;v=1/{id}"],
+  ["an encoded letter", "/api/%72eceipts/{id}"],
+])("an address of the public version written with %s costs the same, and a switched off request stays the same one", (_, path) => {
+  const read = operationOf("readReceipt");
+  const than: RecipeDocument = { ...released, limits: { ...limits, classes: { ...limits.classes, receipts: { window: "utcDay", recommended: 3, maximum: 3 } } }, operations: { session, readReceipt: { ...read, class: "receipts" } } };
+  const why = (name: string) => limitsAbove({ ...than, operations: { added: { ...read, path, class: name } } }, than).map((found) => found.why);
+  expect({ cheap: why("read"), paid: why("receipts"), isSame: canMeet(["POST", read.origin, path], ["POST", read.origin, read.path]) }).toEqual({ cheap: ["more"], paid: [], isSame: true });
 });
 
 test("a request that the public version counts as a change stays one, also as a GET and behind a wider address, and the same text at a free address is another request", () => {
