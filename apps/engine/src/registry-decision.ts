@@ -12,17 +12,19 @@ export type Question = {
   readonly offered: Offered | undefined;
   readonly withdrawn: Registry["withdrawn"];
   readonly accounts: ReadonlyArray<SavedSignIn>;
+  readonly mayReplace: boolean;
 };
 
 export type Decision = {
   readonly installs?: "installed" | "offered";
   readonly needsNewerApp: boolean;
+  readonly waits?: true;
   readonly ignored?: "older" | "other bytes";
 };
 
 const sameBytes = (one: RegistryEntry, other: RegistryEntry) => one.recipe === other.recipe && one.logo === other.logo && one.name === other.name && one.sameId.length === other.sameId.length && one.sameId.every((digest) => other.sameId.includes(digest));
 
-export const decide = ({ line, installed, offered, withdrawn, accounts }: Question): Decision => {
+export const decide = ({ line, installed, offered, withdrawn, accounts, mayReplace }: Question): Decision => {
   const candidate = offered === undefined || withdrawnBy({ withdrawn }, offered.entry) !== undefined ? undefined : offered;
   const recognizes = ({ entry, recipe }: Offered) => recipe !== undefined && accounts.every((saved) => signInCheck(recipe, entry.sameId, saved).length === 0);
   const former = installed === undefined || installed.line < line || withdrawnBy({ withdrawn }, installed.entry) !== undefined ? undefined : installed;
@@ -37,5 +39,6 @@ export const decide = ({ line, installed, offered, withdrawn, accounts }: Questi
   if (order === 0) return sameBytes(candidate.entry, former.entry) ? kept : { ...kept, ignored: "other bytes" };
   if (candidate.recipe === undefined) return { ...kept, needsNewerApp: true };
   const fits = accounts.length === 0 || (recognizes(candidate) && (former.recipe === undefined || nameCheck(former.recipe, candidate.recipe).length === 0));
-  return fits ? { installs: "offered", needsNewerApp: false } : { ...kept, needsNewerApp: true };
+  if (!fits) return { ...kept, needsNewerApp: true };
+  return mayReplace || former.recipe === undefined ? { installs: "offered", needsNewerApp: false } : { ...kept, waits: true };
 };

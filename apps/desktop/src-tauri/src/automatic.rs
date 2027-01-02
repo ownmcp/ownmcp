@@ -10,7 +10,10 @@ pub struct Automatic {
 impl Automatic {
     pub fn open(dir: &Path) -> Automatic {
         let file = dir.join("automatic.json");
-        let on = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(true);
+        let on = match std::fs::read(&file) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(false),
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        };
         Automatic { file, on: Mutex::new(on) }
     }
 
@@ -39,7 +42,23 @@ mod tests {
         let kept = (first.is_on(), Automatic::open(dir.path()).is_on());
         std::fs::write(dir.path().join("file"), "").unwrap();
         let blocked = Automatic::open(&dir.path().join("file"));
-        let refused = (blocked.set(false).is_err(), blocked.is_on());
+        let before = blocked.is_on();
+        let refused = (blocked.set(!before).is_err(), blocked.is_on() == before);
         assert_eq!((fresh, kept, refused), (true, (false, false), (true, true)));
+    }
+
+    #[test]
+    fn a_choice_that_cannot_be_read_counts_as_off_until_a_person_chooses_again() {
+        let seen = ["", "tru", "{}"].map(|text| {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("automatic.json"), text).unwrap();
+            let damaged = Automatic::open(dir.path());
+            let before = damaged.is_on();
+            damaged.set(true).unwrap();
+            (before, Automatic::open(dir.path()).is_on())
+        });
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("automatic.json")).unwrap();
+        assert_eq!((seen, Automatic::open(dir.path()).is_on()), ([(false, true); 3], false));
     }
 }

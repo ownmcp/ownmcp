@@ -3,7 +3,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import promises from "node:fs/promises";
 import path from "node:path";
-import { RegistryShown } from "@ownmcp.dev/contracts/grant";
+import { IntegrationList, RegistryShown } from "@ownmcp.dev/contracts/grant";
 import { RecipeVersion, signInDigest } from "@ownmcp.dev/format/registry";
 import { ready, unavailable } from "@ownmcp.dev/mirror/credential";
 import { Effect, Result, Schema, Stream } from "effect";
@@ -703,6 +703,171 @@ describe("a device with an account", () => {
     await again.refresh();
     expect(await again.call(account)).toEqual({ id: "ann" });
   });
+});
+
+describe("with updates off", () => {
+  const sixHours = 6 * 60 * 60;
+  const second = { ...entryOf("1.0.0", { id: "second-site" }), id: "second-site" };
+  const decodeList = Schema.decodeUnknownSync(Schema.toType(IntegrationList));
+
+  const seenIn = async ({ target, status }: { readonly target: ConnectEngine["target"]; readonly status: () => Promise<RegistryShown | undefined> }) => {
+    const { integrations } = decodeList(await callAction(target, "integration list", {}));
+    return ((await status())?.integrations ?? []).map(({ integration: id, version }) => [version, integrations.find((site) => site.integration === id)?.newerVersion]);
+  };
+
+  const offDevice = async (label: string) => {
+    const device = await connectedDevice(label);
+    await callAction(device.engine.target, "settings set", { updates: false });
+    await device.engine.stop();
+    return device;
+  };
+
+  const waitsFor = async (engine: Parameters<typeof seenIn>[0], seen: ReadonlyArray<ReadonlyArray<string | undefined>>) => until(async () => Bun.deepEquals(await seenIn(engine), seen));
+
+  const waiting = [["1.0.0", "1.0.1"]];
+
+  const replaced = [["1.0.1", undefined]];
+
+  test("an integration that works stays at its version and the list names the newer one, until integration refresh installs it, also without a network", async () => {
+    const { account, registry, start } = await offDevice("off-waits");
+    registry.publish([entryOf("1.0.1", moreTools)]);
+    const offline = Effect.map(registry.shell.registry, (state) => ({ ...state, failure: "offline" as const }));
+    const engine = await start({ shell: { ...registry.shell, refreshRegistry: offline } });
+    const waited = await waitsFor(engine, waiting);
+    const assistant = await (await assistantAt(engine.target)).outcome("ownmcp_integration_list", {});
+    const before = await engine.call(account, "who_else");
+    const { failure } = await engine.refresh();
+    expect({ waited, assistant, before, failure, seen: await seenIn(engine), after: await engine.call(account, "who_else") }).toEqual({
+      waited: true,
+      assistant: { integrations: [{ integration, label: "Fixture site", logo: entryOf("1.0.0").logo, auth: "browserSession" }] },
+      before: "GrantDenied",
+      failure: "offline",
+      seen: replaced,
+      after: { id: "ann" },
+    });
+  }, 30_000);
+
+  test("turning it on installs what waits without another check", async () => {
+    const { registry, start } = await offDevice("off-on");
+    registry.publish([entryOf("1.0.1")]);
+    const engine = await start();
+    const waited = await waitsFor(engine, waiting);
+    const asked = registry.asked();
+    await callAction(engine.target, "settings set", { updates: true });
+    expect({ waited, installed: await waitsFor(engine, replaced), checks: registry.asked() - asked }).toEqual({ waited: true, installed: true, checks: 0 });
+  }, 30_000);
+
+  test("the check every 6 hours still replaces a withdrawn version", async () => {
+    const { account, registry, start } = await offDevice("off-withdrawn");
+    const time = heldClock();
+    const engine = await start({ clock: time.clock });
+    await until(async () => (await engine.status())?.checkedAt !== undefined);
+    registry.publish([entryOf("1.0.1")], [withdrawal("1.0.0")]);
+    await time.pass(sixHours);
+    expect({ installed: await waitsFor(engine, replaced), answer: await engine.call(account) }).toEqual({ installed: true, answer: { id: "ann" } });
+  }, 30_000);
+
+  test("an installed version that this OwnMCP cannot run is replaced", async () => {
+    const { root, account, registry, start } = await offDevice("off-unread");
+    const file = recipeFileIn(root);
+    const copy = JSON.parse(readFileSync(file, "utf8"));
+    copy.sites[0].held.entry.recipe = "{}";
+    writeFileSync(file, JSON.stringify(copy));
+    registry.publish([entryOf("1.0.1")]);
+    const engine = await start();
+    expect({ installed: await waitsFor(engine, replaced), answer: await engine.call(account) }).toEqual({ installed: true, answer: { id: "ann" } });
+  }, 30_000);
+
+  test("connecting another integration installs that one alone", async () => {
+    const { registry, start } = await offDevice("off-connect");
+    const engine = await start();
+    await until(async () => (await engine.status())?.checkedAt !== undefined);
+    registry.publish([entryOf("1.0.1"), second]);
+    const connect = await engine.send({ integration: second.id });
+    expect({ connect, seen: await seenIn(engine) }).toEqual({ connect: expect.objectContaining({ attempt: expect.any(String) }), seen: [...waiting, ["1.0.0", undefined]] });
+  }, 30_000);
+
+  test("turned off while a check still loads, it holds for what that check brings", async () => {
+    const { engine: first, registry, start } = await connectedDevice("off-during");
+    await first.stop();
+    const loading = gate();
+    registry.publish([entryOf("1.0.1")]);
+    const engine = await start({ shell: { ...registry.shell, refreshRegistry: Effect.andThen(loading.wait, registry.shell.refreshRegistry) } });
+    await loading.reached;
+    await callAction(engine.target, "settings set", { updates: false });
+    loading.open();
+    expect(await waitsFor(engine, waiting)).toBe(true);
+  }, 30_000);
+
+  test.each([
+    ["fails", Effect.fail({ _tag: "OutcomeUnknown" } as const)],
+    ["never answers", Effect.never],
+  ])("a setting whose read %s holds too, while a withdrawn version still stops and integration refresh still installs", async (_, updates) => {
+    const { engine: first, account, registry, start } = await connectedDevice("off-unknown");
+    await first.stop();
+    const shell = { ...registry.shell, updates };
+    registry.publish([entryOf("1.0.1")]);
+    const engine = await start({ shell });
+    const waited = await waitsFor(engine, waiting);
+    await engine.refresh();
+    const installed = await seenIn(engine);
+    await engine.stop();
+    registry.publish([], [withdrawal("1.0.1")]);
+    const again = await start({ shell });
+    expect({ waited, installed, stopped: await until(async () => (await again.call(account)) === "RecipeRemoved") }).toEqual({ waited: true, installed: replaced, stopped: true });
+  }, 30_000);
+
+  test("integration refresh installs the version it finds and none that comes later", async () => {
+    const { registry, start } = await offDevice("off-once");
+    const time = heldClock();
+    registry.publish([entryOf("1.0.1")]);
+    const engine = await start({ clock: time.clock });
+    await waitsFor(engine, waiting);
+    await engine.refresh();
+    const installed = await seenIn(engine);
+    registry.publish([entryOf("1.0.2")]);
+    await time.pass(sixHours);
+    expect({ installed, later: await waitsFor(engine, [["1.0.1", "1.0.2"]]) }).toEqual({ installed: replaced, later: true });
+  }, 30_000);
+
+  test("the list no longer names a version that waited once the registry withdraws it", async () => {
+    const { registry, start } = await offDevice("off-gone");
+    const time = heldClock();
+    registry.publish([entryOf("1.0.1")]);
+    const engine = await start({ clock: time.clock });
+    const waited = await waitsFor(engine, waiting);
+    registry.publish([entryOf("1.0.1")], [withdrawal("1.0.1")]);
+    await time.pass(sixHours);
+    expect({ waited, gone: await waitsFor(engine, [["1.0.0", undefined]]) }).toEqual({ waited: true, gone: true });
+  }, 30_000);
+
+  test("the list names a version that waited as one for a newer app as soon as an account signs in that it does not fit", async () => {
+    const { browser, registry, start } = deviceOf("off-sign-in");
+    registry.publish([entryOf("1.0.0")]);
+    const first = await start();
+    await first.refresh();
+    await callAction(first.target, "settings set", { updates: false });
+    await first.stop();
+    registry.publish([entryOf("1.0.1", otherRequest)]);
+    const engine = await start();
+    const waited = await waitsFor(engine, waiting);
+    await connectedAs(engine, browser, "ann");
+    const told = await until(async () => (await engine.status())?.integrations[0]?.needsNewerApp === true);
+    expect({ waited, told, seen: await seenIn(engine) }).toEqual({ waited: true, told: true, seen: [["1.0.0", undefined]] });
+  }, 30_000);
+
+  test("integration refresh on a full disk installs once the disk takes it, without another press", async () => {
+    const { root, registry, start } = await offDevice("off-full");
+    const time = heldClock();
+    registry.publish([entryOf("1.0.1")]);
+    const engine = await start({ clock: time.clock });
+    await waitsFor(engine, waiting);
+    mkdirSync(path.join(`${recipeFileIn(root)}.partial`, "inner"), { recursive: true });
+    const { failure } = await engine.refresh();
+    rmSync(`${recipeFileIn(root)}.partial`, { recursive: true });
+    await time.pass(30);
+    expect({ failure, installed: await waitsFor(engine, replaced) }).toEqual({ failure: "storage", installed: true });
+  }, 30_000);
 });
 
 describe("a sign-in that runs", () => {
