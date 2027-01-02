@@ -575,6 +575,21 @@ test.describe("the phone number", () => {
   });
 });
 
+test("a code that is too large to draw has a way out, and the next sign-in opens", async ({ page }) => {
+  const { first, dialog, press, code } = await open(page);
+  await set(page, { codes: { one: { code: { qr: "a".repeat(2954) } }, two: codes.two } });
+  await first.click();
+  await begun(page);
+  await move(page, shows("one"));
+  await expect(dialog).toHaveAccessibleName("OwnMCP cannot show the code");
+  await press("Cancel").click();
+  await expect(dialog).toHaveCount(0);
+  await first.click();
+  await begun(page, 2);
+  await move(page, shows("two"));
+  await expect(code).toBeVisible();
+});
+
 test("a code that the engine keeps back has a way out", async ({ page }) => {
   const { first, dialog } = await open(page);
   await set(page, { codes: { one: { refused: { _tag: "GrantDenied" } } } });

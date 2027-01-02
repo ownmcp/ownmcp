@@ -1,4 +1,4 @@
-import { Redacted, Schema } from "effect";
+import { Redacted, Result, Schema } from "effect";
 import type { Html } from "effect/ui/html";
 import { encode } from "uqr";
 import { connectCopy } from "./connect-copy.ts";
@@ -14,8 +14,12 @@ export const kindOf = (code: Shown): CodeKind => ("qr" in code ? "qr" : "text");
 
 const pathOf = (rows: ReadonlyArray<ReadonlyArray<boolean>>) => rows.flatMap((row, y) => row.flatMap((dark, x) => (dark ? [`M${x} ${y}h1v1h-1z`] : []))).join("");
 
+const drawn = (content: string) => encode(content, { ecc: "L", border: 0 });
+
+export const isDrawable = (code: Shown) => !("qr" in code) || Result.isSuccess(Result.try(() => drawn(code.qr)));
+
 const QrCode = <Msg>(h: Html.H<Msg>, content: string) => {
-  const { data, size } = encode(content, { ecc: "L", border: 0 });
+  const { data, size } = drawn(content);
   return h.svg
     .key(content)
     .attrs({ viewBox: `0 0 ${size} ${size}`, role: "img", "aria-label": connectCopy.qrCode, "shape-rendering": "crispEdges" })

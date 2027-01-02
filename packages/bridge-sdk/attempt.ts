@@ -41,7 +41,13 @@ export type ChosenWay = typeof ChosenWay.Type;
 
 const WebAddress = Schema.String.check(Schema.makeFilter(isWebAddress, { expected: "a web address" }));
 
-export const ShownCode = Schema.Union([Schema.Struct({ qr: Id, text: Schema.optionalKey(Id) }), Schema.Struct({ text: Id })]).annotate({ identifier: "ShownCode" });
+const largestQrCode = 2953;
+
+const ScannedText = Id.check(Schema.makeFilter((text) => new TextEncoder().encode(text).length <= largestQrCode, { expected: `a code of at most ${largestQrCode} bytes` }));
+
+const TypedText = Id.check(Schema.isMaxCodePoints(16));
+
+export const ShownCode = Schema.Union([Schema.Struct({ qr: ScannedText, text: Schema.optionalKey(TypedText) }), Schema.Struct({ text: TypedText })]).annotate({ identifier: "ShownCode" });
 
 export type ShownCode = typeof ShownCode.Type;
 

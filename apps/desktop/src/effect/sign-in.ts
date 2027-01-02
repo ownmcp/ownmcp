@@ -5,7 +5,7 @@ import { Html } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 import { LackBadge, StateBadge } from "./account-state.ts";
 import { add, cancel, catchUp, change, check, choose, codeOf, coolDown, enter, follow, give, hide, known as knowns, present, reading, rest, start, untilLoaded } from "./accounts.ts";
-import { type CodeKind, CodeWell, kindOf, Shown } from "./code.ts";
+import { type CodeKind, CodeWell, isDrawable, kindOf, Shown } from "./code.ts";
 import { connectCopy, endText, endTitle, pauseWords } from "./connect-copy.ts";
 import { canTryAgain, checkBegun, coolsUntil, dismissed, holderOf, isRunning, isStepped, Known, lackBehind, nothingKnown, offersWay, pausesUntil, phaseOf, shown, shownLack, shownSignIn, type SignIn as Held, signInOf, Target, targetOf, wasLeft } from "./connecting.ts";
 import { CopyText } from "./copy.ts";
@@ -197,7 +197,8 @@ const codeWanted = (known: Known) => {
     Subscription.make("code", [attempt, step.id], ([attempt, id]) =>
       Stream.flatMap(Stream.fromEffect(codeOf(attempt, id)), (read) => {
         if (Result.isFailure(read) && read.failure._tag === "InputInvalid") return Stream.empty;
-        const shown = Result.isSuccess(read) ? Redacted.make(Redacted.value(read.success).code) : null;
+        const code = Result.isSuccess(read) ? Redacted.value(read.success).code : null;
+        const shown = code === null || !isDrawable(code) ? null : Redacted.make(code);
         return Stream.succeed(Message.Coded({ code: { attempt, step: id, action: step.place.action, ways: step.ways ?? [], cutoff, shown } }));
       }),
     ),
