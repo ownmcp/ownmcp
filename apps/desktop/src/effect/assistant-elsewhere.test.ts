@@ -39,7 +39,7 @@ describe("the sign-in that the dialog reports", () => {
     name: "Codex",
     registeredAt: DateTime.makeUnsafe(0),
     ...(seconds === null ? {} : { signedInAt: DateTime.makeUnsafe(opened + seconds * 1_000) }),
-    desktopControl: false,
+    desktopControl: false, recording: true,
     ...change,
   });
 

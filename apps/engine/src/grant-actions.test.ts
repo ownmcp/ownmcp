@@ -74,7 +74,7 @@ test("account label changes the account for the owner and for an assistant with 
     served(store(), caller, Layer.mergeAll(layerNoPlatform, knownAs([held, hidden], []), naming), (client) =>
       Effect.gen(function* () {
         yield* regranted({ principal: { entry: "stdio", profile: "default" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ ...held, level: "readWrite", exceptions: [] }] });
-        yield* Effect.flatMap(Profiles, ({ setGroup }) => setGroup("default", desktopControl));
+        yield* Effect.flatMap(Profiles, ({ turn }) => turn("default", "desktopControl", desktopControl));
         return yield* Effect.map(Effect.result(client["account label"]({ account, label: "Ann" })), outcome);
       }),
     );

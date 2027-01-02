@@ -16,7 +16,7 @@ export const registered = (key: string, name: string, { signedInAt = at({ days: 
   name,
   registeredAt: signedInAt ?? at({ days: 25 }),
   ...(signedInAt === null ? {} : { signedInAt }),
-  desktopControl: false,
+  desktopControl: false, recording: true,
   ...change,
 });
 

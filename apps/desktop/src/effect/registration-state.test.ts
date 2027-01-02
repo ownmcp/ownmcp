@@ -9,7 +9,7 @@ const day = 24 * 3_600_000;
 
 const ago = (days: number) => DateTime.makeUnsafe(now - days * day);
 
-const entry = (clientId: string, change: Partial<ClientRegistration> = {}): ClientRegistration => ({ issuer: "https://studio.tail7f3k.ts.net", clientId, name: "Codex", registeredAt: ago(90), signedInAt: ago(50), desktopControl: false, ...change });
+const entry = (clientId: string, change: Partial<ClientRegistration> = {}): ClientRegistration => ({ issuer: "https://studio.tail7f3k.ts.net", clientId, name: "Codex", registeredAt: ago(90), signedInAt: ago(50), desktopControl: false, recording: true, ...change });
 
 const { signedInAt: _signedInAt, ...signedOut } = entry("out", { usedAt: ago(4) });
 

@@ -10,7 +10,7 @@ const ago = (minutes: number) => DateTime.makeUnsafe(now - minutes * 60_000);
 
 const step = { kind: "add", key: "mcpServers.ownmcp", after: "" } as const;
 
-const claude = (change: Partial<ListedProfile> = {}): ListedProfile => ({ id: "claude-code", programs: ["claude-code"], desktopControl: true, ...change });
+const claude = (change: Partial<ListedProfile> = {}): ListedProfile => ({ id: "claude-code", programs: ["claude-code"], desktopControl: true, recording: true, ...change });
 
 const called = { usedAt: ago(3) };
 
@@ -50,7 +50,7 @@ describe("what the list says about an assistant", () => {
   });
 
   test("Codex counts as connected while one of its two programs has the entry", () => {
-    const codex: ListedProfile = { id: "codex-cli", programs: ["codex-cli"], desktopControl: true };
+    const codex: ListedProfile = { id: "codex-cli", programs: ["codex-cli"], desktopControl: true, recording: true };
     expect(standingOf(codex, [{ client: "codex-cli", registration: absent }, { client: "codex-desktop", registration: { state: "valid", profile: "codex-cli" } }])).toBe("waiting");
   });
 
@@ -60,7 +60,7 @@ describe("what the list says about an assistant", () => {
   });
 
   test("a profile that no assistant got counts from its first call on, and is set up by hand", () => {
-    const byHand: ListedProfile = { id: "default", desktopControl: true };
+    const byHand: ListedProfile = { id: "default", desktopControl: true, recording: true };
     const lineOf = (profile: ListedProfile) => useLine(profile, standingOf(profile, [{ client: "claude-code", registration: valid }]), now, null);
     expect([isListed(byHand, "unused"), isListed({ ...byHand, ...called }, "unused"), lineOf({ ...byHand, ...read })]).toEqual([false, true, "Set up by hand, used 5 minutes ago"]);
   });
@@ -70,11 +70,11 @@ describe("the way back after OwnMCP ended the connection", () => {
   const ended = { connectionEndedAt: ago(1) };
 
   test.each([
-    ["Codex in the terminal", { id: "codex-cli", desktopControl: true }, "codex-cli", "To use OwnMCP in Codex again, start a new chat there."],
-    ["Codex in ChatGPT", { id: "codex-cli", desktopControl: true }, "codex-desktop", "To use OwnMCP in Codex again, start a new chat there."],
+    ["Codex in the terminal", { id: "codex-cli", desktopControl: true, recording: true }, "codex-cli", "To use OwnMCP in Codex again, start a new chat there."],
+    ["Codex in ChatGPT", { id: "codex-cli", desktopControl: true, recording: true }, "codex-desktop", "To use OwnMCP in Codex again, start a new chat there."],
     ["Claude Code", claude(), "claude-code", "If OwnMCP is missing in Claude Code, quit Claude Code and open it again."],
-    ["one with a name of its own", { id: "work", label: "Work", desktopControl: true }, null, "If OwnMCP is missing in Work, quit Work and open it again."],
-    ["one without a name", { id: "default", desktopControl: true }, "codex-cli", "If OwnMCP is missing in this assistant, quit the assistant and open it again."],
+    ["one with a name of its own", { id: "work", label: "Work", desktopControl: true, recording: true }, null, "If OwnMCP is missing in Work, quit Work and open it again."],
+    ["one without a name", { id: "default", desktopControl: true, recording: true }, "codex-cli", "If OwnMCP is missing in this assistant, quit the assistant and open it again."],
   ] as const)("names the step of %s, and nothing while the connection stands", (_, profile, client, line) => {
     expect([wayBack({ ...profile, ...ended }, client), wayBack(profile, client)]).toEqual([line, null]);
   });

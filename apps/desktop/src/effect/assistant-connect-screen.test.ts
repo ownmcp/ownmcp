@@ -22,7 +22,7 @@ const valid = (profile: string): Registration => ({ state: "valid", profile });
 
 describe("the rows of the dialog", () => {
   test("keep an assistant that has its entry and whose program is not in a usual place", () => {
-    expect(names(rowsIn(seen({ profiles: [{ id: "claude-code", desktopControl: true }], setup: setup({ "claude-code": valid("claude-code") }) })))).toEqual([["Claude Code", "claude-code", "connected"]]);
+    expect(names(rowsIn(seen({ profiles: [{ id: "claude-code", desktopControl: true, recording: true }], setup: setup({ "claude-code": valid("claude-code") }) })))).toEqual([["Claude Code", "claude-code", "connected"]]);
   });
 
   test("connect Codex through the ChatGPT app when only that is there", () => {
@@ -55,7 +55,7 @@ describe("the answer in the dialog", () => {
     ...change,
   });
 
-  const work = (change: Partial<Seen["profiles"][number]> = {}): Seen["profiles"][number] => ({ id: "work", programs: ["claude-code"], desktopControl: true, ...change });
+  const work = (change: Partial<Seen["profiles"][number]> = {}): Seen["profiles"][number] => ({ id: "work", programs: ["claude-code"], desktopControl: true, recording: true, ...change });
 
   const read = { usedAt: minutes(1), answeredAt: minutes(1) };
 

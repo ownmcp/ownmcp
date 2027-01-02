@@ -209,7 +209,7 @@ const remote = { issuer: "https://macbook-pro.tail7f3k.ts.net", clientId: "claud
 const register = (page: Page, name: string, unread: MockedShell["registrationsUnread"] = null) =>
   page.evaluate(
     ({ remote, name, unread }) => {
-      window.ownmcpShell.registrations = [{ ...remote, name, registeredAt: "2026-12-03T18:12:00.000Z", signedInAt: "2026-12-03T18:12:00.000Z", desktopControl: false }];
+      window.ownmcpShell.registrations = [{ ...remote, name, registeredAt: "2026-12-03T18:12:00.000Z", signedInAt: "2026-12-03T18:12:00.000Z", desktopControl: false, recording: true }];
       window.ownmcpShell.registrationsUnread = unread;
     },
     { remote, name, unread },
