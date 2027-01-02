@@ -222,6 +222,44 @@ describe("a write", () => {
   });
 });
 
+describe("a variable that a library sets", () => {
+  const withVariable = async <A>(names: readonly string[], value: string, work: () => Promise<A>) => {
+    const before = names.map((name) => [name, process.env[name]] as const);
+    for (const name of names) process.env[name] = value;
+    try {
+      return await work();
+    } finally {
+      for (const [name, held] of before)
+        if (held === undefined) delete process.env[name];
+        else process.env[name] = held;
+    }
+  };
+
+  test("leaves the check of the certificate on", async () => {
+    const network = homeOf(unknown, to([here]));
+    const ends = await withVariable(["NODE_TLS_REJECT_UNAUTHORIZED"], "0", async () => ({ request: await outcomeOf(network.fetch(at(unknown))), socket: await firstMessage(await network.webSocket(at(unknown, "wss:"))) }));
+    expect({ ...ends, seen }).toEqual({ request: "ERR_TLS_CERT_ALTNAME_INVALID", socket: "failed", seen: [] });
+  });
+
+  test("sends nothing through a proxy", async () => {
+    let connections = 0;
+    const proxy = net.createServer((socket) => {
+      connections += 1;
+      socket.on("error", () => undefined).destroy();
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, here, resolve));
+    const listening = proxy.address();
+    const network = homeOf(known, to([here]));
+    try {
+      const names = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"].flatMap((name) => [name, name.toLowerCase()]);
+      const ends = await withVariable(names, `http://${here}:${typeof listening === "object" && listening !== null ? listening.port : 0}`, async () => ({ request: await outcomeOf(textOf(network.fetch(at(known)))), socket: await firstMessage(await network.webSocket(at(known, "wss:"))) }));
+      expect({ ...ends, connections }).toEqual({ request: "ok", socket: "hello", connections: 0 });
+    } finally {
+      proxy.close();
+    }
+  });
+});
+
 describe("an address at home", () => {
   test.each([
     ["alone", [here], "refused"],
