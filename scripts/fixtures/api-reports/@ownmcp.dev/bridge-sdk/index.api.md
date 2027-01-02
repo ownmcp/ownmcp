@@ -54,7 +54,11 @@ export interface Network {
     // (undocumented)
     readonly fetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
     // (undocumented)
-    readonly webSocket: (address: string, options?: WebSocketOptions) => WebSocket;
+    readonly webSocket: (address: string, options?: WebSocketOptions) => Promise<WebSocket>;
+}
+
+// @public (undocumented)
+export class NotConnected extends NotConnected_base {
 }
 
 // @public (undocumented)
@@ -82,6 +86,8 @@ export interface WebSocketOptions {
     readonly headers?: Readonly<Record<string, string>>;
     // (undocumented)
     readonly protocols?: ReadonlyArray<string>;
+    // (undocumented)
+    readonly signal?: AbortSignal | null;
 }
 
 // (No @packageDocumentation comment for this package)

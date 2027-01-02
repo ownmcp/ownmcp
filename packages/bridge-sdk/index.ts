@@ -11,14 +11,17 @@ export { ChatError } from "effect/chat";
 
 export class RequestRefused extends Schema.TaggedError<RequestRefused>()("RequestRefused", { origin: Schema.String }) {}
 
+export class NotConnected extends Schema.TaggedError<NotConnected>()("NotConnected", { origin: Schema.String, code: Schema.String }) {}
+
 export interface WebSocketOptions {
   readonly protocols?: ReadonlyArray<string>;
   readonly headers?: Readonly<Record<string, string>>;
+  readonly signal?: AbortSignal | null;
 }
 
 export interface Network {
   readonly fetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
-  readonly webSocket: (address: string, options?: WebSocketOptions) => WebSocket;
+  readonly webSocket: (address: string, options?: WebSocketOptions) => Promise<WebSocket>;
 }
 
 export interface Host extends Network {

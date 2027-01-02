@@ -28,14 +28,14 @@ const fits = (step: OfferedStep, answer: StepAnswer): boolean => {
   }
 };
 
-export const serviceFailure = ({ reason }: ChatError.ChatError): ServiceFailure => {
+export const serviceFailure = ({ reason }: ChatError.ChatError, isLocal: boolean): ServiceFailure => {
   const retryAfter = reason._tag === "RateLimited" ? reason.retryAfter : undefined;
-  return { reason: reason._tag, ...(retryAfter === undefined || !Duration.isFinite(retryAfter) ? {} : { retryAfter }) };
+  return { reason: reason._tag, ...(retryAfter === undefined || !Duration.isFinite(retryAfter) ? {} : { retryAfter }), ...(isLocal ? { symptom: "local_address" as const } : {}) };
 };
 
-export const unproven = (cause: Cause.Cause<unknown>): Extract<FromWorker, { readonly _tag: "Unproven" | "Failed" }> => {
+export const unproven = (cause: Cause.Cause<unknown>, isLocal: boolean): Extract<FromWorker, { readonly _tag: "Unproven" | "Failed" }> => {
   const error = Option.getOrUndefined(Cause.findErrorOption(cause));
-  if (ChatError.isChatError(error)) return { _tag: "Unproven", failure: { _tag: "Unproven", ...serviceFailure(error) } };
+  if (ChatError.isChatError(error)) return { _tag: "Unproven", failure: { _tag: "Unproven", ...serviceFailure(error, isLocal) } };
   if (error instanceof WaitEnded) return { _tag: "Unproven", failure: { _tag: "WaitEnded", cause: error.cause } };
   return { _tag: "Failed", reason: error instanceof WriterRetired || error instanceof KeyUnread ? "session" : "library" };
 };

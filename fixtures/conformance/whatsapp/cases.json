@@ -230,7 +230,7 @@
     },
     {
       "id": "file-host-outside-the-family",
-      "rule": "`fetch` rejects a refused address with `RequestRefused`, and `webSocket` throws it.",
+      "rule": "`fetch` and `webSocket` reject a refused address with `RequestRefused`.",
       "differs": "The server names the hosts for files.",
       "self": "12025550101@s.whatsapp.net",
       "starts": "linked",

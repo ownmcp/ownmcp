@@ -6,7 +6,6 @@ import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Result
 import { FolderKept } from "../dispatch.ts";
 import { leaveWithin } from "../running-calls.ts";
 import type { RunningSignIn } from "../sign-in-steps.ts";
-import { isAdmitted } from "./admitted.ts";
 import { removedOnceFree } from "./generation.ts";
 import { limits as standard } from "./limits.ts";
 import type { BridgeCalls, BridgeNews, Health } from "./remote.ts";
@@ -14,11 +13,10 @@ import type { SessionKeeper } from "./session.ts";
 import { type RunningSiteCheck, type RunningWorker, startSignIn, startSiteCheck, startWorker, type WorkerEnd, WorkerFailed, type WorkerOptions } from "./supervisor.ts";
 import type { Folders } from "./wire.ts";
 
-export type BridgeAccount = { readonly bridge: string; readonly route: RouteId; readonly folders: Folders; readonly keeper: SessionKeeper; readonly site?: SiteAddress; readonly development?: string };
+export type BridgeAccount = { readonly bridge: string; readonly route: RouteId; readonly folders: Folders; readonly keeper: SessionKeeper; readonly site?: SiteAddress; readonly isNear?: true; readonly development?: string };
 
 export type PoolOptions = Pick<WorkerOptions, "library" | "workingFolders" | "program" | "limits"> & {
   readonly accountOf: (account: string) => Effect.Effect<BridgeAccount | undefined>;
-  readonly admits?: (bridge: string) => boolean;
   readonly isStopped?: (bridge: string) => boolean;
   readonly isDevelopment?: boolean;
   readonly takes?: (binding: Binding, news: BridgeNews) => Effect.Effect<void>;
@@ -43,18 +41,20 @@ type Leaving = { readonly over: Latch.Latch; readonly slot: Slot | undefined; is
 
 type Visit = { readonly mayRun: () => boolean; readonly over: Latch.Latch; readonly turn: Semaphore.Semaphore; readonly scope: Scope.Closeable };
 
-type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Leaving | undefined; signIn: Visit | undefined; retirements: number; deletions: number; restart: Fiber.Fiber<void> | undefined };
+type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; symptom: "local_address" | "shared_name" | undefined; slot: Slot | undefined; leaving: Leaving | undefined; signIn: Visit | undefined; retirements: number; deletions: number; restart: Fiber.Fiber<void> | undefined };
 
 type Verdict = "restart" | Health["state"];
 
 const verdictOf = (end: WorkerEnd): Verdict => {
   if (end === "signed out") return "signed_out";
-  return end === "unknown bridge" || end === "other library" ? "incompatible" : "restart";
+  return end === "unknown bridge" || end === "other library" || end === "shared name" ? "incompatible" : "restart";
 };
 
 const stateOf = (state: Health["state"], until?: number): Health => ({ _tag: "Health", state, ...(until === undefined ? {} : { until: DateTime.makeUnsafe(until) }) });
 
-export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => false, isDevelopment = false, takes = () => Effect.void, restartMillis = standard.restartMillis, ...options }: PoolOptions) =>
+const shownOf = ({ health, symptom }: Held): Health => (health.state === "ready" || health.symptom !== undefined || symptom === undefined ? health : { ...health, symptom });
+
+export const makePool = ({ accountOf, isStopped = () => false, isDevelopment = false, takes = () => Effect.void, restartMillis = standard.restartMillis, ...options }: PoolOptions) =>
   Effect.gen(function* () {
     const accounts = new Map<string, Held>();
     const underWay = new Set<Fiber.Fiber<unknown, unknown>>();
@@ -71,7 +71,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     let isStopping = false;
 
     const heldOf = (account: string): Held => {
-      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), slot: undefined, leaving: undefined, signIn: undefined, retirements: 0, deletions: 0, restart: undefined };
+      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), symptom: undefined, slot: undefined, leaving: undefined, signIn: undefined, retirements: 0, deletions: 0, restart: undefined };
       accounts.set(account, held);
       return held;
     };
@@ -108,7 +108,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         );
       });
 
-    const isOffered = (bridge: string, development?: string) => (development === undefined ? admits(bridge) : isDevelopment);
+    const mayUse = (development?: string) => development === undefined || isDevelopment;
 
     const closed = (slot: Slot) => Effect.uninterruptible(Effect.andThen(Scope.close(slot.scope, Exit.void), Deferred.await(slot.closed)));
 
@@ -116,9 +116,9 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
       Effect.gen(function* () {
         const plan = yield* accountOf(account);
         if (plan === undefined) return "disconnected";
-        const { bridge: id, folders, keeper, site, development } = plan;
+        const { bridge: id, folders, keeper, site, isNear, development } = plan;
         slot.bridge = id;
-        if (!isOffered(id, development)) return "incompatible";
+        if (!mayUse(development)) return "incompatible";
         if (isStopped(id)) return "disconnected";
         const now = yield* Clock.currentTimeMillis;
         held.starts = [...recent(held, now), now];
@@ -128,17 +128,25 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         const hears = (health: Health) => {
           hasReported = true;
           held.health = health;
+          if (health.state === "ready") held.symptom = undefined;
+        };
+        const refused = () => {
+          if (held.health.state !== "ready") held.symptom = "local_address";
+        };
+        const verdictFor = (end: WorkerEnd) => {
+          if (end === "shared name") held.symptom = "shared_name";
+          return verdictOf(end);
         };
         held.health = stateOf("disconnected");
-        const start = startWorker({ ...options, id, binding, folders, keeper, ...(site === undefined ? {} : { site }), ...(development === undefined ? {} : { development }), hears, takes: (news) => takes(binding, news) });
+        const start = startWorker({ ...options, id, binding, folders, keeper, ...(site === undefined ? {} : { site }), ...(isNear === undefined ? {} : { isNear }), ...(development === undefined ? {} : { development }), hears, refused, takes: (news) => takes(binding, news) });
         const worker = yield* Effect.result(Scope.provide(start, slot.scope));
-        if (Result.isFailure(worker)) return worker.failure instanceof WorkerFailed ? verdictOf(worker.failure.reason) : "incompatible";
+        if (Result.isFailure(worker)) return worker.failure instanceof WorkerFailed ? verdictFor(worker.failure.reason) : "incompatible";
         slot.worker = worker.success;
         const connection = yield* Effect.result(worker.success.ready);
-        if (Result.isFailure(connection)) return verdictOf(connection.failure.reason);
-        if (!hasReported) held.health = stateOf("ready");
+        if (Result.isFailure(connection)) return verdictFor(connection.failure.reason);
+        if (!hasReported) hears(stateOf("ready"));
         yield* Deferred.succeed(slot.ready, connection.success);
-        return verdictOf(yield* worker.success.end);
+        return verdictFor(yield* worker.success.end);
       });
 
     const begun = (account: string, held: Held): Effect.Effect<Slot, SessionUnavailable> =>
@@ -263,24 +271,24 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         return Effect.flatMap(Effect.acquireRelease(taken, released), ({ mine, earlier }) => (mine === undefined ? Effect.andThen(earlier.over.await, signInOf(account, mayRun)) : Effect.as(left(account, false), mine)));
       });
 
-    const signIn = (account: string, attempt: LoginAttemptId, { bridge: id, route, folders, keeper, site, development }: BridgeAccount): Effect.Effect<RunningSignIn, SessionUnavailable, Scope.Scope> =>
+    const signIn = (account: string, attempt: LoginAttemptId, { bridge: id, route, folders, keeper, site, isNear, development }: BridgeAccount): Effect.Effect<RunningSignIn, SessionUnavailable, Scope.Scope> =>
       Effect.gen(function* () {
         const held = heldOf(account);
         const { retirements } = held;
-        const mayRun = () => !isStopping && held.deletions === 0 && held.retirements === retirements && isOffered(id, development) && !isStopped(id);
+        const mayRun = () => !isStopping && held.deletions === 0 && held.retirements === retirements && mayUse(development) && !isStopped(id);
         const { turn, scope } = yield* signInOf(account, mayRun);
         const starting = Effect.suspend((): Effect.Effect<RunningSignIn, SessionUnavailable, Scope.Scope> => {
           if (!mayRun()) return Effect.fail(unavailable(account));
           held.generation += 1;
           const binding: Binding = { account, route, generation: held.generation };
-          return startSignIn({ ...options, id, attempt, binding, folders, keeper, ...(site === undefined ? {} : { site }), ...(development === undefined ? {} : { development }) });
+          return startSignIn({ ...options, id, attempt, binding, folders, keeper, ...(site === undefined ? {} : { site }), ...(isNear === undefined ? {} : { isNear }), ...(development === undefined ? {} : { development }) });
         });
         return yield* turn.withPermit(Scope.provide(starting, scope));
       });
 
     const checkSites = ({ bridge: id, assets, development }: { readonly bridge: string; readonly assets: string; readonly development?: string }): Effect.Effect<RunningSiteCheck, WorkerFailed, Scope.Scope> =>
       Effect.gen(function* () {
-        const mayRun = () => !isStopping && isOffered(id, development) && !isStopped(id);
+        const mayRun = () => !isStopping && mayUse(development) && !isStopped(id);
         const taken = Effect.map(Effect.scope, (scope) => {
           const mine = visitOf(scope, mayRun);
           siteChecks.add(mine);
@@ -309,7 +317,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
 
     return {
       connection: entered,
-      health: (account: string) => Effect.sync(() => heldOf(account).health),
+      health: (account: string) => Effect.sync(() => shownOf(heldOf(account))),
       busy: (account: string): Cooldown | undefined => {
         const slot = accounts.get(account)?.slot;
         const isFull = slot !== undefined && (slot.waiting + slot.calls >= standard.callsAtOnce || slot.worker?.isFull() === true);
