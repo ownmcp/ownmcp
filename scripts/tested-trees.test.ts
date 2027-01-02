@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { field } from "./github.ts";
 import { packageJobs } from "./main-packages.ts";
-import { cacheRequest, trainRunOn } from "./tested-trees.ts";
+import { cacheRequest, testedBy } from "./tested-trees.ts";
 
 const repo = "ownmcp/ownmcp";
 const tree = "7a784e98c1f04b5d8e6f90a1b2c3d4e5f6a7b8c9";
@@ -19,7 +19,7 @@ const others: readonly Job[] = [{ name: "package windows-latest", conclusion: "s
 const ended = (name: string, conclusion: string | null) => green.map((job) => (job.name === name ? { name, conclusion } : job));
 
 const found = async (...runs: readonly Run[]) => {
-  const run = await trainRunOn(
+  const run = await testedBy(
     {
       repo,
       branch: "main",
@@ -43,11 +43,11 @@ const found = async (...runs: readonly Run[]) => {
     },
     tree,
   );
-  return run === undefined ? undefined : (run as { readonly id: number }).id;
+  return run === undefined ? undefined : { id: field(run.run, "id"), asksForCaches: run.asksForCaches };
 };
 
 test("finds the train whose macOS jobs passed on the same tree", async () => {
-  expect(await found({ tree: "0".repeat(40) }, {})).toBe(1);
+  expect(await found({ tree: "0".repeat(40) }, {})).toEqual({ id: 1, asksForCaches: false });
 });
 
 test.each<[string, Run]>([
@@ -66,21 +66,21 @@ test.each<[string, Run]>([
   expect(await found(run)).toBeUndefined();
 });
 
-test.each<[string, string, number | undefined]>([
-  ["does not count a train whose job found an empty cache", "success", undefined],
-  ["counts a train whose job found every cache", "skipped", 0],
-])("%s", async (_, conclusion, run) => {
+test.each([
+  ["an empty cache", "success", true],
+  ["every cache", "skipped", false],
+])("counts a train whose job found %s, and says whether it asks for caches", async (_, conclusion, asksForCaches) => {
   const jobs = green.map((job, index) => (index === 0 ? { ...job, steps: [{ name: "Test", conclusion: "success" }, { name: cacheRequest, conclusion }] } : job));
-  expect(await found({ jobs })).toBe(run as undefined);
+  expect(await found({ jobs })).toEqual({ id: 0, asksForCaches });
 });
 
 const root = join(import.meta.dir, "..");
 const workflow = async (file: string): Promise<unknown> => Bun.YAML.parse(await Bun.file(join(root, ".github/workflows", file)).text());
 const jobOf = async (file: string, job: string): Promise<unknown> => field(field(await workflow(file), "jobs"), job);
 const called = (): Promise<readonly string[]> => Promise.all(["platform_macos", "recorder_macos"].map(async (job) => `${String(field(await jobOf("platform.yml", "platform"), "name"))} / ${String(field(await jobOf("ci.yml", job), "name"))}`));
-type Gate = { readonly file: string; readonly job: string; readonly decides: string; readonly compares: string; readonly macs: () => Promise<readonly string[]> };
-const packageGate: Gate = { file: "release.yml", job: "inputs", decides: "Decide whether the macOS packages need a run", compares: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')", macs: () => Promise.resolve(packageJobs) };
-const testGate: Gate = { file: "platform.yml", job: "tested", decides: "Decide whether this tree needs a Mac", compares: "github.event_name == 'pull_request'", macs: called };
+type Gate = { readonly file: string; readonly job: string; readonly decides: string; readonly compares: string; readonly macs: () => Promise<readonly string[]>; readonly decisions: readonly string[]; readonly rights: object };
+const packageGate: Gate = { file: "release.yml", job: "inputs", decides: "Decide whether the macOS packages need a run", compares: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')", macs: () => Promise.resolve(packageJobs), decisions: ["macos"], rights: {} };
+const testGate: Gate = { file: "platform.yml", job: "tested", decides: "Decide whether this tree needs a Mac", compares: "github.event_name == 'pull_request'", macs: called, decisions: ["macos", "caches"], rights: { statuses: "read" } };
 const compare = "Compare the tree of the train with the tree under test";
 const stepOf = async ({ file, job }: Gate, name: string): Promise<{ readonly run: string; readonly condition: unknown; readonly env: unknown; readonly id: unknown }> => {
   const steps = field(await jobOf(file, job), "steps");
@@ -90,7 +90,12 @@ const stepOf = async ({ file, job }: Gate, name: string): Promise<{ readonly run
   return { run, condition: field(step, "if"), env: field(step, "env"), id: field(step, "id") };
 };
 
-const decision = async (gate: Gate, event: string, answers: () => Response | undefined, last: string) => {
+type Train = { readonly last?: string; readonly tree?: string; readonly asks?: boolean; readonly statuses?: readonly object[] };
+const verdictOf = (state: string, login = "github-actions[bot]", context = "required") => ({ state, context, creator: { login } });
+const nothing = "macos=false\ncaches=false";
+const everything = "macos=true\ncaches=false";
+
+const decision = async (gate: Gate, event: string, answers: () => Response | undefined, { last = "success", tree: tested, asks = false, statuses = [] }: Train = {}) => {
   const { run } = await stepOf(gate, gate.decides);
   const macs = await gate.macs();
   const folder = await mkdtemp(join(tmpdir(), "tested-tree-"));
@@ -103,9 +108,10 @@ const decision = async (gate: Gate, event: string, answers: () => Response | und
       const refused = answers();
       if (refused) return refused;
       const { pathname } = new URL(url);
-      if (pathname.endsWith(`/workflows/${gate.file}/runs`)) return Response.json({ workflow_runs: [{ id: 1, conclusion: "success", head_sha: "a", head_branch: "train/1", head_repository: { full_name: repo }, head_commit: { tree_id: landed } }] });
+      if (pathname.endsWith(`/workflows/${gate.file}/runs`)) return Response.json({ workflow_runs: [{ id: 1, conclusion: "success", head_sha: "a", head_branch: "train/1", head_repository: { full_name: repo }, head_commit: { tree_id: tested ?? landed } }] });
       if (pathname.endsWith("/pulls")) return Response.json([{ head: { sha: "a" }, base: { ref: "main" } }]);
-      if (pathname.endsWith("/runs/1/jobs")) return Response.json({ jobs: macs.map((name, index) => ({ name, conclusion: index === macs.length - 1 ? last : "success" })) });
+      if (pathname.endsWith("/runs/1/jobs")) return Response.json({ jobs: macs.map((name, index) => ({ name, conclusion: index === macs.length - 1 ? last : "success", steps: [{ name: cacheRequest, conclusion: asks && index === 0 ? "success" : "skipped" }] })) });
+      if (pathname.endsWith("/commits/a/statuses")) return Response.json(statuses);
       return new Response("{}", { status: 404 });
     },
   });
@@ -123,18 +129,19 @@ describe.each([
   ["release.yml", packageGate],
   ["platform.yml", testGate],
 ])("the gate in front of the Macs of %s", (_, gate) => {
-  test.each<[string, string, () => Response | undefined, string, string, boolean]>([
-    ["skips them on a push whose tree a train tested", "push", () => undefined, "success", "macos=false", true],
-    ["starts them when the train lost one", "push", () => undefined, "cancelled", "macos=true", true],
-    ["starts them when GitHub does not answer", "push", () => new Response("{}", { status: 502 }), "success", "macos=true", true],
-    ["starts them every night without a question", "schedule", () => undefined, "success", "macos=true", false],
-    ["starts them for a run by hand without a question", "workflow_dispatch", () => undefined, "success", "macos=true", false],
-  ])("%s", async (_, event, answers, last, output, asked) => {
-    expect(await decision(gate, event, answers, last)).toEqual({ exitCode: 0, output, asked });
+  test.each<[string, string, () => Response | undefined, Train, string, boolean]>([
+    ["skips them on a push whose tree a train tested", "push", () => undefined, {}, nothing, true],
+    ["starts them when the train tested another tree", "push", () => undefined, { tree: "0".repeat(40) }, everything, true],
+    ["starts them when the train lost one", "push", () => undefined, { last: "cancelled" }, everything, true],
+    ["starts them when GitHub does not answer", "push", () => new Response("{}", { status: 502 }), {}, everything, true],
+    ["starts them every night without a question", "schedule", () => undefined, {}, "macos=true", false],
+    ["starts them for a run by hand without a question", "workflow_dispatch", () => undefined, {}, "macos=true", false],
+  ])("%s", async (_, event, answers, train, output, asked) => {
+    expect(await decision(gate, event, answers, train)).toEqual({ exitCode: 0, output, asked });
   });
 
   test("may read runs and pull requests, and compares the tree of a train alone", async () => {
-    expect(field(await jobOf(gate.file, gate.job), "permissions")).toEqual({ actions: "read", contents: "read", "pull-requests": "read" });
+    expect(field(await jobOf(gate.file, gate.job), "permissions")).toEqual({ actions: "read", contents: "read", "pull-requests": "read", ...gate.rights });
     expect((await stepOf(gate, compare)).condition).toBe(gate.compares);
   });
 
@@ -144,18 +151,32 @@ describe.each([
     expect(field(field(checkout, "with"), "fetch-depth")).toBe(2);
     expect((await stepOf(gate, compare)).env).toEqual({ MERGE: "${{ github.sha }}", HEAD: "${{ github.event.pull_request.head.sha }}" });
     const { id, env } = await stepOf(gate, gate.decides);
-    expect(field(job, "outputs")).toEqual({ macos: `\${{ steps.${String(id)}.outputs.macos }}` });
+    expect(field(job, "outputs")).toEqual(Object.fromEntries(gate.decisions.map((name) => [name, `\${{ steps.${String(id)}.outputs.${name} }}`])));
     expect(env).toMatchObject({ EVENT: "${{ github.event_name }}", GH_TOKEN: "${{ github.token }}" });
   });
 });
 
 test("the gate in front of the Mac of platform.yml starts it for a train without a question", async () => {
-  expect(await decision(testGate, "pull_request", () => undefined, "success")).toEqual({ exitCode: 0, output: "macos=true", asked: false });
+  expect(await decision(testGate, "pull_request", () => undefined)).toEqual({ exitCode: 0, output: "macos=true", asked: false });
+});
+
+const filled = "macos=false\ncaches=true";
+test.each<[string, Train, string]>([
+  ["fills the caches alone after a green train on the same tree", { statuses: [verdictOf("success"), verdictOf("pending")] }, filled],
+  ["fills the caches beside the status of another check", { statuses: [verdictOf("failure", "github-actions[bot]", "other"), verdictOf("success")] }, filled],
+  ["runs everything when the train tested another tree", { tree: "0".repeat(40), statuses: [verdictOf("success")] }, everything],
+  ["runs everything when a Mac of the train was red", { last: "failure", statuses: [verdictOf("success")] }, everything],
+  ["runs everything when the train has no verdict", {}, everything],
+  ["runs everything when the verdict is red after a green one", { statuses: [verdictOf("failure"), verdictOf("success")] }, everything],
+  ["runs everything when the verdict is open after a green one", { statuses: [verdictOf("pending"), verdictOf("success")] }, everything],
+  ["runs everything when somebody else wrote the verdict", { statuses: [verdictOf("success", "stickerdaniel")] }, everything],
+])("the gate in front of the Mac of platform.yml %s, when the train asks for caches", async (_, train, output) => {
+  expect(await decision(testGate, "push", () => undefined, { asks: true, ...train })).toEqual({ exitCode: 0, output, asked: true });
 });
 
 test.each([0, 1])("the gate in front of the Macs of platform.yml starts them when the train lacks one of its two jobs", async (kept) => {
   const one: Gate = { ...testGate, macs: async () => (await called()).slice(kept, kept + 1) };
-  expect(await decision(one, "push", () => undefined, "success")).toEqual({ exitCode: 0, output: "macos=true", asked: true });
+  expect(await decision(one, "push", () => undefined)).toEqual({ exitCode: 0, output: everything, asked: true });
 });
 
 const imported = async (file: string, known = new Set<string>()): Promise<ReadonlySet<string>> => {

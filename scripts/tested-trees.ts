@@ -1,7 +1,7 @@
 import { $ } from "bun";
 import { client, field, type Get, GitHubError, pages } from "./github.ts";
 import { testedOnce } from "./mac-requests.ts";
-import { isTrain } from "./train-merges.ts";
+import { greenVerdict, isTrain } from "./train-merges.ts";
 
 const ended: ReadonlySet<unknown> = new Set(["success", "skipped"]);
 const searched = 2 * 24 * 60 * 60 * 1000;
@@ -16,24 +16,34 @@ export const endedTrainRuns = async ({ get, repo, workflow, now }: Source): Prom
   return runs.flat().filter((run) => isTrain(repo, field(run, "head_branch"), field(field(run, "head_repository"), "full_name")));
 };
 
-export const trainRunOn = async ({ get, repo, branch, jobs, ...source }: Tested, tree: string, runs = endedTrainRuns({ get, repo, ...source })): Promise<unknown> => {
+const asksForCaches = (job: unknown): boolean => {
+  const steps = field(job, "steps");
+  return Array.isArray(steps) && steps.some((step) => field(step, "name") === cacheRequest && field(step, "conclusion") === "success");
+};
+
+export const testedBy = async ({ get, repo, branch, jobs, ...source }: Tested, tree: string, runs = endedTrainRuns({ get, repo, ...source })): Promise<{ readonly run: unknown; readonly asksForCaches: boolean } | undefined> => {
   for (const run of await runs) {
     if (field(field(run, "head_commit"), "tree_id") !== tree) continue;
     const [owner, from] = [repo.split("/")[0], String(field(run, "head_branch"))];
     const pulls = await pages(get, `repos/${repo}/pulls?state=all&base=${branch}&head=${owner}:${encodeURIComponent(from)}&per_page=100`);
     if (!pulls.some((pull) => field(field(pull, "head"), "sha") === field(run, "head_sha") && field(field(pull, "base"), "ref") === branch)) continue;
-    const asksForCaches = (job: unknown) => {
-      const steps = field(job, "steps");
-      return Array.isArray(steps) && steps.some((step) => field(step, "name") === cacheRequest && field(step, "conclusion") === "success");
-    };
     const listed = testedOnce(await pages(get, `repos/${repo}/actions/runs/${String(field(run, "id"))}/jobs?filter=latest&per_page=100`, (body) => field(body, "jobs")));
     const passed = (name: string) => {
       const [job, ...more] = listed.filter((listedJob) => field(listedJob, "name") === name);
-      return more.length === 0 && field(job, "conclusion") === "success" && !asksForCaches(job);
+      return more.length === 0 && field(job, "conclusion") === "success";
     };
-    if (jobs.every(passed) && listed.every((job) => ended.has(field(job, "conclusion")))) return run;
+    if (jobs.every(passed) && listed.every((job) => ended.has(field(job, "conclusion")))) return { run, asksForCaches: listed.some(asksForCaches) };
   }
   return undefined;
+};
+
+const needsOf = async (source: Tested, tree: string): Promise<{ readonly macos: boolean; readonly caches: boolean; readonly reason: string }> => {
+  const train = await testedBy(source, tree);
+  if (train === undefined) return { macos: true, caches: false, reason: `No train has tested the tree ${tree}.` };
+  const url = String(field(train.run, "html_url"));
+  if (!train.asksForCaches) return { macos: false, caches: false, reason: `${url} has tested the tree ${tree}.` };
+  const green = (await greenVerdict(source.get, source.repo, String(field(train.run, "head_sha")))) !== undefined;
+  return { macos: !green, caches: green, reason: green ? `${url} has tested the tree ${tree} and asks for caches.` : `${url} has tested the tree ${tree}, but its head has no green verdict.` };
 };
 
 if (import.meta.main) {
@@ -41,10 +51,10 @@ if (import.meta.main) {
   const { GH_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: root } = process.env;
   if (!workflow || jobs.length === 0 || !token || !repo) throw new Error("Usage: GH_TOKEN=<token> GITHUB_REPOSITORY=<owner>/<name> bun scripts/tested-trees.ts <workflow file> <job> ...");
   const tree = (await $`git rev-parse HEAD^{tree}`.text()).trim();
-  const run = await trainRunOn({ get: client(token, root).get, repo, branch: "main", workflow, jobs, now: Date.now() }, tree).catch((error: unknown) => {
+  const { reason, macos, caches } = await needsOf({ get: client(token, root).get, repo, branch: "main", workflow, jobs, now: Date.now() }, tree).catch((error: unknown) => {
     if (!(error instanceof GitHubError)) throw error;
-    console.error(error.message);
+    return { macos: true, caches: false, reason: error.message };
   });
-  console.error(run === undefined ? `No train has tested the tree ${tree}.` : `${String(field(run, "html_url"))} has tested the tree ${tree}.`);
-  console.log(`macos=${run === undefined}`);
+  console.error(reason);
+  console.log(`macos=${macos}\ncaches=${caches}`);
 }

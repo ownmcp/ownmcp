@@ -78,7 +78,7 @@ test("only platform.yml calls ci.yml, and only after the job that knows a train 
     }),
   );
   const call = (inputs: object) => ({ workflow: "platform.yml", needs: "tested", uses: "./.github/workflows/ci.yml", with: { platform: true, ...inputs }, permissions: { actions: "read", contents: "read" } });
-  expect(called.flat()).toEqual([call({}), call({ request: 2 }), call({ request: 3 })]);
+  expect(called.flat()).toEqual([call({}), call({ request: 0, caches: true }), call({ request: 2 }), call({ request: 3 })]);
 });
 
 test("only a train asks for a second and a third Mac", async () => {
