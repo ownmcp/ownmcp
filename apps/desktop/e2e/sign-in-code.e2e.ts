@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import jsQR from "jsqr";
 import { account, enroll, set, sites } from "./accounts.ts";
@@ -335,6 +335,241 @@ test.describe("another way to sign in", () => {
     await expect(number).toBeDisabled();
     await move(page, scans("three"));
     await expect(number).toBeEnabled();
+  });
+});
+
+test.describe("the phone number", () => {
+  const start = "Start with + and your country code.";
+  const refusal = "WhatsApp gave no code. Check the number and try again.";
+
+  const asks = (id: string, refused = false) =>
+    ({
+      state: "step",
+      step: {
+        kind: "input",
+        id,
+        place: { device: "this_device", destination: "WhatsApp", action: "Enter your phone number.", outcome: "WhatsApp shows a code" },
+        fields: [{ name: "number", label: "Phone number", secret: false, kind: "phone" }],
+        ways: [{ id: "code", label: "Scan a code instead" }],
+        ...(refused ? { refused: true as const } : {}),
+      },
+      cutoff: { at: "2026-12-03T14:36:00.000Z", seconds: 60, source: "engine" },
+    }) as const;
+
+  const entering = async (page: Page, accounts?: MockedShell["access"]["accounts"]) => {
+    const shown = await open(page, accounts);
+    await shown.first.click();
+    await begun(page);
+    await move(page, asks("number"));
+    const { dialog, press } = shown;
+    return { ...shown, field: dialog.getByRole("textbox", { name: "Phone number" }), note: dialog.getByRole("status"), next: press("Continue"), back: press("Scan a code instead") };
+  };
+
+  const refuses = async ({ field, note }: Pick<Awaited<ReturnType<typeof entering>>, "field" | "note">, told: string) => {
+    await expect(note).toHaveText(told);
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toHaveAccessibleDescription(told);
+    await expect(field).toBeFocused();
+  };
+
+  const isCalm = (field: Locator) => expect(field).not.toHaveAttribute("aria-invalid", "true");
+
+  const given = async (page: Page) => (await calls(page)).replies;
+
+  test("starts without a hint, which comes without a plus, goes with it and moves nothing", async ({ page }) => {
+    const { dialog, field, note } = await entering(page);
+    await expect(dialog).toHaveAccessibleName("Enter your phone number");
+    await expect(dialog).toHaveAccessibleDescription("Use the number of your WhatsApp account.");
+    await expect(field).toBeFocused();
+    await expect(note).toHaveText("");
+    await settle(page);
+    const places = async () => [await dialog.boundingBox(), await field.boundingBox()];
+    const before = await places();
+    for (const [written, told] of [
+      ["4", start],
+      ["(415) 555-0132", start],
+      ["(", ""],
+      ["0", start],
+      ["00", ""],
+      ["+", ""],
+      ["(+1) 415", ""],
+      ["1 415 555 0132", start],
+      ["", ""],
+    ] as const) {
+      await field.fill(written);
+      await expect(note).toHaveText(told);
+      await isCalm(field);
+      expect(await places()).toEqual(before);
+    }
+    await field.fill("41");
+    await expect(field).toHaveAccessibleDescription(start);
+    await field.press("Home");
+    await field.press("+");
+    await expect(field).toHaveValue("+41");
+    await expect(note).toHaveText("");
+  });
+
+  test("is told to start with a plus after a paste", async ({ page }) => {
+    const { field, note } = await entering(page);
+    await field.evaluate((input) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "415 555 0132");
+      if (input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))) document.execCommand("insertText", false, "415 555 0132");
+    });
+    await expect(field).toHaveValue("415 555 0132");
+    await expect(note).toHaveText(start);
+  });
+
+  for (const [name, written] of [
+    ["spaces, brackets and hyphens", "+1 (415) 555-0132"],
+    ["two zeros for the plus", "00 1 415 555 0132"],
+    ["the zero that only calls at home need", "+1 (0) 415/555.0132"],
+    ["the invisible marks of a contact", "\u202a+1\u00a0415\u00a0555\u20110132\u202c"],
+  ] as const)
+    test(`reaches the site in one form, from ${name}`, async ({ page }) => {
+      const { field, note, next } = await entering(page);
+      await field.fill(written);
+      await expect(note).toHaveText("");
+      await next.click();
+      await expect.poll(() => given(page)).toEqual([{ step: "number", values: { number: "+14155550132" } }]);
+    });
+
+  for (const [name, written, told] of [
+    ["without a number", "", start],
+    ["without a plus", "0415 555 0132", start],
+    ["with letters", "+1 415 CALL", "Check the number and try again."],
+    ["with a plus alone", "+", start],
+  ] as const)
+    test(`stays on this device ${name}`, async ({ page }) => {
+      const { dialog, field, note, next } = await entering(page);
+      await field.fill(written);
+      await settle(page);
+      const before = await dialog.boundingBox();
+      await next.click();
+      await refuses({ field, note }, told);
+      await field.press("Enter");
+      await refuses({ field, note }, told);
+      expect(await dialog.boundingBox()).toEqual(before);
+      expect(await given(page)).toEqual([]);
+      await field.fill("41");
+      await expect(note).toHaveText(start);
+      await isCalm(field);
+    });
+
+  test("waits with the number in view, and then shows the code to type", async ({ page }) => {
+    const { dialog, field, next, back, press } = await entering(page);
+    await field.fill("+1 415 555 0132");
+    await settle(page);
+    const place = await press("Cancel").boundingBox();
+    await field.press("Enter");
+    await expect(dialog.getByText("Asking WhatsApp for your code.", { exact: true })).toBeVisible();
+    await expect(field).toHaveValue("+1 415 555 0132");
+    await expect(field).toHaveAttribute("readonly", "");
+    await expect(field).toBeFocused();
+    await expect(next).toBeDisabled();
+    await expect(back).toBeDisabled();
+    await expect.poll(async () => (await given(page)).length).toBe(1);
+    await settle(page);
+    await field.press("Enter");
+    await settle(page);
+    expect(await given(page)).toHaveLength(1);
+    await expect(next).toBeDisabled();
+    await move(page, shows("typed", typeText));
+    await expect(dialog).toHaveAccessibleName("Enter this code in WhatsApp");
+    await expect(field).toHaveCount(0);
+    await settle(page);
+    expect(await press("Cancel").boundingBox()).toEqual(place);
+  });
+
+  test("that the site refuses stays in the field, and the same number can go again", async ({ page }) => {
+    const { dialog, field, note, next } = await entering(page);
+    await field.fill("+1 415 555 0132");
+    await settle(page);
+    const before = await dialog.boundingBox();
+    const line = await note.elementHandle();
+    await next.click();
+    await expect.poll(async () => (await given(page)).length).toBe(1);
+    await move(page, asks("again", true));
+    await refuses({ field, note }, refusal);
+    expect(await dialog.boundingBox()).toEqual(before);
+    expect(await note.evaluate((now, then) => now === then, line)).toBe(true);
+    await expect(field).toHaveValue("+1 415 555 0132");
+    await next.click();
+    await expect.poll(() => given(page)).toEqual([
+      { step: "number", values: { number: "+14155550132" } },
+      { step: "again", values: { number: "+14155550132" } },
+    ]);
+    await move(page, asks("third", true));
+    await refuses({ field, note }, refusal);
+    await field.press("Backspace");
+    await expect(note).toHaveText("");
+    await isCalm(field);
+  });
+
+  test("that did not reach OwnMCP can be sent again", async ({ page }) => {
+    const { field, note, next } = await entering(page);
+    await field.fill("+1 415 555 0132");
+    await set(page, { replyRefusal: { _tag: "OutcomeUnknown" } });
+    await next.click();
+    await refuses({ field, note }, 'OwnMCP got no answer. Select "Continue" again.');
+    await set(page, { replyRefusal: null });
+    await next.click();
+    await expect.poll(async () => (await given(page)).length).toBe(2);
+    await isCalm(field);
+  });
+
+  test("is still there after a look at the other way, and a new sign-in starts empty", async ({ page }) => {
+    const { dialog, field, note, back, press, first } = await entering(page);
+    await field.fill("1 415");
+    await back.click();
+    await expect.poll(() => given(page)).toEqual([{ step: "number", way: "code" }]);
+    await move(page, shows("one"));
+    await expect.poll(() => scanned(page)).toBe(contents.one);
+    await move(page, asks("number-2"));
+    await expect(field).toHaveValue("1 415");
+    await expect(note).toHaveText(start);
+    await isCalm(field);
+    await press("Cancel").click();
+    await expect(dialog).toHaveCount(0);
+    await first.click();
+    await begun(page, 2);
+    await move(page, asks("number"));
+    await expect(field).toHaveValue("");
+  });
+
+  test("of a repair names the account", async ({ page }) => {
+    const { row, dialog } = await open(page, [phone("signedOut")]);
+    await row("+1 415 555 0132").locator("[data-part=step]").getByRole("button").click();
+    await begun(page);
+    await move(page, asks("number"));
+    await expect(dialog).toHaveAccessibleDescription("Use the number of your WhatsApp account. Sign in with your account +1 415 555 0132.");
+  });
+
+  test("of a field that this version does not know is asked for nowhere", async ({ page }) => {
+    const { first, dialog, press } = await open(page);
+    await first.click();
+    await begun(page);
+    const known = asks("number");
+    await move(page, { ...known, step: { ...known.step, fields: [{ name: "extension", label: "Extension", secret: false, kind: "extension" }] } });
+    await expect(dialog).toHaveAccessibleDescription("Enter your phone number.");
+    await expect(press("Continue")).toHaveCount(0);
+  });
+
+  test("fits a narrow window, and the hint moves nothing there", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { dialog, field, note, press } = await entering(page);
+    await settle(page);
+    const before = await dialog.boundingBox();
+    await field.fill("4155550132");
+    await expect(note).toHaveText(start);
+    expect(await dialog.boundingBox()).toEqual(before);
+    await field.fill("+14155550132");
+    await press("Continue").click();
+    await move(page, asks("again", true));
+    await refuses({ field, note }, refusal);
+    await settle(page);
+    expect(await dialog.boundingBox()).toEqual(before);
+    for (const name of ["Cancel", "Scan a code instead", "Continue"]) await expect(press(name)).toBeInViewport({ ratio: 1 });
   });
 });
 

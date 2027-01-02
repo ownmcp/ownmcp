@@ -1,10 +1,10 @@
 import type { AccountConnectRequest, AccountConnectState, StepId } from "@ownmcp.dev/contracts/connect";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
-import { Clock, Effect, Option, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Clock, Effect, Option, type Redacted, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
 import { rereads, waitingText } from "$lib/current.ts";
-import { allowEngineFront, chooseWay, engine, enginePhases, openedEngine, shownCode } from "$lib/shell.ts";
+import { allowEngineFront, engine, enginePhases, openedEngine, replyToStep, shownCode } from "$lib/shell.ts";
 import { listAccountsAndSignIns } from "./access/contract.ts";
 import { adding, answered, asked, begun, cancelling, checkEnded, chosen, cooled, coolsUntil, type FollowEnd, followed, hidden, isStepped, type Known, knownState, lacksIntegration, type Listed, noted, nothingKnown, onlyOffer, opensAtOnce, phaseOf, read, refused, rested, shownLack, shownSignIn, signInOf, type Started, startedBetween, type Target, told, tried, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
 import { forgetEnded } from "./deletion-run.ts";
@@ -273,9 +273,11 @@ export const codeOf = (attempt: string, step: StepId) =>
 export const choose = (attempt: string, step: StepId, way: StepId) =>
   Effect.gen(function* () {
     yield* change((held) => chosen(held, attempt, step));
-    const reply = yield* Effect.result(chooseWay(attempt, step, way));
+    const reply = yield* Effect.result(replyToStep(attempt, step, { way }));
     if (Result.isFailure(reply) && reply.failure._tag !== "OutcomeUnknown") yield* change((held) => chosen(held, attempt, null));
   });
+
+export const give = (attempt: string, step: StepId, values: Readonly<Record<string, Redacted.Redacted<string>>>) => Effect.map(Effect.result(replyToStep(attempt, step, { values })), Result.isSuccess);
 
 const presenting = Semaphore.makeUnsafe(1);
 

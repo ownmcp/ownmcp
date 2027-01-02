@@ -4,15 +4,17 @@ import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 import { LackBadge, StateBadge } from "./account-state.ts";
-import { add, cancel, catchUp, change, check, choose, codeOf, coolDown, enter, follow, hide, known as knowns, present, reading, rest, start, untilLoaded } from "./accounts.ts";
+import { add, cancel, catchUp, change, check, choose, codeOf, coolDown, enter, follow, give, hide, known as knowns, present, reading, rest, start, untilLoaded } from "./accounts.ts";
 import { type CodeKind, CodeWell, kindOf, Shown } from "./code.ts";
 import { connectCopy, endText, endTitle, pauseWords } from "./connect-copy.ts";
 import { canTryAgain, checkBegun, coolsUntil, dismissed, holderOf, isRunning, isStepped, Known, lackBehind, nothingKnown, offersWay, pausesUntil, phaseOf, shown, shownLack, shownSignIn, type SignIn as Held, signInOf, Target, targetOf, wasLeft } from "./connecting.ts";
 import { CopyText } from "./copy.ts";
+import { frame } from "./frame.ts";
 import { failures, integrationCopy, lackSentence, lackWords, missingSites, newestLink, noteOf } from "./integration-copy.ts";
 import { asksInSteps, isLoading, type Lack, lackOf, listedSites, listState, onlySite, siteIn } from "./integration-state.ts";
 import { Notice } from "./locked.ts";
 import { Logo } from "./logo.ts";
+import { FocusNumber, isRefused, Phone, phoneField, phoneIn, PhoneWell, submitted, typed, unsent } from "./phone.ts";
 import { timeOf } from "./catalog.ts";
 import { Button } from "./ui/button.ts";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, dialogHeaderClass, type DialogParts, DialogTitle } from "./ui/dialog.ts";
@@ -46,6 +48,8 @@ const CancelSignIn = Command.make("ownmcp/CancelSignIn", { args: aimed }, ({ tar
 
 const ChooseWay = Command.make("ownmcp/ChooseWay", { args: { attempt: Schema.String, step: StepId, way: StepId } }, ({ attempt, step, way }) => choose(attempt, step, way));
 
+const GiveNumber = Command.make("ownmcp/GiveNumber", { args: { attempt: Schema.String, step: StepId, field: Schema.String, number: Schema.Redacted(Schema.String) } }, ({ attempt, step, field, number }) => give(attempt, step, { [field]: number }));
+
 const ShowWindow = Command.make("ownmcp/ShowWindow", { args: { attempt: Schema.String } }, ({ attempt }) => present(attempt));
 
 export const openers = {
@@ -57,8 +61,6 @@ export const openers = {
 };
 
 const focusable = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].find((element) => !element.matches(":disabled, [aria-disabled=true]") && element.checkVisibility()) ?? null;
-
-const frame = Effect.promise(() => new Promise((done) => requestAnimationFrame(done)));
 
 const framesForFocus = 120;
 
@@ -122,6 +124,9 @@ const Message = UiSchema.TaggedEnum({
   ClickedCancel: aimed,
   ClickedShow: { attempt: Schema.String },
   ClickedWay: { attempt: Schema.String, step: StepId, way: StepId },
+  TypedNumber: { number: Schema.String },
+  SubmittedNumber: { field: Schema.String },
+  SentNumber: { step: StepId, reached: Schema.Boolean },
   ClickedCheck: {},
   ClickedCopy: {},
   Copied: { done: Schema.Boolean },
@@ -206,16 +211,18 @@ const skeletonNames = ["w-18", "w-14", "w-22"] as const;
 export const SignInNoDeps = Html.component({
   name: "SignIn",
   props: Schema.Struct({ waiting: Schema.Boolean }),
-  model: Schema.Struct({ known: Known, drawn: Known, copied: Schema.NullOr(Schema.Boolean), code: Schema.NullOr(Code), codeCopied: Schema.NullOr(Schema.Boolean) }),
+  model: Schema.Struct({ known: Known, drawn: Known, copied: Schema.NullOr(Schema.Boolean), code: Schema.NullOr(Code), codeCopied: Schema.NullOr(Schema.Boolean), phone: Schema.NullOr(Phone) }),
   message: Message,
 }).make({
-  init: () => ({ known: nothingKnown, drawn: nothingKnown, copied: null, code: null, codeCopied: null }),
+  init: () => ({ known: nothingKnown, drawn: nothingKnown, copied: null, code: null, codeCopied: null, phone: null }),
   update: ($, message) =>
     Message.match(message, {
       Changed: ({ known }) => {
         const before = $.model.known;
-        const next = $.evolve({ known, drawn: known.screen === null ? $.model.drawn : known, copied: known.screen === before.screen ? $.model.copied : null, ...(known.screen === null || before.screen !== null ? {} : { code: null, codeCopied: null }) });
+        const phone = phoneIn(known, $.model.phone, (integration) => connectCopy.numberRefused(siteIn(known, integration)?.label ?? integration));
+        const next = $.evolve({ known, drawn: known.screen === null ? $.model.drawn : known, copied: known.screen === before.screen ? $.model.copied : null, ...(known.screen === null || before.screen !== null ? {} : { code: null, codeCopied: null }), phone });
         if (before.screen !== null && known.screen === null) return next.run(FocusAfterSignIn.make(known.left).pipe(Command.asNoop));
+        if (phone !== null && phone.step !== $.model.phone?.step && isRefused(phone)) return next.run(FocusNumber.make({}).pipe(Command.asNoop));
         return offersWay(before) && !offersWay(known) && (known.screen?.of === "sites" || shownSignIn(known) === null) ? next.run(FocusFirstButton.make({}).pipe(Command.asNoop)) : next;
       },
       Closed: () => $.evolve({}).run(HideSignIn.make({ leaves: false }).pipe(Command.asNoop)),
@@ -224,6 +231,17 @@ export const SignInNoDeps = Html.component({
       ClickedCancel: ({ target }) => $.evolve({}).run(CancelSignIn.make({ target }).pipe(Command.asNoop)),
       ClickedShow: ({ attempt }) => $.evolve({}).run(ShowWindow.make({ attempt }).pipe(Command.asNoop)),
       ClickedWay: (choice) => $.evolve({}).run(ChooseWay.make(choice).pipe(Command.asNoop)),
+      TypedNumber: ({ number }) => $.evolve({ phone: $.model.phone === null ? null : typed($.model.phone, number) }),
+      SubmittedNumber: ({ field }) => {
+        if ($.model.phone === null || $.model.phone.sending) return $.evolve({});
+        const { phone, number } = submitted($.model.phone);
+        const next = $.evolve({ phone });
+        return number === null ? next.run(FocusNumber.make({}).pipe(Command.asNoop)) : next.run(GiveNumber.make({ attempt: phone.attempt, step: phone.step, field, number: Redacted.make(number) }).pipe(Command.map((reached) => Message.SentNumber({ step: phone.step, reached }))));
+      },
+      SentNumber: ({ step, reached }) => {
+        if (reached || $.model.phone?.step !== step) return $.evolve({});
+        return $.evolve({ phone: unsent($.model.phone) }).run(FocusNumber.make({}).pipe(Command.asNoop));
+      },
       ClickedCheck: () => $.evolve({ copied: null }).run(CheckIntegrations.make({}).pipe(Command.asNoop)),
       ClickedCopy: () => $.evolve({ copied: null }).run(CopyNewestLink.pipe(Command.map((done) => Message.Copied({ done })))),
       Copied: ({ done }) => $.evolve({ copied: done }),
@@ -242,7 +260,7 @@ export const SignInNoDeps = Html.component({
     ...[...new Set(known.signIns.flatMap((held) => pausesUntil(held) ?? []))].map((until) => Subscription.make("pausing", until, (until) => Stream.drain(Stream.fromEffect(rest(until))))),
     ...known.signIns.flatMap((held) => (coolsUntil(held) === null ? [] : [Subscription.make("cooling", [held.integration, held.account ?? ""], ([integration, account]) => Stream.drain(Stream.fromEffect(coolDown({ integration, account: account === "" ? null : account }))))])),
   ],
-  view: (h, { known, drawn, copied, code, codeCopied }) => {
+  view: (h, { known, drawn, copied, code, codeCopied, phone }) => {
     const { waiting } = h.props;
     const { screen } = drawn;
     const quiet = { variant: "outline", size: "sm" } as const;
@@ -374,15 +392,31 @@ export const SignInNoDeps = Html.component({
       const withAccount = (text: string) => (label === null ? text : `${text} ${connectCopy.ofAccount(label)}`);
       const isLeft = wasLeft(held, step);
       const isOpening = step._tag === "Starting" || step._tag === "Opening";
-      const offer = step._tag === "Stepping" || isLeft ? step.step : undefined;
-      const otherWays = (offer?.ways ?? (isOpening ? code?.ways : undefined) ?? []).map(({ id, label }) =>
+      const current = step._tag === "Stepping" || step._tag === "Checking" ? step.step : undefined;
+      const asked = current === undefined || isLeft || phone === null || phone.step !== current.id ? undefined : phoneField(current);
+      const offer = step._tag === "Stepping" || isLeft || asked !== undefined ? current : undefined;
+      const asksPhone = asked !== undefined;
+      const isSending = asksPhone && (phone?.sending === true || step._tag === "Checking");
+      const otherWays = (offer?.ways ?? (isOpening ? code?.ways : undefined) ?? []).map(({ id, label }, index) =>
         Button(h, {
-          ...quiet,
-          props: { disabled: waiting || step._tag !== "Stepping", focusableWhenDisabled: true },
+          size: "sm",
+          variant: asksPhone ? "ghost" : "outline",
+          class: asksPhone ? "text-muted-foreground max-sm:order-first max-sm:w-full sm:ml-auto" : undefined,
+          props: { disabled: waiting || isSending || step._tag !== "Stepping", focusableWhenDisabled: true },
           onPress: offer === undefined || held.attempt === null ? undefined : Message.ClickedWay({ attempt: held.attempt, step: offer.id, way: id }),
-        }).key(id).children(label),
+        }).key(`way ${index}`).children(label),
       );
-      const buttons = DialogFooter(h, { apart: true }).key("footer").children(leave(dialog, connectCopy.cancel), ...otherWays);
+      const continues = asked === undefined ? null : Button(h, { size: "sm", props: { disabled: waiting || isSending, focusableWhenDisabled: true }, onPress: Message.SubmittedNumber({ field: asked.name }) }).key("continue").children(connectCopy.continue);
+      const buttons = DialogFooter(h, { apart: true, wraps: asksPhone }).key("footer").children(leave(dialog, connectCopy.cancel), ...otherWays, continues);
+      const unsent = held.unsent === "cancel" ? connectCopy.cancelUnsent : undefined;
+      if (asked !== undefined && phone !== null)
+        return framed(
+          dialog,
+          named,
+          { title: connectCopy.numberTitle, text: withAccount(connectCopy.numberText(site)), unsent },
+          buttons,
+          PhoneWell(h, { phone, label: asked.label, asking: isSending ? connectCopy.askingCode(site) : null, onType: (number) => Message.TypedNumber({ number }), onSubmit: Message.SubmittedNumber({ field: asked.name }) }),
+        );
       const isCurrent = code !== null && code.attempt === held.attempt && step._tag === "Stepping" && step.step.id === code.step;
       if (isCurrent && code.shown === null) return framed(dialog, named, { title: connectCopy.unshownTitle, text: connectCopy.unshownText }, buttons);
       if (step._tag === "Stepping" && step.step.kind !== "display") return framed(dialog, named, { title: connectCopy.connectTitle(site), text: withAccount(step.step.place.action) }, buttons);
@@ -398,7 +432,7 @@ export const SignInNoDeps = Html.component({
       return framed(
         dialog,
         named,
-        { ...words(), unsent: held.unsent === "cancel" ? connectCopy.cancelUnsent : undefined },
+        { ...words(), unsent },
         buttons,
         CodeWell(h, { kind, code: isCurrent ? code.shown : null, note, onCopy: (text) => Message.ClickedCode({ text }) }),
       );

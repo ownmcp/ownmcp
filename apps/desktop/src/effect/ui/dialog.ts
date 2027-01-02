@@ -138,7 +138,7 @@ export const DialogContent = <Msg>(h: Html.H<Msg>, dialog: DialogParts, { closeL
 
 export const DialogHeader = <Msg>(h: Html.H<Msg>) => h.div.class(dialogHeaderClass).attr("data-slot", "dialog-header")
 
-export const DialogFooter = <Msg>(h: Html.H<Msg>, options: { readonly apart?: boolean } = {}) => h.div.class(cn(dialogFooterClass, options.apart === true && "justify-between")).attr("data-slot", "dialog-footer")
+export const DialogFooter = <Msg>(h: Html.H<Msg>, options: { readonly apart?: boolean; readonly wraps?: boolean } = {}) => h.div.class(cn(dialogFooterClass, options.apart === true && "justify-between", options.wraps === true && "flex-wrap")).attr("data-slot", "dialog-footer")
 
 export const LeaveButton = <Msg>(h: Html.H<Msg>, dialog: DialogParts, label: string) =>
   Button(h, { variant: "outline", size: "sm", class: "min-w-18", element: dialog.close(h.button) }).key("leave").children(label)

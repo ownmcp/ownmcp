@@ -3,7 +3,7 @@ import { stepShow, steps } from "@ownmcp.dev/actions/steps";
 import type { StepId } from "@ownmcp.dev/contracts/connect";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { Data, Effect, Queue, Schema, Stream } from "effect";
+import { Data, Effect, Queue, type Redacted, Schema, Stream } from "effect";
 import { Socket } from "effect/socket";
 import type { Delivery } from "./links.ts";
 
@@ -106,10 +106,12 @@ export const shownCode = (attempt: string, step: StepId) =>
     }),
   );
 
-export const chooseWay = (attempt: string, step: StepId, way: StepId) =>
+type StepReply = { readonly way: StepId } | { readonly values: Readonly<Record<string, Redacted.Redacted<string>>> };
+
+export const replyToStep = (attempt: string, step: StepId, reply: StepReply) =>
   Effect.scoped(
     Effect.gen(function* () {
       const call = yield* connectCaller(steps)(yield* Effect.mapError(openedSocket, () => unopened), face);
-      yield* call("step value", { attempt, step, way });
+      yield* call("step value", { attempt, step, ...reply });
     }),
   );
