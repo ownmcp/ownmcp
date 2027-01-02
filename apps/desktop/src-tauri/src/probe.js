@@ -28,6 +28,7 @@
     ["engine_front", () => invoke("engine_front")],
     ["claude_open", () => invoke("claude_open")],
     ["claude_show", () => invoke("claude_show")],
+    ["place_open", () => invoke("place_open", { place: "freshStartGuide" })],
     ["updates", () => invoke("updates", { listener: channel() })],
     ["updates_close", () => invoke("updates_close", { id: 0 })],
     ["update_install", () => invoke("update_install")],

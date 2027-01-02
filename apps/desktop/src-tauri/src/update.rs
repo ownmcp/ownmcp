@@ -533,6 +533,12 @@ impl Installer {
     }
 }
 
+pub fn restart(app: &AppHandle) -> ! {
+    #[cfg(target_os = "linux")]
+    crate::folder::system::give_back();
+    app.restart()
+}
+
 impl Apply for Installer {
     fn apply(&self, update: &Update, bytes: &[u8], cause: Cause) -> tauri_plugin_updater::Result<()> {
         let comeback = Comeback::after(
@@ -543,7 +549,7 @@ impl Apply for Installer {
             now_millis(),
         );
         self.install(update, bytes, &comeback)?;
-        self.app.restart()
+        restart(&self.app)
     }
 }
 

@@ -51,12 +51,19 @@ describe("the one notice", () => {
     ["a full disk beside a lost register", { journal: full, accounts: { state: "missing" } }, "Make space, then try again."],
     ["a full disk beside a broken key", { journal: full, accounts: { state: "key_malformed" } }, "Make space, then try again."],
     ["a full disk beside a file lost while OwnMCP runs", { journal: { state: "missing", restartFirst: true }, settings: full }, "Make space, then try again."],
-    ["newer data behind a locked key store", { journal: { state: "locked", reason: "newer_version" }, settings: { state: "locked" } }, "Update OwnMCP, then open it again."],
-    ["newer data on a full disk", { journal: full, account_list: { state: "unknown", reason: "newer_version" } }, "Update OwnMCP, then open it again."],
   ])("names a known reason first, with nothing but a new try: %s", (_, changes, text) => {
     const notice = noticeOf(storesWith(changes));
     expect(notice).toMatchObject({ way: null, again: true, lost: [] });
     expect(notice?.text).toEndWith(text);
+  });
+
+  test.each<readonly [name: string, Parameters<typeof storesWith>[0]]>([
+    ["behind a locked key store", { journal: { state: "locked", reason: "newer_version" }, settings: { state: "locked" } }],
+    ["on a full disk", { journal: full, account_list: { state: "unknown", reason: "newer_version" } }],
+  ])("leads from newer data to the newest version, without a new try: %s", (_, changes) => {
+    const notice = noticeOf(storesWith(changes));
+    expect(notice).toMatchObject({ way: "newest", again: false, lost: [] });
+    expect(notice?.text).toEndWith("Update OwnMCP, then open it again.");
   });
 
   test.each<readonly [name: string, Change, { readonly way: string | null; readonly again: boolean; readonly lost: ReadonlyArray<string> }, string]>([

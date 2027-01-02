@@ -1,6 +1,7 @@
 import { clock } from "$lib/recovery.ts";
 import { mac } from "$lib/platform.ts";
 import type { Known } from "./connecting.ts";
+import type { Reached } from "./places.ts";
 import { type Failure, isLoading, type Lack } from "./integration-state.ts";
 
 const address = "ownmcp.dev";
@@ -56,6 +57,7 @@ export const integrationCopy = {
   settings: "Integration updates",
   check: "Check now",
   update: "Update",
+  open: "Open page",
   copy: "Copy link",
   copied: "Copied",
 };
@@ -86,9 +88,11 @@ export const missingSites = (failure: Failure) => `${failures[failure].short}. N
 
 export const pasted = (copied: boolean, site = address) => (copied ? "Paste the link in your browser." : `Copying did not work. Type ${site} in your browser.`);
 
-export const noteOf = ({ checking: runs, checked }: Pick<Known, "checking" | "checked">, copied: boolean | null, about: "failure" | "switchedOff" | "empty"): string | null => {
+export const reachedNote = (reached: NonNullable<Reached>) => (reached === "unopened" ? "Your browser did not open. Copy the link instead." : pasted(reached === "copied"));
+
+export const noteOf = ({ checking: runs, checked }: Pick<Known, "checking" | "checked">, reached: Reached, about: "failure" | "switchedOff" | "empty"): string | null => {
   if (runs) return checking;
-  if (copied !== null) return pasted(copied);
+  if (reached !== null) return reachedNote(reached);
   if (checked === null) return null;
   const time = clock(checked.at);
   if (about === "switchedOff") return `Checked at ${time}, still off`;
@@ -106,7 +110,7 @@ export const momentOf = (at: number, now: number) => {
   return `${word} at ${clock(at)}`;
 };
 
-export type Way = "again" | "check" | "copy" | "update";
+export type Way = "again" | "check" | "newest" | "update";
 
 type Newer = { readonly label: string; readonly newerVersion: string };
 
@@ -117,13 +121,13 @@ const readyText = (newer: ReadonlyArray<Newer>) => {
   return `${newer.map(({ label, newerVersion }) => `${label} ${newerVersion}`).join(" and ")} ${newer.length === 1 ? "is" : "are"} ready`;
 };
 
-export const lastCheck = (registry: NonNullable<Known["registry"]>, { newer, runs, copied, now }: { readonly newer: ReadonlyArray<Newer>; readonly runs: boolean; readonly copied: boolean | null; readonly now: number }): { readonly text: string; readonly way: Way; readonly runs: boolean } => {
+export const lastCheck = (registry: NonNullable<Known["registry"]>, { newer, runs, reached, now }: { readonly newer: ReadonlyArray<Newer>; readonly runs: boolean; readonly reached: Reached; readonly now: number }): { readonly text: string; readonly way: Way; readonly runs: boolean } => {
   const { failure, checkedAt } = registry;
   if (newer.length > 0) return { text: runs ? installing : failure === undefined ? readyText(newer) : `${readyText(newer)}. ${failures[failure].short}.`, way: "update", runs };
   if (runs || isLoading(registry)) return { text: checking, way: "check", runs: true };
   const moment = checkedAt === undefined ? null : momentOf(checkedAt.epochMilliseconds, now);
   if (failure === undefined) return { text: `Checked ${moment}`, way: "check", runs: false };
   const { short, updates } = failures[failure];
-  if (updates) return { text: copied === null ? `${short}, get the newest version at ${address}` : pasted(copied), way: "copy", runs: false };
+  if (updates) return { text: reached === null ? `${short}, get the newest version at ${address}` : reachedNote(reached), way: "newest", runs: false };
   return { text: moment === null ? `${short}, no check has worked yet` : `${short}, last checked ${moment}`, way: "again", runs: false };
 };

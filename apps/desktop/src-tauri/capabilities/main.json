@@ -16,6 +16,7 @@
     "allow-engine-front",
     "allow-claude-open",
     "allow-claude-show",
+    "allow-place-open",
     "allow-updates",
     "allow-updates-close",
     "allow-update-install",
