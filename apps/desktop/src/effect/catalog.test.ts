@@ -78,6 +78,16 @@ describe("the text of an error", () => {
     expect(failureText(refused, places.runTool)).toBe('This tool did not finish running. This tool works only while the site shows your account in English, so OwnMCP changed nothing. Change the language in your settings on the site. You can select "Run" to try again.');
   });
 
+  test.each([
+    ["several", "Two buttons on the page fit the one that submits the form, so OwnMCP sent nothing. Updating OwnMCP can help if this stays."],
+    ["draft", "OwnMCP sent nothing, but the site may have kept a draft. Look for it on the site first."],
+  ] as const)("a form that was not submitted because of %s says so and counts as not sent", (page, text) => {
+    const refused: CatalogError = { _tag: "UpstreamChanged", page };
+    expect(mayHaveArrived(refused)).toBe(false);
+    expect(mayHaveArrived({ _tag: "UpstreamChanged" })).toBe(true);
+    expect(failureText(refused, places.runTool)).toBe(`This tool did not finish running. ${text} You can select "Run" to try again.`);
+  });
+
   test("names the shown fields that the tool refused, and no other part of the refusal", () => {
     const paths = ["/input/text", "/input/tag~1name/0", "/input/hidden"];
     const refused: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "Expected a string" }, { origin: "caller", text: "acct-7" }], paths };

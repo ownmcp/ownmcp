@@ -264,8 +264,8 @@ export const catalog = {
   UpstreamChanged: {
     code: "upstream_changed",
     summary: "The site changed, and the integration no longer matches it.",
-    details: ({ derived, page }) => [...(derived === undefined ? [] : engineText(`The page cannot read the value behind ${derived}.`)), ...(page === undefined ? [] : engineText(pageReasons[page]))],
-    next: ({ page }) => (page === "draft" ? askTheUser() : repairIntegration()),
+    details: ({ derived, page }): ReadonlyArray<Detail> => [...(derived === undefined ? [] : engineText(`The page cannot read the value behind ${derived}.`)), ...(page === undefined ? [] : engineText(pageReasons[page]))],
+    next: ({ page }): NextAction => (page === "draft" ? askTheUser() : repairIntegration()),
   },
   OutcomeUnknown: { code: "outcome_unknown", summary: "The call may have taken effect, but its result is not available.", next: checkOutcome },
   AnswerUnreadable: { code: "answer_unreadable", summary: "This copy of OwnMCP cannot read the engine's answer. This was a read, so nothing was changed. It can happen when OwnMCP was updated while it was open. Quit OwnMCP and open it again.", next: askTheUser },
