@@ -105,8 +105,8 @@ test.describe("the dialog", () => {
     await expect(dialog.getByRole("definition")).toHaveText([
       "Assistants and apps can no longer use it.",
       "Saved messages and profiles, and the sign-in. This cannot be undone.",
-      "Your account on LinkedIn. OwnMCP also keeps the limits, the active times, a record of changes, and which assistants could use it.",
-      "If you sign in again, used limits still count, and OwnMCP asks before it sends the same message again.",
+      "Your account on LinkedIn. For 30 days, OwnMCP also keeps a record of changes, without their content.",
+      "If you sign in again, used limits still count until they reset. For 30 days, OwnMCP asks before it sends the same message again.",
     ]);
     await expect(confirm).toHaveText("Remove and delete data");
   });

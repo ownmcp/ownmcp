@@ -113,7 +113,7 @@ test.describe("the dialog before the press", () => {
         await expect(body).not.toContainText("are deleted too");
         await expect(body).not.toContainText("external drive");
         await expect(dialog.getByRole("definition").nth(terms.length - 3)).toHaveText("Saved messages and profiles, and the sign-in. This cannot be undone.");
-        await expect(dialog.getByRole("definition").nth(terms.length - 2)).toHaveText("The files, and your account on LinkedIn. OwnMCP also keeps the limits, the active times, a record of changes, and which assistants could use it.");
+        await expect(dialog.getByRole("definition").nth(terms.length - 2)).toHaveText("The files, and your account on LinkedIn. For 30 days, OwnMCP also keeps a record of changes, without their content.");
         await set(page, { deletion: { state: "erased", classes: erased, files: folderHeld } });
         await confirm.click();
         await expect(done).toBeVisible();

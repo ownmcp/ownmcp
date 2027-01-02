@@ -831,7 +831,7 @@ describe("the record of a deleted account", () => {
     });
   });
 
-  test("has no row of any call 30 days after the deletion, and keeps alone who wrote there, when the account was deleted and what was used up", async () => {
+  test("has no row of any call and no used limit 30 days after the deletion, and keeps alone who wrote there and when the account was deleted", async () => {
     await scratch(async (file) => {
       const seen = await runAt(
         withJournal(file, (journal) => Effect.gen(function* () {
@@ -858,7 +858,70 @@ describe("the record of a deleted account", () => {
           return { last, writes: (yield* journal.writesOf({ account: "account-a", limit: 9 })).writes.length, left: yield* named("account-a"), times, same: Equal.equals(other, yield* named("account-b")), half: (yield* roles()) === (reserved ?? 0) / 2 };
         }), fresh),
       );
-      expect(seen).toEqual({ last: 5, writes: 0, left: ["counter.account", "deleted_writer.account"], times: [start + hour, undefined, undefined], same: true, half: true });
+      expect(seen).toEqual({ last: 5, writes: 0, left: ["deleted_writer.account"], times: [start + hour, undefined, undefined], same: true, half: true });
+    });
+  });
+
+  test("keeps the rows of its calls past the 30 days while the device has no room to clear them, and has neither them nor a trace after the next run with room", async () => {
+    await scratch(async (file) => {
+      const room = { from: 31, today: 0 };
+      const full = {
+        ...carrier,
+        prepare: (...[handle, statement]: Parameters<typeof carrier.prepare>) => {
+          if (statement === "VACUUM" && room.today < room.from) throw new Error("database or disk is full");
+          return carrier.prepare(handle, statement);
+        },
+      };
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          yield* many(journal);
+          const held = new Map<number, number>();
+          for (; room.today <= 32; room.today += 1) {
+            yield* Effect.exit(journal.forget(deleted));
+            held.set(room.today, (yield* journal.claims).length);
+            yield* advance(day);
+          }
+          return { held: [30, 31, 32].map((at) => held.get(at)), traces: yield* Effect.promise(() => tracesIn(file)) };
+        }), { ...fresh, carrier: full }),
+      );
+      expect(seen).toEqual({ held: [901, 901, 1], traces: { other: true, person: 0, text: 0 } });
+    });
+  });
+
+  test("has its waiting time until that is over, and no used limit after 30 days, also without a call", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const left = () => Effect.promise(() => runAt(tellingCells(file, ["account-a"])));
+          yield* arrived(journal, write("one"), undefined, { outcome: "rejected", cooldown: { until: start + sealedSpan + day, untilOrigin: "provider" } });
+          yield* journal.drop(["account-a"]);
+          const before = yield* left();
+          yield* journal.forget(["account-a"]);
+          yield* advance(sealedSpan);
+          yield* journal.forget(["account-a"]);
+          const waiting = yield* left();
+          yield* advance(day);
+          yield* journal.forget(["account-a"]);
+          return { before, waiting, after: yield* left() };
+        }), fresh),
+      );
+      expect(seen).toEqual({ before: ["cooldown.account", "counter.account"], waiting: ["cooldown.account", "deleted_account.account"], after: [] });
+    });
+  });
+
+  test("tells a caller that names no account the latest deletion of an account it wrote in, and nothing of the writes of others", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          for (const [account, scope] of [["account-a", "profile-1"], ["account-b", "profile-1"], ["account-c", "profile-2"]] as const) {
+            yield* arrived(journal, write(account, { account, scope }));
+            yield* journal.forget([account]);
+            yield* advance(hour);
+          }
+          return yield* Effect.forEach(["profile-1", "profile-2", "profile-3"], (scope) => journal.emptiedAt(undefined, scope));
+        }), fresh),
+      );
+      expect(seen).toEqual([start + hour, start + 2 * hour, undefined]);
     });
   });
 

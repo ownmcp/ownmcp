@@ -19,7 +19,7 @@ export type Journal = {
   readonly resolve: (scope: Scope, attemptId: string) => Effect.Effect<Option.Option<Resolved>, LookupFailure>;
   readonly list: (authority: Authority<"write">, limit: number) => Effect.Effect<ReadonlyArray<ListedAttempt>, LookupFailure>;
   readonly renewedAt: Effect.Effect<number | undefined, LookupFailure>;
-  readonly emptiedAt: (authority: Authority<"write">, scope: Scope) => Effect.Effect<number | undefined, LookupFailure>;
+  readonly emptiedAt: (authority: Authority<"write"> | undefined, scope: Scope) => Effect.Effect<number | undefined, LookupFailure>;
 };
 
 const outcomeUnknown: LookupFailure = { _tag: "OutcomeUnknown" };
@@ -85,13 +85,13 @@ const startAt = (at: number | undefined): JournalStart => (at === undefined ? {}
 
 export const startOf = ({ renewedAt }: Journal) => Effect.map(renewedAt, startAt);
 
-const absentIn = (journal: Journal) => Effect.map(startOf(journal), (start): AttemptState => ({ state: "absent", ...start }));
-
-const startFor = (authority: Authority<"write">, { renewedAt, emptiedAt }: Journal) =>
-  Effect.map(Effect.all([renewedAt, ...scopesOf(authority).map((scope) => emptiedAt(authority, scope))]), (times) => {
+const startIn = (scopes: ReadonlyArray<Scope>, { renewedAt, emptiedAt }: Journal, authority?: Authority<"write">) =>
+  Effect.map(Effect.all([renewedAt, ...scopes.map((scope) => emptiedAt(authority, scope))]), (times) => {
     const known = times.filter((at) => at !== undefined);
     return startAt(known.length === 0 ? undefined : Math.max(...known));
   });
+
+const startFor = (authority: Authority<"write">, journal: Journal) => startIn(scopesOf(authority), journal, authority);
 
 const checked = <A, E>(fenced: Fenced, work: (current: Authorities) => Effect.Effect<A, E>): Effect.Effect<A, E | GrantDenied | LookupFailure> =>
   fenced(work).pipe(Effect.catchTag("Expired", () => Effect.fail(storeLocked)));
@@ -105,7 +105,7 @@ const handled = (fenced: Fenced, attemptId: string, journal: Journal): Effect.Ef
   Effect.gen(function* () {
     const scopes = yield* checked(fenced, writing);
     const resolved = yield* firstIn(scopes, (scope) => journal.resolve(scope, attemptId));
-    const absent = yield* absentIn(journal);
+    const absent: AttemptState = { state: "absent", ...(yield* startIn(scopes, journal)) };
     return yield* checked(fenced, (current) => (Option.isNone(resolved) ? Effect.as(writing(current), absent) : recorded(current, resolved.value.scope, resolved.value.found, resolved.value.found.account)));
   });
 

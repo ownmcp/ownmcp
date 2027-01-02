@@ -426,20 +426,23 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
 
   const sealOf = (scope: string, intent: string) => sealed(JSON.stringify({ intent, scope }));
 
+  const inUse = sql`(SELECT account FROM claim UNION SELECT account FROM counter UNION SELECT account FROM cooldown)`;
+
   const lapse = (now: number) =>
     Effect.gen(function* () {
       yield* sql`DELETE FROM deleted_intent WHERE at <= ${now - sealedSpan}`;
       const lapsed = yield* sql<{ readonly account: string }>`SELECT account FROM deleted_account WHERE at <= ${now - sealedSpan}`;
       if (lapsed.length === 0) return;
       const accounts = among(lapsed.map(({ account }) => account));
-      const ended = sql`(SELECT id FROM claim WHERE account IN ${accounts} AND ${isOver})`;
+      const ended = sql`(SELECT id FROM claim WHERE account IN ${accounts} AND ${isOver} AND NOT ${isTelling})`;
       yield* sql`DELETE FROM held_send WHERE attempt IN ${ended}`;
-      for (const table of ["invalidation", "claim_role", "occurrence", "author_action"]) yield* sql`DELETE FROM ${sql.literal(table)} WHERE claim IN ${ended}`;
+      for (const table of ["claim_role", "occurrence"]) yield* sql`DELETE FROM ${sql.literal(table)} WHERE claim IN ${ended}`;
       yield* sql`DELETE FROM author_session WHERE account IN ${accounts} AND NOT EXISTS (SELECT 1 FROM author_action WHERE author_action.session = author_session.id)`;
       yield* sql`DELETE FROM claim WHERE id IN ${ended}`;
-      for (const table of ["slot", "share", "history"]) yield* sql`DELETE FROM ${sql.literal(table)} WHERE account IN ${accounts}`;
+      for (const table of ["slot", "share", "history", "counter"]) yield* sql`DELETE FROM ${sql.literal(table)} WHERE account IN ${accounts}`;
       yield* sql`DELETE FROM former_account WHERE former IN ${accounts}`;
-      yield* sql`DELETE FROM deleted_account WHERE account IN ${accounts} AND account NOT IN (SELECT account FROM claim)`;
+      yield* sql`DELETE FROM cooldown WHERE account IN ${accounts} AND until <= ${now}`;
+      yield* sql`DELETE FROM deleted_account WHERE account IN ${accounts} AND account NOT IN ${inUse}`;
     });
   const columns = sql.literal("id, account, scope, operation, effect, identity, state, outcome, repeat_of");
 
@@ -920,7 +923,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
         yield* sql`DELETE FROM held_send WHERE attempt IN (SELECT id FROM claim WHERE account IN (SELECT value FROM ${among(accounts)} UNION SELECT former FROM former_account WHERE account IN ${among(accounts)})
           AND account NOT IN (SELECT former FROM former_account WHERE account NOT IN ${among(accounts)}))`;
         yield* sql`DELETE FROM repeated_send WHERE ${theirs}`;
-        yield* sql`INSERT INTO deleted_account (account, at) SELECT DISTINCT account, ${yield* Clock.currentTimeMillis} FROM claim WHERE ${theirs} ON CONFLICT DO NOTHING`;
+        yield* sql`INSERT INTO deleted_account (account, at) SELECT account, ${yield* Clock.currentTimeMillis} FROM ${inUse} WHERE ${theirs} ON CONFLICT DO NOTHING`;
         yield* sql`DELETE FROM author_action WHERE claim IN ${ended}`;
         yield* sql`DELETE FROM author_session WHERE ${theirs} AND ended_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM author_action WHERE author_action.session = author_session.id)`;
         yield* sql`DELETE FROM invalidation WHERE claim IN ${ended}`;
@@ -965,8 +968,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
       }),
     );
 
-  const emptiedAt = (account: string, scope: string) =>
-    Effect.map(sql<{ readonly at: number }>`SELECT at FROM deleted_writer WHERE account = ${account} AND scope = ${scope}`, ([row]) => row?.at);
+  const emptiedAt = (account: string | undefined, scope: string) =>
+    Effect.map(sql<{ readonly at: number | null }>`SELECT MAX(at) AS at FROM deleted_writer WHERE scope = ${scope} AND ${account === undefined ? sql`true` : sql`account = ${account}`}`, ([row]) => row?.at ?? undefined);
 
   const forgetWriters = (isGone: (scope: string) => boolean) =>
     Effect.gen(function* () {

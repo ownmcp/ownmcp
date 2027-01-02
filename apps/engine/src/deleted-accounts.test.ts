@@ -5,7 +5,7 @@ import type { Entry, Grant } from "@ownmcp.dev/contracts/grant";
 import { Effect, Schema } from "effect";
 import { connectedAs, connectEngineAt, heldClock, scriptedBrowser } from "../test/connect-engine.ts";
 import { scratch } from "../test/harness.ts";
-import { callAction, grantOver, integration, withSettings } from "../test/platform-engine.ts";
+import { callAction, grantOver, integration, json, withSettings } from "../test/platform-engine.ts";
 import { assistantAt, closeAll, until } from "../test/registered-accounts.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { closedGrant, freshGrant, stdio } from "./profiles.ts";
@@ -21,13 +21,15 @@ const days = (count: number) => count * 86_400;
 
 const Revised = Schema.Struct({ limits: Schema.Array(Schema.Struct({ key: Schema.String, name: Schema.NullOr(Schema.String), configured: Schema.Struct({ limit: Schema.Number, revision: Schema.String }) })) });
 
+const decodeWrites = Schema.decodeUnknownSync(Schema.Struct({ writes: Schema.Array(Schema.Struct({ attemptId: Schema.String, state: Schema.String })) }));
+
 const readingOnly: Grant = { ...freshGrant(stdio("silent")), selection: { kind: "allAccounts", defaultLevel: "read" } };
 
 const entryOf = (account: string, level: Entry["level"]): Entry => ({ kind: "account", account, integration, level, exceptions: [] });
 
 const world = async (label: string, first: (target: Endpoint, account: string) => Promise<unknown> = async () => undefined) => {
   const root = scratch(`deleted-accounts-${label}`);
-  const browser = scriptedBrowser(root);
+  const browser = scriptedBrowser(root, ({ operation, body }) => (operation === "sendMessage" && body?.includes("lost") === true ? json(202, { status: "accepted" }) : undefined));
   const time = heldClock();
   const file = path.join(root, "profiles.json");
   const profiles = ["wide", "named", "blocked", "silent"];
@@ -153,31 +155,35 @@ test("rights that could not be saved after a deletion let no call through and ar
   expect({ isTried, unsaved, answers, isCleared: await cleared() }).toEqual({ isTried: true, unsaved: { rights: before, answers: [-32602, -32602] }, answers: [-32602, -32602], isCleared: true });
 }, 60_000);
 
-test("30 days after the deletion an old intent id and the list of writes tell the time of the deletion to the assistant that wrote there alone, nothing to one that never did, and are denied to one that has no access", async () => {
+test("30 days after the deletion an old intent id, an old attempt id and the list of writes tell the time of the deletion to the assistant that wrote there alone, nothing to one that never did, and are denied to one that has no access", async () => {
   const { engine, account, disconnected, deleted, time, cleared } = await world("lapsed");
   const sent = { account, conversation: "c-1", text: "Lunch-at-noon" };
   const attempt = (intentId: string) => ({ tool: "send_message", account, intentId });
   const [wide, named, silent] = [await assistantAt(engine.target, "wide"), await assistantAt(engine.target, "named"), await assistantAt(engine.target, "silent")];
-  const first = [await wide.outcome("send_message", { ...sent, intentId: "wide" }), await named.outcome("send_message", { ...sent, conversation: "c-2", intentId: "named" })];
+  const first = [await wide.outcome("send_message", { ...sent, intentId: "wide" }), await named.outcome("send_message", { ...sent, conversation: "c-2", intentId: "named" }), await wide.outcome("send_message", { ...sent, text: "lost", intentId: "lost" })];
+  const writes = async () => decodeWrites(await callAction(engine.target, "activity writes", { account })).writes;
+  const ids = (await writes()).map(({ attemptId }) => ({ attemptId }));
   await disconnected();
   const before = time.clock.currentTimeMillisUnsafe();
   await deleted();
   const after = time.clock.currentTimeMillisUnsafe();
   const isCleared = await cleared();
-  const writes = async () => Object(await callAction(engine.target, "activity writes", { account })).writes.length;
-  const kept = await writes();
+  const kept = (await writes()).map(({ state }) => state);
   await time.pass(days(30) + 1);
-  const isGone = await until(async () => (await writes()) === 0);
+  const isGone = await until(async () => (await writes()).length === 0);
   const shown = await wide.outcome("ownmcp_attempt_show", attempt("wide"));
   const since = Date.parse(String(Reflect.get(Object(shown), "journalSince")));
+  const byId: Record<string, unknown> = {};
+  for (const [name, { outcome }] of Object.entries({ wide, named, silent })) byId[name] = [...new Set((await Promise.all(["ownmcp_attempt_show", "ownmcp_attempt_check"].flatMap((tool) => ids.map((id) => outcome(tool, id))))).map((answer) => JSON.stringify(answer)))].map((answer) => JSON.parse(answer));
   const lists: Array<readonly [string, unknown]> = [];
   for (const profile of ["wide", "named", "silent", "blocked"]) lists.push([profile, await (await assistantAt(engine.target, profile)).outcome("ownmcp_attempt_list", { tool: "send_message", account })]);
-  expect({ first: first.map((answer) => typeof answer), isCleared, kept, isGone, shown, listed: Object.fromEntries(lists), inTime: since >= before && since <= after, named: await named.outcome("ownmcp_attempt_show", attempt("named")), silent: await silent.outcome("ownmcp_attempt_show", attempt("wide")) }).toEqual({
-    first: ["object", "object"],
+  expect({ first: first.map((answer) => typeof answer), isCleared, kept, isGone, shown, byId, listed: Object.fromEntries(lists), inTime: since >= before && since <= after, named: await named.outcome("ownmcp_attempt_show", attempt("named")), silent: await silent.outcome("ownmcp_attempt_show", attempt("wide")) }).toEqual({
+    first: ["object", "object", "string"],
     isCleared: true,
-    kept: 2,
+    kept: ["maybe_committed", "committed", "committed"],
     isGone: true,
     shown: { state: "absent", journalSince: expect.any(String) },
+    byId: { wide: [shown], named: ["GrantDenied"], silent: [{ state: "absent" }] },
     listed: { wide: { attempts: [], journalSince: Reflect.get(Object(shown), "journalSince") }, named: "GrantDenied", silent: { attempts: [] }, blocked: "GrantDenied" },
     inTime: true,
     named: "GrantDenied",

@@ -136,10 +136,10 @@ describe("the attempt read", () => {
     expect({ intent: read({ tool: send.name, account: "a1", intentId: "k9" }), attempt: read({ attemptId: "h9" }), known: read({ tool: send.name, account: "a1", intentId: "k1" }) }).toEqual({ intent: unknown, attempt: unknown, known: stated(committed) });
   });
 
-  test("says for an intent id of an account with an emptied record up to when a write may be missing, with the later time after a new journal", () => {
+  test("says for an unused intent id or attempt id up to when a write may be missing from an emptied record, with the later time after a new journal", () => {
     const read = (times: Parameters<typeof journalOf>[1], request: AttemptRequest = { tool: send.name, account: "a1", intentId: "k9" }, level: Level = "readWrite") => outcome(run(readAttempt(reading(current(owner, level)), request, journalOf([], times).journal)));
     const since = (at: number) => ({ state: "absent", journalSince: DateTime.makeUnsafe(at) }) as const;
-    expect([read({ emptiedAt: 5 }), read({ emptiedAt: 5, renewedAt: 9 }), read({ emptiedAt: 9, renewedAt: 5 }), read({ emptiedAt: 5 }, { attemptId: "h9" }), read({ emptiedAt: 5 }, undefined, "read"), read({ emptiedAt: 5 }, { tool: list.name, account: "a1", intentId: "k9" }, "read")]).toEqual([since(5), since(9), since(9), { state: "absent" }, "GrantDenied", "GrantDenied"]);
+    expect([read({ emptiedAt: 5 }), read({ emptiedAt: 5, renewedAt: 9 }), read({ emptiedAt: 9, renewedAt: 5 }), read({ emptiedAt: 5 }, { attemptId: "h9" }), read({ emptiedAt: 5 }, undefined, "read"), read({ emptiedAt: 5 }, { tool: list.name, account: "a1", intentId: "k9" }, "read")]).toEqual([since(5), since(9), since(9), since(5), "GrantDenied", "GrantDenied"]);
   });
 
   test("denies after revocation before the lookup and withholds the answer after revocation during delivery", () => {
@@ -242,13 +242,17 @@ describe("the attempt read under the current authority", () => {
     });
   });
 
-  test("tells the owner up to when a write of the app may be missing", () => {
+  test("tells the owner up to when a write of the app may be missing, and an assistant nothing of the app, by intent and by handle", () => {
     const { journal } = journalOf([]);
-    const emptied = (scope: JournalScope): Journal => ({ ...journal, emptiedAt: (_, asked) => Effect.succeed(asked === scope ? 2000 : undefined) });
-    const read = (by: Authorities, scope: JournalScope) => outcome(run(readAttempt(reading(by), request, emptied(scope))));
+    const emptied = (scope: JournalScope, accounts: Array<string | undefined>): Journal => ({ ...journal, emptiedAt: (authority, asked) => Effect.sync(() => (accounts.push(authority?.account), asked === scope ? 2000 : undefined)) });
     const since = { state: "absent", journalSince: DateTime.makeUnsafe(2000) } as const;
     const [app, own] = [scopeOf({ _tag: "desktop" }), scopeOf(ownerPrincipal)];
-    expect([read(ownerHeld, app), read(ownerHeld, own), read(current(owner, "readWrite"), app)]).toEqual([since, since, { state: "absent" }]);
+    for (const [asked, account] of [[request, request.account], [{ attemptId: "h9" }, undefined]] as const) {
+      const accounts: Array<string | undefined> = [];
+      const read = (by: Authorities, scope: JournalScope) => outcome(run(readAttempt(reading(by), asked, emptied(scope, accounts))));
+      expect([read(ownerHeld, app), read(ownerHeld, own), read(current(owner, "readWrite"), app)]).toEqual([since, since, { state: "absent" }]);
+      expect(new Set(accounts)).toEqual(new Set([account]));
+    }
   });
 
   test("T2: refuses the record when the grant is revoked inside the lookup, by intent and by handle", () => {
