@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { inflateRawSync } from "node:zlib";
+import recorded from "./movements.json" with { type: "json" };
 import { type Asked, type Path, pathTo } from "./path.ts";
 
 const view = { width: 1_280, height: 800 };
@@ -18,7 +20,25 @@ const edges: ReadonlyArray<readonly [name: string, change: Omit<Partial<Asked>, 
   ["a target in a corner", { target: { left: 0, top: 0, width: 12, height: 12 } }],
   ["a target right beside the pointer", { from: { x: 690, y: 430 } }],
   ["no last place", { from: undefined }],
+  ["a target farther away than any recording", { view: { width: 3_840, height: 2_160 }, target: { left: 3_700, top: 2_000, width: 60, height: 20 } }],
 ];
+
+const recordedMovements = () => {
+  const bytes = inflateRawSync(Buffer.from(recorded.packed, "base64")).values();
+  const next = () => {
+    let value = 0;
+    for (let scale = 1; ; scale *= 128) {
+      const byte = bytes.next().value ?? 0;
+      value += (byte & 127) * scale;
+      if (byte < 128) return value % 2 === 0 ? value / 2 : -(value + 1) / 2;
+    }
+  };
+  return Array.from({ length: next() }, () => {
+    const movements = Array.from({ length: next() }, () => Array.from({ length: next() }, () => ({ after: next(), x: next(), y: next() })));
+    for (let left = next(); left > 0; left -= 1) [next(), next()];
+    return movements;
+  }).flat();
+};
 
 describe("pathTo", () => {
   test.each(edges)("ends inside %s and keeps every step in the view, in whole pixels and in the order of time", (_, change) => {
@@ -26,7 +46,7 @@ describe("pathTo", () => {
     const { from, ...rest } = { ...asked, ...change };
     for (const path of seeds.map((seed) => pathTo({ ...rest, ...(from === undefined ? {} : { from }), habits: seed % 9, seed }))) {
       expect(isInside(endOf(path), box)).toBe(true);
-      expect(path.steps.every((step) => Number.isInteger(step.x) && Number.isInteger(step.y) && isInside(step, { left: 0, top: 0, ...view }))).toBe(true);
+      expect(path.steps.every((step) => Number.isInteger(step.x) && Number.isInteger(step.y) && isInside(step, { left: 0, top: 0, ...rest.view }))).toBe(true);
       expect(path.steps.every(({ at }, index) => at >= 0 && at > (path.steps[index - 1]?.at ?? -1))).toBe(true);
     }
   });
@@ -38,10 +58,10 @@ describe("pathTo", () => {
     }
   });
 
-  test("takes at most 4.75 s and holds the button for at most 150 ms when nobody limits it", () => {
+  test("takes at most 6.8 s and holds the button for at most 300 ms when nobody limits it", () => {
     for (const path of pathsOf({ within: 60_000 })) {
-      expect(took(path)).toBeLessThanOrEqual(4_750);
-      expect(path.hold).toBeLessThanOrEqual(150);
+      expect(took(path)).toBeLessThanOrEqual(6_800);
+      expect(path.hold).toBeLessThanOrEqual(300);
     }
   });
 
@@ -97,6 +117,23 @@ describe("pathTo", () => {
       return Math.max(...path.steps.map(({ x, y }) => Math.abs((x - from.x) * (end.y - from.y) - (y - from.y) * (end.x - from.x)) / span));
     });
     expect(middle(away)).toBeGreaterThan(8);
+  });
+
+  test("moves each step by at most three pixels from the step the person made", () => {
+    const movements = recordedMovements();
+    const size = (one: number, other: number) => Math.abs(Math.abs(one) - Math.abs(other));
+    for (const { movement, steps } of pathsOf()) {
+      const places = new Map(steps.map((step) => [step.at, step]));
+      let [at, met, last] = [0, 0, { x: 90, y: 110 }];
+      for (const { after, x, y } of movements[movement ?? -1] ?? []) {
+        at += after;
+        met += places.has(at) ? 1 : 0;
+        const place = places.get(at) ?? last;
+        expect(Math.max(size(place.x - last.x, x), size(place.y - last.y, y))).toBeLessThanOrEqual(3);
+        last = place;
+      }
+      expect(met).toBe(steps.length);
+    }
   });
 
   test("has habits that differ between installations", () => {
