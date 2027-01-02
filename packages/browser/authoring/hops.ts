@@ -75,6 +75,8 @@ const bodiless = new Set([101, 204, 205, 304]);
 
 const code = new Set(["Script", "Stylesheet"]);
 
+const pictured = new Set(["Font", "Image", "Media"]);
+
 const placesIn = (stack: Stack | undefined): ReadonlyArray<Place> => {
   const places: Array<Place> = [];
   for (let at = stack; at !== undefined; at = at.parent) places.push(...at.callFrames.map(({ scriptId, lineNumber, columnNumber }) => ({ script: scriptId, line: lineNumber, column: columnNumber })));
@@ -181,7 +183,8 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
       hop.received = { state: "absent" };
       return undefined;
     }
-    if (code.has(hop.type) || kindOf(typeOf(hop.answered)) === undefined) {
+    const kind = kindOf(typeOf(hop.answered));
+    if (code.has(hop.type) || kind === undefined || (kind === "bytes" && pictured.has(hop.type))) {
       hop.received = { state: "unsupported" };
       return undefined;
     }

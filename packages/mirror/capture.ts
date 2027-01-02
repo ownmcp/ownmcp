@@ -78,6 +78,7 @@ export interface RecordedRequest {
   readonly headers: RedactedJson | null;
   readonly sent: RecordedBody;
   readonly received: RecordedBody;
+  readonly size?: number;
 }
 
 export interface RecordedObserved {
@@ -194,6 +195,7 @@ const RequestDetail = Schema.Struct({
   address: Schema.NullOr(Schema.String),
   status: Schema.NullOr(Schema.Number),
   headers: Schema.Unknown,
+  size: Schema.optionalKey(Count),
 });
 
 const ObservedDetail = Schema.Struct({ sockets: Schema.Struct({ sent: Count, received: Count }), excluded: Count, closed: Closed });
@@ -396,8 +398,8 @@ export const makeCaptures = (options: CaptureOptions) =>
         return {
           id,
           action: (action) => Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, action.kind, actionDetail(action)))),
-          request: ({ sent, received, reference, evidence, positions, method, address, status, headers }) =>
-            Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, "request", JSON.stringify({ reference, evidence, positions, method, address, status, headers }), { sent, received }))),
+          request: ({ sent, received, reference, evidence, positions, method, address, status, headers, size }) =>
+            Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, "request", JSON.stringify({ reference, evidence, positions, method, address, status, headers, size }), { sent, received }))),
           observed: ({ sockets: { sent, received }, excluded, closed }) =>
             Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, "observed", JSON.stringify({ sockets: { sent, received }, excluded, closed })))),
           outcome: (outcome) =>
