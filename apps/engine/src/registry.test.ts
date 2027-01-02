@@ -91,6 +91,8 @@ const lockedKeyring = (root: string) => {
   return { fixture, unlock: () => void (closed = false) };
 };
 
+const entryNamed = (id: string) => ({ ...entryOf("1.0.0", { id }), id });
+
 describe("an empty device", () => {
   test("loads the integration when a person presses Connect, without another step, and its tools answer in the same run", async () => {
     const { browser, registry, start } = deviceOf("empty");
@@ -128,6 +130,46 @@ describe("an empty device", () => {
       installed: expect.arrayContaining([[integration, "1.0.0"], ["other-site", undefined]]),
     });
   });
+
+  test("stores 200 recipes together while an earlier write still runs", async () => {
+    const { registry, start } = deviceOf("many");
+    const engine = await start();
+    const many = Array.from({ length: 200 }, (_, at) => entryNamed(`site-${at}`));
+    const { rename } = promises;
+    const paused = Promise.withResolvers<void>();
+    let writes = 0;
+    const slow = spyOn(promises, "rename").mockImplementation(async (from, to) => {
+      if (String(to).endsWith("recipes.json")) {
+        writes += 1;
+        await paused.promise;
+      }
+      await rename(from, to);
+    });
+    const installed = async () => (await engine.status())?.integrations.filter((site) => site.version === "1.0.0").length;
+    try {
+      registry.publish(many);
+      const early = (await engine.refresh()).integrations.length;
+      paused.resolve();
+      const isWhole = await until(async () => (await installed()) === many.length);
+      expect({ early, isWhole, isTogether: writes < 5 }).toEqual({ early: 0, isWhole: true, isTogether: true });
+    } finally {
+      paused.resolve();
+      slow.mockRestore();
+    }
+  }, 120_000);
+
+  test("runs none of several recipes that the disk refuses together, and runs all once the disk takes them", async () => {
+    const { root, registry, start } = deviceOf("several-refused");
+    const engine = await start();
+    const several = ["one-site", "two-site", "three-site"].map(entryNamed);
+    const file = recipeFileIn(root);
+    mkdirSync(path.join(`${file}.partial`, "inner"), { recursive: true });
+    registry.publish(several);
+    const during = (await engine.refresh()).integrations.filter(({ version }) => version !== undefined).length;
+    rmSync(`${file}.partial`, { recursive: true });
+    const after = (await engine.refresh()).integrations.filter(({ version }) => version !== undefined).length;
+    expect({ during, after }).toEqual({ during: 0, after: 3 });
+  }, 30_000);
 
   test("no longer asks for a newer app once the registry has dropped the integration that needed it", async () => {
     const { registry, start } = deviceOf("dropped");
