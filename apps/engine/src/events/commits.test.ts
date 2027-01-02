@@ -187,7 +187,7 @@ describe("a change that takes a stored event away from an open assistant", () =>
     closers.push(left);
     command.stdin.write(requestLines(["tools/call", { name: "stored_event", arguments: { account: engine.a, length: 1024 * 1024 } }]));
     await command.stdin.flush();
-    await new Promise<void>((resolve) => fs.read(unread, new Uint8Array(1), 0, 1, null, () => resolve()));
+    await until(() => new Promise<boolean>((resolve) => fs.read(unread, new Uint8Array(1), 0, 1, null, (failure) => resolve(failure === null))));
     const paused = async () => namedIn(await callAction(engine.target, "account pause", { account: engine.a }));
     const held = [await paused(), await paused()];
     await left();
