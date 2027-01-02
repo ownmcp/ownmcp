@@ -6,6 +6,7 @@ import { $ } from "bun";
 import { sha256 } from "../tuf/metadata.ts";
 import { bytesOf, stateIn } from "./bytes.ts";
 import { newKey, type Ring, ringOf, rootOf, writeRoots } from "./keys.fixture.ts";
+import { writeLicences } from "./licences.fixture.ts";
 import { release } from "./sign.ts";
 import { isWhole, rootsIn, servedIn } from "./site.ts";
 
@@ -32,6 +33,7 @@ const history = async () => {
   const recipe = path.join(registry, "recipes", id);
   await mkdir(recipe, { recursive: true });
   await cp(fixture, recipe, { recursive: true });
+  await writeLicences(registry, id);
   const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(folder, "none"), GIT_CONFIG_NOSYSTEM: "1", PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH}` };
   const commit = async (message: string) => {
     await $`git add --all && git -c user.name=test -c user.email=test@example.com commit -q -m ${message}`.cwd(registry).env(env);
