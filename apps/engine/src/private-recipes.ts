@@ -154,7 +154,8 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
 
     const noPrivate = Result.fail(refusedAt("/integration", "This integration has no private version."));
 
-    const release: PrivateRecipes["release"] = (integration, given) => {
+    const release: PrivateRecipes["release"] = (integration, { recipe, logo, sameId, base }) => {
+      const given: PrivateVersion = { recipe, logo, sameId, ...(base === undefined ? {} : { base }) };
       const saved = Effect.flatMap(Clock.currentTimeMillis, (releasedAt) =>
         swapped(integration, (former) =>
           Result.flatMap(Result.mapError(fittingIn(held, integration, given), ({ at, text }) => refusedAt(pointerOf(at), text)), (made) => {

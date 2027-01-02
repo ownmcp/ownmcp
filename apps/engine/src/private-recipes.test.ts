@@ -922,6 +922,12 @@ test("a version that names no base starts from the newest public one, and goes o
   expect({ before, after: [await engine.states(), await engine.call(account, "own_tool")] }).toEqual({ before: [["whole", ["current", "1.0.0", undefined]], ann], after: [["whole", ["off", "1.0.0", "1.1.0"]], "RecipeRemoved"] });
 });
 
+test("a release that claims to share a search with the public version is refused when it asks another one", async () => {
+  const { engine } = await connectedDevice("claimed-search");
+  const claiming = Object.assign(basedOn({ "operations.findConversation.request.body.value": { with: "{with}", limit: 20 } }), { shared: { "operations/findConversation": "operations/findConversation" } });
+  expect(await refusalOf(engine.release(claiming))).toEqual(["/recipe/operations/findConversation"]);
+});
+
 test("a newer public version that only changes what a search asks for leaves a private one running that still asks the old way, also after a new start", async () => {
   const { registry, start, engine, account } = await connectedDevice("public-search");
   await engine.release(ownWith(["own_tool"]));
