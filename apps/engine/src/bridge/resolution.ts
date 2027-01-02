@@ -46,7 +46,7 @@ export const resolveInside = (tree: string, placements: readonly string[]) => {
     const placement = replaced.has(name) ? placementOf(name, requirer) : undefined;
     if (replaced.has(name) && placement === undefined) throw absent(name);
     const found = resolve.call(this, placement === undefined ? name : path.join(placement, name.slice(packageOf(name).length)), requirer, ...rest);
-    if (isBuiltin(found) || (path.isAbsolute(found) && isWithin(root, real(found)) && loadable.has(path.extname(found)))) return found;
+    if (isBuiltin(found) || (placed.size > 0 && path.isAbsolute(found) && isWithin(root, real(found)) && loadable.has(path.extname(found)))) return found;
     throw absent(name);
   };
 };
