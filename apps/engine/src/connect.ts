@@ -149,11 +149,19 @@ const wrongValues = refusedAt("/values", "Give one value for each field of this 
 
 const wrongNumber = refusedAt("/values", "Give the phone number with its country code, as a plus and digits alone, such as +14155550132.");
 
+const wrongCode = (length: number) => refusedAt("/values", `Give the ${length} digits of the code alone.`);
+
 const isPhoneNumber = Schema.is(PhoneNumber);
 
 const wrongWay = refusedAt("/way", "This step does not offer this way. Follow the attempt to read the ways of its current step.");
 
-const isMisshapen = ({ name, kind }: StepField, values: Readonly<Record<string, Redacted.Redacted<string>>>) => kind === "phone" && values[name] !== undefined && !isPhoneNumber(Redacted.value(values[name]));
+const misshapenIn = (values: Readonly<Record<string, Redacted.Redacted<string>>>) => ({ name, kind, length }: StepField) => {
+  const given = values[name];
+  if (given === undefined) return [];
+  const value = Redacted.value(given);
+  if (kind === "phone") return isPhoneNumber(value) ? [] : [wrongNumber];
+  return kind !== "code" || length === undefined || (value.length === length && /^[0-9]+$/.test(value)) ? [] : [wrongCode(length)];
+};
 
 const isSameSet = (one: ReadonlyArray<string>, other: ReadonlyArray<string>) => one.length === other.length && one.every((name) => other.includes(name));
 
@@ -1031,7 +1039,8 @@ const make = Effect.gen(function* () {
     answeredBy(attempt, (kept) =>
       Effect.flatMap(asking(kept, step), ({ open, fields }) => {
         if (!isSameSet(Object.keys(values), fields.map(({ name }) => name))) return Effect.fail(wrongValues);
-        return fields.some((field) => isMisshapen(field, values)) ? Effect.fail(wrongNumber) : handedOver(kept, open, { _tag: "Values", values });
+        const [misshapen] = fields.flatMap(misshapenIn(values));
+        return misshapen === undefined ? handedOver(kept, open, { _tag: "Values", values }) : Effect.fail(misshapen);
       }),
     );
 

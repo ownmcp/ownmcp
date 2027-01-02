@@ -25,9 +25,13 @@ export const StepPlace = Schema.Struct({
 
 export type StepPlace = typeof StepPlace.Type;
 
-export const FieldKind = Schema.Union([Schema.Literal("phone"), Schema.NonEmptyString]).annotate({ identifier: "FieldKind" });
+export const FieldKind = Schema.Union([Schema.Literals(["user_name", "password", "code", "pin", "phone"]), Schema.NonEmptyString]).annotate({ identifier: "FieldKind" });
 
-export const InputField = Schema.Struct({ name: Id, label: Schema.String, secret: Schema.Boolean, kind: Schema.optionalKey(FieldKind) }).annotate({ identifier: "InputField" });
+export const CodeLength = Schema.Int.check(Schema.isBetween({ minimum: 4, maximum: 8 })).annotate({ identifier: "CodeLength" });
+
+export const InputField = Schema.Struct({ name: Id, label: Schema.String, secret: Schema.Boolean, kind: Schema.optionalKey(FieldKind), length: Schema.optionalKey(CodeLength) })
+  .check(Schema.makeFilter(({ kind, length }) => length === undefined || kind === "code", { expected: "a length on a code alone" }))
+  .annotate({ identifier: "InputField" });
 
 export type InputField = typeof InputField.Type;
 
@@ -56,7 +60,7 @@ const shown = { place: StepPlace, ways: Schema.optionalKey(Schema.NonEmptyArray(
 const asked = { ...shown, fields: Schema.NonEmptyArray(InputField), refused: Schema.optionalKey(Schema.Literal(true)) };
 
 const offered = {
-  Input: asked,
+  Input: { ...asked, expiresAt: Schema.optionalKey(Instant) },
   Unlock: asked,
   Browser: { ...shown, address: WebAddress, scheme: SignInScheme },
   OAuth: { ...shown, address: WebAddress },

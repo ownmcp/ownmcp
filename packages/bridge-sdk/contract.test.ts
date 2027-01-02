@@ -36,6 +36,8 @@ const ways = [{ id: "number", label: "Use a phone number instead" }];
 
 const fields = [{ name: "password", label: "Password", secret: true }];
 
+const asking = (field: object) => step({ _tag: "Input", place, fields: [{ name: "field", label: "Field", secret: false, ...field }] });
+
 describe("what crosses between the engine and a bridge comes back unchanged from JSON", () => {
   test.each([
     ["a password step after a wrong password", LoginAttempt, step({ _tag: "Input", place, fields, refused: true })],
@@ -50,6 +52,10 @@ describe("what crosses between the engine and a bridge comes back unchanged from
     ["a code to scan with the other ways to sign in", LoginAttempt, step({ _tag: "Display", place, code: { qr: "2@abc" }, ways })],
     ["a number to type with the way back to the code", LoginAttempt, step({ _tag: "Input", place, fields, ways })],
     ["a phone number to type", LoginAttempt, step({ _tag: "Input", place, fields: [{ name: "number", label: "Phone number", secret: false, kind: "phone" }] })],
+    ["a user name and its password", LoginAttempt, step({ _tag: "Input", place, fields: [{ name: "username", label: "User name", secret: false, kind: "user_name" }, { ...fields[0], kind: "password" }] })],
+    ["a code of 4 digits", LoginAttempt, asking({ kind: "code", length: 4 })],
+    ["a code of 8 digits", LoginAttempt, asking({ kind: "code", length: 8 })],
+    ["a code of unknown length with the end that the provider gives", LoginAttempt, step({ _tag: "Input", place, fields: [{ name: "code", label: "Code", secret: false, kind: "code" }], expiresAt: at })],
     ["a field of a kind that only a later version knows", LoginAttempt, step({ _tag: "Input", place, fields: [{ name: "extension", label: "Extension", secret: false, kind: "extension" }] })],
     ["the end of a sign-in", LoginAttempt, step({ _tag: "Complete", identity: { authority: "fixture", subject: "person-1", displayName: "Zoë" } })],
     ["a page with its coverage", HistoryAnswer, { _tag: "Page", rows: [message], reached: "p-1", more: "unknown", coverage: { from: "p-1", to: "p-9", covered: ["text"] } }],
@@ -107,6 +113,11 @@ describe("what crosses between the engine and a bridge comes back unchanged from
 
 describe("the contract refuses", () => {
   test.each([
+    ["a code of 3 digits", LoginAttempt, asking({ kind: "code", length: 3 })],
+    ["a code of 9 digits", LoginAttempt, asking({ kind: "code", length: 9 })],
+    ["a code of 4.5 digits", LoginAttempt, asking({ kind: "code", length: 4.5 })],
+    ["a password with a length", LoginAttempt, asking({ kind: "password", length: 6 })],
+    ["a field without a kind that has a length", LoginAttempt, asking({ length: 6 })],
     ["a coverage with a start of its time and no end", HistoryAnswer, covering({ since: at })],
     ["a coverage with an end of its time and no start", HistoryAnswer, covering({ until: at })],
     ["a coverage whose time starts after its end", HistoryAnswer, covering({ since: later, until: at })],

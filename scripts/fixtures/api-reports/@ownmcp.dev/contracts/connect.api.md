@@ -71,7 +71,8 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
             readonly name: Schema.NonEmptyString;
             readonly label: Schema.String;
             readonly secret: Schema.Boolean;
-            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>>;
+            readonly length: Schema.optionalKey<Schema.Int>;
         }>>;
         readonly refused: Schema.optionalKey<Schema.Literal<true>>;
         readonly id: Schema.NonEmptyString;
@@ -91,7 +92,8 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
             readonly name: Schema.NonEmptyString;
             readonly label: Schema.String;
             readonly secret: Schema.Boolean;
-            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>>;
+            readonly length: Schema.optionalKey<Schema.Int>;
         }>>;
         readonly refused: Schema.optionalKey<Schema.Literal<true>>;
         readonly id: Schema.NonEmptyString;
@@ -148,7 +150,8 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
             readonly name: Schema.NonEmptyString;
             readonly label: Schema.String;
             readonly secret: Schema.Boolean;
-            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>>;
+            readonly length: Schema.optionalKey<Schema.Int>;
         }>>;
         readonly refused: Schema.optionalKey<Schema.Literal<true>>;
         readonly id: Schema.NonEmptyString;
@@ -168,7 +171,8 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
             readonly name: Schema.NonEmptyString;
             readonly label: Schema.String;
             readonly secret: Schema.Boolean;
-            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>>;
+            readonly length: Schema.optionalKey<Schema.Int>;
         }>>;
         readonly refused: Schema.optionalKey<Schema.Literal<true>>;
         readonly id: Schema.NonEmptyString;
@@ -245,6 +249,9 @@ export const CancelledBy: Schema.Literals<readonly ["caller", "window", "engine"
 export type CancelledBy = typeof CancelledBy.Type;
 
 // @public (undocumented)
+export const CodeLength: Schema.Int;
+
+// @public (undocumented)
 export const ConnectAttemptId: Schema.String;
 
 // @public (undocumented)
@@ -266,7 +273,7 @@ export const CutoffSource: Schema.Literals<readonly ["provider", "engine"]>;
 export type CutoffSource = typeof CutoffSource.Type;
 
 // @public (undocumented)
-export const FieldKind: Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>;
+export const FieldKind: Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>;
 
 // @public (undocumented)
 export const PhoneNumber: Schema.String;
@@ -290,7 +297,8 @@ export const SignInStep: Schema.Union<readonly [Schema.Struct<{
         readonly name: Schema.NonEmptyString;
         readonly label: Schema.String;
         readonly secret: Schema.Boolean;
-        readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+        readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>>;
+        readonly length: Schema.optionalKey<Schema.Int>;
     }>>;
     readonly refused: Schema.optionalKey<Schema.Literal<true>>;
     readonly id: Schema.NonEmptyString;
@@ -310,7 +318,8 @@ export const SignInStep: Schema.Union<readonly [Schema.Struct<{
         readonly name: Schema.NonEmptyString;
         readonly label: Schema.String;
         readonly secret: Schema.Boolean;
-        readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+        readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>>;
+        readonly length: Schema.optionalKey<Schema.Int>;
     }>>;
     readonly refused: Schema.optionalKey<Schema.Literal<true>>;
     readonly id: Schema.NonEmptyString;
@@ -379,7 +388,8 @@ export const StepField: Schema.Struct<{
     readonly name: Schema.NonEmptyString;
     readonly label: Schema.String;
     readonly secret: Schema.Boolean;
-    readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+    readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>>;
+    readonly length: Schema.optionalKey<Schema.Int>;
 }>;
 
 // @public (undocumented)

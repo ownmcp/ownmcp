@@ -81,7 +81,7 @@ const openedAs = (offer: StepOffer, cutoff: number, step: Exclude<OfferedStep, {
   offer,
   kind: step._tag,
   shown: shownAs(Bun.randomUUIDv7(), step),
-  expiresAt: step._tag === "Display" && step.expiresAt !== undefined ? DateTime.toEpochMillis(step.expiresAt) : undefined,
+  expiresAt: (step._tag === "Display" || step._tag === "Input") && step.expiresAt !== undefined ? DateTime.toEpochMillis(step.expiresAt) : undefined,
   cutoff,
   answer: slot(),
   outcome: slot(),

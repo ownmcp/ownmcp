@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { DateTime, Duration, Effect, Fiber, Redacted, References } from "effect";
 import { TestClock } from "effect/testing";
 import { integration } from "../test/platform-engine.ts";
-import { began, codeStep, numberStep, pageStep, pinStep, scriptedBridge, type Seen, settled, stepOf, until, withBridges, withWays, wordOf } from "../test/scripted-steps.ts";
+import { began, codeStep, numberStep, pageStep, pinStep, scriptedBridge, type Seen, settled, stepOf, typedCodeStep, until, withBridges, withWays, wordOf } from "../test/scripted-steps.ts";
 
 const proven = (subject = "ann") => ({ _tag: "Proven" as const, identity: { authority: "relay.example", subject } });
 
@@ -107,6 +107,33 @@ describe("a person who signs in step by step", () => {
           answers: [
             [0, { number: "+14155550132" }],
             [1, { number: "12 a" }],
+          ],
+        });
+      }),
+    );
+  });
+
+  test("gives the bridge a code of known length as its digits alone, and a code of unknown length as the person typed it", () => {
+    const bridge = scriptedBridge();
+    return withBridges("steps-code", { relay: bridge }, ({ begins, follow, step, answer, word }) =>
+      Effect.gen(function* () {
+        const { attempt, run } = yield* begins(bridge, { integration: "relay" });
+        run.offers(typedCodeStep(5));
+        const asks = yield* step(attempt);
+        const shown = stepOf(yield* follow(attempt));
+        const refused = yield* Effect.forEach(["4719", "471923", "47-19", "4719a", "47192\n", "４７１９２", ""], (code) => Effect.map(answer(attempt, asks, { code }), wordOf));
+        const given = yield* Effect.forkChild(answer(attempt, asks, { code: "47192" }));
+        yield* word(attempt, "checking");
+        run.offers(typedCodeStep());
+        yield* Fiber.join(given);
+        yield* Effect.forkChild(answer(attempt, yield* step(attempt, asks), { code: "blue-7" }));
+        yield* word(attempt, "checking");
+        expect({ shown, refused, answers: run.answers }).toEqual({
+          shown: expect.objectContaining({ fields: [{ name: "code", label: "Code", secret: false, kind: "code", length: 5 }] }),
+          refused: Array.from({ length: 7 }, () => "InputInvalid"),
+          answers: [
+            [0, { code: "47192" }],
+            [1, { code: "blue-7" }],
           ],
         });
       }),
@@ -264,6 +291,47 @@ describe("the time of a code", () => {
   test("without a new code ends the attempt after five seconds, and the bridge hears it after that", async () => {
     const { told, after, run } = await codeOver(4_999, "nothing");
     expect({ told, after, toldLater: run.told, closed: run.closed }).toEqual({ told: [], after: expect.objectContaining({ state: "expired", source: "provider" }), toldLater: [{ offer: 0, cause: "expired", seen: "expired" }], closed: true });
+  });
+
+  test("is the end of a code that the person types too: five seconds after it the attempt ends", () => {
+    const bridge = scriptedBridge();
+    return withBridges("steps-typed-expiry", { relay: bridge }, ({ begins, follow, step }) =>
+      Effect.gen(function* () {
+        const { attempt, run } = yield* begins(bridge, { integration: "relay" });
+        run.offers(typedCodeStep(5, 60));
+        yield* step(attempt);
+        const before = yield* follow(attempt);
+        yield* TestClock.adjust(64_999);
+        yield* settled;
+        const last = wordOf(yield* follow(attempt));
+        yield* TestClock.adjust(1);
+        yield* settled;
+        expect({ before, last, after: yield* follow(attempt), told: run.told }).toEqual({
+          before: expect.objectContaining({ state: "step", cutoff: { at: DateTime.makeUnsafe(began + 60_000), seconds: 60, source: "provider" } }),
+          last: "step",
+          after: expect.objectContaining({ state: "expired", source: "provider" }),
+          told: [{ offer: 0, cause: "expired", seen: "expired" }],
+        });
+      }),
+    );
+  });
+
+  test("stops for a typed code once the person has sent it, and the answer 12 seconds after its end counts", () => {
+    const bridge = scriptedBridge();
+    return withBridges("steps-typed-sent", { relay: bridge }, ({ begins, step, answer, word }) =>
+      Effect.gen(function* () {
+        const { attempt, run } = yield* begins(bridge, { integration: "relay" });
+        run.offers(typedCodeStep(5, 60));
+        const shown = yield* step(attempt);
+        yield* TestClock.adjust(59_000);
+        const given = yield* Effect.forkChild(answer(attempt, shown, { code: "47192" }));
+        yield* word(attempt, "checking");
+        yield* TestClock.adjust(13_000);
+        run.offers(pinStep());
+        const after = stepOf(yield* Fiber.join(given));
+        expect({ after, answers: run.answers, told: run.told }).toEqual({ after: expect.objectContaining({ fields: [expect.objectContaining({ name: "pin" })] }), answers: [[0, { code: "47192" }]], told: [] });
+      }),
+    );
   });
 
   test.each([["one second before", 59_000], ["three seconds after", 63_000]] as const)("stops when the bridge takes the code back %s its end (%i ms), and a proof 12 seconds later connects", (_, taken) => {

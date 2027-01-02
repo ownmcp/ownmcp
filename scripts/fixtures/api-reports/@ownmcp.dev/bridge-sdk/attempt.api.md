@@ -24,14 +24,18 @@ export const ChosenWay: Schema.Struct<{
 export type ChosenWay = typeof ChosenWay.Type;
 
 // @public (undocumented)
-export const FieldKind: Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>;
+export const CodeLength: Schema.Int;
+
+// @public (undocumented)
+export const FieldKind: Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>;
 
 // @public (undocumented)
 export const InputField: Schema.Struct<{
     readonly name: Schema.NonEmptyString;
     readonly label: Schema.String;
     readonly secret: Schema.Boolean;
-    readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+    readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>>;
+    readonly length: Schema.optionalKey<Schema.Int>;
 }>;
 
 // @public (undocumented)
@@ -49,20 +53,22 @@ export const LoginAttempt: Schema.Struct<{
     readonly stepId: Schema.brand<Schema.NonEmptyString, "StepId">;
     readonly step: Schema.TaggedUnion<{
         readonly Input: Schema.TaggedStruct<"Input", {
-            fields: Schema.NonEmptyArray<Schema.Struct<{
+            readonly expiresAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+            readonly fields: Schema.NonEmptyArray<Schema.Struct<{
                 readonly name: Schema.NonEmptyString;
                 readonly label: Schema.String;
                 readonly secret: Schema.Boolean;
-                readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+                readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>>;
+                readonly length: Schema.optionalKey<Schema.Int>;
             }>>;
-            refused: Schema.optionalKey<Schema.Literal<true>>;
-            place: Schema.Struct<{
+            readonly refused: Schema.optionalKey<Schema.Literal<true>>;
+            readonly place: Schema.Struct<{
                 readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
                 readonly destination: Schema.String;
                 readonly action: Schema.String;
                 readonly outcome: Schema.String;
             }>;
-            ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
                 readonly id: Schema.NonEmptyString;
                 readonly label: Schema.NonEmptyString;
             }>>>;
@@ -72,7 +78,8 @@ export const LoginAttempt: Schema.Struct<{
                 readonly name: Schema.NonEmptyString;
                 readonly label: Schema.String;
                 readonly secret: Schema.Boolean;
-                readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+                readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>>;
+                readonly length: Schema.optionalKey<Schema.Int>;
             }>>;
             refused: Schema.optionalKey<Schema.Literal<true>>;
             place: Schema.Struct<{
@@ -156,20 +163,22 @@ export type LoginAttemptId = typeof LoginAttemptId.Type;
 // @public (undocumented)
 export const LoginStep: Schema.TaggedUnion<{
     readonly Input: Schema.TaggedStruct<"Input", {
-        fields: Schema.NonEmptyArray<Schema.Struct<{
+        readonly expiresAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+        readonly fields: Schema.NonEmptyArray<Schema.Struct<{
             readonly name: Schema.NonEmptyString;
             readonly label: Schema.String;
             readonly secret: Schema.Boolean;
-            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>>;
+            readonly length: Schema.optionalKey<Schema.Int>;
         }>>;
-        refused: Schema.optionalKey<Schema.Literal<true>>;
-        place: Schema.Struct<{
+        readonly refused: Schema.optionalKey<Schema.Literal<true>>;
+        readonly place: Schema.Struct<{
             readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
-        ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
             readonly id: Schema.NonEmptyString;
             readonly label: Schema.NonEmptyString;
         }>>>;
@@ -179,7 +188,8 @@ export const LoginStep: Schema.TaggedUnion<{
             readonly name: Schema.NonEmptyString;
             readonly label: Schema.String;
             readonly secret: Schema.Boolean;
-            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>>;
+            readonly length: Schema.optionalKey<Schema.Int>;
         }>>;
         refused: Schema.optionalKey<Schema.Literal<true>>;
         place: Schema.Struct<{
@@ -275,20 +285,22 @@ export interface Offer {
 // @public (undocumented)
 export const OfferedStep: Schema.TaggedUnion<{
     readonly Input: Schema.TaggedStruct<"Input", {
-        fields: Schema.NonEmptyArray<Schema.Struct<{
+        readonly expiresAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+        readonly fields: Schema.NonEmptyArray<Schema.Struct<{
             readonly name: Schema.NonEmptyString;
             readonly label: Schema.String;
             readonly secret: Schema.Boolean;
-            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>>;
+            readonly length: Schema.optionalKey<Schema.Int>;
         }>>;
-        refused: Schema.optionalKey<Schema.Literal<true>>;
-        place: Schema.Struct<{
+        readonly refused: Schema.optionalKey<Schema.Literal<true>>;
+        readonly place: Schema.Struct<{
             readonly device: Schema.Literals<readonly ["this_device", "other_device"]>;
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
         }>;
-        ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+        readonly ways: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
             readonly id: Schema.NonEmptyString;
             readonly label: Schema.NonEmptyString;
         }>>>;
@@ -298,7 +310,8 @@ export const OfferedStep: Schema.TaggedUnion<{
             readonly name: Schema.NonEmptyString;
             readonly label: Schema.String;
             readonly secret: Schema.Boolean;
-            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literal<"phone">, Schema.NonEmptyString]>>;
+            readonly kind: Schema.optionalKey<Schema.Union<readonly [Schema.Literals<readonly ["user_name", "password", "code", "pin", "phone"]>, Schema.NonEmptyString]>>;
+            readonly length: Schema.optionalKey<Schema.Int>;
         }>>;
         refused: Schema.optionalKey<Schema.Literal<true>>;
         place: Schema.Struct<{

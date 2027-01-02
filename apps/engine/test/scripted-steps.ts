@@ -29,6 +29,13 @@ export const pinStep = (refused = false): OfferedStep => ({ _tag: "Input", place
 
 export const numberStep = (kind = "phone"): OfferedStep => ({ _tag: "Input", place: place("Phone number"), fields: [{ name: "number", label: "Phone number", secret: false, kind }] });
 
+export const typedCodeStep = (length?: number, lasts?: number): OfferedStep => ({
+  _tag: "Input",
+  place: place("Code"),
+  fields: [{ name: "code", label: "Code", secret: false, kind: "code", ...(length === undefined ? {} : { length }) }],
+  ...(lasts === undefined ? {} : { expiresAt: DateTime.makeUnsafe(began + lasts * 1_000) }),
+});
+
 export const pageStep = (address = "https://school.example/login?passport=p-1"): OfferedStep => ({ _tag: "Browser", place: { ...place("Sign-in page"), device: "this_device" }, address, scheme: "schoolapp" });
 
 export const withWays = (step: OfferedStep, ...ids: readonly [string, ...Array<string>]): OfferedStep => {

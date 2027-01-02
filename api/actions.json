@@ -5329,6 +5329,10 @@
               {
                 "type": "string",
                 "enum": [
+                  "user_name",
+                  "password",
+                  "code",
+                  "pin",
                   "phone"
                 ]
               },
@@ -5337,6 +5341,11 @@
                 "minLength": 1
               }
             ]
+          },
+          "CodeLength": {
+            "type": "integer",
+            "minimum": 4,
+            "maximum": 8
           },
           "StepField": {
             "type": "object",
@@ -5353,6 +5362,9 @@
               },
               "kind": {
                 "$ref": "#/$defs/FieldKind"
+              },
+              "length": {
+                "$ref": "#/$defs/CodeLength"
               }
             },
             "required": [

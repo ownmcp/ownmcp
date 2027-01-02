@@ -28,9 +28,11 @@ export type StepPlace = typeof StepPlace.Type;
 
 export const PhoneNumber = Schema.String.check(Schema.isPattern(/^\+[0-9]+$/, { expected: "a phone number such as +14155550132" })).annotate({ identifier: "PhoneNumber" });
 
-export const FieldKind = Schema.Union([Schema.Literal("phone"), Schema.NonEmptyString]).annotate({ identifier: "FieldKind" });
+export const FieldKind = Schema.Union([Schema.Literals(["user_name", "password", "code", "pin", "phone"]), Schema.NonEmptyString]).annotate({ identifier: "FieldKind" });
 
-export const StepField = Schema.Struct({ name: Words, label: Schema.String, secret: Schema.Boolean, kind: Schema.optionalKey(FieldKind) }).annotate({ identifier: "StepField" });
+export const CodeLength = Schema.Int.check(Schema.isBetween({ minimum: 4, maximum: 8 })).annotate({ identifier: "CodeLength" });
+
+export const StepField = Schema.Struct({ name: Words, label: Schema.String, secret: Schema.Boolean, kind: Schema.optionalKey(FieldKind), length: Schema.optionalKey(CodeLength) }).annotate({ identifier: "StepField" });
 
 export type StepField = typeof StepField.Type;
 
