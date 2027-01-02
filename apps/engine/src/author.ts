@@ -4,7 +4,7 @@ import { makeRunner, type OpenRecording, type Opening, type Runner, type RunnerO
 import { makeRedacted } from "@ownmcp.dev/browser/authoring/snapshot";
 import type { AccountPaused, Cooldown, LeaseFailure, RecipeWithdrawn } from "@ownmcp.dev/core/executor";
 import type { GrantDenied } from "@ownmcp.dev/core/grant";
-import type { Custodian, RedactedText } from "@ownmcp.dev/core/redact";
+import type { RedactedText } from "@ownmcp.dev/core/redact";
 import { publicOrigin } from "@ownmcp.dev/format/document";
 import { Clock, Context, DateTime, Effect, Exit, Schema, Scope } from "effect";
 import type { AccountLease, RecordingLease, RecordingTab, WindowFailure } from "./dispatch.ts";
@@ -57,8 +57,6 @@ export interface AuthorParts<E> {
   readonly websiteAccount: (origin: string) => Effect.Effect<string, E>;
   readonly named: Effect.Effect<ReadonlySet<string>>;
   readonly recognized: (account: string, reports: Reports) => Effect.Effect<Recognized>;
-  readonly required: ReadonlyArray<string>;
-  readonly custodiansOf: (account: string) => Effect.Effect<ReadonlyArray<Custodian>>;
   readonly offered: ReadonlySet<ChangingAction>;
   readonly isOpen: (owner: RecordingOwner, recording: string) => Effect.Effect<boolean, StoreError>;
   readonly cools: (account: string, cooldown: Cooldown) => Effect.Effect<void, StoreError>;
@@ -144,6 +142,8 @@ interface Held {
 
 export const toolOf = (action: ChangingAction) => `author_${action}`;
 
+const learned = { required: [], custodians: Effect.succeed([]) };
+
 const navigateNext: AuthorNext = { kind: "navigate" };
 
 const refused = (cause: AuthorCause, next: AuthorNext): AuthorFailure => ({ _tag: "AuthorFailure", dispatch: "not-started", cause, next });
@@ -168,7 +168,7 @@ const named = (input: AuthorInput): string => {
   }
 };
 
-export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAccount, named: namedOrigins, recognized, required, custodiansOf, offered, isOpen, cools }: AuthorParts<E>) =>
+export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAccount, named: namedOrigins, recognized, offered, isOpen, cools }: AuthorParts<E>) =>
   Effect.gen(function* () {
     const recordings = yield* makeRecordings<Held, E>(rows);
 
@@ -191,8 +191,7 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
         allows: () => rights.allows,
         standing: tab.standing,
         open: (opening) => store.openIn(owner, id, opening),
-        required,
-        custodians: custodiansOf(account),
+        ...learned,
         marks,
         taught,
         masksEarlier: (masking) => store.mask(owner, id, masking),
@@ -285,7 +284,7 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
           }
           const [page, refusedByGate] = [yield* pageOf(held.seat), seat === undefined ? [] : yield* seat.tab.refused];
           if (page !== undefined && page.origin !== undefined) held.address = page.address;
-          const { text } = yield* makeRedacted({ required, custodians: custodiansOf(held.account), marks: held.marks, taught: held.taught });
+          const { text } = yield* makeRedacted({ ...learned, marks: held.marks, taught: held.taught });
           const shut = [...new Set([...refusedByGate, ...(input.action === "navigate" && !held.opens(input.address) ? [input.address] : [])])];
           held.line += 1;
           const told: Told = { at, line: held.line, ...(page === undefined ? {} : { address: yield* text(page.address) }), ...(shut.length === 0 ? {} : { closed: yield* Effect.forEach(shut, text) }) };

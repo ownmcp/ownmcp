@@ -3,7 +3,6 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type { AuthorInput } from "@ownmcp.dev/contracts/authoring";
 import { firstConnection } from "@ownmcp.dev/core/account";
-import { memoryCustodian } from "@ownmcp.dev/core/redact";
 import { Cause, Context, Effect, Exit, Layer, Logger, Result } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
@@ -101,8 +100,6 @@ const inEngine = <A, E>(use: (given: Given) => Effect.Effect<A, E>, more: More =
                     const report = reports.get(site.origin);
                     return report?._tag !== "Subject" ? "unknown" : report.subject === account ? "own" : "other";
                   }),
-                required: ["accounts"],
-                custodiansOf: () => Effect.succeed([memoryCustodian("accounts", [])]),
                 offered: every,
                 isOpen: (held, id) => journal.isSessionOpen(held, id),
                 cools: (held, cooldown) => journal.coolDown(held, site.origin, cooldown),

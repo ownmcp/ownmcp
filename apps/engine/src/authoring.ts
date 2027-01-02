@@ -123,8 +123,6 @@ const make = Effect.gen(function* () {
     websiteAccount: (origin) => Effect.map(mirror.ensure, (state) => websiteAccount(state.websiteSecret, origin)),
     named: yield* NamedOrigins,
     recognized,
-    required: [],
-    custodiansOf: () => Effect.succeed([]),
     offered: yield* OfferedActions,
     isOpen: (owner, id) => Effect.mapError(journals.use((journal) => journal.isSessionOpen(owner, id)), () => unreadStore),
     cools: (account, cooldown) => Effect.mapError(Effect.flatMap(accounts, (all) => Effect.forEach(all.find((held) => held.account === account)?.origins ?? [], (origin) => journals.use((journal) => journal.coolDown(account, origin, cooldown)), { discard: true })), () => unreadStore),
