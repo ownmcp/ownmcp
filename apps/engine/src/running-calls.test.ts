@@ -133,7 +133,7 @@ test.each([
       const call = yield* Scope.provide(calls.entered(() => true), scope);
       if (call === undefined) return yield* Effect.die(new Error("The call was not admitted."));
       const shown = (when: "after" | "before") => (when === waits ? page.await : Effect.void);
-      const presses: Presses = (_visit, handOver) => Effect.as(Effect.andThen(shown("before"), Effect.andThen(handOver<never>(() => Effect.void), shown("after"))), { kind: "did", did: { state: "done" } });
+      const presses: Presses = (_visit, handOver) => Effect.as(Effect.andThen(shown("before"), Effect.andThen(handOver<never>(() => Effect.succeed({})), shown("after"))), { kind: "did", did: { state: "done" } });
       const lent = calls.lent(call, { ...executor, presses }, new SessionUnavailable({ account: "a" }));
       const pressing = yield* Effect.forkChild(tagOf(lent.presses(visit, (submit) => submit(0))));
       const leaving = yield* Effect.forkChild(calls.left(Duration.minutes(1)));

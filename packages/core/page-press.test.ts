@@ -6,7 +6,8 @@ import { Clock, Effect, Fiber } from "effect";
 import type { Edit } from "../format/test/people.ts";
 import { AccountPaused, ReplyLost, type Unwanted } from "./executor.ts";
 import type { NotSent, Presses, PressSeen, PressVisit } from "./page-press.ts";
-import { assistantsOf, compiledWith, type Input, minute, type Offered, type Outcome, type Parts, reached, second, tagOf } from "./test/changes.ts";
+import { assistantsOf, compiledWith, idOf, type Input, minute, type Offered, type Outcome, type Parts, reached, second, tagOf } from "./test/changes.ts";
+import { session } from "./test/dispatch.ts";
 import { advance, start } from "./test/journal-store.ts";
 
 const scratch = async <A>(use: (file: string) => Promise<A>) => {
@@ -66,6 +67,7 @@ const makePage = () => {
           if (then !== "is lost") submitted.push({ url: visit.url, at: yield* Clock.currentTimeMillis, notAfter });
           if (then === "hangs") return yield* Effect.never;
           if (then === "is lost" || then === "arrives unseen") return yield* new ReplyLost({ operation: visit.operation });
+          return {};
         });
       yield* Effect.catchIf(handOver(submit), (failure): failure is NotSent => failure === gone, () => Effect.void);
       if (unwanted !== undefined) return yield* unwanted;
@@ -298,8 +300,10 @@ describe("a form of a page", () => {
         loaded.push(visit);
         if (visit.press.effect === "read") return { kind: "did", did: { state: "done", fields: [phone] } } satisfies PressSeen;
         if (visit.answers?.["Phone"] === undefined) return { kind: "did", did: { state: "needs_answers", fields: [{ ...phone, problem: "missing" }] } } satisfies PressSeen;
-        yield* handOver(() => Effect.sync(() => void (handed += 1)));
-        return { kind: "did", did: { state: "done" } } satisfies PressSeen;
+        const written = visit.answers["Phone"].toUpperCase();
+        const rewritten = written === visit.answers["Phone"] ? {} : { fields: [{ ...phone, value: written }] };
+        yield* handOver(() => Effect.as(Effect.sync(() => void (handed += 1)), rewritten));
+        return { kind: "did", did: { state: "done", ...rewritten } } satisfies PressSeen;
       });
     return assistantsOf(scratch, { tools: ["get_form", "apply"], presses: ["readForm", "apply"], reads: ["get_form"] }, () => presses)((parts) => use({ ...parts, loaded, handed: () => handed }), ...edits);
   };
@@ -329,6 +333,17 @@ describe("a form of a page", () => {
       handed: 1,
       claims: ["committed", "not_sent", "not_sent"],
     });
+  });
+
+  test("gives the value that the page wrote itself, and keeps it until its account is deleted", async () => {
+    const seen = await withForm(({ first, journal }) => Effect.gen(function* () {
+      const sent = yield* first("apply", { ...open, answers: { Phone: "ext. 7" } });
+      const kept = yield* journal.attemptOf(idOf(sent));
+      yield* journal.forget([session.account]);
+      const left = yield* journal.attemptOf(idOf(sent));
+      return { value: "value" in sent ? sent.value : sent, holds: [kept, left].map((attempt) => JSON.stringify(attempt).includes("EXT. 7")) };
+    }));
+    expect(seen).toEqual({ value: { state: "done", fields: [{ ...phone, value: "EXT. 7" }] }, holds: [true, false] });
   });
 
   test("with an open question costs no change", async () => {

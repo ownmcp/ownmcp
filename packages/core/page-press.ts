@@ -35,7 +35,7 @@ export interface NotSent {
   readonly _tag: "NotPressed";
 }
 
-export type Submit<N extends NotSent> = (notAfter: number) => Effect.Effect<void, N | ReplyLost>;
+export type Submit<N extends NotSent> = (notAfter: number) => Effect.Effect<Pick<PressRead, "fields">, N | ReplyLost>;
 
 export type HandOver<E> = <N extends NotSent>(submit: Submit<N>) => Effect.Effect<void, N | ReplyLost | E>;
 
@@ -47,7 +47,7 @@ export interface PressRole<I, O = PressRead> {
 }
 
 export interface PressThenProve<I> extends PressRole<I> {
-  readonly done: Schema.Json;
+  readonly done: Schema.JsonObject;
   readonly content?: (visit: PressVisit) => Schema.Json;
 }
 
@@ -72,7 +72,7 @@ export const pressThenProve = <I, B, E, R>(task: PressThenProve<I>, input: I, ha
     const handOver = <N extends NotSent>(submit: Submit<N>) =>
       Effect.suspend((): Effect.Effect<void, N | ReplyLost | E> => {
         let withheld = Option.none<N>();
-        const send = Effect.mapError(Effect.as(submit(visit.notAfter), task.done), (failure) => {
+        const send = Effect.mapError(Effect.map(submit(visit.notAfter), (sent): Schema.Json => ({ ...task.done, ...sent })), (failure) => {
           if (isLost(failure)) return failure;
           withheld = Option.some(failure);
           return new CallRefused({ operation: visit.operation });
