@@ -1,5 +1,5 @@
 import { Result } from "effect";
-import { hostileSlotValues, routeOf } from "./route.ts";
+import { hostileSlotValues, isOdd, routeOf } from "./route.ts";
 import type { Json } from "./source.ts";
 import { type InputOperand, type InputSlot, isObject, type JsonObject, mapKeyOf, type QueryEntry, type TupleValue } from "./values.ts";
 
@@ -24,7 +24,8 @@ export const pathIssueOf = (origin: string | undefined, template: string): strin
   if (origin === undefined) return undefined;
   const [neutral, ...hostile] = ["slot", ...hostileSlotValues].map((value) => routeOf(origin, template, () => value));
   if ([neutral, ...hostile].some((route) => route !== undefined && Result.isFailure(route) && route.failure.reason === "foreignOrigin")) return "the route template resolves outside the declared origin";
-  return neutral === undefined || Result.isFailure(neutral) ? "the route template does not resolve against the declared origin" : undefined;
+  if (neutral === undefined || Result.isFailure(neutral)) return "the route template does not resolve against the declared origin";
+  return template.split("/").some(isOdd) ? "the route template holds no semicolon, control character, encoded dot segment or broken escape" : undefined;
 };
 
 const templatesIn = (value: TupleValue, path: Path): ReadonlyArray<readonly [Path, string]> => {

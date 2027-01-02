@@ -1,5 +1,5 @@
-import { Result } from "effect";
 import { changingIn, normalizeOrigin, type RecipeDocument } from "./document.ts";
+import { decoded, servedIn } from "./route.ts";
 
 type Limits = RecipeDocument["limits"];
 
@@ -24,18 +24,16 @@ const chargesIn = ({ operations, pages = {}, presses = {} }: RecipeDocument) => 
 
 type Charged = ReturnType<typeof chargesIn>[number];
 
-const decoded = (text: string) => Result.getOrElse(Result.try(() => decodeURIComponent(text)), () => text);
-
-const spelledIn = (path: string) => path.replace(/\/$/u, "").split("/").map((segment) => (segment.includes("{") ? undefined : decoded(segment)));
-
 const slot = "\0";
 
-const servedIn = (path: string) =>
-  path
-    .replaceAll(/\{[^{}]*\}/gu, slot)
-    .split("/")
-    .flatMap((segment) => decoded(segment).split(/[\\/]/u))
-    .map((segment) => segment.replace(/;.*$/su, "").toLowerCase())
+const slotted = (path: string) => path.replaceAll(/\{[^{}]*\}/gu, slot).split("/");
+
+const spelledIn = (path: string) => slotted(path.replace(/\/$/u, "")).map((segment) => decoded(segment) ?? segment);
+
+const reachedBy = (path: string) =>
+  slotted(path)
+    .flatMap(servedIn)
+    .map((segment) => segment.toLowerCase())
     .filter((segment) => segment !== "")
     .map((segment) => (segment.includes(slot) ? undefined : segment));
 
@@ -48,7 +46,7 @@ const fits = ([, origin, path]: ChangingRequest, [, otherOrigin, otherPath]: Cha
   return (normalizeOrigin(origin) ?? origin) === (normalizeOrigin(otherOrigin) ?? otherOrigin) && segments.length === others.length && segments.every((segment, index) => areAlike(segment, others[index]));
 };
 
-const meets = (one: ChangingRequest, other: ChangingRequest) => fits(one, other, servedIn, (segment, met) => segment === undefined || met === undefined || segment === met);
+const meets = (one: ChangingRequest, other: ChangingRequest) => fits(one, other, reachedBy, (segment, met) => segment === undefined || met === undefined || segment === met);
 
 const opens = ([kind]: ChangingRequest) => kind === "GET" || kind === "page";
 

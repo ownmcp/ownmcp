@@ -9,7 +9,13 @@ import { Schema } from 'effect';
 import { YieldableError } from 'effect/Cause';
 
 // @public (undocumented)
+export const decoded: (text: string) => string | undefined;
+
+// @public (undocumented)
 export const hostileSlotValues: readonly ["/evil.example", "//evil.example", "https://evil.example", "..", "%2F", ""];
+
+// @public (undocumented)
+export const isOdd: (segment: string) => boolean;
 
 // @public (undocumented)
 export const routeOf: (origin: string, template: string, valueOf: (slot: string) => string) => Result.Result<URL, RouteRefused>;
@@ -17,6 +23,9 @@ export const routeOf: (origin: string, template: string, valueOf: (slot: string)
 // @public (undocumented)
 export class RouteRefused extends RouteRefused_base {
 }
+
+// @public (undocumented)
+export const servedIn: (segment: string) => string[];
 
 // (No @packageDocumentation comment for this package)
 

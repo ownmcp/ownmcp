@@ -420,6 +420,10 @@ describe("validateRecipe", () => {
     for (const path of ["//other.example/api/me", "/api\\me", "/api?x=1", "/api#x", "api/me"]) {
       expect({ path, reasons: reasonsAt(path) }).toEqual({ path, reasons: ["/operations/session/path the route template starts with exactly one / and holds no backslash, ? or #"] });
     }
+    for (const path of ["/api/x/..;/me", "/api/me;v=1", "/api/me%3Bv=1", "/api/x%2F..%2Fme", "/api/%2E%5Cme", "/api/me%ff", "/api/me%", "/api/me%00"]) {
+      expect({ path, reasons: reasonsAt(path) }).toEqual({ path, reasons: ["/operations/session/path the route template holds no semicolon, control character, encoded dot segment or broken escape"] });
+    }
+    expect(reasonsAt("/api/me%2Fprofile%20v1.2")).toEqual([]);
     expect(reasonsAt("/\t/other.example/api/me")).toEqual(["/operations/session/path the route template resolves outside the declared origin"]);
     expect(reasonsAt("/\t/[")).toEqual(["/operations/session/path the route template does not resolve against the declared origin"]);
     expect(reasonsAt("/api/me/{id}")).toEqual(["/operations/session/path the placeholder {id} names no declared slot"]);

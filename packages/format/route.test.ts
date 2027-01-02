@@ -23,6 +23,9 @@ describe("routeOf", () => {
     expect(routed("/api/{id}", "..")).toBe("dotSegment");
     expect(routed("/api/{id}", ".")).toBe("dotSegment");
     expect(routed("/api/{id}/x", "")).toBe("emptySegment");
+    for (const value of ["x/../receipts", "..\\receipts", "./receipts"]) expect(routed("/api/{id}", value)).toBe("dotSegment");
+    expect(routed("/api/x%2F{id}", "..")).toBe("dotSegment");
+    expect(routed("/api/{id}", "a..b/c")).toBe("https://site.example/api/a..b%2Fc");
   });
 
   test("refuses a value that is not well-formed text", () => {
@@ -31,7 +34,7 @@ describe("routeOf", () => {
 
   test("refuses a URL whose parsed path differs from the built path", () => {
     expect(routed("/\t/{id}@site.example/x", "alice")).toBe("reinterpreted");
-    expect(routed("/api/%2e{id}/messages", ".")).toBe("reinterpreted");
+    expect(routed("/api/%2e{id}/messages", ".")).toBe("dotSegment");
     expect(routed("/api/%2e{id}/messages", "x")).toBe("https://site.example/api/%2ex/messages");
   });
 

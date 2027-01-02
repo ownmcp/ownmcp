@@ -109,12 +109,22 @@ test("a new request that can change something may always count as a change withi
   expect({ usual: adding(change), wide: adding(wide), lowered: adding(wide, change) }).toEqual({ usual: [], wide: ["changes"], lowered: [] });
 });
 
+test("fixed text beside a placeholder belongs to the address, so a request pays what the public one with the same text costs", () => {
+  const read = operationOf("readReceipt");
+  const than: RecipeDocument = {
+    ...released,
+    limits: { ...limits, classes: { ...limits.classes, badges: { window: "utcDay", recommended: 3, maximum: 3 } } },
+    operations: { session, plain: { ...read, path: "/api/{id}", class: "read" }, badge: { ...read, path: "/api/badge-{id}", class: "badges" } },
+  };
+  const why = (path: string, name: string) => limitsAbove({ ...than, operations: { added: { ...read, path, class: name } } }, than).map((found) => found.why);
+  expect({ cheap: why("/api/badge-{number}", "read"), paid: why("/api/badge-{number}", "badges"), plain: why("/api/{number}", "read") }).toEqual({ cheap: ["more"], paid: [], plain: [] });
+});
+
 test.each([
   ["an empty segment", "/api//receipts/{id}"],
   ["an encoded slash", "/api%2Freceipts/{id}"],
   ["an encoded backslash", "/api%5Creceipts/{id}"],
   ["capital letters", "/api/Receipts/{id}"],
-  ["a parameter of a segment", "/api/receipts;v=1/{id}"],
   ["an encoded letter", "/api/%72eceipts/{id}"],
 ])("an address of the public version written with %s costs the same, and a switched off request stays the same one", (_, path) => {
   const read = operationOf("readReceipt");
