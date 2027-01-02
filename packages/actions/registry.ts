@@ -759,7 +759,7 @@ export const storageRenew = action("storage renew", {
 
 export const tailscaleShow = action("tailscale show", {
   description:
-    "Returns whether the private network address over Tailscale is switched on, its state, the next step for the owner with the command it names, the address once it is ready, and the last observation of OwnMCP with its time. unmeasured stands for a system on which this version does not offer the address. withdrawal_unverified stands for a forward of Tailscale Serve that may still be there. captive is unchecked before the first observation, and unknown after it. The answer starts no program and opens no connection.",
+    "Returns whether the private network address over Tailscale is switched on, a warning while on, its state, the next step for the owner with the command it names, the address once it is ready, and the last observation of OwnMCP with its time. unmeasured stands for a system on which this version does not offer the address. withdrawal_unverified stands for a forward of Tailscale Serve that may still be there. captive is unchecked before the first observation, and unknown after it. The answer starts no program and opens no connection.",
   effect: "read",
   audience: "owner",
   mcp: "none",

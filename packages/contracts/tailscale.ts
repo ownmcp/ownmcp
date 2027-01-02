@@ -35,6 +35,8 @@ const deviceWords = {
   win32: { device: "this device", ends: "OwnMCP ends them as soon as it can read its key from Credential Manager.", opens: "OwnMCP tries again by itself." },
 } as const;
 
+export const reachOn = (system: keyof typeof deviceWords) => `While this is on, anyone with a user account on ${deviceWords[system].device} can also reach your connected accounts.`;
+
 export const nextStepsOn = (system: keyof typeof deviceWords): { readonly [S in RouteState]: string | null } => {
   const { device, ends, opens } = deviceWords[system];
   return {
@@ -93,6 +95,7 @@ export type RouteChange = typeof RouteChange.Type;
 
 export const RouteShown = Schema.Struct({
   on: Schema.Boolean,
+  warning: Schema.optionalKey(Schema.String),
   state: RouteState,
   next: Schema.optionalKey(Schema.String),
   command: Schema.optionalKey(Schema.String),

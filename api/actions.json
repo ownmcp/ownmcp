@@ -17169,6 +17169,9 @@
           "on": {
             "type": "boolean"
           },
+          "warning": {
+            "type": "string"
+          },
           "state": {
             "type": "string",
             "enum": [
@@ -17316,6 +17319,9 @@
         "properties": {
           "on": {
             "type": "boolean"
+          },
+          "warning": {
+            "type": "string"
           },
           "state": {
             "type": "string",
