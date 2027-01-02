@@ -83,6 +83,7 @@ const readState = (state: State, check: Check): Result.Result<Read, ReadonlyArra
   const refused = [
     ...publishers.filter(({ id }, index) => publishers.findIndex((other) => other.id === id) !== index).map(({ id }) => refusal("PublisherRepeated", id, "two publishers have this id")),
     ...decoded.success.recipes.filter(({ publisher }) => !publishers.some(({ id }) => id === publisher)).map(({ id, publisher }) => refusal("PublisherUnknown", id, `publishers has no row for ${publisher}`)),
+    ...retired.filter(({ id }, index) => retired.findIndex((other) => other.id === id) !== index).map(({ id }) => refusal("RetirementRepeated", id, "two rows in retired have this id")),
     ...checked.flatMap((entry) => (Result.isFailure(entry) ? entry.failure : [])),
   ];
   if (refused.length > 0) return Result.fail(refused);
@@ -187,6 +188,8 @@ const spanOf = ({ id, from, through }: Withdrawal) => (isForGood({ from, through
 
 const quoted = (text: string) => `\`${oneLine(text, 1_000).replaceAll("`", "'")}\``;
 
+const successorsIn = (withdrawn: Registry["withdrawn"]) => new Map(withdrawn.flatMap(({ id, successor }) => (successor === undefined ? [] : [[id, successor] as const])));
+
 type Comparison = { readonly current: Read; readonly reviewed: Read | undefined; readonly served: Registry | undefined; readonly shown: Baseline; readonly baseline: Baseline; readonly against: Against };
 
 const summaryOf = ({ current, reviewed, served, shown, baseline, against }: Comparison) => {
@@ -243,10 +246,16 @@ const summaryOf = ({ current, reviewed, served, shown, baseline, against }: Comp
     const numbers = numbersOf(held);
     const first = left === undefined ? 0 : numbers.indexOf(left.repositoryId);
     const moves = movedFrom.slice(first).map(({ repositoryId, reason }, index) => `- ${id} ${version} moved from ${named(repositoryId)} to ${named(numbers[first + index + 1] ?? source.repositoryId)}. Reason: ${reason}`);
-    return moves.length > 0 || left === undefined || left.repository === source.repository ? moves : [`- ${id} ${version} moved from ${placeOf(left)} to ${placeOf(source)}. The repository has another name.`];
+    return left?.repositoryId === source.repositoryId && left.repository !== source.repository ? [...moves, `- ${id} ${version} moved from ${placeOf(left)} to ${placeOf(source)}. The repository has another name.`] : moves;
   });
   const publishers = current.publishers.filter(({ id }) => !earlier.publishers.includes(id)).map(({ id, name }) => `- ${id}, ${quoted(name)}`);
-  const succeeded = current.withdrawn.flatMap((ended) => (ended.successor === undefined || earlier.withdrawn.some((held) => sameJson(held, ended)) ? [] : [`- ${ended.id} ended, and ${ended.successor} goes on. Each person signs in again there.`]));
+  const [lastSuccessors, successors] = [successorsIn(earlier.withdrawn), successorsIn(current.withdrawn)];
+  const succeeded = [...new Set([...successors.keys(), ...lastSuccessors.keys()])].flatMap((id) => {
+    const [last, next] = [lastSuccessors.get(id), successors.get(id)];
+    if (last === next) return [];
+    if (next === undefined) return [`- ${id} ended, and ${last} no longer goes on for it. No other integration is named.`];
+    return [`- ${id} ended, and ${next} goes on${last === undefined ? "" : ` in place of ${last}`}. Each person signs in again there.`];
+  });
   const part = (title: string, lines: ReadonlyArray<string>) => (lines.length === 0 ? [] : ["", `### ${title}`, "", ...lines]);
   return [
     `## ${registryFile}`,
@@ -305,6 +314,9 @@ export const candidateOf = (state: State, previous: State | undefined, served: R
       .filter(({ entry }) => entry.version !== firstVersion && ![...(reviewed?.entries ?? []).map((held) => held.entry), ...(served?.recipes ?? [])].some(({ id }) => id === entry.id))
       .map(({ entry }) => refusal("FirstVersion", entry.id, `a new recipe starts at ${firstVersion}, and this one at ${entry.version}`)),
     ...(reviewed?.retired ?? []).filter(({ id }) => !isRetired(id)).map(({ id }) => refusal("RetirementMissing", id, "the reviewed row in retired is gone")),
+    ...(reviewed?.retired ?? []).flatMap(({ id, successor }) =>
+      successor !== undefined && going.has(successor) && current.retired.some((row) => row.id === id && row.successor === undefined) ? [refusal("SuccessorGone", id, `the reviewed row names ${successor}, which goes on`)] : [],
+    ),
     ...(reviewed?.withdrawn ?? []).filter((withdrawal) => !covers(withdrawn, withdrawal)).map((withdrawal) => refusal("WithdrawalMissing", withdrawal.id, `the withdrawal ${spanOf(withdrawal)} is gone`)),
     ...(served?.recipes ?? []).flatMap((entry) => {
       const after = successorOf(entry.id);

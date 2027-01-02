@@ -141,6 +141,23 @@ describe("a release against the last reviewed state", () => {
     expect({ kept: after("next-site"), renewed: after("last-site") }).toEqual({ kept: ["SuccessorUnknown"], renewed: [] });
   });
 
+  test("keeps the successor of a retired id while it goes on, and names every change of it", () => {
+    const before = ending(["next-site", "last-site"], [retiredRow(id, "next-site")]);
+    const changed = ending(["next-site", "last-site"], [retiredRow(id, "last-site")]);
+    const withdrawn = ending(["next-site", "last-site"], [retiredRow(id)], [whole("next-site")]);
+    const retired = ending(["last-site"], [retiredRow(id), retiredRow("next-site")]);
+    expect({
+      removed: reasonsOf(ending(["next-site", "last-site"], [retiredRow(id)]), before, undefined),
+      changed: reasonsOf(changed, before, undefined),
+      withdrawn: reasonsOf(withdrawn, before, undefined),
+      retired: reasonsOf(retired, before, undefined),
+      twice: reasonsOf(ending(["next-site", "last-site"], [retiredRow(id, "next-site"), retiredRow(id, "last-site")]), before, undefined),
+    }).toEqual({ removed: ["SuccessorGone"], changed: [], withdrawn: [], retired: [], twice: ["RetirementRepeated"] });
+    const told = (after: State) => (["reviewed", "served"] as const).map((against) => summaryOf(after, against === "reviewed" ? before : after, servedAs(before), against).match(/### Successors\n\n(.*)\n/u)?.[1]);
+    const [next, none] = [`- ${id} ended, and last-site goes on in place of next-site. Each person signs in again there.`, `- ${id} ended, and next-site no longer goes on for it. No other integration is named.`];
+    expect({ changed: told(changed), withdrawn: told(withdrawn), retired: told(retired), same: told(before) }).toEqual({ changed: [next, next], withdrawn: [none, none], retired: [none, none], same: [undefined, undefined] });
+  });
+
   test("keeps the entry of an id whose every version is withdrawn, so that its publisher and its repository stay", () => {
     const off = (entry: Entry = {}) => publishedBy(stateOf(recipeWith(), entry, [whole(id)]), [...publishers, another]);
     const gone = ending([], [], [whole(id)]);
@@ -174,6 +191,18 @@ describe("a release against the last reviewed state", () => {
       unnamed: reasonsOf(next([]), undefined, servedAs(reviewed)),
       withdrawn: reasonsOf(stateOf(recipeWith(), { version: "1.0.5", source: elsewhere(8) }, [withdrawal("1.0.3")]), undefined, servedAs(reviewed)),
     }).toEqual({ kept: [], again: [], dropped: ["MoveGone"], reworded: ["MoveGone"], replaced: ["MoveGone"], unnamed: ["SourceMoved"], withdrawn: ["SourceMoved"] });
+  });
+
+  test("names another name of a repository also after a move back to it", () => {
+    const back = (version: string, repository: string) => stateOf(version === "1.0.3" ? recipeWith() : described, { version, source: { ...source, repository }, movedFrom: moves(7, 8) });
+    const before = back("1.0.3", "ownmcp-integrations/fixture");
+    const lines = (["reviewed", "served"] as const).map((against) =>
+      summaryOf(back("1.0.4", "ownmcp-integrations/renamed"), before, servedAs(before), against)
+        .split("\n")
+        .filter((line) => line.endsWith("The repository has another name.")),
+    );
+    const named = `- ${id} 1.0.4 moved from ownmcp-integrations/fixture (7) to ownmcp-integrations/renamed (7). The repository has another name.`;
+    expect({ lines, same: summaryOf(before, before, servedAs(before), "served").includes("another name") }).toEqual({ lines: [[named], [named]], same: false });
   });
 
   test("shows the person who signs each new publisher, move and successor since the served release, whatever was merged after it", () => {
