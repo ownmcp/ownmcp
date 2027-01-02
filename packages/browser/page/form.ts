@@ -4,6 +4,7 @@ import type { Found, Root, Sight } from "./sight.ts";
 interface Control extends Found {
   readonly localName: string;
   readonly type: string;
+  readonly id: string;
   readonly name: string;
   readonly checked?: boolean;
   readonly required: boolean;
@@ -46,7 +47,7 @@ export type CodeSeen = {
   readonly label: string;
   readonly labels: ReadonlyArray<string>;
   readonly value: string;
-  readonly isShown: boolean;
+  readonly shown: string;
 };
 
 export type FormSeen = {
@@ -141,8 +142,8 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
     const all = ([...form.querySelectorAll(fields)] as unknown as ReadonlyArray<Control>).filter((control) => !buttons.has(control.type) && (!isOff(control) || (isShown(control) && isFilled(control))));
     const shownOnes = all.filter(isShown);
     const submits = seenIn(form, dialog.submit);
-    const outerOnes = new Set(submits.flatMap((submit) => [...((submit as Control).form?.elements ?? [])]).filter((control) => !form.contains(control) && control.matches?.(fields) === true && !buttons.has(control.type) && !isOff(control)));
-    const unseenOnes = [...all.filter((control) => control.type !== "file" && !isShown(control)), ...outerOnes];
+    const outerOnes = [...new Set(submits.flatMap((submit) => [...((submit as Control).form?.elements ?? [])]).filter((control) => !form.contains(control) && control.matches?.(fields) === true && !isOff(control)))];
+    const unseenOnes = [...all.filter((control) => control.type !== "file" && !isShown(control)), ...outerOnes.filter(({ type }) => !buttons.has(type))];
     const questionOf = (control: Control) => closest(control, dialog.question);
 
     const grouped = (controls: ReadonlyArray<Control>) => {
@@ -207,11 +208,12 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
       const text = part === undefined ? "" : collapsed(wordsIn(part as Found & Written, isPassed));
       return /[\p{L}\p{N}]/u.test(text) ? text : "";
     };
+    const labelOf = ({ text }: Title) => text.replace(/\s*\*+$/u, "");
     const fieldOf = (group: Group): FieldSeen => {
       const title = titleOf(group);
       const kind = kindOf(group);
       const [control] = group.members;
-      const seen = { label: title.text.replace(/\s*\*+$/u, ""), required: isNeeded(group) || title.isStarred };
+      const seen = { label: labelOf(title), required: isNeeded(group) || title.isStarred };
       const valued = (value: string) => (value === "" ? {} : { value });
       if (control === undefined || kind === "unknown") return { ...seen, kind: "unknown" };
       if (kind === "list") {
@@ -239,7 +241,12 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
       if (!isSeen(control) && (control.required || attribute(control, "aria-required") === "true")) return true;
       return !holdsField(questionOf(control)) && (isSeen(control) || isSpokenOf(control));
     };
-    const isUnanswerable = (question: Found) => isSeen(question) && !holdsField(question) && [...question.querySelectorAll(`${fields}, button, [role="button"]`)].length > 0;
+    const isCode = (element: Found) => (element as Control).localName === "input" && (element as Control).type === "hidden";
+    const isUnanswerable = (question: Found) => {
+      if (!isSeen(question) || holdsField(question)) return false;
+      const parts = [...question.querySelectorAll(`${fields}, button, [role="button"]`)];
+      return parts.some((part) => !isCode(part)) || (parts.length > 0 && textOf(question) !== "" && !parts.some((part) => isFilled(part as Control)));
+    };
     const isForeign = (element: Found) => isSeen(element) && !all.some((control) => element.contains(control) || control.contains(element));
     const chosenLists = (root: Pick<Root, "querySelectorAll">) => [...root.querySelectorAll(`[role="listbox"]`)].filter((list) => [...list.querySelectorAll(`[role="option"][aria-selected="true"], [role="option"][aria-checked="true"]`)].length > 0);
     const offered = all.flatMap((control) => [control, closest(control, `[role="combobox"]`)].flatMap((part) => ["aria-controls", "aria-owns"].flatMap((name) => pointed(part, name))));
@@ -253,17 +260,19 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
     const isOwnField = (element: Control) => element.localName.includes("-") && !isOwnButton(element) && isPresent(element) && (attribute(element, "name") !== "" || !all.some((control) => element.contains(control)));
     const isInnerField = (control: Control, host: Found | undefined) => !buttons.has(control.type) && isPresent(host) && (isFilled(control) || control.checkVisibility());
     const codes = () => {
-      const hidden = ([...form.querySelectorAll(`input[type="hidden"]`)] as unknown as ReadonlyArray<Control>).filter((control) => !isOff(control) && questionOf(control) !== undefined);
+      const hidden = [...([...form.querySelectorAll(fields)] as unknown as ReadonlyArray<Control>).filter((control) => !isOff(control)), ...outerOnes].filter((control) => isCode(control) && questionOf(control) !== undefined);
+      const nameOf = ({ name, id }: Control) => [name, id, "hidden"].find((text) => text !== "") ?? "";
       return hidden.flatMap((control, index) => {
         const question = questionOf(control);
-        const isShown = isPresent(question);
         const value = control.value.trim();
         if (/^(?:0|no|off|false)$/iu.test(value) && all.some((one) => one.type === "checkbox" && one.name !== "" && one.name === control.name && questionOf(one) === question)) return [];
-        const before = hidden.slice(0, index).filter(({ name }) => name === control.name);
+        const name = nameOf(control);
+        const before = hidden.slice(0, index).filter((one) => nameOf(one) === name);
         const inQuestion = before.filter((one) => questionOf(one) === question).length;
         const labels = groups.filter((group) => group.question === question).map((group) => fieldOf(group).label);
-        const name = control.name === "" ? "hidden" : control.name;
-        return { key: `${control.name} ${before.length}`, name, label: `${labels[0] ?? ""}: ${name}${inQuestion === 0 ? "" : ` ${inQuestion + 1}`}`, labels, value, isShown };
+        const unseen = unseenGroups.find((group) => question !== undefined && group.question === question && isShownBy(question, group));
+        const title = labels[0] ?? labelOf(titleOf(unseen ?? { type: control.type, place: question, question, members: [control] }));
+        return { key: `${name} ${before.length}`, name, label: `${title === "" ? "" : `${title}: `}${name}${inQuestion === 0 ? "" : ` ${inQuestion + 1}`}`, labels, value, shown: value };
       });
     };
     const ticks = ([...form.querySelectorAll(`input[type="checkbox"]`)] as unknown as ReadonlyArray<Control>).filter(isBox).flatMap((control) => [...within(control), ...handlesOf(control)]);

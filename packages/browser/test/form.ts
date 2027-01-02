@@ -400,8 +400,7 @@ describe("a form of another make", () => {
     ["a box that nobody sees inside a part of its own", `${name}<own-box>Share my profile</own-box>${own("own-box", `<label><input type="checkbox" checked style="opacity:0"><slot></slot></label>`)}`],
     ["a field that the site makes itself", `<form>${name}<own-stars></own-stars></form>${own("own-stars", "&#9733;&#9733;&#9733;", { mode: "closed", isInForm: true })}`],
     ["a drawn list with a picked entry", `${name}<p>Language</p><ul role="listbox"><li role="option" aria-selected="true">Skerric</li></ul>`],
-    ["a hidden value in a question that nobody sees", `${name}<div data-question hidden><p>Citizenship</p><input aria-label="Citizenship"><input type="hidden" name="citizenship" value="de"></div>`],
-    ["a hidden value beside its box to follow alone", inQuestion("Alerts", `<div role="checkbox" aria-label="Follow the harbour office"><input type="checkbox" id="f"></div><input type="hidden" name="share" value="yes">`)],
+    ["a drawn switch over an empty hidden field", name + inQuestion("Share my profile", `<span>Off</span><input type="hidden" name="share">`)],
     ["picked entries under a field that filters them", name + inQuestion("Skills", `<input role="combobox" aria-controls="skills"><ul id="skills" role="listbox" aria-multiselectable="true"><li role="option" aria-selected="true">Welding</li></ul>`)],
     ["a box that floats inside a part of its own", inForm("own-box", share("float:left"))],
     ["a box that floats inside a closed part of its own", inForm("own-box", share("float:left"), { mode: "closed" })],
@@ -429,6 +428,8 @@ describe("a form of another make", () => {
     expect(await shownForm(fields, reads)).toEqual({ label: "changed", fields: [], sent: [] });
   }, 60_000);
 
+  const row = (attributes: string, value = "careers") => `<div data-question ${attributes}><input type="hidden" id="h" name="input_6" value="${value}"></div>`;
+
   const box = `<label><input type="checkbox" id="m" name="mail" value="1" checked> Mail me</label>`;
 
   test.each([
@@ -440,14 +441,42 @@ describe("a form of another make", () => {
     ["two entries with the name of their field", inQuestion("Skills", `<span>Welding</span><input type="hidden" id="a" name="skills[]" value="w"><span>Rigging</span><input type="hidden" id="b" name="skills[]" value="r"><input id="s" name="skills[]">`), {}, [["Skills: skills[]", "w"], ["Skills: skills[] 2", "r"]], "?a=w&b=r&s="],
     ["a switch beside a box with its value", inQuestion("Alerts", `${box}<div>Share my profile <input type="hidden" id="h" name="share" value="1"></div>`), { "Mail me": "yes" }, [["Mail me: share", "1"]], "?m=1&h=1"],
     ["a value with the name of its box", inQuestion("Alerts", `${box}<input type="hidden" id="h" name="mail" value="weekly">`), { "Mail me": "yes" }, [["Mail me: mail", "weekly"]], "?m=1&h=weekly"],
+    ["a row that nobody sees", name + row("hidden"), {}, [["input_6", "careers"]], "?n=&h=careers"],
+    ["an empty row with room around it", name + row(`style="padding:10px"`), {}, [["input_6", "careers"]], "?n=&h=careers"],
+    ["a row with the name of a field", `<label>Input_6<input id="n"></label>${row("hidden")}`, {}, [["input_6 2", "careers"]], "?n=&h=careers"],
+    ["a question that nobody sees", `${name}<div data-question hidden><p>Visa *</p><input id="v" aria-label="Visa"><input type="hidden" id="h" name="visa_id" value="3"></div>`, {}, [["Visa: visa_id", "3"]], "?n=&v=&h=3"],
+    ["a question whose one box is the box to follow", inQuestion("Alerts", `<div role="checkbox" aria-label="Follow the harbour office"><input type="checkbox" id="f"></div><input type="hidden" id="h" name="share" value="yes">`), {}, [["Alerts: share", "yes"]], "?h=yes"],
+    ["a question of its form outside the dialog", `<form id="apply">${name}</form><script>addEventListener("DOMContentLoaded", () => {
+  document.querySelector(".submit").setAttribute("form", "apply");
+  document.querySelector(".submit").type = "button";
+  document.body.insertAdjacentHTML("beforeend", '<div data-question><p>Partners</p><input type="hidden" form="apply" name="share" value="yes"></div>');
+});</script>`, {}, [["Partners: share", "yes"]], "?n="],
   ] as const)("is sent with a hidden value in a question once it is named: %s", async (_, fields, answers, codes, search) => {
     const hidden = codes.map(([label, value]) => ({ label, kind: "choice", required: false, value, options: [value] }) as const);
     const read = await shownForm(fields, reads);
-    expect([read.label, read.fields.filter(({ label }) => label.includes(": "))]).toEqual(["done", hidden]);
+    expect([read.label, read.fields.filter(({ options }) => options?.length === 1)]).toEqual(["done", hidden]);
     const unnamed = await shownForm(fields, applies, { answers });
     expect([unnamed.label, unnamed.fields.filter(({ problem }) => problem !== undefined), unnamed.sent]).toEqual(["needs_answers", hidden.map((field) => ({ ...field, problem: "not_named" as const })), []]);
     expect(await shownForm(fields, applies, { answers: { ...answers, ...Object.fromEntries(codes) } })).toEqual({ label: "done", fields: [], sent: [search] });
   }, 90_000);
+
+  test("gives a row that nobody sees no name in the answer while it is empty", async () => {
+    expect(await shownForm(name + row("hidden", ""), applies, { answers: { Name: "Ada" } })).toEqual({ label: "done", fields: [], sent: ["?n=Ada&h="] });
+  }, 60_000);
+
+  test("names a value that an answer writes into a row that nobody sees, and is sent once the call names it", async () => {
+    const fields = `<label>Country<input id="c" oninput="document.querySelector('#h').value = 'EU'"></label>${row("hidden", "")}`;
+    const region = { label: "input_6", kind: "choice", required: false, value: "EU", options: ["EU"] } as const;
+    const country = { label: "Country", kind: "text", required: false, value: "Norway" } as const;
+    expect(await shownForm(fields, applies, { answers: { Country: "Norway" } })).toEqual({ label: "needs_answers", fields: [country, { ...region, problem: "not_named" }], sent: [] });
+    expect(await shownForm(fields, applies, { answers: { Country: "Norway", input_6: "US" } })).toEqual({ label: "needs_answers", fields: [country, { ...region, problem: "unknown_option" }], sent: [] });
+    expect(await shownForm(fields, applies, { answers: { Country: "Norway", input_6: "EU" } })).toEqual({ label: "done", fields: [], sent: ["?c=Norway&h=EU"] });
+  }, 90_000);
+
+  test.each([["name"], ["id"]])("names a key in a question without its value if only its %s says so", async (attribute) => {
+    const seen = await shownForm(inQuestion("City", `<input><input type="hidden" ${attribute}="csrf_token" value="b7f2b7f2b7f2b7f2">`), reads);
+    expect(seen.fields.at(-1)).toEqual({ label: "City: csrf_token", kind: "choice", required: false, value: "[redacted:name]", options: ["[redacted:name]"] });
+  }, 60_000);
 
   test.each(["csrf", "_xsrf", "SAMLResponse", "answers[0][api_key]", "old_password"])("names the key %s in a question without its value", async (key) => {
     const seen = await shownForm(inQuestion("City", `<input><input type="hidden" name="${key}" value="&quot;b7f2&quot;">`), reads);
@@ -455,18 +484,23 @@ describe("a form of another make", () => {
   }, 60_000);
 
   const keyed = (id: string, value: string, more = "") => inQuestion("City", `<input id="c" oninput="${more}"><input type="hidden" id="${id}" name="${id}" value="${value}">`);
-  const turns = `this.dataset.turn = Number(this.dataset.turn ?? 0) + 1; document.querySelector('#csrf').value = 'key' + this.dataset.turn`;
+  const rekeyed = { label: "City: session_id", kind: "choice", required: false, value: "[redacted:name]", options: ["[redacted:name]"] } as const;
 
-  test("is sent if its site changes a key with an answer to another question and during the handover", async () => {
-    const other = `<label>Name<input id="n" oninput="document.querySelector('#csrf').value = 'named'"></label>`;
-    const seen = await shownForm(keyed("csrf", "b7f2", turns) + other, applies, { answers: { City: "Oslo", "City: csrf": "[redacted:name]", Name: "Ada" } }, { handOver: (submit, targetId) => Effect.andThen(inPage(targetId, `document.querySelector("#csrf").value = "late"`), submit(late())) });
-    expect(seen).toEqual({ label: "done", fields: [], sent: ["?c=Oslo&csrf=late&n=Ada"] });
+  test.each([["leaves out", {}], ["names", { "City: session_id": "[redacted:name]" }]])("is sent if its own answer changes a key that the call %s, and says so", async (_, named) => {
+    const seen = await shownForm(keyed("session_id", "workshop-a", "document.querySelector('#session_id').value = 'workshop-b'"), applies, { answers: { City: "Oslo", ...named } });
+    expect(seen).toEqual({ label: "done", fields: [rekeyed], sent: ["?c=Oslo&session_id=workshop-b"] });
+  }, 60_000);
+
+  test("is never sent if its site changes a key during the handover", async () => {
+    const seen = await shownForm(keyed("session_id", "workshop-a"), applies, { answers: { City: "Oslo", "City: session_id": "[redacted:name]" } }, { handOver: (submit, targetId) => Effect.andThen(inPage(targetId, `document.querySelector("#session_id").value = "workshop-b"`), submit(late())) });
+    expect(seen).toEqual({ label: "changed", fields: [], sent: [] });
   }, 60_000);
 
   const token = "form_token";
   const spoils = (script: string) => `<label>Name<input id="n" oninput="${script}"></label>`;
 
   test.each([
+    ["is another one", keyed(token, "abcdefghij") + spoils(`document.querySelector('#${token}').value = 'jihgfedcba'`)],
     ["is a key no more", keyed(token, "abcdefghij") + spoils(`document.querySelector('#${token}').value = 'weekly'`)],
     ["is gone", keyed(token, "abcdefghij") + spoils(`document.querySelector('#${token}')?.remove()`)],
     ["is gone a moment", keyed(token, "abcdefghij") + spoils(`setTimeout(() => document.querySelector('#${token}')?.remove(), 800)`)],
@@ -550,8 +584,13 @@ describe("a form of another make", () => {
     ["into a field that it adds", coded(`document.querySelector('#c').insertAdjacentHTML('afterend', '<input type=hidden id=code value=7>')`).replace(`<input type="hidden" id="code" name="city">`, ""), city, "?c=Oslo&code=7"],
     ["beside another question", coded(writes(7), name), { ...city, Name: "Ada" }, "?c=Oslo&code=7&n=Ada"],
   ])("is sent with a hidden code that its own answer writes %s", async (_, fields, sent, search) => {
-    const label = fields.includes(`name="city"`) ? "City: city" : "City: hidden";
+    const label = fields.includes(`name="city"`) ? "City: city" : "City: code";
     expect(await shownForm(fields, applies, { answers: sent }, { routes: { "/check": after(300, () => ({ body: "" })) } })).toEqual({ label: "done", fields: [{ label, kind: "choice", required: false, value: "7", options: ["7"] }], sent: [search] });
+  }, 60_000);
+
+  test("leaves out a hidden code that its own answer writes while another answer is missing", async () => {
+    const seen = await shownForm(coded(writes(7), `<label>Email *<input id="e"></label>`), applies, { answers: city });
+    expect([seen.label, seen.fields.map(({ label, problem }) => [label, problem]), seen.sent]).toEqual(["needs_answers", [["City", undefined], ["Email", "missing"]], []]);
   }, 60_000);
 
   test("is never sent with a hidden code that was there before its answer and stays", async () => {
@@ -656,6 +695,11 @@ describe("a form of another make", () => {
   test.each([["keeps", "done", "", ["?c=Oslo&code=7&l=1"]], ["changes", "changed", writes(9), []]])("that %s the hidden code of a step that it hides ends as %s", async (_, label, more, sent) => {
     const seen = await shownForm(steps(more, coded(writes(7))), applies, { answers: { ...city, Level: "One" } });
     expect([seen.label, seen.sent]).toEqual([label, sent]);
+  }, 60_000);
+
+  test("names the value of a row that nobody sees once, at its last step", async () => {
+    const seen = await shownForm(steps("", name + row("hidden")), applies, { answers: { Name: "Ada", Level: "One" } });
+    expect([seen.label, seen.fields.map(({ label, problem }) => [label, problem]), seen.sent]).toEqual(["needs_answers", [["Name", undefined], ["Level", undefined], ["input_6", "not_named"]], []]);
   }, 60_000);
 
   test("is never sent if two buttons submit it", async () => {
