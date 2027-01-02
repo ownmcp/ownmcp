@@ -18,6 +18,9 @@ export const askedSections: (input2: SectionsTask, input: JsonObject) => Readonl
 export const hasNextPage: (input: Pick<PageOperation, "page" | "paging">, read: PageRead) => boolean;
 
 // @public (undocumented)
+export const linkAddress: (link: string, origin: string, input: JsonObject) => Result.Result<string, BuildFailure>;
+
+// @public (undocumented)
 export const pageAnswer: (input: CompiledPage, task: Pick<PageTask, "region" | "lookup">, seen: ReadSeen, address: string, continuation: string | undefined) => {
     continuation?: string;
     fields?: {

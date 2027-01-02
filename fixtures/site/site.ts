@@ -11,7 +11,9 @@ import { type Entry, type Feed, makeFeed } from "./feed.ts";
 import { type Gateway, makeGateway } from "./gateway.ts";
 import { picturePage } from "./pictures.ts";
 import type { Ports } from "./ports.ts";
-import { reading, refusedByNode } from "./reading.ts";
+import { type Applying, makeApplying } from "./applying.ts";
+import { type Changing, makeChanging } from "./changing.ts";
+import { arrived, reading, refusedByNode } from "./reading.ts";
 import { isRetryAfterForm, retryAfter } from "./retry-after.ts";
 import { isHandshake, openSocket, refuse } from "./socket.ts";
 import {
@@ -51,6 +53,8 @@ export { botTokens, gatewayEvent } from "./gateway.ts";
 export { streamEvent } from "./stream.ts";
 export { siteVersion, versionHeader } from "./strict.ts";
 export { type Card, entries, type Entry, type Link } from "./entries.ts";
+export type { Application, Applied } from "./applying.ts";
+export type { Call, CallCounts, Changed, Delivered, Relation, Turn } from "./changing.ts";
 export { type WayToLeave, waysToLeave } from "./reading.ts";
 export type { AccountId, Arrival, Counts, HeldOperation, Hold, LimitForm, Message, Operation, OriginName, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
 export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry-after.ts";
@@ -115,6 +119,8 @@ export class FixtureSite extends Context.Service<
     readonly stop: Effect.Effect<void>;
     readonly start: Effect.Effect<void>;
     readonly messages: (account: AccountId, conversationId: string) => Effect.Effect<readonly Message[]>;
+    readonly applied: Applying["applied"];
+    readonly changing: Changing["directions"];
     readonly live: Feed["directions"] & Gateway["directions"];
   }
 >()("@ownmcp.dev/fixture-site/FixtureSite") {}
@@ -493,11 +499,15 @@ const strictly = HttpRouter.middleware(
   { global: true },
 );
 
-const routes = (state: State, csrf: CsrfOptions, strict: boolean, secondOrigin: string, signedOutLeaves: () => boolean) =>
+const routes = (state: State, csrf: CsrfOptions, strict: boolean, applying: Applying, secondOrigin: string, signedOutLeaves: () => boolean) =>
   HttpRouter.addAll([
     HttpRouter.route("GET", "/", counted(state, "page", (request) =>
       signedOutLeaves() ? Effect.map(state.session(request.cookies[sessionCookie]), (session) => (Option.isSome(session) ? startPage : HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 302 }))) : Effect.succeed(startPage),
     )),
+    HttpRouter.route("*", "/applying/*", (request) => {
+      const url = located(request);
+      return Effect.andThen(arrived(state, "origin", request.method, url, request.headers), Effect.map(applying.answer({ at: "origin", method: request.method, url, body: Effect.orDie(request.text) }, secondOrigin), ({ response }) => response));
+    }),
     HttpRouter.route("*", "/reading/*", reading(state, "origin", secondOrigin)),
     HttpRouter.route("GET", "/en/docs", guidePage("OwnMCP docs", "local", "local.md")),
     HttpRouter.route("GET", "/en/docs/leave", guidePage("Leave OwnMCP", "client", "leave-client.md")),
@@ -716,7 +726,7 @@ const secondOriginRoutes = (state: State) =>
     HttpRouter.route("*", "/*", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), HttpServerResponse.text("second origin"))),
   ]);
 
-type TransportReply = { readonly response: globalThis.Response; readonly drop: boolean };
+type TransportReply = { readonly response: globalThis.Response; readonly drop: boolean | "after-a-byte" };
 
 const kept = (response: Answer): TransportReply => ({ response: HttpServerResponse.toWeb(response), drop: false });
 
@@ -785,6 +795,8 @@ interface Live {
   readonly feed: Feed;
   readonly gateway: Gateway;
   readonly secondOrigin: string;
+  readonly changing: Changing;
+  readonly applying: Applying;
 }
 
 const liveAccount = (state: State, { feed, secondOrigin }: Live, route: "events" | "socket", request: IncomingMessage, open: (account: AccountId, entry: Extract<Entry, { readonly _tag: "Open" }>) => void) =>
@@ -812,6 +824,14 @@ const pathOf = (request: IncomingMessage) => new URL(request.url ?? "/", `http:/
 const liveRequest = (state: State, live: Live, request: IncomingMessage, response: ServerResponse) => {
   const path = pathOf(request);
   if (path.startsWith("/reading/")) return refusedByNode(state, request, response);
+  if (path.startsWith("/applying/")) {
+    const [url, method] = [new URL(request.url ?? "/", `http://${hostname}`), request.method ?? ""];
+    return Effect.andThen(
+      arrived(state, "transport", method, url, request.headers),
+      Effect.map(live.applying.answer({ at: "transport", method, url, body: requestText(request) }, live.secondOrigin), ({ response, isLost }): TransportReply => ({ ...kept(response), drop: isLost ? "after-a-byte" : false })),
+    );
+  }
+  if (path.startsWith("/changing/")) return Effect.andThen(arrived(state, "transport", request.method ?? "", new URL(request.url ?? "/", `http://${hostname}`), request.headers), live.changing.answer(request, csrfHeader));
   if (request.method !== "GET") return undefined;
   if (path === "/api/events") return liveAccount(state, live, "events", request, (account, entry) => openStream(live.feed, account, entry, request, response));
   return path === "/api/socket" || path === "/gateway" ? Effect.succeed(kept(failure(426, "upgrade").pipe(HttpServerResponse.setHeader("upgrade", "websocket")))) : undefined;
@@ -826,6 +846,10 @@ const liveUpgrade = (state: State, live: Live, request: IncomingMessage, socket:
 };
 
 const deliver = async (reply: TransportReply, response: ServerResponse) => {
+  if (reply.drop === "after-a-byte") {
+    response.socket?.end("H");
+    return;
+  }
   if (reply.drop) {
     response.destroy();
     return;
@@ -921,15 +945,17 @@ export const make = (options: SiteOptions = {}) =>
     const secondOrigin = yield* serveOn(secondOriginRoutes(state), bunServer(0));
     const feed = yield* makeFeed;
     const gateway = makeGateway(feed);
+    const changing = makeChanging(state);
+    const applying = makeApplying(state);
     const scope = yield* Effect.scope;
     const pages = () => {
-      const own = routes(state, csrf, strict, secondOrigin, () => signedOutLeaves);
+      const own = routes(state, csrf, strict, applying, secondOrigin, () => signedOutLeaves);
       return strict ? Layer.merge(own, strictly) : own;
     };
     const servedAt = (at: Ports) =>
       Effect.gen(function* () {
         const open = yield* Scope.fork(scope);
-        const origins = yield* Effect.all({ origin: serveOn(pages(), bunServer(at.origin)), transportOrigin: serveTransport(state, csrf, strict, { feed, gateway, secondOrigin }, at.transport) }).pipe(Scope.provide(open));
+        const origins = yield* Effect.all({ origin: serveOn(pages(), bunServer(at.origin)), transportOrigin: serveTransport(state, csrf, strict, { feed, gateway, secondOrigin, changing, applying }, at.transport) }).pipe(Scope.provide(open));
         return { ...origins, stop: Scope.close(open, Exit.void) };
       });
     const serveSecure = Effect.gen(function* () {
@@ -968,6 +994,8 @@ export const make = (options: SiteOptions = {}) =>
       stop: Effect.suspend(() => served.stop),
       start: Effect.orDie(Effect.map(servedAt({ origin: portOf(origin), transport: portOf(transportOrigin) }), (next) => void (served = next))),
       messages: state.messages,
+      applied: applying.applied,
+      changing: changing.directions,
       live: { ...feed.directions, ...gateway.directions },
     });
   });

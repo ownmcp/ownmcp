@@ -6,7 +6,7 @@ import { accounts, type ArrivedAt, sessionCookie, type State } from "./state.ts"
 
 const uncached = { "cache-control": "no-store" };
 
-const escaped = (text: string) => text.replace(/[&<>"]/gu, (character) => `&#${character.codePointAt(0)};`);
+export const escaped = (text: string) => text.replace(/[&<>"]/gu, (character) => `&#${character.codePointAt(0)};`);
 
 const htmlOf = (title: string, text: string, beside = "") =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escaped(title)}</title></head><body><main><h1>${escaped(title)}</h1>${text}</main>${beside}</body></html>`;
@@ -231,7 +231,7 @@ const numbersOf = (current: number, pages: number, bar: string) => {
   const from = Math.max(1, Math.min(current - 2, pages - 4));
   const near = Array.from({ length: pages }, (_, index) => index + 1).filter((number) => bar === "slide" ? number >= from && number < from + 5 : bar === "" || Math.abs(number - current) < 3 || number === 1 || (bar === "short" && number === pages));
   const gap = `<span>\u2026</span>`;
-  const numbers = near.map((number, index) => `${number - (near[index - 1] ?? 0) > 1 ? gap : ""}<button type="button" data-name="page-${number}"${number === current ? " aria-current" : ""}>${number}</button>`);
+  const numbers = near.map((number, index) => `${number - (near[index - 1] ?? 0) > 1 ? gap : ""}<button type="button" data-name="page-${number}"${number === current ? ` aria-current="true"` : ""}>${number}</button>`);
   if (bar === "slide") return `${numbers.join("")}<button type="button" data-name="next" aria-label="Next page"${current === pages ? " disabled" : ""}>\u203A</button>`;
   return `${numbers.join("")}${near.at(-1) === pages ? "" : gap}`;
 };
@@ -342,7 +342,7 @@ const answer = (state: State, at: ArrivedAt, secondOrigin: string, request: Http
     return isKind(kind) || kind === "search" ? yield* entryOr(state, request, names, searchParams, secondOrigin) : answered(at, names, searchParams, secondOrigin);
   });
 
-const arrived = (state: State, at: ArrivedAt, method: string, url: URL, headers: Readonly<Record<string, string | readonly string[] | undefined>>) =>
+export const arrived = (state: State, at: ArrivedAt, method: string, url: URL, headers: Readonly<Record<string, string | readonly string[] | undefined>>) =>
   state.arrive({ at, method, path: url.pathname, query: url.search, destination: headers["sec-fetch-dest"]?.toString(), mode: headers["sec-fetch-mode"]?.toString(), time: Date.now() });
 
 export const reading = (state: State, at: ArrivedAt, secondOrigin: string) => (request: HttpServerRequest.HttpServerRequest) => {

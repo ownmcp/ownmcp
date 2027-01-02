@@ -3,6 +3,7 @@ import { Origin, SessionUnavailableReason } from "@ownmcp.dev/contracts/errors";
 import { Clock, Context, Effect, Schema, type Scope } from "effect";
 import type { Mark } from "./account.ts";
 import type { Admitted, CoolingDown } from "./journal.ts";
+import type { Presses } from "./page-press.ts";
 import { endOf, type PageVisit, type PageVisited, startOf } from "./page-visit.ts";
 
 export type { PageVisit, PageVisited };
@@ -14,7 +15,7 @@ export type CookieTransform = "raw" | "unquote";
 
 export type CookieHeader = { readonly cookie: string; readonly transform: CookieTransform };
 
-export type SubjectCheck = { readonly provider: string; readonly mismatch: number } | { readonly reply: ReadonlyArray<string> };
+export type SubjectCheck = { readonly provider: string; readonly mismatch: number } | { readonly reply: ReadonlyArray<string> } | { readonly exclusive: true };
 
 export interface SessionRequest {
   readonly account: string;
@@ -45,7 +46,9 @@ export class UpstreamChanged extends Schema.TaggedError<UpstreamChanged>()("Upst
 export class OriginDenied extends Schema.TaggedError<OriginDenied>()("OriginDenied", { operation: Schema.String }) {}
 export class RequestTooLarge extends Schema.TaggedError<RequestTooLarge>()("RequestTooLarge", { operation: Schema.String }) {}
 export class Redirected extends Schema.TaggedError<Redirected>()("Redirected", { operation: Schema.String }) {}
-export class TargetMismatch extends Schema.TaggedError<TargetMismatch>()("TargetMismatch", { operation: Schema.String }) {}
+export class TargetMismatch extends Schema.TaggedError<TargetMismatch>()("TargetMismatch", { operation: Schema.String, recipient: Schema.optionalKey(Schema.Literal(true)) }) {}
+export class WrongLanguage extends Schema.TaggedError<WrongLanguage>()("WrongLanguage", { operation: Schema.String, language: Schema.String }) {}
+export class Ended extends Schema.TaggedError<Ended>()("Ended", { value: Schema.Json }) {}
 
 export const Cooldown = Schema.Struct({ until: Schema.Number, untilOrigin: Origin });
 export type Cooldown = typeof Cooldown.Type;
@@ -84,6 +87,7 @@ export interface Executor<Refused = never> {
   readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure | Refused>;
   readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure | Refused, Admitted>;
   readonly visits?: <A, E, R>(call: PagesCall, walk: (open: OpenPage<Refused>) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | ExecutorFailure | Refused, R>;
+  readonly presses?: Presses<Refused>;
 }
 
 export type PageExecutor = Required<Executor>;
@@ -153,7 +157,7 @@ export interface ProbeRole extends Role<void, Proof> {
   readonly observesRedirect: boolean;
 }
 
-const readWith = <I, O>(role: Role<I, O>, input: I) => readRequest(role, role.request(input), input);
+export const readWith = <I, O>(role: Role<I, O>, input: I) => readRequest(role, role.request(input), input);
 
 const readRequest = <I, O>(role: Role<I, O>, request: SessionRequest, input: I) =>
   Effect.gen(function* () {
