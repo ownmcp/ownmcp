@@ -120,6 +120,11 @@ describe("a bridge without a library", () => {
     const outcomes = [await outcomeOf(lacking.worker), await outcomeOf(unexpected.worker)];
     expect({ outcomes, told: lacking.told() }).toEqual({ outcomes: ["other library", "other library"], told: undefined });
   }, 60_000);
+
+  test("whose library has no source ends before its library is compared with the lock", async () => {
+    const { worker } = placeAt(scratch("worker"), withoutLibrary, { program: programWith({ bridge: "sourceless" }) });
+    expect(await outcomeOf(worker)).toBe("library");
+  }, 60_000);
 });
 
 describe("a broken frame from the engine", () => {
