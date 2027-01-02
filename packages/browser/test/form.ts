@@ -1,0 +1,375 @@
+import { describe, expect, test } from "bun:test";
+import { FixtureSite } from "@ownmcp.dev/fixture-site";
+import type { Dialog, FormField, Press } from "@ownmcp.dev/format/change";
+import { Data, Deferred, Effect, Exit, Fiber, Option } from "effect";
+import { attach } from "../cdp.ts";
+import { type HandOver, type Pressed, pagePresser, type PressVisit } from "../page/press.ts";
+import type { Answers } from "../page/walk.ts";
+import type { Generation } from "../supervisor.ts";
+import { account, data, printSamplesAtTheEnd, run, started } from "./chrome.ts";
+import { blank, browser, prepared, readsInOneChrome, servedBy } from "./page-support.ts";
+
+printSamplesAtTheEnd();
+readsInOneChrome();
+
+class Paused extends Data.TaggedError("Paused") {}
+
+const job = "4100000001";
+
+const dialog: Dialog = {
+  form: `dialog[aria-labelledby="dialog-header"]`,
+  question: "[data-question]",
+  label: ["label", "p"],
+  suggestion: `[role="option"]`,
+  next: { select: "footer .next" },
+  submit: { select: "footer .submit" },
+  discard: [{ key: "Escape" }, { select: "button", text: ["Discard"] }],
+  uncheck: { select: `[role="checkbox"][aria-label^="Follow"]`, unless: "follow" },
+};
+
+const reads: Press = {
+  origin: "https://jobs.example",
+  path: "/applying/jobs/{job}/",
+  language: "en",
+  effect: "read",
+  class: "reads",
+  weight: 1,
+  route: "page",
+  input: {},
+  open: [{ select: "#state > *", text: ["Easy Apply"] }],
+  form: { dialogs: [dialog, { ...dialog, shadow: "#outlet", form: `[role="dialog"]` }] },
+};
+
+const applies: Press = { ...reads, effect: "write", class: "changes", compare: [{ select: "main h1", input: "title" }], ends: [{ select: "#state span", text: ["Applied"], state: "already_applied" }] };
+
+type Case = {
+  readonly press?: Press;
+  readonly at?: "origin" | "transportOrigin";
+  readonly visit?: Partial<PressVisit<Paused>>;
+  readonly chrome?: (site: Generation) => Generation;
+  readonly handOver?: (submit: Parameters<HandOver<Paused>>[0], targetId: string) => ReturnType<HandOver<Paused>>;
+};
+
+const late = () => Date.now() + 90_000;
+
+const labelled = (exit: Exit.Exit<Pressed, { readonly _tag: string }>) =>
+  Exit.isSuccess(exit) ? (exit.value.kind === "did" ? exit.value.did.state : exit.value.kind) : Option.getOrElse(Option.map(Exit.findErrorOption(exit), ({ _tag }) => _tag), () => (Exit.hasInterrupts(exit) ? "interrupted" : "defect"));
+
+const fieldsOf = (exit: Exit.Exit<Pressed, unknown>): ReadonlyArray<FormField> => (Exit.isSuccess(exit) && exit.value.kind === "did" ? (exit.value.did.fields ?? []) : []);
+
+const forming = (query: string, { press = reads, at = "origin", visit = {}, chrome = (same) => same, handOver = (submit) => submit(late()) }: Case = {}) =>
+  Effect.gen(function* () {
+    const site = yield* FixtureSite;
+    const origin = site[at];
+    const own = chrome(browser);
+    const presser = yield* pagePresser(own, { account, origin, create: blank(own), prepare: prepared(own) });
+    const url = `${origin}/applying/jobs/${job}/?${query}`;
+    const pressing = presser.press<Paused>(
+      { operation: "form", url, press, notAfter: late(), unpaused: Effect.void, ...(press.effect === "read" ? {} : { compare: [{ select: "main h1", value: "Route Planner" }], proof: { url, shows: { select: "#state span", text: ["Applied"] } } }), ...visit },
+      (submit) => handOver(submit, presser.targetId),
+    );
+    const seen = Effect.gen(function* () {
+      const { applications, openings, discarded, kept } = yield* site.applied;
+      const presses = (yield* site.arrivals).flatMap(({ method, path }) => (method === "POST" && path.startsWith("/applying/pressed/") ? [path.replace("/applying/pressed/", "")] : []));
+      return { applications, openings: openings.length, discarded: discarded.length, kept: kept.length, presses };
+    });
+    return { pressing, seen, site, presser };
+  });
+
+const ended = (query: string, options?: Case) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { pressing, seen } = yield* forming(query, options);
+      const exit = yield* Effect.exit(pressing);
+      return { exit, ...(yield* seen) };
+    }),
+  );
+
+const formed = (query: string, options?: Case) => run(Effect.map(ended(query, options), ({ exit, ...seen }) => ({ label: labelled(exit), fields: fieldsOf(exit), ...seen })));
+
+const draft = { applications: [], openings: 1, discarded: 1, kept: 0 };
+
+const contact: ReadonlyArray<FormField> = [
+  { label: "First name", kind: "text", required: true, value: "Ada" },
+  { label: "Phone country code", kind: "choice", required: true, value: "Skerry Isles (+999)", options: ["Skerry Isles (+999)", "Lower Fenmark (+998)"] },
+  { label: "Mobile phone number", kind: "text", required: true },
+  { label: "Email address", kind: "choice", required: true, value: "ada@example.com", options: ["ada@example.com"] },
+];
+
+const resume: FormField = { label: "Resume", kind: "choice", required: true, value: "ada-2026.pdf", options: ["ada-2026.pdf", "ada-2024.pdf"] };
+
+const questions: ReadonlyArray<FormField> = [
+  { label: "How many years have you planned ferries?", kind: "number", required: true },
+  { label: "May you work in the Skerry Isles?", kind: "choice", required: true, options: ["Yes", "No"] },
+  { label: "How well do you speak Skerric?", kind: "choice", required: true, options: ["Not at all", "Conversational", "Native"] },
+  { label: "A note to the harbour office", kind: "text", required: false },
+  { label: "Personal data consent", kind: "checkbox", required: true },
+];
+
+describe.each(["dialog", "shadow"])("a form in a %s that is read", (form) => {
+  test.each([
+    ["a step that asks for more", "contact,review", contact, []],
+    ["each kind of question", "questions,review", questions, []],
+    ["its last step", "resume,review", [resume], ["next"]],
+    ["a step that the site lets nobody leave", "unmarked,review", [{ label: "Which tide suits you?", kind: "text", required: false }], ["next"]],
+    ["a suggestion", "place,review", [{ label: "Location (city)", kind: "suggestion", required: true }], []],
+  ] as const)("gives its fields up to %s, and its draft is discarded", async (_, steps, fields, presses) => {
+    expect(await formed(`form=${form}&steps=${steps}`)).toEqual({ label: "done", fields: [...fields], ...draft, presses: ["open", ...presses, "escape", "discard"] });
+  }, 60_000);
+
+  test.each([
+    ["asks for a file", "steps=file,review"],
+    ["has a question without a name", "steps=unnamed,review"],
+    ["turns its button into the one that submits", "steps=resume,review&next-turns"],
+  ])("gives no field if it %s, and its draft is discarded", async (_, query) => {
+    expect(await formed(`form=${form}&${query}`)).toEqual({ label: "changed", fields: [], ...draft, presses: ["open", "escape", "discard"] });
+  }, 60_000);
+
+  test("is never submitted by a button that looks like the next one", async () => {
+    expect(await formed(`form=${form}&steps=resume,review&submit-is-next`)).toMatchObject({ label: "done", fields: [resume], ...draft });
+  }, 60_000);
+
+  test("gives no field if its draft stays open", async () => {
+    expect(await formed(`form=${form}&steps=resume,review&stays-open`)).toEqual({ label: "changed", fields: [], applications: [], openings: 1, discarded: 0, kept: 0, presses: ["open", "next", "escape"] });
+  }, 60_000);
+});
+
+const given = { "First name": "Ada", "Phone country code": "Lower Fenmark (+998)", "Mobile phone number": "0999 123", "Email address": "ada@example.com" };
+
+const answers = { "How many years have you planned ferries?": "7", "May you work in the Skerry Isles?": "No", "How well do you speak Skerric?": "Native", "A note to the harbour office": "I like fog.", "Personal data consent": "yes" };
+
+const place = { "Location (city)": "Port Hollin, Lower Fenmark" };
+
+const everything = { ...given, ...answers, ...place, Resume: "ada-2024.pdf" };
+
+const followed = (value: "yes" | "no") => ({ "Follow this company to stay up to date with its page": value });
+
+const applied = (query: string, sent: Answers, { visit = {}, ...options }: Case = {}) => formed(query, { press: applies, visit: { answers: sent, ...visit }, ...options });
+
+describe.each(["dialog", "shadow"])("a form in a %s that is submitted", (form) => {
+  test.each([["no", {}], ["yes", { keepsBox: true }]] as const)("is sent once with every answer, and its company is followed: %s", async (value, visit) => {
+    const seen = await applied(`form=${form}&steps=contact,place,resume,questions,review`, everything, { visit });
+    expect({ ...seen, presses: seen.presses.filter((name) => name === "submit") }).toEqual({ label: "done", fields: [], applications: [{ job, answers: { ...everything, "First name": "Ada ", ...followed(value) } }], openings: 1, discarded: 0, kept: 0, presses: ["submit"] });
+  }, 90_000);
+
+  const wrong = (fields: ReadonlyArray<FormField>) => fields.flatMap(({ label, problem, options }) => (problem === undefined ? [] : [[label, problem, ...(options === undefined ? [] : [options])]]));
+
+  test.each([
+    ["names no answer for a value that stands there", "resume,review", {}, [["Resume", "not_named", ["ada-2026.pdf", "ada-2024.pdf"]]]],
+    ["leaves out what is required", "questions,review", { ...answers, "How many years have you planned ferries?": " ", "Personal data consent": "no" }, [["How many years have you planned ferries?", "missing"], ["Personal data consent", "missing"]]],
+    ["takes an option that is not there", "resume,review", { Resume: "ada-2025.pdf" }, [["Resume", "unknown_option", ["ada-2026.pdf", "ada-2024.pdf"]]]],
+    ["takes an option of a list that is not there", "questions,review", { ...answers, "How well do you speak Skerric?": "A little" }, [["How well do you speak Skerric?", "unknown_option", ["Not at all", "Conversational", "Native"]]]],
+    ["takes a place that is not offered", "place,review", { "Location (city)": "Port Hollin" }, [["Location (city)", "unknown_option", ["Port Hollin, Skerry Isles", "Port Hollin, Lower Fenmark"]]]],
+    ["takes a place that nobody offers", "place,review", { "Location (city)": "Nowhere" }, [["Location (city)", "unknown_option", []]]],
+    ["answers a question that is not there", "resume,review", { Resume: "ada-2024.pdf", "Do you own a boat?": "Yes" }, [["Do you own a boat?", "unknown_field"]]],
+    ["has problems in two steps", "resume,contact,review", { ...given, "Email address": "bo@example.com" }, [["Resume", "not_named", ["ada-2026.pdf", "ada-2024.pdf"]], ["Email address", "unknown_option", ["ada@example.com"]]]],
+  ] as const)("is discarded and gives its problems if the call %s", async (_, steps, sent, problems) => {
+    const { label, fields, presses, ...seen } = await applied(`form=${form}&steps=${steps}`, sent);
+    expect({ label, problems: wrong(fields), ...seen }).toEqual({ label: "needs_answers", problems: problems.map((problem) => [...problem]), ...draft });
+    expect(presses).not.toContain("submit");
+  }, 90_000);
+
+  test.each([
+    ["asks more once it goes on", "steps=resume,review&changes=next"],
+    ["asks for a file", "steps=resume,file,review"],
+    ["turns its button into the one that submits", "steps=resume,review&next-turns"],
+  ])("is discarded if it %s", async (_, query) => {
+    const { presses, ...seen } = await applied(`form=${form}&${query}`, { Resume: "ada-2024.pdf" });
+    expect(seen).toEqual({ label: "changed", fields: [], ...draft });
+    expect(presses).not.toContain("submit");
+  }, 90_000);
+
+  test("waits for a slow list of places", async () => {
+    expect((await applied(`form=${form}&steps=place,review&delay=2500`, place)).applications).toEqual([{ job, answers: { ...place, ...followed("no") } }]);
+  }, 90_000);
+
+  test("gives the question that it asks only when it is opened again", async () => {
+    const query = `form=${form}&steps=resume,review&changes=opening`;
+    const seen = await run(
+      Effect.gen(function* () {
+        const read = yield* ended(query);
+        const exit = yield* ended(query, { press: applies, visit: { answers: { Resume: "ada-2024.pdf" } } });
+        return [fieldsOf(read.exit).map(({ label }) => label), labelled(exit.exit), wrong(fieldsOf(exit.exit)), exit.applications];
+      }),
+    );
+    expect(seen).toEqual([["Resume"], "needs_answers", [["Do you own a boat?", "missing", ["Yes", "No"]]], []]);
+  }, 90_000);
+
+  const inForm = form === "dialog" ? "document" : `document.querySelector("#outlet").shadowRoot`;
+
+  const evaluated = (targetId: string, expression: string) => Effect.ignore(Effect.flatMap(attach(browser, targetId), ({ id }) => browser.call("Runtime.evaluate", { expression }, id)));
+
+  test.each([
+    ["another answer stands there", `${inForm}.querySelector("[data-question] input[type=text]").value = "Bo"`],
+    ["a question is added", `${inForm}.querySelector("footer").insertAdjacentHTML("beforebegin", '<label for="more">More</label><input id="more">')`],
+    ["the company is followed again", `${inForm}.querySelector("[role=checkbox]").click()`],
+    ["a second button submits", `${inForm}.querySelector("footer").append(${inForm}.querySelector(".submit").cloneNode(true))`],
+    ["its job is another one", `document.querySelector("h1").textContent = "Lamp Keeper"`],
+  ])("is discarded if %s while it is handed over", async (_, script) => {
+    const seen = await applied(`form=${form}&steps=single`, { "First name": "Ada" }, { handOver: (submit, targetId) => Effect.andThen(evaluated(targetId, script), submit(late())) });
+    expect(seen).toEqual({ label: "changed", fields: [], ...draft, presses: ["open", "escape", "discard"] });
+  }, 90_000);
+
+  test.each([
+    ["the handover refuses it", "Paused", { handOver: () => Effect.fail(new Paused()) }],
+    ["the handover leaves it", "unread", { handOver: () => Effect.void }],
+    ["the time of the handover has passed", "late", { handOver: (submit) => submit(Date.now() - 1) }],
+  ] satisfies ReadonlyArray<readonly [string, string, Case]>)("is discarded if %s", async (_, label, options) => {
+    const { presses, ...seen } = await applied(`form=${form}&steps=resume,review`, { Resume: "ada-2024.pdf" }, options);
+    expect(seen).toEqual({ label, fields: [], ...draft });
+    expect(presses).not.toContain("submit");
+  }, 90_000);
+
+  test.each([
+    ["is paused", (stop: Effect.Effect<never, Paused>) => stop, "Paused"],
+    ["is cancelled", () => Effect.never, "interrupted"],
+  ] as const)("is discarded if its call %s while the form is open", async (_, ending, label) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        let count = 0;
+        const stopped = yield* Deferred.make<void>();
+        const unpaused = Effect.suspend(() => ((count += 1) < 3 ? Effect.void : Effect.andThen(Deferred.succeed(stopped, undefined), ending(Effect.fail(new Paused())))));
+        const { pressing, seen } = yield* forming(`form=${form}&steps=contact,review`, { press: applies, visit: { answers: given, unpaused } });
+        const fiber = yield* Effect.forkScoped(pressing);
+        yield* Deferred.await(stopped);
+        if (label === "interrupted") yield* Fiber.interrupt(fiber);
+        const { presses, ...rest } = yield* Effect.flatMap(Effect.exit(Fiber.await(fiber)), () => seen);
+        return [labelled(yield* Fiber.await(fiber)), rest, presses.includes("submit")];
+      }),
+    );
+    expect(seen).toEqual([label, draft, false]);
+  }, 90_000);
+
+  test.each([
+    ["ignores it", "ignored", []],
+    ["refuses it", "refused", []],
+  ])("has an unknown outcome if the site %s", async (_, reply, applications) => {
+    const { label, presses, ...seen } = await applied(`form=${form}&steps=resume,review&answers=${reply}`, { Resume: "ada-2024.pdf" });
+    expect([label, seen.applications, seen.discarded, presses.filter((name) => name === "submit").length]).toEqual(["ReplyLost", applications, 0, 1]);
+  }, 90_000);
+
+  test("is sent once by a site whose answer gets lost", async () => {
+    const { label, applications } = await applied(`form=${form}&steps=resume,review&answers=lost`, { Resume: "ada-2024.pdf" }, { at: "transportOrigin" });
+    expect([label, applications.length]).toEqual(["done", 1]);
+  }, 90_000);
+});
+
+test("a job that somebody has applied to gives its state, and nothing is pressed", async () => {
+  const query = "steps=resume,review";
+  const seen = await run(
+    Effect.gen(function* () {
+      const options = { press: applies, visit: { answers: { Resume: "ada-2024.pdf" } } };
+      const first = yield* ended(query, options);
+      const second = yield* ended(query, options);
+      return [labelled(first.exit), labelled(second.exit), second.applications.length, second.presses.length - first.presses.length];
+    }),
+  );
+  expect(seen).toEqual(["done", "already_applied", 1, 0]);
+}, 90_000);
+
+test("a button that leads to another site opens no form", async () => {
+  expect(await applied("form=away", given)).toMatchObject({ label: "OriginDenied", applications: [], openings: 0, presses: ["open"] });
+}, 90_000);
+
+const isSubmit = (method: string, params: object | undefined) => method === "Input.dispatchMouseEvent" && params !== undefined && "type" in params && params.type === "mousePressed";
+
+test("a form has an unknown outcome if Chrome dies with the press that submits it", async () => {
+  const seen = await run(
+    Effect.gen(function* () {
+      const own = yield* started(yield* data);
+      yield* blank(own);
+      let isHanded = false;
+      const chrome = (): Generation => ({
+        ...own,
+        call: (method, params, sessionId, within) => {
+          const sent = own.call(method, params, sessionId, within);
+          return isHanded && isSubmit(method, params) ? Effect.tap(sent, () => Effect.sync(() => void process.kill(own.pid, "SIGKILL"))) : sent;
+        },
+      });
+      const { pressing, seen } = yield* forming("steps=resume,review", { press: applies, chrome, visit: { answers: { Resume: "ada-2024.pdf" } }, handOver: (submit) => Effect.andThen(Effect.sync(() => void (isHanded = true)), submit(late())) });
+      return { label: labelled(yield* Effect.exit(pressing)), ...(yield* seen) };
+    }),
+  );
+  expect(seen).toMatchObject({ label: "ReplyLost", discarded: 0 });
+}, 90_000);
+
+test("a form is not sent if Chrome dies before the press that submits it", async () => {
+  const seen = await run(
+    Effect.gen(function* () {
+      const own = yield* started(yield* data);
+      yield* blank(own);
+      const { pressing, seen } = yield* forming("steps=resume,review", { press: applies, chrome: () => own, visit: { answers: { Resume: "ada-2024.pdf" } }, handOver: (submit) => Effect.andThen(Effect.sync(() => void process.kill(own.pid, "SIGKILL")), Effect.andThen(own.ended, submit(late()))) });
+      return { label: labelled(yield* Effect.exit(pressing)), ...(yield* seen) };
+    }),
+  );
+  expect(seen).toMatchObject({ label: "SessionUnavailable", applications: [] });
+}, 90_000);
+
+const shownForm = (fields: string, press: Press, visit: Partial<PressVisit> = {}) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const sent: Array<string> = [];
+        const page = () => `<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body><main><h1>Route Planner</h1><div id="state">${sent.length > 0 ? "<span>Applied</span>" : "<button>Easy Apply</button>"}</div><button onclick="fetch('/sent?discarded')">Discard</button></main>
+<dialog aria-labelledby="dialog-header">${fields}<footer><button class="submit">Submit application</button></footer></dialog><script>
+const dialog = document.querySelector("dialog");
+document.querySelector("#state button")?.addEventListener("click", () => dialog.showModal());
+document.querySelector(".submit").addEventListener("click", () => fetch("/sent?" + [...dialog.querySelectorAll("input, select, textarea")].filter((field) => !["radio", "checkbox"].includes(field.type) || field.checked).map((field) => field.id + "=" + encodeURIComponent(field.value)).join("&")));
+</script></body></html>`;
+        const site = yield* servedBy({ "/": () => ({ headers: { "content-type": "text/html" }, body: page() }), "/sent": ({ search }) => (sent.push(decodeURIComponent(search)), { body: "" }) });
+        const presser = yield* pagePresser(browser, { account, origin: site.origin, create: blank(browser), prepare: prepared(browser) });
+        const url = `${site.origin}/`;
+        const exit = yield* Effect.exit(presser.press({ operation: "form", url, press, notAfter: late(), unpaused: Effect.void, ...(press.effect === "read" ? {} : { compare: [{ select: "main h1", value: "Route Planner" }], proof: { url, shows: { select: "#state span", text: ["Applied"] } } }), ...visit }, (submit) => submit(late())));
+        return { label: labelled(exit), fields: fieldsOf(exit), sent };
+      }),
+    ),
+  );
+
+const small = `<style>.bare { position: absolute; width: 0; height: 0; opacity: 0; } .bare + label { display: inline-block; width: 24px; height: 20px; background: #888; }</style>`;
+
+const bare = (id: string, option: string, more = "") => `<div><div><input class="bare" type="radio" id="${id}" value="${id}"${more}><label for="${id}"></label></div><div><p>${option}</p></div></div>`;
+
+const english = `${small}<div data-question><p>How well do you speak English?<span aria-hidden="true">*</span></p>${["a", "b"].map((id) => bare(id, id === "a" ? "A little" : "Well", ' name="english" aria-label="How well do you speak English?"')).join("")}</div>`;
+
+const days = `<fieldset><legend>Which days suit you?</legend>${["Monday", "Tuesday", "Friday"].map((day) => `<label><input type="checkbox" id="${day}" value="${day}"${day === "Friday" ? "" : " checked"}> ${day}</label>`).join("")}</fieldset>`;
+
+describe("a form of another make", () => {
+  test.each([
+    ["options that only a small mark shows", english, { label: "How well do you speak English?", kind: "choice", required: false, options: ["A little", "Well"] }],
+    ["several boxes under a legend", days, { label: "Which days suit you?", kind: "choices", required: false, value: "Monday\nTuesday", options: ["Monday", "Tuesday", "Friday"] }],
+    ["a name that another element gives", `<h3 id="t"><b>S</b>alary <i>in crowns</i> *</h3><input id="s" aria-labelledby="t" value=" 12 ">`, { label: "Salary in crowns", kind: "text", required: true, value: "12" }],
+    ["a name that stands there twice", `<label for="c"><span aria-hidden="true">City</span><span>City</span></label><textarea id="c" aria-required="true"></textarea>`, { label: "City", kind: "text", required: true }],
+    ["a list with an entry nobody can take", `<label for="l">Level</label><select id="l"><option value="">Choose</option><option value="1">One</option><option value="2" disabled>Two</option></select>`, { label: "Level", kind: "choice", required: false, options: ["One"] }],
+    ["files beside a button for another one", `<div data-question><p>Resume</p><label><input type="radio" name="r" checked>ada.pdf</label><label>Upload<input type="file"></label></div>`, { label: "Resume", kind: "choice", required: false, value: "ada.pdf", options: ["ada.pdf"] }],
+  ] as const)("is read if it has %s", async (_, fields, field) => {
+    expect(await shownForm(fields, reads)).toEqual({ label: "done", fields: [field as FormField], sent: [] });
+  }, 60_000);
+
+  test.each([
+    ["two questions with one name", `<input aria-label="Name"><input aria-label="NAME ">`],
+    ["a date", `<label>Start<input type="date"></label>`],
+    ["a password", `<label>Password<input type="password"></label>`],
+    ["a list that takes several", `<label for="m">Cities</label><select id="m" multiple><option value="1">One</option></select>`],
+    ["a field that the page draws by itself", `<p>Note</p><div contenteditable="true">Text</div>`],
+    ["a switch without a field", `<div role="switch" aria-label="Alerts">On</div>`],
+    ["a page inside it", `<iframe srcdoc="<input>"></iframe>`],
+    ["a field inside a part of its own", `<div id="part"></div><script>document.querySelector("#part").attachShadow({ mode: "open" }).innerHTML = "<input aria-label='Name'>"</script>`],
+    ["an option without a name", `<fieldset><legend>Boat</legend><div><input type="radio" name="b"></div><div><input type="radio" name="b">Yes</div></fieldset>`],
+    ["a dialog that asks something", `<div role="alertdialog">Is it you?</div>`],
+  ])("gives no field if it has %s", async (_, fields) => {
+    expect(await shownForm(fields, reads)).toEqual({ label: "changed", fields: [], sent: [] });
+  }, 60_000);
+
+  test("is sent with each kind of answer", async () => {
+    const note = `<label>Note<textarea id="note">Old</textarea></label><label>Site<input id="site" value="https://old.example"></label>`;
+    const seen = await shownForm(english + days + note, applies, { answers: { "How well do you speak English?": "well", "Which days suit you?": "Friday\nMonday", Note: "One\nTwo", Site: "" } });
+    expect(seen).toEqual({ label: "done", fields: [], sent: ["?b=b&Monday=Monday&Friday=Friday&note=One\nTwo&site="] });
+  }, 60_000);
+
+  test.each([
+    ["keeps another text than was typed", `<label>Name<input id="n" oninput="this.value = this.value.slice(0, 3)"></label>`, { Name: "Ada Brook" }],
+    ["takes a choice back", `<label>Level<select id="l" onchange="this.value = ''"><option value="">Choose</option><option value="1">One</option></select></label>`, { Level: "One" }],
+  ])("is never sent if it %s", async (_, fields, sent) => {
+    expect(await shownForm(fields, applies, { answers: sent })).toEqual({ label: "changed", fields: [], sent: [] });
+  }, 60_000);
+});
