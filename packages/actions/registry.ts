@@ -212,12 +212,12 @@ export const schema = action("schema", {
 
 export const statusShow = action("status show", {
   description:
-    "Returns the version of the engine and, in an installed copy, the absolute paths of its ownmcp command and its guides for the setup, for disconnecting an assistant, for a fresh start and for a signed-out account. registry holds the version of each installed integration, the time of the last check for new versions that passed, and why the last check failed. An assistant gets no registry.",
+    "Returns the version of the engine and, in an installed copy, the absolute paths of its ownmcp command and its guides for the setup, for disconnecting an assistant, for a fresh start, for a signed-out account and for the events of an account. registry holds the version of each installed integration, the time of the last check for new versions that passed, and why the last check failed. An assistant gets no registry.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
   payload: Schema.Struct({}),
-  success: Schema.Struct({ version: Schema.String, command: Schema.optionalKey(Schema.String), guides: Schema.optionalKey(Schema.Struct({ local: Schema.optionalKey(Schema.String), leaveClient: Schema.optionalKey(Schema.String), startFresh: Schema.optionalKey(Schema.String), signedOut: Schema.optionalKey(Schema.String) })), registry: Schema.optionalKey(RegistryShown) }),
+  success: Schema.Struct({ version: Schema.String, command: Schema.optionalKey(Schema.String), guides: Schema.optionalKey(Schema.Struct({ local: Schema.optionalKey(Schema.String), leaveClient: Schema.optionalKey(Schema.String), startFresh: Schema.optionalKey(Schema.String), signedOut: Schema.optionalKey(Schema.String), events: Schema.optionalKey(Schema.String) })), registry: Schema.optionalKey(RegistryShown) }),
   error: CatalogError,
 });
 
