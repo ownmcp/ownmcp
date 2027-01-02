@@ -8,6 +8,10 @@
   --dialog-gap: 1.5rem;
 }
 
+[data-closed] {
+  --tw-animation-fill-mode: forwards;
+}
+
 @font-face {
   font-family: "Geist";
   src: url("./fonts/geist-latin-wght.woff2") format("woff2");
