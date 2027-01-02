@@ -137,6 +137,8 @@ export interface CompiledPress {
 // @public (undocumented)
 export interface CompiledRecipe {
     // (undocumented)
+    readonly changingChecks?: ReadonlyArray<string>;
+    // (undocumented)
     readonly document: RecipeDocument;
     // (undocumented)
     readonly hints: ReadonlyArray<Hint>;

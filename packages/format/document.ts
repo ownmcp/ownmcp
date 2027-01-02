@@ -283,6 +283,7 @@ export interface CompiledRecipe {
   readonly origins: ReadonlyMap<string, AuthOrigin>;
   readonly hints: ReadonlyArray<Hint>;
   readonly isPrivate?: true;
+  readonly changingChecks?: ReadonlyArray<string>;
 }
 
 export type Refusals = readonly [Refusal, ...Refusal[]];
@@ -334,7 +335,15 @@ export const changingIn = ({ operations, pages = {} }: RecipeDocument, tool: Pic
   ),
 ];
 
-export const mayChange = (recipe: CompiledRecipe, tool: Pick<Tool, "task" | "given">): boolean => (recipe.isPrivate === true ? changingIn(recipe.document, tool).length > 0 : changes(recipe.document, tool.task));
+const originsIn = ({ operations, pages = {}, presses = {} }: RecipeDocument, tool: Pick<Tool, "task" | "given">): ReadonlyArray<string> =>
+  tasksOf(tool)
+    .flatMap((task) => [...rolesOf(task).map(([, name]) => own(operations, name)), ...pagesOfTask(task).map((name) => own(pages, name)), ...(task.kind === "press" ? [own(presses, task.press)] : [])])
+    .flatMap((asked) => (asked === undefined ? [] : [normalizeOrigin(asked.origin) ?? asked.origin]));
+
+export const mayChange = (recipe: CompiledRecipe, tool: Pick<Tool, "task" | "given">): boolean => {
+  if (recipe.isPrivate !== true) return changes(recipe.document, tool.task);
+  return changingIn(recipe.document, tool).length > 0 || originsIn(recipe.document, tool).some((origin) => recipe.changingChecks?.includes(origin) === true);
+};
 
 const addressedId = (template: string, value: string): string | undefined => {
   const given = /^(?:https?:\/\/)?([a-z0-9.-]+)(\/[^?#\s]*)/iu.exec(value.trim());

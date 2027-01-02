@@ -9,8 +9,20 @@ import { Schema } from 'effect';
 // @public (undocumented)
 export type Above = {
     readonly at: ReadonlyArray<string>;
-    readonly why: "more" | "changes";
+    readonly why: "more" | "changes" | "writes" | "check";
 };
+
+// @public (undocumented)
+export const canMeet: (one: ChangingRequest, other: ChangingRequest) => boolean;
+
+// @public (undocumented)
+export const changingChecks: (document: RecipeDocument, released?: RecipeDocument) => ReadonlyArray<string>;
+
+// @public (undocumented)
+export type ChangingRequest = readonly [kind: string, origin: string, path: string];
+
+// @public (undocumented)
+export const changingRequests: (document: RecipeDocument, tool: RecipeDocument["tools"][string]) => ReadonlyArray<ChangingRequest>;
 
 // @public (undocumented)
 export const limitsAbove: (document: RecipeDocument, released?: RecipeDocument) => ReadonlyArray<Above>;
