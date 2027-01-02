@@ -15,7 +15,11 @@ pub fn fixture(url: &Url) -> bool {
 }
 
 fn foreign(headers: &HeaderMap) -> Option<&str> {
-    let origin = headers.get("origin").or_else(|| headers.get("probe-origin"))?.to_str().unwrap_or("an unreadable origin");
+    let origin = headers
+        .get("origin")
+        .or_else(|| headers.get("probe-origin"))?
+        .to_str()
+        .unwrap_or("an unreadable origin");
     (!origin.parse().is_ok_and(|url| crate::bundled(&url))).then_some(origin)
 }
 
