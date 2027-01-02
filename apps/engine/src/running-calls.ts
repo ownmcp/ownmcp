@@ -1,5 +1,5 @@
 import { ceilings } from "@ownmcp.dev/core/dispatcher";
-import type { Executor, SessionUnavailable } from "@ownmcp.dev/core/executor";
+import type { PageExecutor, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { Clock, Duration, Effect, Latch, Option, type Scope } from "effect";
 
 export const leaveWithin = Duration.millis(ceilings.timeMs);
@@ -34,15 +34,17 @@ export const runningCalls = () => {
         }),
         (call) => (call === undefined ? Effect.void : changing(() => calls.delete(call))),
       ),
-    lent: <E extends Executor>(call: Call, executor: E, refused: SessionUnavailable): E => ({
-      ...executor,
+    lent: (call: Call, { name, prepare, read, write, visits }: PageExecutor, refused: SessionUnavailable): PageExecutor => ({
+      name,
       prepare: (request) =>
         Effect.suspend(() => {
           if (late && !call.sends) return Effect.fail(refused);
           call.sends = true;
-          return executor.prepare(request);
+          return prepare(request);
         }),
-      write: (request) => Effect.ensuring(executor.write(request), changing(() => (call.sends = false))),
+      read,
+      write: (request) => Effect.ensuring(write(request), changing(() => (call.sends = false))),
+      visits,
     }),
     over: changing(() => (over = true)),
     left: (within: Duration.Duration) =>

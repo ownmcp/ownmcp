@@ -67,6 +67,13 @@ export const askedSections = ({ sections, default: first }: SectionsTask, input:
   return Array.isArray(asked) ? Object.keys(sections).filter((name) => asked.includes(name)) : first;
 };
 
+export const askedPages = ({ sections }: Pick<SectionsTask, "sections">, asked: ReadonlyArray<string>): ReadonlyArray<string> => [...new Set(asked.flatMap((name) => own(sections, name)?.page ?? []))];
+
+export const pageOfSubject = (pages: ReadonlyMap<string, CompiledPage>, { head, sections }: Pick<SectionsTask, "head" | "sections">): string | undefined => {
+  const name = "operation" in head ? undefined : head.name;
+  return name === undefined ? undefined : Object.values(sections).find(({ page }) => own(pages.get(page)?.declaration.page.fields ?? {}, name) !== undefined)?.page;
+};
+
 const subjectOf = (head: Head, subject: Json, seen: ReadonlyArray<Seen | undefined>): Json => {
   if ("operation" in head) return subject;
   const { name } = head;
