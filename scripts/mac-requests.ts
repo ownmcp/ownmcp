@@ -3,7 +3,7 @@ import { field, isObject } from "./github.ts";
 const macRequests: readonly string[] = ["platform", "platform 2", "platform 3"].map((call) => `${call} / platform macos-latest`);
 const leaveStep = "Leave the test to the first Mac";
 const takeStep = "Take the browser suites";
-const browserSuites = ["Test the browser supervisor against Google Chrome Stable", "Test the Chrome executor against the fixture site", "Test the page reader against the fixture site", "Test one Chrome per account against the fixture site"] as const;
+const browserSuites = ["Test the browser supervisor against Google Chrome Stable", "Test the page reader against the fixture site", "Test one Chrome per account against the fixture site"] as const;
 
 const isRequest = (job: unknown): boolean => macRequests.includes(String(field(job, "name")));
 
@@ -42,34 +42,27 @@ const stepEnded = (job: unknown, name: string, conclusion: string): boolean => {
   return Array.isArray(steps) && steps.some((step) => field(step, "name") === name && field(step, "conclusion") === conclusion);
 };
 
-const recorderRan = (jobs: readonly unknown[], suite: string): boolean =>
-  jobs.some((job) => {
-    const steps = field(job, "steps");
-    return field(job, "name") === "platform / recorder macos-latest" && Array.isArray(steps) && steps.some((step) => field(step, "name") === suite && field(step, "conclusion") !== "skipped");
-  });
-
-const suitesEnded = (suites: readonly string[], job: unknown, conclusion: string): boolean => suites.every((suite) => stepEnded(job, suite, conclusion));
+const suitesEnded = (job: unknown, conclusion: string): boolean => browserSuites.every((suite) => stepEnded(job, suite, conclusion));
 
 const tookTheSuites = (job: unknown): boolean => stepEnded(job, takeStep, "success");
 
-const greenInPart = (suites: readonly string[], job: unknown): boolean => succeeded(job) && (tookTheSuites(job) || suites.some((suite) => stepEnded(job, suite, "skipped")));
+const greenInPart = (job: unknown): boolean => succeeded(job) && (tookTheSuites(job) || browserSuites.some((suite) => stepEnded(job, suite, "skipped")));
 
 const later = (key: string, ...jobs: readonly unknown[]): unknown => jobs.map((job) => field(job, key)).toSorted().at(-1);
 
-const proof = (suites: readonly string[], results: readonly unknown[]): unknown => {
-  const whole = results.find((job) => !tookTheSuites(job) && suitesEnded(suites, job, "success"));
+const proof = (results: readonly unknown[]): unknown => {
+  const whole = results.find((job) => !tookTheSuites(job) && suitesEnded(job, "success"));
   if (whole !== undefined) return whole;
-  const rest = results.find((job) => !tookTheSuites(job) && suitesEnded(suites, job, "skipped"));
-  const taken = results.find((job) => tookTheSuites(job) && suitesEnded(suites, job, "success"));
-  return isObject(rest) && taken !== undefined ? { ...rest, started_at: later("started_at", rest, taken), completed_at: later("completed_at", rest, taken) } : undefined;
+  const rest = results.find((job) => !tookTheSuites(job) && suitesEnded(job, "skipped"));
+  const suites = results.find((job) => tookTheSuites(job) && suitesEnded(job, "success"));
+  return isObject(rest) && suites !== undefined ? { ...rest, started_at: later("started_at", rest, suites), completed_at: later("completed_at", rest, suites) } : undefined;
 };
 
 export const testedOnce = (jobs: readonly unknown[]): readonly unknown[] => {
   const requests = jobs.filter(isRequest);
-  const suites = browserSuites.filter((suite) => !recorderRan(jobs, suite));
-  if (requests.length < 2 || new Set(requests.map((job) => field(job, "name"))).size < requests.length) return jobs.filter((job) => !(isRequest(job) && greenInPart(suites, job)));
+  if (requests.length < 2 || new Set(requests.map((job) => field(job, "name"))).size < requests.length) return jobs.filter((job) => !(isRequest(job) && greenInPart(job)));
   const results = requests.filter(tested);
-  const result = results.find((job) => !succeeded(job)) ?? proof(suites, results);
+  const result = results.find((job) => !succeeded(job)) ?? proof(results);
   return [...jobs.filter((job) => !isRequest(job)), ...(isObject(result) ? [{ ...result, name: macRequests[0] }] : [])];
 };
 
