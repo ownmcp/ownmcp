@@ -82,9 +82,11 @@ const isReceiptReply = (reply: Reply): reply is ReceiptReply => applies(reply) |
 
 const keyOf = (owner: AccountId, id: string) => `${owner}/${id}`;
 
-const seededMessages = (owner: AccountId, id: string, index: number): Message[] => {
-  const peer: Author = { id: `p-${index}`, name: peers[(index - 1) % peers.length] ?? "Pat" };
-  const self: Author = { id: owner, name: accounts[owner] };
+type IdOf = (plain: string) => string;
+
+const seededMessages = (idOf: IdOf, owner: AccountId, id: string, index: number): Message[] => {
+  const peer: Author = { id: idOf(`p-${index}`), name: peers[(index - 1) % peers.length] ?? "Pat" };
+  const self: Author = { id: idOf(owner), name: accounts[owner] };
   const sentAt = (minute: number) => `2026-01-${String(index).padStart(2, "0")}T10:0${minute}:00.000Z`;
   const anonymous = index === 3;
   return [
@@ -94,20 +96,22 @@ const seededMessages = (owner: AccountId, id: string, index: number): Message[] 
   ];
 };
 
-const seed = () =>
+const seed = (idOf: IdOf) =>
   new Map(
     (Object.keys(accounts) as AccountId[]).flatMap((owner) =>
       Array.from({ length: conversationCounts[owner] }, (_, position): [string, Conversation] => {
         const index = position + 1;
-        const id = `c-${index}`;
+        const plain = `c-${index}`;
+        const id = idOf(plain);
+        const legacyId = legacyIds[owner]?.[plain];
         const peer = peers[position % peers.length] ?? "Pat";
-        return [keyOf(owner, id), { id, owner, peer, title: `${peer} and ${accounts[owner]}`, legacyId: legacyIds[owner]?.[id], messages: seededMessages(owner, id, index) }];
+        return [keyOf(owner, id), { id, owner, peer, title: `${peer} and ${accounts[owner]}`, legacyId: legacyId === undefined ? undefined : idOf(legacyId), messages: seededMessages(idOf, owner, id, index) }];
       }),
     ),
   );
 
-export const makeState = Effect.sync(() => {
-  const conversations = seed();
+export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
+  const conversations = seed(idOf);
   const sessions = new Map<string, Session>();
   const counts = new Map<Operation, Counts>();
   const served = new Map<`${OriginName}:${Operation}`, number>();
@@ -144,7 +148,7 @@ export const makeState = Effect.sync(() => {
 
   const apply = (operation: WriteOperation, account: AccountId, conversation: Conversation, text: string, token: string): Receipt => {
     bump(operation, "effects");
-    const message: Message = { id: `${conversation.id}-m${conversation.messages.length + 1}`, text, sentAt: new Date().toISOString(), author: { id: account, name: accounts[account] }, direction: "out" };
+    const message: Message = { id: `${conversation.id}-m${conversation.messages.length + 1}`, text, sentAt: new Date().toISOString(), author: { id: idOf(account), name: accounts[account] }, direction: "out" };
     conversation.messages.push(message);
     const receipt: Receipt = { account, conversationId: conversation.id, messageId: message.id, token };
     receipts.set(keyOf(account, message.id), receipt);
@@ -158,6 +162,7 @@ export const makeState = Effect.sync(() => {
   };
 
   return {
+    idOf: (account: AccountId) => idOf(account),
     count: (operation: Operation) => Effect.sync(() => counts.get(operation) ?? zero),
     secondOriginRequests: Effect.sync(() => armed.secondOriginRequests),
     requestsAt: (server: OriginName, operation: Operation) => Effect.sync(() => served.get(`${server}:${operation}`) ?? 0),
@@ -285,5 +290,7 @@ export const makeState = Effect.sync(() => {
     repeatsAfter: Effect.sync(() => armed.repeatsAfter),
   };
 });
+
+export const makeState = makeStateWith((plain) => plain);
 
 export type State = Effect.Success<typeof makeState>;
