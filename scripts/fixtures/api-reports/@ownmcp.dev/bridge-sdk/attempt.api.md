@@ -4,7 +4,9 @@
 
 ```ts
 
+import { ChatError } from 'effect/chat';
 import { Effect } from 'effect';
+import { Option } from 'effect';
 import { Redacted } from 'effect';
 import { Schema } from 'effect';
 import { YieldableError } from 'effect/Cause';
@@ -21,6 +23,12 @@ export const InputField: Schema.Struct<{
 
 // @public (undocumented)
 export type InputField = typeof InputField.Type;
+
+// @public (undocumented)
+export type KeyIn<Key> = (address: Redacted.Redacted<string>) => Option.Option<Key>;
+
+// @public (undocumented)
+export const keyOf: <Key>(platform: string, address: Redacted.Redacted<string>, keyIn: KeyIn<Key> | undefined) => Effect.Effect<Key, ChatError.ChatError>;
 
 // @public (undocumented)
 export const LoginAttempt: Schema.Struct<{
@@ -63,7 +71,7 @@ export const LoginAttempt: Schema.Struct<{
                 readonly outcome: Schema.String;
             }>;
             readonly address: Schema.String;
-            readonly scheme: Schema.String;
+            readonly scheme: Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>;
         }>;
         readonly OAuth: Schema.TaggedStruct<"OAuth", {
             readonly place: Schema.Struct<{
@@ -148,7 +156,7 @@ export const LoginStep: Schema.TaggedUnion<{
             readonly outcome: Schema.String;
         }>;
         readonly address: Schema.String;
-        readonly scheme: Schema.String;
+        readonly scheme: Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>;
     }>;
     readonly OAuth: Schema.TaggedStruct<"OAuth", {
         readonly place: Schema.Struct<{
@@ -188,6 +196,20 @@ export const LoginStep: Schema.TaggedUnion<{
 export type LoginStep = typeof LoginStep.Type;
 
 // @public (undocumented)
+export interface Offer {
+    // (undocumented)
+    <Key>(step: Offered<"Browser">, keyIn: KeyIn<Key>): Effect.Effect<Key, WaitEnded | ChatError.ChatError>;
+    // (undocumented)
+    (step: Offered<"Input" | "Unlock">): Effect.Effect<Readonly<Record<string, Redacted.Redacted<string>>>, WaitEnded>;
+    // (undocumented)
+    (step: Offered<"OAuth">): Effect.Effect<{
+        readonly address: Redacted.Redacted<string>;
+    }, WaitEnded>;
+    // (undocumented)
+    (step: Offered<"Display">): Effect.Effect<never, WaitEnded>;
+}
+
+// @public (undocumented)
 export const OfferedStep: Schema.TaggedUnion<{
     readonly Input: Schema.TaggedStruct<"Input", {
         place: Schema.Struct<{
@@ -225,7 +247,7 @@ export const OfferedStep: Schema.TaggedUnion<{
             readonly outcome: Schema.String;
         }>;
         readonly address: Schema.String;
-        readonly scheme: Schema.String;
+        readonly scheme: Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>;
     }>;
     readonly OAuth: Schema.TaggedStruct<"OAuth", {
         readonly place: Schema.Struct<{
@@ -273,19 +295,10 @@ export interface SignIn {
     // (undocumented)
     readonly attempt: LoginAttemptId;
     // (undocumented)
-    readonly offer: <const Step extends OfferedStep>(step: Step) => Effect.Effect<StepAnswer<Step>, WaitEnded>;
+    readonly offer: Offer;
     // (undocumented)
     readonly redirect: string;
 }
-
-// @public (undocumented)
-export type StepAnswer<Step extends OfferedStep> = Step extends {
-    readonly _tag: "Input" | "Unlock";
-} ? Readonly<Record<string, Redacted.Redacted<string>>> : Step extends {
-    readonly _tag: "Browser" | "OAuth";
-} ? {
-    readonly address: Redacted.Redacted<string>;
-} : never;
 
 // @public (undocumented)
 export const StepId: Schema.brand<Schema.NonEmptyString, "StepId">;

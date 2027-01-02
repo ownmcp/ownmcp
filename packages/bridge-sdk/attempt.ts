@@ -1,6 +1,7 @@
-import { type Effect, type Redacted, Schema } from "effect";
-import { isAtPlace, isLink, isWebAddress, networkAddress } from "./address.ts";
-import { AppScheme, type SignInPlaces, type SiteAddress } from "./capabilities.ts";
+import { Effect, Option, type Redacted, Schema } from "effect";
+import { ChatError } from "effect/chat";
+import { isAppScheme, isAtPlace, isLink, isWebAddress, networkAddress } from "./address.ts";
+import { type SignInPlaces, SignInScheme, type SiteAddress } from "./capabilities.ts";
 import { ProvenIdentity } from "./identity.ts";
 
 const Id = Schema.NonEmptyString;
@@ -39,7 +40,7 @@ const asked = { place: StepPlace, fields: Schema.NonEmptyArray(InputField), refu
 const offered = {
   Input: asked,
   Unlock: asked,
-  Browser: { place: StepPlace, address: WebAddress, scheme: AppScheme },
+  Browser: { place: StepPlace, address: WebAddress, scheme: SignInScheme },
   OAuth: { place: StepPlace, address: WebAddress },
   Display: {
     place: StepPlace,
@@ -56,11 +57,17 @@ export type OfferedStep = typeof OfferedStep.Type;
 export const allowsStep = ({ pages, schemes }: SignInPlaces, step: OfferedStep, site?: SiteAddress): boolean => {
   const opens = (address: string) => {
     const url = networkAddress(address);
-    return url === undefined ? schemes.includes(new URL(address).protocol.slice(0, -1)) : pages.some((page) => isAtPlace(url, page, site));
+    if (url !== undefined) return pages.some((page) => isAtPlace(url, page, site));
+    const scheme = new URL(address).protocol.slice(0, -1);
+    return isAppScheme(scheme) && schemes.includes(scheme);
+  };
+  const isUnderSite = (address: string) => {
+    const url = networkAddress(address);
+    return url !== undefined && isAtPlace(url, "site", site);
   };
   switch (step._tag) {
     case "Browser":
-      return opens(step.address) && schemes.includes(step.scheme);
+      return opens(step.address) && schemes.includes(step.scheme) && (step.scheme !== "site" || isUnderSite(step.address));
     case "OAuth":
       return opens(step.address);
     case "Display":
@@ -84,10 +91,27 @@ export type LoginAttempt = typeof LoginAttempt.Type;
 
 export class WaitEnded extends Schema.TaggedError<WaitEnded>()("WaitEnded", { stepId: StepId, cause: Schema.Literals(["replaced", "expired", "cutoff", "refused", "cancelled", "interrupted"]) }) {}
 
-export type StepAnswer<Step extends OfferedStep> = Step extends { readonly _tag: "Input" | "Unlock" } ? Readonly<Record<string, Redacted.Redacted<string>>> : Step extends { readonly _tag: "Browser" | "OAuth" } ? { readonly address: Redacted.Redacted<string> } : never;
+type Offered<Tag extends OfferedStep["_tag"]> = Extract<OfferedStep, { readonly _tag: Tag }>;
+
+export type KeyIn<Key> = (address: Redacted.Redacted<string>) => Option.Option<Key>;
+
+export interface Offer {
+  <Key>(step: Offered<"Browser">, keyIn: KeyIn<Key>): Effect.Effect<Key, WaitEnded | ChatError.ChatError>;
+  (step: Offered<"Input" | "Unlock">): Effect.Effect<Readonly<Record<string, Redacted.Redacted<string>>>, WaitEnded>;
+  (step: Offered<"OAuth">): Effect.Effect<{ readonly address: Redacted.Redacted<string> }, WaitEnded>;
+  (step: Offered<"Display">): Effect.Effect<never, WaitEnded>;
+}
+
+export const keyOf = <Key>(platform: string, address: Redacted.Redacted<string>, keyIn: KeyIn<Key> | undefined): Effect.Effect<Key, ChatError.ChatError> =>
+  Effect.suspend(() =>
+    Option.match(keyIn === undefined ? Option.none<Key>() : Option.flatten(Option.filter(Option.liftThrowable(keyIn)(address), (found) => Option.isOption(found))), {
+      onNone: () => Effect.fail(new ChatError.ChatError({ platform, op: "sign_in", reason: new ChatError.Unauthenticated({}) })),
+      onSome: Effect.succeed,
+    }),
+  );
 
 export interface SignIn {
   readonly attempt: LoginAttemptId;
   readonly redirect: string;
-  readonly offer: <const Step extends OfferedStep>(step: Step) => Effect.Effect<StepAnswer<Step>, WaitEnded>;
+  readonly offer: Offer;
 }
