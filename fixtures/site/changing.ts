@@ -65,7 +65,7 @@ export interface Changed {
   readonly messages: readonly Delivered[];
   readonly relations: Readonly<Record<string, Relation>>;
   readonly archived: readonly string[];
-  readonly saved: readonly string[];
+  readonly saved: Readonly<Record<AccountId, readonly string[]>>;
   readonly dismissed: readonly string[];
 }
 
@@ -164,7 +164,7 @@ export const makeChanging = (state: State) => {
   const threads = new Map(seededThreads().map((thread) => [thread.id, thread]));
   const invitations = seededInvitations();
   const messages: Delivered[] = [];
-  const marked = { archived: new Set<string>(), saved: new Set<string>(), dismissed: new Set<string>() };
+  const marked = { archived: new Set<string>(), dismissed: new Set<string>() };
   const counts = new Map<Call, CallCounts>();
   const tokens = new Set<string>();
   const late: Array<() => void> = [];
@@ -183,10 +183,10 @@ export const makeChanging = (state: State) => {
     if (person !== undefined) people.set(id, { ...person, relation });
   };
 
-  const mark = (kind: keyof typeof marked, id: string, isSet: boolean, response: Answer): Outcome => {
-    const hasEffect = marked[kind].has(id) !== isSet;
-    if (isSet) marked[kind].add(id);
-    else marked[kind].delete(id);
+  const mark = (ids: Set<string>, id: string, isSet: boolean, response: Answer): Outcome => {
+    const hasEffect = ids.has(id) !== isSet;
+    if (isSet) ids.add(id);
+    else ids.delete(id);
     return { response, hasEffect };
   };
 
@@ -255,12 +255,12 @@ export const makeChanging = (state: State) => {
         relate(person, "connected");
         return { response: empty(200), hasEffect: person.relation !== "connected" };
       }),
-    archive: (_, { id }) => (threads.has(id) ? mark("archived", id, true, empty(200)) : undefined),
-    save: (_, { id, body }) => (Object.hasOwn(state.entries.jobs, id) ? given(savedIn(body), ({ saved }) => mark("saved", id, saved, empty(204))) : undefined),
+    archive: (_, { id }) => (threads.has(id) ? mark(marked.archived, id, true, empty(200)) : undefined),
+    save: (account, { id, body }) => (Object.hasOwn(state.entries.jobs, id) ? given(savedIn(body), ({ saved }) => mark(state.saved[account], id, saved, empty(204))) : undefined),
     dismiss: (_, { id, query }) => {
       const dismissed = new Map([["dismiss", true], ["undoDismiss", false]]).get(query.get("action") ?? "");
       if (dismissed === undefined || !Object.hasOwn(state.entries.jobs, id)) return undefined;
-      return mark("dismissed", id, dismissed, json({ included: [{ id: `posting-${id}`, title: state.entries.jobs[id]?.name }, { id: `state-${id}`, dismissed }, { id: "company-1" }] }));
+      return mark(marked.dismissed, id, dismissed, json({ included: [{ id: `posting-${id}`, title: state.entries.jobs[id]?.name }, { id: `state-${id}`, dismissed }, { id: "company-1" }] }));
     },
   };
 
@@ -339,7 +339,7 @@ export const makeChanging = (state: State) => {
           messages: [...messages],
           relations: Object.fromEntries([...people].map(([id, { relation }]) => [id, relation])),
           archived: [...marked.archived],
-          saved: [...marked.saved],
+          saved: { a: [...state.saved.a], b: [...state.saved.b], c: [...state.saved.c] },
           dismissed: [...marked.dismissed],
         }),
       ),

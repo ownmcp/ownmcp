@@ -193,9 +193,9 @@ test("a conversation stays archived until a new message comes", async () => {
 });
 
 test("a job is saved, unsaved and saved", async () => {
-  const save = (saved: boolean) => write("jobs/4100000001/saved", { saved });
+  const save = (saved: boolean) => write("jobs/4100000003/saved", { saved });
   expect([await save(true), await save(false), await save(true)]).toEqual(Array.from({ length: 3 }, () => ({ status: 204, body: undefined })));
-  expect([(await changed()).saved, await counts("save")]).toEqual([["4100000001"], { requests: 3, effects: 3, repeats: 0 }]);
+  expect([(await changed()).saved, await counts("save")]).toEqual([{ a: ["4100000001", "4100000002", "4100000003"], b: ["4100000003"], c: [] }, { requests: 3, effects: 3, repeats: 0 }]);
 });
 
 test("a dismissed job says so in one element of a list, and undoing it says so as well", async () => {

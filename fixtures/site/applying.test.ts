@@ -49,6 +49,14 @@ test("a job opens its form with a button, with a link into its own address, or l
   expect(forms.map(({ control, opens }) => [control, opens])).toEqual([["button", "Easy Apply"], [`a ${planner}/apply`, "Easy Apply"], [`a ${fixture.site.secondOrigin}/reading/arrived`, "Easy Apply"]]);
 });
 
+test("a job added to the running site has its form, takes an application, and stands in the tracker", async () => {
+  await fixture.run(fixture.site.add({ kind: "job", id: "4100000031", company: "mosslight-ferries", name: "Deck Hand", headline: "Mosslight Ferries, Port Hollin", lines: ["You tie knots."] }));
+  expect((await partsOf("/applying/jobs/4100000031"))["opens"]).toBe("Easy Apply");
+  await post("/applying/jobs/4100000031/applications", { "First name": "Ada" });
+  expect((await applied()).applications).toEqual([{ job: "4100000031", answers: { "First name": "Ada" } }]);
+  expect((await partsOf("/applying/tracker"))["rows"]).toContain("Deck Hand");
+});
+
 test("the page says its language and has the words of it", async () => {
   const pages = await Promise.all(["en", "en-US", "de"].map((lang) => partsOf(`${planner}?lang=${lang}`)));
   expect(pages.map(({ lang, opens }) => [lang, opens])).toEqual([["en", "Easy Apply"], ["en-US", "Easy Apply"], ["de", "Einfach bewerben"]]);

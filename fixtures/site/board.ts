@@ -1,6 +1,8 @@
-import { Effect } from "effect";
+import { Deferred, Effect, PubSub, Stream } from "effect";
+import type { Order } from "./board-page.ts";
 import type { Changing } from "./changing.ts";
 import type { Card, Entry } from "./entries.ts";
+import { written } from "./picture.ts";
 import { escaped } from "./reading.ts";
 import type { AccountId, Said, State } from "./state.ts";
 
@@ -56,6 +58,22 @@ const seededParcels: ReadonlyArray<readonly [string, Parcel]> = [
   ["HX-2042", { place: "In the shed at Port Hollin", due: "9 November" }],
 ];
 
+export type SignOut = "reply" | "script" | "server";
+
+export interface Press {
+  readonly control: string;
+  readonly row: string;
+  readonly open: string;
+}
+
+const signOf = ({ number, order }: Waiting) => `data: ${JSON.stringify({ number, order })}\n\n`;
+
+interface Waiting {
+  readonly number: number;
+  readonly order: Order;
+  readonly done: Deferred.Deferred<void>;
+}
+
 const personSections: Entry["sections"] = { overview: [], experience: [], education: [], skills: [], projects: [], languages: [], certifications: [] };
 const companySections: Entry["sections"] = { about: [], posts: [], jobs: [], people: [] };
 
@@ -64,11 +82,18 @@ const openJobs = (before: readonly Card[] | undefined, id: string, name: string)
   return [{ title: "Open jobs", lines: [`${links.length} open ${links.length === 1 ? "job" : "jobs"}`], links }];
 };
 
-export const makeBoard = ({ entries, converse }: Pick<State, "converse" | "entries">, { meet }: Pick<Changing, "meet">) => {
+export const makeBoard = (state: State, { meet }: Pick<Changing, "meet">) => Effect.gen(function* () {
+  const { entries, converse, saved } = state;
   const crossings = [...seededCrossings];
   const harbours = new Map(seededHarbours);
   const parcels = new Map(seededParcels);
-  const saved: Readonly<Record<AccountId, Set<string>>> = { a: new Set(["4100000001", "4100000002"]), b: new Set(["4100000003"]), c: new Set() };
+  const boards = new Map<string, AccountId>();
+  const members = new Map<string, { readonly value: string; isBack: boolean }>();
+  const checked = new Set<AccountId>();
+  const endingByReply = new Set<AccountId>();
+  const waiting = new Map<number, Waiting>();
+  const orders = yield* PubSub.unbounded<Waiting>();
+  let [pier, ordered] = [4, 0];
 
   const known = (kind: "companies" | "jobs", id: string) => {
     const entry = entries[kind][id];
@@ -118,8 +143,62 @@ export const makeBoard = ({ entries, converse }: Pick<State, "converse" | "entri
     }
   };
 
+  const order = (given: Order) =>
+    Effect.gen(function* () {
+      const next: Waiting = { number: (ordered += 1), order: given, done: yield* Deferred.make<void>() };
+      waiting.set(next.number, next);
+      yield* PubSub.publish(orders, next);
+      yield* Deferred.await(next.done);
+    });
+
   return {
     add: (added: Added) => Effect.sync(() => put(added)),
+    directions: {
+      setPier: (number: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9) => Effect.sync(() => void (pier = number)),
+      checkPerson: (account: AccountId) => Effect.sync(() => void checked.add(account)),
+      signOut: (account: AccountId, by: SignOut) => {
+        if (by === "script") return order({ leave: true });
+        return by === "server" ? state.endSessions(account) : Effect.sync(() => void endingByReply.add(account));
+      },
+      showConversation: (id: string) => order({ show: id }),
+      reuseRow: Effect.suspend(() => order({ reuse: true })),
+      presses: Effect.map(state.requests, (requests): readonly Press[] =>
+        requests.flatMap(({ method, path, query }) => {
+          const asked = new URLSearchParams(query);
+          return method === "POST" && path === "/messages/pressed" ? [{ control: asked.get("control") ?? "", row: asked.get("row") ?? "", open: asked.get("open") ?? "" }] : [];
+        }),
+      ),
+    },
+    updates: Stream.unwrap(Effect.map(PubSub.subscribe(orders), (news) => Stream.concat(Stream.suspend(() => Stream.make(": begun\n\n", ...[...waiting.values()].map(signOf))), Stream.map(Stream.fromSubscription(news), signOf)))),
+    done: (number: number) =>
+      Effect.suspend(() => {
+        const found = waiting.get(number);
+        waiting.delete(number);
+        return found === undefined ? Effect.void : Effect.asVoid(Deferred.succeed(found.done, undefined));
+      }),
+    isChecked: (account: AccountId) => checked.has(account),
+    passCheck: (account: AccountId) => void checked.delete(account),
+    endsByReply: (account: AccountId) => endingByReply.delete(account),
+    member: (session: string, cookie: string | undefined) => {
+      const member = members.get(session);
+      if (member !== undefined && cookie === member.value) member.isBack = true;
+      return { isGone: member?.isBack === true && cookie !== member.value, issue: () => {
+        const value = member?.value ?? crypto.randomUUID();
+        if (member === undefined) members.set(session, { value, isBack: false });
+        return value;
+      } };
+    },
+    hangBoard: (account: AccountId) => {
+      const address = crypto.randomUUID();
+      boards.set(address, account);
+      return address;
+    },
+    boardAt: (address: string, account: AccountId) => {
+      if (boards.get(address) !== account) return undefined;
+      boards.delete(address);
+      return written(["TODAY", "", `07:15 SKERRY BAY   PIER ${(pier % 9) + 1}`, `09:40 GULL REACH   PIER ${pier}`, `12:05 SKERRY BAY   PIER ${((pier + 3) % 9) + 1}`]);
+    },
+    places: () => ({ from: [...new Set(crossings.map(({ from }) => from))], days: [...new Set(crossings.map(({ day }) => day))] }),
     crossings: (from: string, day: string) => ({ crossings: crossings.filter((crossing) => crossing.from === from && crossing.day === day) }),
     harbours: () => ({ harbours: [...harbours].map(([id, { name }]) => ({ id, name })) }),
     harbour: (id: string) => {
@@ -131,8 +210,8 @@ export const makeBoard = ({ entries, converse }: Pick<State, "converse" | "entri
       const parcel = parcels.get(id);
       return parcel && { id, ...parcel };
     },
-    saved: (account: AccountId) => ({ jobs: [...saved[account]].map((id) => ({ id, name: known("jobs", id).name, headline: known("jobs", id).headline })) }),
+    savedJobs: (account: AccountId) => ({ jobs: [...saved[account]].map((id) => ({ id, name: known("jobs", id).name, headline: known("jobs", id).headline })) }),
   };
-};
+});
 
-export type Board = ReturnType<typeof makeBoard>;
+export type Board = Effect.Success<ReturnType<typeof makeBoard>>;

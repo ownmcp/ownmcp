@@ -1,7 +1,6 @@
 import { Effect, Option, Schema } from "effect";
 import { HttpServerResponse } from "effect/http";
 import { formScript, trackerScript } from "./applying-page.ts";
-import { entries } from "./entries.ts";
 import { escaped, streaming } from "./reading.ts";
 import type { OriginName, State } from "./state.ts";
 
@@ -104,15 +103,17 @@ const known: Readonly<Record<string, readonly string[]>> = {
 
 const isKnown = (query: URLSearchParams) => Object.entries(known).every(([name, values]) => values.includes(query.get(name) ?? values[0] ?? ""));
 
-const jobAt = (id: string) => (Object.hasOwn(entries.jobs, id) ? entries.jobs[id] : undefined);
+type Jobs = State["entries"]["jobs"];
+
+const jobAt = (known: Jobs, id: string) => (Object.hasOwn(known, id) ? known[id] : undefined);
 
 const opener = (form: string, job: string, text: string, secondOrigin: string) => {
   if (form === "dialog") return `<button id="open" type="button" aria-label="${text} to this job">${text}</button>`;
   return `<a id="open" href="${form === "away" ? `${secondOrigin}/reading/arrived` : `/applying/jobs/${job}/apply`}">${text}</a>`;
 };
 
-const jobPage = (job: string, query: URLSearchParams, isApplied: boolean, secondOrigin: string) => {
-  const entry = jobAt(job);
+const jobPage = (known: Jobs, job: string, query: URLSearchParams, isApplied: boolean, secondOrigin: string) => {
+  const entry = jobAt(known, job);
   const form = query.get("form") ?? "dialog";
   const steps = (query.get("steps") ?? "contact,questions,review").split(",").map((name) => stepsOf.get(name));
   if (entry === undefined || steps.includes(undefined)) return notFound;
@@ -139,14 +140,14 @@ const jobPage = (job: string, query: URLSearchParams, isApplied: boolean, second
   );
 };
 
-const trackerPage = (query: URLSearchParams, jobs: readonly string[]) => {
+const trackerPage = (known: Jobs, query: URLSearchParams, jobs: readonly string[]) => {
   const { lang, words } = languageIn(query);
   const menus = (job: string) => {
     const menu = (name: string, look = "") => `<button type="button" aria-haspopup="menu" aria-label="More" data-name="${name}-${job}"${look}>…</button>`;
     return `${query.has("two-menus") ? menu("menu-without-size", ` style="width: 0; height: 0; padding: 0; border: 0; overflow: hidden"`) : ""}${menu("menu")}`;
   };
-  const title = (job: string) => jobAt(query.has("twins") ? "4100000001" : job)?.name ?? "";
-  const rows = jobs.map((job) => `<li data-job="${job}"><h3><a href="/applying/jobs/${job}/">${escaped(title(job))}</a></h3><p>${escaped(jobAt(job)?.headline ?? "")}</p>${menus(job)}</li>`);
+  const title = (job: string) => jobAt(known, query.has("twins") ? "4100000001" : job)?.name ?? "";
+  const rows = jobs.map((job) => `<li data-job="${job}"><h3><a href="/applying/jobs/${job}/">${escaped(title(job))}</a></h3><p>${escaped(jobAt(known, job)?.headline ?? "")}</p>${menus(job)}</li>`);
   return shown(lang, "Job tracker", `<main><h1>Job tracker</h1><ul>${rows.join("")}</ul></main><script type="application/json" id="tracker">${inScript({ words: { archived: words.archive, removed: words.remove }, second: query.get("second-entry"), onMove: query.get("on-move"), onMenu: query.get("on-menu"), isQuiet: query.has("quiet") })}</script>${trackerScript}`, query);
 };
 
@@ -199,9 +200,9 @@ export const makeApplying = (state: State) => {
     if (!isKnown(query) || (at === "origin" && query.get("answers") === "lost")) return notFound;
     if (kind === "tracker") {
       const isArchive = query.get("stage") === "archived";
-      return trackerPage(query, Object.keys(entries.jobs).filter((one) => !moved.removed.has(one) && moved.archived.has(one) === isArchive));
+      return trackerPage(state.entries.jobs, query, Object.keys(state.entries.jobs).filter((one) => !moved.removed.has(one) && moved.archived.has(one) === isArchive));
     }
-    return kind === "jobs" && part === "" ? jobPage(job, query, applications.some((one) => one.job === job), secondOrigin) : notFound;
+    return kind === "jobs" && part === "" ? jobPage(state.entries.jobs, job, query, applications.some((one) => one.job === job), secondOrigin) : notFound;
   };
 
   return {
@@ -211,7 +212,7 @@ export const makeApplying = (state: State) => {
         const [kind, job = "", part = ""] = names;
         if (visit.method === "GET") return Effect.succeed(kept(shownAt(names, visit, secondOrigin)));
         if (kind === "pressed") return Effect.succeed(kept(HttpServerResponse.empty({ status: 204 })));
-        return kind === "jobs" && jobAt(job) !== undefined ? change(job, part, visit) : Effect.succeed(kept(notFound));
+        return kind === "jobs" && jobAt(state.entries.jobs, job) !== undefined ? change(job, part, visit) : Effect.succeed(kept(notFound));
       }),
     applied: Effect.sync((): Applied => ({ applications: [...applications], ...drafts, archived: [...moved.archived], removed: [...moved.removed] })),
   };

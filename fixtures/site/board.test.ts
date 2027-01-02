@@ -2,6 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { signIn, startSite } from "./harness.ts";
 import type { Added } from "./site.ts";
 
+const desk = { "x-desk": "K7Q2M9XA" };
+
+const query = "9c41f07be2d85a36c0f1b7e4d2a95836ef07c4b1a8d23e6579b0c8f4e1d6a372";
+
 let fixture: Awaited<ReturnType<typeof startSite>>;
 
 afterEach(async () => {
@@ -27,7 +31,7 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("an entry a
   test("is a crossing on its day, from its harbour", async () => {
     const { answer, origin } = await started();
     const crossing = { from: "Port Hollin", to: "Tarn Point", day: "4 November", departs: "22:05", arrives: "23:45", ship: "Sanderling" };
-    const at = async (from: string, day: string) => (await answer(`/api/crossings?${new URLSearchParams({ from, day })}`)).body as { readonly crossings: readonly unknown[] };
+    const at = async (from: string, day: string) => (await answer(`/api/crossings?${new URLSearchParams({ query, from, day })}`)).body as { readonly crossings: readonly unknown[] };
     const before = await at("Port Hollin", "4 November");
     await add({ kind: "crossing", ...crossing });
     expect(await at("Port Hollin", "4 November")).toEqual({ crossings: [...before.crossings, crossing] });
@@ -92,13 +96,18 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("an entry a
   });
 
   test("is a parcel, and a saved job of one account", async () => {
-    const { answer, ben, origin } = await started();
+    const { answer, ben, headers, origin, transportOrigin } = await started();
+    const withDesk = { ...headers, ...desk };
     const { headers: cy } = await signIn(origin, "c");
-    expect((await answer("/api/parcels/HX-2077")).status).toBe(404);
+    expect((await answer("/api/parcels/HX-2077", withDesk)).status).toBe(404);
     await add({ kind: "parcel", id: "HX-2077", place: "With the keeper at Tarn Point", due: "7 November" }, { kind: "saved", account: "a", job: "4100000003" });
-    expect((await answer("/api/parcels/HX-2077")).body).toEqual({ id: "HX-2077", place: "With the keeper at Tarn Point", due: "7 November" });
+    expect((await answer("/api/parcels/HX-2077", withDesk)).body).toEqual({ id: "HX-2077", place: "With the keeper at Tarn Point", due: "7 November" });
     const names = async (as?: typeof ben) => ((await answer("/api/saved", as)).body as { readonly jobs: ReadonlyArray<{ readonly id: string }> }).jobs.map(({ id }) => id);
     expect([await names(), await names(ben), await names(cy)]).toEqual([["4100000001", "4100000002", "4100000003"], ["4100000003"], []]);
+    const save = (job: string, saved: boolean) => fetch(`${transportOrigin}/changing/jobs/${job}/saved`, { method: "POST", headers: ben, body: JSON.stringify({ saved }) });
+    await save("4100000001", true);
+    await save("4100000003", false);
+    expect([await names(), await names(ben)]).toEqual([["4100000001", "4100000002", "4100000003"], ["4100000001"]]);
   });
 });
 

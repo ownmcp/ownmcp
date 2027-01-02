@@ -1,5 +1,6 @@
 import { Clock, Deferred, Duration, Effect, Option } from "effect";
 import { entries, type Entry, type Kind } from "./entries.ts";
+import { talks } from "./talks.ts";
 
 export const sessionCookie = "sid";
 
@@ -132,9 +133,9 @@ const seededMessages = (idOf: IdOf, owner: AccountId, id: string, index: number)
 
 const copied = (): Record<Kind, Record<string, Entry>> => ({ people: { ...entries.people }, companies: { ...entries.companies }, jobs: { ...entries.jobs } });
 
-const seed = (idOf: IdOf) =>
+const seed = (idOf: IdOf, owners: readonly AccountId[]) =>
   new Map(
-    (Object.keys(accounts) as AccountId[]).flatMap((owner) =>
+    owners.flatMap((owner) =>
       Array.from({ length: conversationCounts[owner] }, (_, position): [string, Conversation] => {
         const index = position + 1;
         const plain = `c-${index}`;
@@ -146,8 +147,9 @@ const seed = (idOf: IdOf) =>
     ),
   );
 
-export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
-  const conversations = seed(idOf);
+export const makeStateWith = (idOf: IdOf, isBoard = false) => Effect.sync(() => {
+  const conversations = seed(idOf, isBoard ? ["b", "c"] : ["a", "b", "c"]);
+  const saved: Readonly<Record<AccountId, Set<string>>> = { a: new Set(["4100000001", "4100000002"]), b: new Set(["4100000003"]), c: new Set() };
   const sessions = new Map<string, Session>();
   const sessionNumbers = new Map<string, number>();
   const counts = new Map<Operation, Counts>();
@@ -201,16 +203,21 @@ export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
     return { reply, token, receipt: reply === "duplicate" ? latest(conversation, token) : apply(operation, account, conversation, text, token) };
   };
 
+  const converse = (owner: AccountId, peer: string, said: readonly Said[]) => {
+    const index = [...conversations.values()].filter((conversation) => conversation.owner === owner).length + 1;
+    const id = idOf(`c-${index}`);
+    const authors = { in: { id: idOf(`p-${index}`), name: peer }, out: { id: idOf(owner), name: accounts[owner] } };
+    const messages = said.map(({ direction, text, sentAt }, position): Message => ({ id: `${id}-m${position + 1}`, text, sentAt, author: authors[direction], direction }));
+    conversations.set(keyOf(owner, id), { id, owner, peer, title: `${peer} and ${accounts[owner]}`, legacyId: undefined, messages });
+  };
+
+  if (isBoard) for (const [peer, messages] of talks) converse("a", peer, messages);
+
   return {
     entries: copied(),
+    saved,
     idOf: (account: AccountId) => idOf(account),
-    converse: (owner: AccountId, peer: string, said: readonly Said[]) => {
-      const index = [...conversations.values()].filter((conversation) => conversation.owner === owner).length + 1;
-      const id = idOf(`c-${index}`);
-      const authors = { in: { id: idOf(`p-${index}`), name: peer }, out: { id: idOf(owner), name: accounts[owner] } };
-      const messages = said.map(({ direction, text, sentAt }, position): Message => ({ id: `${id}-m${position + 1}`, text, sentAt, author: authors[direction], direction }));
-      conversations.set(keyOf(owner, id), { id, owner, peer, title: `${peer} and ${accounts[owner]}`, legacyId: undefined, messages });
-    },
+    converse,
     count: (operation: Operation) => Effect.sync(() => counts.get(operation) ?? zero),
     log: (at: ArrivedAt, { method, url, headers, session }: Asked) =>
       Effect.sync(() => {
@@ -260,6 +267,10 @@ export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
     signOut: (id: string | undefined) =>
       Effect.sync(() => {
         if (id !== undefined) sessions.delete(id);
+      }),
+    endSessions: (account: AccountId) =>
+      Effect.sync(() => {
+        for (const [id, session] of sessions) if (session.account === account) sessions.delete(id);
       }),
     session: (id: string | undefined) => Effect.sync(() => Option.fromNullishOr(id === undefined ? undefined : sessions.get(id))),
     move: (id: string | undefined, account: AccountId) =>

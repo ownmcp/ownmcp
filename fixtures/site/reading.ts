@@ -172,10 +172,11 @@ const entryPage = (entry: Entry, names: Names, query: URLSearchParams, viewer: s
   const cards = cardsOf(entry, section, query);
   if (cards === undefined) return notFound;
   const places = cards.map((_, index) => `<section data-card="/reading/cards/${names.join("/")}?${escaped(new URLSearchParams([...query, ["card", String(index)]]).toString())}"></section>`);
+  const toJobs = names[0] === "companies" && section !== "jobs" ? `<p><a href="/reading/companies/${names[1]}/jobs">Jobs</a></p>` : "";
   const beside = entry.beside === undefined ? "" : `<aside><h2>Similar people</h2>${entry.beside.map((link) => `<p>${anchor(link)}</p>`).join("")}</aside>`;
   return page(
     entry.name,
-    `<p>${escaped(entry.headline)}</p>${names[0] === "jobs" ? applyLink(query) : ""}<p>Seen by ${viewer}</p><p hidden>Hidden by an attribute</p><p style="visibility: hidden">Hidden by a style</p>${query.has("unseen") ? unseen : ""}
+    `<p>${escaped(entry.headline)}</p>${names[0] === "jobs" ? applyLink(query) : ""}${toJobs}<p>Seen by ${viewer}</p><p hidden>Hidden by an attribute</p><p style="visibility: hidden">Hidden by a style</p>${query.has("unseen") ? unseen : ""}
 <div id="cards" data-start="${numberIn(query, "start", 0)}"${query.has("in-turn") ? " data-in-turn" : ""}>${places.join("")}</div>${cards.length === 0 ? "<p>Nothing to see for now</p>" : filling}`,
     `${beside}${extrasIn(query, secondOrigin)}`,
   );
