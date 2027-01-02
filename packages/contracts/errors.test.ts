@@ -48,6 +48,7 @@ describe("the error catalog", () => {
       StoreLocked: "store_locked",
       StoreMissing: "store_missing",
       NetworkUnavailable: "network_unavailable",
+      CallerLeft: "caller_left",
       SettingsConflict: "settings_conflict",
       SettingHistoryUnavailable: "setting_history_unavailable",
       SessionChanged: "session_changed",
@@ -230,7 +231,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(62 * 62);
+    expect(pairs).toHaveLength(63 * 63);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning" && errorClass !== "InstallationUnavailable" && errorClass !== "AssistantDisconnected")

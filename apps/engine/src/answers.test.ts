@@ -332,7 +332,7 @@ describe("answers", () => {
   test.each([["stored answers", ["k"]], ["no stored answer", []]] as const)("holds a second equal send that makes %s stale", async (_name, keys) => {
     const exit = await opened(await installation(), ({ writes, claimed }) =>
       Effect.gen(function* () {
-        const sent = (claim: string) => writes.handoff(claim, Effect.void, { rules: { content: { key: "equal", unique: "{}", request: { control: "none" } } } });
+        const sent = (claim: string) => writes.handoff(claim, Effect.void, { rules: { content: { key: "equal", unique: {}, request: { control: "none" } } } });
         yield* Effect.orDie(sent(yield* claimed(keys)));
         return yield* Effect.exit(sent(yield* claimed(keys)));
       }),

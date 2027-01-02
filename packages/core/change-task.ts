@@ -1,8 +1,8 @@
 import { Effect, Schema } from "effect";
-import { CallRefused, type DecodeFailure, type Ended, type ExecutorFailure, type OriginDenied, readWith, type Role, SessionExecutor, type SessionReply, type SessionRequest, type TargetMismatch, type UpstreamChanged, type WriteDecodeFailure } from "./executor.ts";
-import { Admitted } from "./journal.ts";
+import { type CallRefused, type DecodeFailure, type Ended, type ExecutorFailure, type OriginDenied, readWith, type Role, SessionExecutor, type SessionReply, type SessionRequest, type TargetMismatch, type UpstreamChanged, type WriteDecodeFailure } from "./executor.ts";
+import { Admitted, type Unique } from "./journal.ts";
 
-export type Unique = { readonly [slot: string]: string };
+export type { Unique };
 
 export interface LiveThenWrite<I, O> {
   readonly live?: Role<I, Schema.Json>;
@@ -15,10 +15,8 @@ export interface LiveThenWrite<I, O> {
 
 export interface Outgoing {
   readonly content: Schema.Json;
-  readonly unique: string;
+  readonly unique: Unique;
 }
-
-const decodeUnique = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
 
 export const liveThenWrite = <I, O, B, E, R>(
   roles: LiveThenWrite<I, O>,
@@ -31,11 +29,9 @@ export const liveThenWrite = <I, O, B, E, R>(
     const first = yield* roles.request(input, live, own);
     yield* (yield* SessionExecutor).prepare(first);
     const send = Effect.gen(function* () {
-      const { unique: granted, sentBefore } = yield* Admitted;
-      const unique = granted === undefined ? own : yield* Effect.orDie(decodeUnique(granted));
-      if (Object.keys(own).some((slot) => !Object.hasOwn(unique, slot))) return yield* new CallRefused({ operation: first.operation });
-      const request = granted === undefined ? first : yield* roles.request(input, live, unique);
+      const { unique = own, sentBefore } = yield* Admitted;
+      const request = unique === own ? first : yield* roles.request(input, live, unique);
       return yield* roles.decode(yield* (yield* SessionExecutor).write(request), { input, live, unique, sentBefore });
     });
-    return yield* handoff(send, roles.content === undefined ? undefined : { content: roles.content(input, live), unique: JSON.stringify(own) });
+    return yield* handoff(send, roles.content === undefined ? undefined : { content: roles.content(input, live), unique: own });
   });

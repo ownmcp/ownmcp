@@ -54,7 +54,7 @@ export const pressThenProve = <I, B, E, R>(task: PressThenProve<I>, input: I, ha
     const { presses } = yield* SessionExecutor;
     if (presses === undefined) return yield* new SessionUnavailable({ account: visit.account });
     const context = yield* Effect.context<R>();
-    const outgoing = task.content === undefined ? undefined : { content: task.content(visit), unique: "{}" };
+    const outgoing = task.content === undefined ? undefined : { content: task.content(visit), unique: {} };
     let handed = Option.none<B>();
     const handOver = <N extends NotSent>(submit: Submit<N>) =>
       Effect.suspend((): Effect.Effect<void, N | ReplyLost | E> => {

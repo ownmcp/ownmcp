@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
-import { RunningWrites, writesSettled } from "@ownmcp.dev/actions/registry";
+import { RunningWrites, Wanted, writesSettled } from "@ownmcp.dev/actions/registry";
 import { catalog, type CatalogError, type StoreName, type ToolResultError, toRefusal } from "@ownmcp.dev/contracts/errors";
 import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { defaultProfile } from "@ownmcp.dev/contracts/profile";
@@ -324,6 +324,7 @@ type Served = {
   readonly cut: Effect.Effect<void>;
   readonly session: Session;
   readonly current: Effect.Effect<void, ToolResultError>;
+  readonly asks: Effect.Effect<boolean>;
   readonly carrier?: Delivery;
   readonly entrance: Entrance;
   readonly updates: boolean;
@@ -418,7 +419,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         catalog: { ...catalog, tools: visibleTo(served) },
         dispatcher: {
           dispatch: (call) => {
-            const work = Effect.tap(dispatcher.dispatch(call).pipe(carried, Effect.provideService(Principal, caller), Effect.provideService(ReadingSession, session), Effect.provideService(Stopping, Deferred.await(stopping)), Effect.provideService(UpToDate, served.current)), ({ observation, attemptId }) => (observation === undefined && attemptId === undefined ? Effect.void : answered));
+            const work = Effect.tap(dispatcher.dispatch(call).pipe(carried, Effect.provideService(Principal, caller), Effect.provideService(ReadingSession, session), Effect.provideService(Stopping, Deferred.await(stopping)), Effect.provideService(UpToDate, served.current), Effect.provideService(Wanted, served.asks)), ({ observation, attemptId }) => (observation === undefined && attemptId === undefined ? Effect.void : answered));
             return untilCut(call.tool, cut, provider(call.tool) ? during(work) : Effect.flatMap(Effect.forkDetach(during(connection.during(grantDenied)(work))), Fiber.join));
           },
         },
@@ -429,7 +430,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
       };
     };
 
-    const frontOfProfile = (profile: string, paired: Paired, carrier: Delivery, onError: Served["onError"]) =>
+    const frontOfProfile = (profile: string, paired: Paired, asks: Served["asks"], carrier: Delivery, onError: Served["onError"]) =>
       Effect.map(profiles.connectionOf(profile), (connection) => {
         const caller = { _tag: "Profile", profile } as const;
         return frontOf({
@@ -442,6 +443,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           answered: profiles.answered(profile),
           cut: Effect.never,
           current: upToDate(paired),
+          asks,
           carrier,
           entrance: besideLink(upToDate(paired), carrier, authority),
           updates: updatesOnStdio,
@@ -464,6 +466,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           answered: Effect.asVoid(Effect.forkIn(registrations.note(registration, "answered"), lifetime)),
           cut,
           current: Effect.void,
+          asks: Effect.succeed(true),
           entrance: underOneAnswer(caller, feeds, authority),
           updates: true,
           onError: (error) => void log(Effect.logError(error)),
@@ -472,7 +475,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
 
     const profileServed = (session: SessionHandle, profile: string, paired: Paired, onError: (error: Error) => void) =>
       Effect.gen(function* () {
-        const { streams, sent, gone, endInput, forceEnd } = session;
+        const { streams, sent, asks, gone, endInput, forceEnd } = session;
         const carrier = yield* stdioCarrier(authority, stdio(profile), paired, session);
         const held = yield* profiles.find(profile);
         if (Option.isNone(held) || held.value.disconnected === true) authority.over(carrier);
@@ -482,7 +485,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         let undone = false;
         yield* Effect.addFinalizer(() => Effect.sync(() => void (undone && paired.current()?.mark(sent()))));
         yield* Effect.forkScoped(Effect.andThen(Effect.tap(disconnected, () => Effect.sync(() => (undone = true))), Effect.andThen(endInput, Effect.andThen(Effect.sleep(closeGrace), forceEnd))));
-        const { ended } = yield* openConnection(yield* frontOfProfile(profile, paired, carrier, onError), streams);
+        const { ended } = yield* openConnection(yield* frontOfProfile(profile, paired, asks, carrier, onError), streams);
         yield* Effect.raceFirst(ended, gone);
       });
 

@@ -171,9 +171,10 @@ export const Wanted = Context.Reference<Effect.Effect<boolean>>("ownmcp/actions/
 const startedWrite = <A, E, R>(request: Effect.Effect<A, E, R>, left: (write: Fiber.Fiber<A, E>) => Effect.Effect<unknown>) =>
   Effect.gen(function* () {
     const running = yield* RunningWrites;
+    const wanted = yield* Wanted;
     let isWanted = true;
     const counted = Effect.ensuring(
-      Effect.andThen(SubscriptionRef.update(running, (count) => count + 1), Effect.provideService(request, Wanted, Effect.sync(() => isWanted))),
+      Effect.andThen(SubscriptionRef.update(running, (count) => count + 1), Effect.provideService(request, Wanted, Effect.suspend(() => (isWanted ? wanted : Effect.succeed(false))))),
       SubscriptionRef.update(running, (count) => count - 1),
     );
     return yield* Effect.uninterruptibleMask((restore) =>
