@@ -42,10 +42,10 @@ afterEach(async () => {
 
 const other = { id: "another-site", version: "1.0.0", source, sameId: [] };
 const entryOf = (version: string) => ({ id, version, source, sameId: [{ digest: "b".repeat(64), read: "Synthetic." }] });
-const registryWith = async (recipes: ReadonlyArray<object>) => {
+const registryWith = async (recipes: ReadonlyArray<object>, more: object = {}) => {
   const registry = await mkdtemp(path.join(tmpdir(), "ownmcp-take-"));
   folders.push(registry);
-  await writeFile(path.join(registry, "registry.json"), JSON.stringify({ recipes, withdrawn: [] }));
+  await writeFile(path.join(registry, "registry.json"), JSON.stringify({ recipes, withdrawn: [], ...more }));
   return registry;
 };
 const entriesIn = async (registry: string) => (JSON.parse(await readFile(path.join(registry, "registry.json"), "utf8")) as { readonly recipes: ReadonlyArray<unknown> }).recipes;
@@ -68,6 +68,13 @@ describe("taking a recipe", () => {
     await take(hostOf(), registry, source, "1.0.0");
     await take(hostOf({ files: { "recipe/cases.json": undefined } }), registry, source, "1.1.0");
     expect({ entries: await entriesIn(registry), files: await readdir(path.join(registry, "recipes", id)) }).toEqual({ entries: [entryOf("1.1.0"), other], files: expect.not.arrayContaining(["cases.json"]) });
+  });
+
+  test("keeps withdrawals and retired ids", async () => {
+    const more = { withdrawn: [{ id, from: "1.0.0", through: "1.0.1", reason: "Synthetic." }], retired: [{ id: "gone-site", reason: "Synthetic." }] };
+    const registry = await registryWith([other], more);
+    await take(hostOf(), registry, source, "1.0.2");
+    expect(JSON.parse(await readFile(path.join(registry, "registry.json"), "utf8"))).toMatchObject(more);
   });
 
   test("ends with the same registry after a stop before the entry", async () => {

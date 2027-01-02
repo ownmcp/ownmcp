@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Result } from "effect";
-import { type Registry, signInDigest, validateRegistry } from "../../packages/format/registry.ts";
+import { RecipeVersion, type Registry, signInDigest, validateRegistry, withdrawnBy } from "../../packages/format/registry.ts";
 import { validateRecipe } from "../../packages/format/document.ts";
 import type { State } from "./bytes.ts";
 import { candidateOf } from "./candidate.ts";
@@ -57,6 +57,27 @@ describe("a release against the last reviewed state", () => {
   test("refuses a recipe that comes from another repository, and a repository of another owner", () => {
     const from = (repository: string) => stateOf(described, { version: "1.0.4", source: { ...source, repository } });
     expect({ same: reasonsOf(from(source.repository), reviewed, undefined), moved: reasonsOf(from("ownmcp-integrations/other"), reviewed, undefined), foreign: reasonsOf(from("another-owner/fixture"), undefined, undefined) }).toEqual({ same: [], moved: ["SourceMoved"], foreign: ["SourceInvalid"] });
+  });
+
+  test("starts a new recipe at 1.0.0, unless the host serves it already", () => {
+    const empty: State = { source: encode(JSON.stringify({ recipes: [], withdrawn: [] })), recipes: new Map() };
+    expect({ later: reasonsOf(reviewed, empty, undefined), first: reasonsOf(stateOf(recipeWith(), { version: "1.0.0" }), empty, undefined), served: reasonsOf(reviewed, empty, servedAs(stateOf(recipeWith(), { version: "1.0.2" }))) }).toEqual({ later: ["FirstVersion"], first: [], served: [] });
+  });
+
+  test("retires an id for good: the recipe leaves, every version is withdrawn, and neither the id nor the retirement changes back", () => {
+    const retiredWith = (recipes: ReadonlyArray<Node>): State => ({ ...reviewed, source: encode(JSON.stringify({ recipes, withdrawn: [], retired: [{ id, reason: "The site closed." }] })) });
+    const entry = (version: string) => ({ id, version, source, sameId: [] });
+    const retired = retiredWith([]);
+    const { bytes, summary } = Result.getOrThrow(candidateOf(retired, reviewed, servedAs(reviewed)));
+    const { recipes, withdrawn } = Result.getOrThrow(validateRegistry(bytes));
+    expect({ recipes, covered: ["0.0.0", "1.0.3", "999.0.0"].map((version) => withdrawnBy({ withdrawn }, { id, version: RecipeVersion.make(version) })?.reason) }).toEqual({ recipes: [], covered: Array.from({ length: 3 }, () => "The site closed.") });
+    expect(summary.split("\n").filter((line) => line.startsWith("- "))).toEqual([`- ${id}, every version. Reason: \`The site closed.\``]);
+    expect({ kept: reasonsOf(retired, retired, undefined), listed: reasonsOf(retiredWith([entry("1.0.4")]), reviewed, undefined), back: reasonsOf(stateOf(described, { version: "2.0.0" }), retired, servedAs(retired)), gone: reasonsOf({ source: encode(JSON.stringify({ recipes: [], withdrawn: [] })), recipes: new Map() }, retired, undefined) }).toEqual({
+      kept: [],
+      listed: ["IdRetired"],
+      back: ["FirstVersion", "WithdrawalMissing"],
+      gone: ["WithdrawalMissing"],
+    });
   });
 
   test("refuses changed content at the same version, a lower version, a step below the level of the change and a recipe that is gone", () => {

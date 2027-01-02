@@ -75,11 +75,11 @@ const placesOf = (registry: string, id: string, { recipe, logo, cases }: RecipeF
   ].map(({ name, bytes }) => ({ place: path.join(registry, "recipes", id, name), bytes }));
 
 export const take = async (ask: Ask, registry: string, source: Origin, version: RecipeVersion): Promise<string> => {
-  const [{ recipes, withdrawn }, { id, files }] = await Promise.all([sourceIn(registry), filesAt(ask, source)]);
-  const before = recipes.find((entry) => entry.id === id);
-  if (before !== undefined && before.source.repository !== source.repository) refuse(`${id} comes from ${before.source.repository}, and ${source.repository} holds a recipe with the same id.`);
-  const entry: SourceEntry = { id, version, source, sameId: before?.sameId ?? [] };
-  const next: RegistrySource = { recipes: before === undefined ? [...recipes, entry] : recipes.map((held) => (held === before ? entry : held)), withdrawn };
+  const [before, { id, files }] = await Promise.all([sourceIn(registry), filesAt(ask, source)]);
+  const held = before.recipes.find((entry) => entry.id === id);
+  if (held !== undefined && held.source.repository !== source.repository) refuse(`${id} comes from ${held.source.repository}, and ${source.repository} holds a recipe with the same id.`);
+  const entry: SourceEntry = { id, version, source, sameId: held?.sameId ?? [] };
+  const next: RegistrySource = { ...before, recipes: held === undefined ? [...before.recipes, entry] : before.recipes.map((other) => (other === held ? entry : other)) };
   await mkdir(path.join(registry, "recipes", id), { recursive: true });
   await Promise.all(placesOf(registry, id, files).map(({ place, bytes }) => (bytes === undefined ? rm(place, { force: true }) : writeFile(place, bytes))));
   await writeFile(path.join(registry, sourceFile), `${JSON.stringify(next, undefined, 2)}\n`);
