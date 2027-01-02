@@ -105,6 +105,18 @@ describe("the verdict on a train that asked for several Macs", () => {
     expect((await judged([...requests, ...besides])).state).toBe("success");
   });
 
+  const withoutRunner = ({ steps = [], ...job }: Listed): Listed => ({ ...job, steps: steps.filter(([name]) => name !== "Test the browser runner against the fixture site") });
+  const recorder = (conclusion: string): Listed => ({ name: "platform / recorder macos-latest", conclusion, started: after });
+  const parted = [withoutRunner(withoutSuites(first)), withoutRunner(ofSuites(second)), left(third)];
+  const alone = [withoutRunner(tester(first)), left(second), lost(third)];
+
+  test.each([["the only Mac", alone], ["two Macs", parted]] as const)("leaves the browser runner to the job of the recorder when %s ran the rest", (_, requests) => {
+    const platformOf = (...more: readonly Listed[]) => testedOnce(jobsPage([...requests, ...more]).jobs).find((job) => field(job, "name") === first);
+    expect(field(platformOf(recorder("success")), "conclusion")).toBe("success");
+    expect(platformOf()).toBeUndefined();
+    expect(platformOf(recorder("skipped"))).toBeUndefined();
+  });
+
   const single = skipped(["platform 2", "platform 3"]);
   test.each<[string, readonly Listed[], string]>([
     ["passes", [tester(first), ...skipped(["platform / check ubuntu-latest"]), ...single], "success"],

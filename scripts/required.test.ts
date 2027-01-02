@@ -322,6 +322,19 @@ describe("the status required on the head commit", () => {
     expect(posted).toMatchObject([{ body: { state, description: summary } }]);
   });
 
+  const ciWithRecorder = workflowWith([...jobsBefore, sessionsJob, ["recorder_linux", "recorder ubuntu-latest"], ["recorder_windows", "recorder windows-latest"], ["recorder_macos", "recorder macos-latest"]]);
+  test.each<[string, readonly Job[], string]>([
+    ["passes a main commit whose recorder passed on macOS", [...ranApart, { name: "platform / recorder macos-latest", conclusion: "success" }], "success"],
+    ["passes a main commit with a recorder whose tree a train had tested", testedBefore, "success"],
+    ["fails a main commit whose recorder on macOS is red", [...ranApart, { name: "platform / recorder macos-latest", conclusion: "failure" }], "failure"],
+    ["fails a main commit whose recorder on macOS is missing", ranApart, "failure"],
+  ])("%s", async (_, jobs, state) => {
+    const pushed = [...leftToTrain, ...succeeded(["recorder ubuntu-latest", "recorder windows-latest"]), { name: "recorder macos-latest", conclusion: "skipped" }];
+    const { posted, run } = github([{ id: 18, status: "completed", event: "push" }], { 18: pushed, 19: jobs }, [], ciWithRecorder, "ahead", [{ id: 19, status: "completed", event: "push" }]);
+    await run();
+    expect(posted).toMatchObject([{ body: { state } }]);
+  });
+
   test("judges a main commit by its push while the nightly run of the same commit runs", async () => {
     const { posted, run } = github([{ id: 18, status: "completed", event: "push" }], { 18: leftToTrain, 19: ranApart }, [], ciNow, "ahead", [
       { id: 20, status: "in_progress", event: "schedule", branch: "main" },
@@ -509,6 +522,30 @@ describe("the status required on a head that leaves macOS to a train", () => {
     ["a ci run that still runs", { ci: { branch: "train/1", status: "in_progress" } }, "pending", "Train #440: .github/workflows/ci.yml run 3 is in_progress."],
   ])("holds the head back on a train with %s", async (_, changes, state, summary) => {
     expect(await evaluate({ [member]: waiting, [train]: tested(changes) }, [openTrain], { [train]: [member] })).toEqual({ state: state as "failure", summary });
+  });
+
+  const recorder = ["recorder ubuntu-latest", "recorder windows-latest", "recorder macos-latest"];
+  const macRecorder = "platform / recorder macos-latest";
+  const withRecorder = conclude([...leftToTrain, ...succeeded(recorder)], "recorder macos-latest", "skipped");
+  const onMac = [...ranApart, ...succeeded([macRecorder]), { name: "platform 2 / recorder macos-latest", conclusion: "skipped" }];
+  const onTrain = (jobs: readonly Job[], apart: readonly Job[] = onMac) => evaluate({ [member]: waiting, [train]: tested({ ci: { branch: "train/1", jobs }, platform: { branch: "train/1", jobs: apart } }) }, [openTrain], { [train]: [member] });
+
+  test("passes a train with the three recorder jobs", async () => {
+    expect((await onTrain(withRecorder)).state).toBe("success");
+  });
+
+  type Red = [name: string, jobs: readonly Job[], apart: readonly Job[], problem: string];
+  test.each<Red>([
+    ...recorder.map((name): Red => [`without ${name}`, withRecorder.filter((job) => job.name !== name), onMac, `${name} did not run.`]),
+    ...recorder.map((name): Red => [`with ${name} alone`, withRecorder.filter((job) => job.name === name || !recorder.includes(job.name)), onMac, recorder.filter((other) => other !== name).map((other) => `${other} did not run.`).join(" ")]),
+    ...recorder.slice(0, 2).flatMap((name) => ["skipped", "failure", "cancelled"].map((conclusion): Red => [`whose ${name} ended with ${conclusion}`, conclude(withRecorder, name, conclusion), onMac, `${name} ended with ${conclusion}.`])),
+    ...["skipped", "failure", "cancelled"].map((conclusion): Red => [`whose recorder on macOS ended with ${conclusion}`, withRecorder, conclude(onMac, macRecorder, conclusion), `${macRecorder} ended with ${conclusion}.`]),
+    ["whose recorder on macOS is missing", withRecorder, ranApart, `${macRecorder} did not run.`],
+    ["with a fourth recorder job", [...withRecorder, { name: "recorder windows-11-arm", conclusion: "success" }], onMac, ".github/workflows/ci.yml holds the job recorder windows-11-arm, which the verdict does not expect."],
+    ["with an unknown recorder job alone", [...leftToTrain, { name: "recorder windows-11-arm", conclusion: "success" }], ranApart, ".github/workflows/ci.yml holds the job recorder windows-11-arm, which the verdict does not expect."],
+    ["with a recorder on macOS alone", leftToTrain, onMac, `.github/workflows/platform.yml holds the job ${macRecorder}, which the verdict does not expect.`],
+  ])("fails a train %s", async (_, jobs, apart, problem) => {
+    expect(await onTrain(jobs, apart)).toEqual({ state: "failure", summary: `Train #440: ${problem}` });
   });
 
   test.each([
