@@ -121,7 +121,7 @@ const reconnected = ({ disconnected: _, ...profile }: Profile): Profile => profi
 
 const connectedTo = (state: Held, program: string): ReadonlyArray<string> => state.connected?.[program] ?? [chosenIn(state, program)];
 
-const chosenFor = (state: Held, id: string) => Object.entries(state.chosen ?? {}).flatMap(([program, chosen]) => (chosen === id ? [program] : []));
+const chosenFor = (state: Held, id: string) => Object.entries(state.chosen ?? {}).flatMap(([program, chosen]) => (chosen === id ? [program] : [])).toSorted();
 
 const usersIn = (state: Held, id: string, entries: Entries = {}) => [
   ...new Set([
