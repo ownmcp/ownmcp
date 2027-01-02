@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Result, Schema, SemVer } from "effect";
 import { decodedFile, fileRefusals } from "./cases.ts";
-import { answerPartsOf, type CompiledOperation, type CompiledPage, type CompiledRecipe, probePartsOf, RecipeDocument, type Refusals, type RoleName, rolesOf, tasksOf, type Tool } from "./document.ts";
+import { answerPartsOf, type CompiledOperation, type CompiledPage, type CompiledRecipe, type Operation, probePartsOf, RecipeDocument, type Refusals, rolesOf, type Task, tasksOf, type Tool } from "./document.ts";
 import { declaredOf, requiredOf } from "./input.ts";
 import { canonicalJson } from "./json.ts";
 import { sameJson } from "./request.ts";
@@ -110,26 +110,48 @@ export type NameChange =
   | { readonly _tag: "ToolMissing"; readonly tool: string }
   | { readonly _tag: "ToolEffectChanged"; readonly tool: string; readonly from: Effect; readonly to: Effect }
   | { readonly _tag: "OperationEffectChanged"; readonly operation: string; readonly from: Effect; readonly to: Effect }
+  | { readonly _tag: "PressEffectChanged"; readonly press: string; readonly from: Effect; readonly to: Effect }
   | { readonly _tag: "WriteOperationChanged"; readonly tool: string; readonly from: string; readonly to: string }
   | { readonly _tag: "WriteFieldChanged" | "WriteFieldRequired"; readonly tool: string; readonly field: string }
-  | { readonly _tag: "RoleClassChanged" | "RoleRouteChanged"; readonly tool: string; readonly role: RoleName; readonly from: string; readonly to: string }
-  | { readonly _tag: "ToolClassAdded"; readonly tool: string; readonly class: string }
+  | { readonly _tag: "RoleClassChanged" | "RoleRouteChanged"; readonly tool: string; readonly role: string; readonly from: string; readonly to: string }
+  | { readonly _tag: "ToolClassAdded" | "ToolClassRemoved"; readonly tool: string; readonly class: string }
   | { readonly _tag: "ToolRouteAdded"; readonly tool: string; readonly route: string }
   | { readonly _tag: "ClassMissing"; readonly class: string }
   | { readonly _tag: "ClassWindowChanged"; readonly class: string; readonly from: Window; readonly to: Window }
-  | { readonly _tag: "RouteMissing"; readonly route: string };
+  | { readonly _tag: "RouteMissing"; readonly route: string }
+  | { readonly _tag: "NewOrigin"; readonly origin: string };
 
 type Window = RecipeDocument["limits"]["classes"][string]["window"];
 
 const own = <V>(record: { readonly [name: string]: V }, name: string): V | undefined => (Object.hasOwn(record, name) ? record[name] : undefined);
 
-const bindingsOf = ({ operations }: CompiledRecipe, tool: Tool) =>
-  tasksOf(tool).flatMap(rolesOf).flatMap(([role, id]) => {
-    const operation = operations.get(id);
-    return operation === undefined ? [] : [{ role, id, declaration: operation.declaration }];
-  });
+interface ToolBinding {
+  readonly role: string;
+  readonly id: string;
+  readonly declaration: Pick<Operation, "class" | "furtherClasses" | "route" | "input" | "effect">;
+}
 
-type Bindings = ReturnType<typeof bindingsOf>;
+type Bindings = ReadonlyArray<ToolBinding>;
+
+const bindingsOfTask = ({ operations, pages, presses }: CompiledRecipe, task: Task): Bindings => {
+  const visited = task.kind === "page" ? [["page", task.page] as const] : task.kind === "sections" ? Object.entries(task.sections).map(([name, { page }]) => [`section ${name}`, page] as const) : [];
+  const charged = task.kind === "sections" && task.class !== undefined ? { class: task.class } : {};
+  const pressed = task.kind === "press" ? presses.get(task.press) : undefined;
+  return [
+    ...rolesOf(task).flatMap(([role, id]) => {
+      const operation = operations.get(id);
+      return operation === undefined ? [] : [{ role, id, declaration: operation.declaration }];
+    }),
+    ...visited.flatMap(([role, id]) => {
+      const page = pages.get(id);
+      return page === undefined ? [] : [{ role, id, declaration: { ...page.declaration, ...charged, effect: "read" as const } }];
+    }),
+    ...(task.kind === "press" && pressed !== undefined ? [{ role: "press", id: task.press, declaration: pressed.declaration }] : []),
+  ];
+};
+
+const bindingsOf = (recipe: CompiledRecipe, tool: Tool): Bindings =>
+  tasksOf(tool).flatMap((task, index) => bindingsOfTask(recipe, task).map((binding) => (index === 0 ? binding : { ...binding, role: `given ${binding.role}` })));
 
 const fieldsOf = (bindings: Bindings, { aliases = {} }: Tool): ReadonlyMap<string, ReadonlyArray<string>> =>
   new Map(bindings.flatMap(({ declaration }) => declaredOf(declaration.input)).map((field) => [field, Object.entries(aliases).flatMap(([alias, named]) => (named === field ? [alias] : []))]));
@@ -149,25 +171,45 @@ const writeChanges = (tool: string, [before, left]: readonly [Tool, Bindings], [
   ];
 };
 
-const roleChanges = (tool: string, left: Bindings, right: Bindings): ReadonlyArray<NameChange> =>
-  left.flatMap(({ role, declaration: before }): ReadonlyArray<NameChange> => {
-    const after = right.find((binding) => binding.role === role)?.declaration;
-    if (after === undefined) return [];
-    return [
-      ...(before.class === after.class ? [] : [{ _tag: "RoleClassChanged", tool, role, from: before.class, to: after.class } as const]),
-      ...(before.route === after.route ? [] : [{ _tag: "RoleRouteChanged", tool, role, from: before.route, to: after.route } as const]),
-    ];
-  });
+const classesOf = ({ class: main, furtherClasses }: ToolBinding["declaration"]) => [main, ...(furtherClasses ?? [])];
 
-const added = (left: Bindings, right: Bindings, part: "class" | "route") => {
-  const used = new Set(left.map(({ declaration }) => declaration[part]));
-  return [...new Set(right.map(({ declaration }) => declaration[part]))].filter((name) => !used.has(name));
+const added = (used: ReadonlyArray<string>, names: ReadonlyArray<string>) => [...new Set(names)].filter((name) => !used.includes(name));
+
+const newNames = (tool: string, left: Bindings, classes: ReadonlyArray<string>, routes: ReadonlyArray<string>): ReadonlyArray<NameChange> => [
+  ...added(left.flatMap(({ declaration }) => classesOf(declaration)), classes).map((name): NameChange => ({ _tag: "ToolClassAdded", tool, class: name })),
+  ...added(left.map(({ declaration }) => declaration.route), routes).map((route): NameChange => ({ _tag: "ToolRouteAdded", tool, route })),
+];
+
+const sameRole = (one: ToolBinding, other: ToolBinding) => one.role === other.role;
+
+const bothWrite = (one: ToolBinding, other: ToolBinding) => one.declaration.effect === "write" && other.declaration.effect === "write";
+
+const roleChanges = (tool: string, left: Bindings, right: Bindings, isSame: (one: ToolBinding, other: ToolBinding) => boolean): ReadonlyArray<NameChange> => {
+  const isKnown = (binding: ToolBinding) => left.some((other) => isSame(other, binding));
+  return [
+    ...left.flatMap((binding): ReadonlyArray<NameChange> => {
+      const { role, declaration: before } = binding;
+      const after = right.find((other) => isSame(binding, other))?.declaration;
+      if (after === undefined) return [];
+      return [
+        ...(before.class === after.class ? [] : [{ _tag: "RoleClassChanged", tool, role, from: before.class, to: after.class } as const]),
+        ...(before.route === after.route ? [] : [{ _tag: "RoleRouteChanged", tool, role, from: before.route, to: after.route } as const]),
+      ];
+    }),
+    ...newNames(
+      tool,
+      left,
+      right.flatMap((binding) => (isKnown(binding) ? (binding.declaration.furtherClasses ?? []) : classesOf(binding.declaration))),
+      right.flatMap((binding) => (isKnown(binding) ? [] : [binding.declaration.route])),
+    ),
+    ...added(
+      right.flatMap(({ declaration }) => classesOf(declaration)),
+      left.flatMap(({ declaration }) => declaration.furtherClasses ?? []),
+    ).map((name): NameChange => ({ _tag: "ToolClassRemoved", tool, class: name })),
+  ];
 };
 
-const kindChanges = (tool: string, left: Bindings, right: Bindings): ReadonlyArray<NameChange> => [
-  ...added(left, right, "class").map((name): NameChange => ({ _tag: "ToolClassAdded", tool, class: name })),
-  ...added(left, right, "route").map((route): NameChange => ({ _tag: "ToolRouteAdded", tool, route })),
-];
+const originsOf = ({ operations, pages, presses }: CompiledRecipe) => new Set([...operations.values(), ...pages.values(), ...presses.values()].map(({ origin }) => origin));
 
 const limitChanges = ({ document: { limits: before } }: CompiledRecipe, { document: { limits: after } }: CompiledRecipe): ReadonlyArray<NameChange> => [
   ...Object.entries(before.classes).flatMap(([name, { window: from }]): ReadonlyArray<NameChange> => {
@@ -183,11 +225,16 @@ export const nameCheck = (released: CompiledRecipe, candidate: CompiledRecipe): 
     const after = own(candidate.document.tools, tool);
     if (after === undefined) return [{ _tag: "ToolMissing", tool }];
     const [left, right] = [bindingsOf(released, before), bindingsOf(candidate, after)];
-    return [...writeChanges(tool, [before, left], [after, right]), ...(before.task.kind === after.task.kind ? roleChanges : kindChanges)(tool, left, right)];
+    return [...writeChanges(tool, [before, left], [after, right]), ...roleChanges(tool, left, right, before.task.kind === after.task.kind ? sameRole : bothWrite)];
   }),
   ...[...released.operations].flatMap(([operation, { declaration }]): ReadonlyArray<NameChange> => {
     const [from, to] = [declaration.effect, candidate.operations.get(operation)?.declaration.effect];
     return to === undefined || from === to ? [] : [{ _tag: "OperationEffectChanged", operation, from, to }];
   }),
+  ...[...released.presses].flatMap(([press, { declaration }]): ReadonlyArray<NameChange> => {
+    const [from, to] = [declaration.effect, candidate.presses.get(press)?.declaration.effect];
+    return to === undefined || from === to ? [] : [{ _tag: "PressEffectChanged", press, from, to }];
+  }),
   ...limitChanges(released, candidate),
+  ...[...originsOf(candidate)].filter((origin) => !originsOf(released).has(origin)).map((origin): NameChange => ({ _tag: "NewOrigin", origin })),
 ];

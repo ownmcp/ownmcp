@@ -117,7 +117,7 @@ const brokenRules = (before: Shown, after: Reviewed): ReadonlyArray<Refused> => 
   const signIn = signInChanges(before.recipe, after.recipe, after.entry).filter((change) => !isNewRequest(change) || after.source.accountsWait === undefined);
   return [
     ...(steps[level] > stepOf(before.entry.version, version) ? [refusal("StepTooSmall", id, `the change from ${before.entry.version} to ${version} is ${level}`)] : []),
-    ...[...nameCheck(before.recipe, after.recipe), ...signIn].map(({ _tag, ...detail }) => refusal(_tag, id, JSON.stringify(detail))),
+    ...[...nameCheck(before.recipe, after.recipe).filter(({ _tag }) => _tag !== "NewOrigin"), ...signIn].map(({ _tag, ...detail }) => refusal(_tag, id, JSON.stringify(detail))),
   ];
 };
 
@@ -173,6 +173,11 @@ const summaryOf = ({ current, reviewed, served, shown, baseline, against }: Comp
     const reason = after.source.accountsWait === undefined ? "" : ` Reason: ${after.source.accountsWait}`;
     return [...new Set([signInDigest(recipe), ...entry.sameId])].filter((digest) => !kept.has(digest)).map((digest) => `- ${entry.id} ${after.entry.version} does not list the sign-in request ${digest}. Accounts that were proven under it alone wait.${reason}`);
   });
+  const opened = current.entries.flatMap(({ entry, recipe }) => {
+    const held = before.get(entry.id);
+    const changes = held === undefined ? [] : nameCheck(held.recipe, recipe);
+    return changes.flatMap((change) => (change._tag === "NewOrigin" ? [`- ${entry.id} ${entry.version} sends requests to ${quoted(change.origin)}, and ${held?.entry.version} did not. A device with an account keeps ${held?.entry.version} until the next app version.`] : []));
+  });
   const withdrawn = current.withdrawn.filter((withdrawal) => !covers(baseline.withdrawn, withdrawal)).map((withdrawal) => `- ${spanOf(withdrawal)}. Reason: ${quoted(withdrawal.reason)}`);
   const reworded = current.withdrawn
     .filter((withdrawal) => covers(baseline.withdrawn, withdrawal) && !baseline.withdrawn.some((held) => sameJson(held, withdrawal)))
@@ -199,6 +204,7 @@ const summaryOf = ({ current, reviewed, served, shown, baseline, against }: Comp
     `| Recipe | Reviewed before | Served | This release | Change against the ${against} recipe${against === "served" ? ", without its cases" : ""} | Declared source |`,
     "| --- | --- | --- | --- | --- | --- |",
     ...rows,
+    ...part("New origins", opened),
     ...part("Accounts that wait", waiting),
     ...part("Sign-in requests that count as the same", kept),
     ...part("New withdrawals", withdrawn),

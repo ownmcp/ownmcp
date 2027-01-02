@@ -88,6 +88,15 @@ describe("a release against the last reviewed state", () => {
     }).toEqual({ tool: ["ToolMissing"], field: ["WriteFieldChanged"], window: ["ClassWindowChanged"], origins: ["OriginAdded", "OriginRemoved"] });
   });
 
+  test("lists a new origin of a request for the reviewer, and refuses nothing", () => {
+    const elsewhere = stateOf(recipeWith((document) => void (at(document, "operations", "readReceipt").origin = "https://receipts.example")), { version: "2.0.0" });
+    expect({ refused: reasonsOf(elsewhere, reviewed, undefined), named: summaryOf(elsewhere, reviewed, undefined).split("\n").filter((line) => line.includes("receipts.example")) }).toEqual({
+      refused: [],
+      named: [`- ${id} 2.0.0 sends requests to \`https://receipts.example\`, and 1.0.3 did not. A device with an account keeps 1.0.3 until the next app version.`],
+    });
+    expect(summaryOf(stateOf(described, { version: "1.0.4" }), reviewed, undefined)).not.toContain("### New origins");
+  });
+
   test("refuses another origin of an anonymous recipe by name", async () => {
     const open = await readFile(path.join(root, "fixtures", "site", "open", "recipe.json"), "utf8");
     const openState = (recipe: string, version: string): State => ({

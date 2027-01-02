@@ -30,6 +30,11 @@ export type NameChange = {
     readonly from: Effect;
     readonly to: Effect;
 } | {
+    readonly _tag: "PressEffectChanged";
+    readonly press: string;
+    readonly from: Effect;
+    readonly to: Effect;
+} | {
     readonly _tag: "WriteOperationChanged";
     readonly tool: string;
     readonly from: string;
@@ -41,11 +46,11 @@ export type NameChange = {
 } | {
     readonly _tag: "RoleClassChanged" | "RoleRouteChanged";
     readonly tool: string;
-    readonly role: RoleName;
+    readonly role: string;
     readonly from: string;
     readonly to: string;
 } | {
-    readonly _tag: "ToolClassAdded";
+    readonly _tag: "ToolClassAdded" | "ToolClassRemoved";
     readonly tool: string;
     readonly class: string;
 } | {
@@ -63,6 +68,9 @@ export type NameChange = {
 } | {
     readonly _tag: "RouteMissing";
     readonly route: string;
+} | {
+    readonly _tag: "NewOrigin";
+    readonly origin: string;
 };
 
 // @public (undocumented)

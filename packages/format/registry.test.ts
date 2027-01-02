@@ -364,6 +364,101 @@ describe("nameCheck", () => {
   });
 });
 
+describe("nameCheck for pages and presses", () => {
+  const released = people();
+  const changesOf = (...edits: ReadonlyArray<PeopleEdit>) => nameCheck(released, people(...edits));
+  const limited = people([["limits", "routes", "other"], { perMinute: 1 }]);
+  const spare = [["limits", "routes", "other"], { perMinute: 1 }] as const;
+
+  test("names a page that counts in another class or route, in a tool with one page and in a part of a tool", () => {
+    expect({ class: changesOf([["pages", "search", "class"], "changes"]), route: nameCheck(limited, people(spare, [["pages", "skills", "route"], "other"])) }).toEqual({
+      class: [{ _tag: "RoleClassChanged", tool: "search_people", role: "page", from: "reads", to: "changes" }],
+      route: [{ _tag: "RoleRouteChanged", tool: "get_person", role: "section skills", from: "page", to: "other" }],
+    });
+  });
+
+  test("names a press that counts in another class, and one that turns from a change into a read", () => {
+    const read = [[["presses", "apply", "effect"], "read"], [["presses", "apply", "class"], "reads"], [["presses", "apply", "proof"], undefined]] as const;
+    expect({ class: changesOf([["presses", "archive", "class"], "reads"]), effect: changesOf(...read) }).toEqual({
+      class: [{ _tag: "RoleClassChanged", tool: "archive_job", role: "press", from: "changes", to: "reads" }],
+      effect: [
+        { _tag: "ToolEffectChanged", tool: "apply", from: "write", to: "read" },
+        { _tag: "RoleClassChanged", tool: "apply", role: "press", from: "changes", to: "reads" },
+        { _tag: "PressEffectChanged", press: "apply", from: "write", to: "read" },
+      ],
+    });
+  });
+
+  test("names a reading tool that now presses the button that sends", () => {
+    expect(changesOf([["tools", "get_form", "task", "press"], "apply"])).toEqual([
+      { _tag: "ToolEffectChanged", tool: "get_form", from: "read", to: "write" },
+      { _tag: "RoleClassChanged", tool: "get_form", role: "press", from: "reads", to: "changes" },
+    ]);
+  });
+
+  test("names a sending tool that now sends through another press", () => {
+    expect(changesOf([["tools", "archive_job", "task", "press"], "apply"])).toContainEqual({ _tag: "WriteOperationChanged", tool: "archive_job", from: "archive", to: "apply" });
+  });
+
+  test("names a class that a new part of a tool or a further class of a page brings, and passes a new part in the same class", () => {
+    const part = (page: string): PeopleEdit => [["tools", "get_person", "task", "sections", "more"], { description: "More.", page }];
+    const other: PeopleEdit = [["pages", "similarAll", "class"], "changes"];
+    const before = people(other);
+    expect({ part: nameCheck(before, people(other, part("similarAll"))), further: changesOf([["pages", "tracked", "furtherClasses"], ["changes"]]), same: changesOf(part("skills")) }).toEqual({
+      part: [{ _tag: "ToolClassAdded", tool: "get_person", class: "changes" }],
+      further: [{ _tag: "ToolClassAdded", tool: "list_tracked", class: "changes" }],
+      same: [],
+    });
+  });
+
+  test("names a further class that a tool no longer counts in", () => {
+    expect(changesOf([["operations", "invite", "furtherClasses"], undefined])).toEqual([{ _tag: "ToolClassRemoved", tool: "invite", class: "weekly" }]);
+  });
+
+  test("names a change that counts as a read once its tool sends it by a press", () => {
+    const found = changesOf([["tools", "invite", "task"], released.document.tools["archive_job"]?.task], [["presses", "archive", "class"], "reads"]);
+    expect(found.filter((change) => "tool" in change && change.tool === "invite" && !change._tag.startsWith("Write"))).toEqual([
+      { _tag: "RoleClassChanged", tool: "invite", role: "write", from: "changes", to: "reads" },
+      { _tag: "RoleRouteChanged", tool: "invite", role: "write", from: "api", to: "page" },
+      { _tag: "ToolClassRemoved", tool: "invite", class: "weekly" },
+    ]);
+  });
+
+  test("names another class for every part of a tool, and passes another class of a page that the tool overrides", () => {
+    const whole = (name: string | undefined): PeopleEdit => [["tools", "get_me", "task", "class"], name];
+    expect({ changed: changesOf(whole("changes")), removed: changesOf(whole(undefined)), hidden: nameCheck(people(whole("own")), people([["pages", "similarAll", "class"], "changes"])) }).toEqual({
+      changed: [{ _tag: "RoleClassChanged", tool: "get_me", role: "section overview", from: "own", to: "changes" }],
+      removed: [{ _tag: "RoleClassChanged", tool: "get_me", role: "section overview", from: "own", to: "reads" }],
+      hidden: [],
+    });
+  });
+
+  test("keeps a part called operation apart from the request before it", () => {
+    const named = (page: string): PeopleEdit => [["tools", "get_me", "task", "sections", "operation"], { description: "More.", page }];
+    expect(nameCheck(people(named("skills")), people(named("skills")))).toEqual([]);
+  });
+
+  test.each([
+    ["page", ["pages", "skills"]],
+    ["press", ["presses", "archive"]],
+    ["request", ["operations", "list"]],
+  ] as const)("names a %s on an origin that the recipe did not use", (_, at) => {
+    expect(changesOf([[...at, "origin"], "https://other.example"])).toEqual([{ _tag: "NewOrigin", origin: "https://other.example" }]);
+  });
+
+  test("compares the second task of a tool with the second one, and finds nothing between two equal recipes", () => {
+    const older: PeopleEdit = [["operations", "older", "class"], "changes"];
+    expect({ equal: nameCheck(people(older), people(older)), changed: changesOf(older) }).toEqual({
+      equal: [],
+      changed: [{ _tag: "RoleClassChanged", tool: "get_messages", role: "given operation", from: "reads", to: "changes" }],
+    });
+  });
+
+  test("passes a page and a press that move to another address", () => {
+    expect(changesOf([["pages", "skills", "path"], "/in/{person}/skills/"], [["presses", "archive", "path"], "/saved/"])).toEqual([]);
+  });
+});
+
 test("both checks pass for every change that keeps the names, the limits and the sign-in", () => {
   const released = recipeWith();
   const saved = { origins: [...released.origins.keys()], digests: [signInDigest(released)] };
