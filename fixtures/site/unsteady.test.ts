@@ -31,6 +31,24 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("the rate l
     expect((await ask("/home")).status).toBe(200);
   });
 
+  test("says only in the text that it was asked too often, with status 200", async () => {
+    const { ask, limit } = await started();
+    const notice = "You are asking too often. Try again in 1 second.";
+    await limit("1 second", "text");
+    const page = await ask("/unsteady/posts");
+    await limit("1 second", "text");
+    const more = await ask("/unsteady/posts/more?from=3");
+    await Bun.sleep(1050);
+    const later = await ask("/unsteady/posts");
+
+    expect([page, more]).toMatchObject([{ status: 200, after: null }, { status: 200, after: null }]);
+    expect(page.text).toContain(notice);
+    expect(page.text).not.toContain("Post 1");
+    expect(JSON.parse(more.text)).toEqual({ posts: [], notice });
+    expect(later.text).toContain("Post 1");
+    expect(later.text).not.toContain(notice);
+  });
+
   test("starts the set time with the first refusal and answers normally after it", async () => {
     const { ask, limit } = await started();
     await limit("300 millis", "retry-after");

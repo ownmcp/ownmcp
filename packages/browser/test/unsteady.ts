@@ -126,4 +126,23 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("an unstead
     );
     expect(seen).toEqual({ answers: "429,200", before: 3, after: 6 });
   });
+
+  test("shows the text of a rate limit beside the list, and drops it with the next posts", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page } = yield* at("/unsteady/posts");
+        const shown = page.evaluate(`[document.querySelector("#notice").textContent, document.querySelectorAll("#posts li").length]`);
+        const more = page.evaluate(`document.querySelector("#more").click()`);
+        yield* site.limit("1 second", "text");
+        yield* more;
+        yield* page.until(`document.querySelector("#notice").textContent !== ""`);
+        const before = yield* shown;
+        yield* Effect.sleep(Duration.millis(1050));
+        yield* more;
+        yield* page.until(`document.querySelectorAll("#posts li").length > 3`);
+        return { before, after: yield* shown };
+      }),
+    );
+    expect(seen).toEqual({ before: ["You are asking too often. Try again in 1 second.", 3], after: ["", 6] });
+  });
 });
