@@ -120,8 +120,6 @@ const reasonOf = (failure: CaseFailure) => {
       return `The recipe sends ${failure.observed}, and the recording holds no further request.`;
     case "unusedExchange":
       return `The recipe never sends ${failure.expected}.`;
-    case "unsupported":
-      return failure.reason;
     default:
       return undefined;
   }

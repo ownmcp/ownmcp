@@ -1,6 +1,9 @@
 export type HeldText = { readonly state: "complete" | "cut"; readonly text: string } | { readonly state: "absent" | "overLimit" | "unsupported" | "invalid" | "unavailable" | "incomplete" | "outline" };
 
+export type HopKind = "Document" | "Fetch" | "XHR" | "EventSource";
+
 export interface RecordedHop {
+  readonly kind?: HopKind;
   readonly method: string;
   readonly address: string;
   readonly status: number | null;
@@ -11,19 +14,36 @@ export interface RecordedHop {
   readonly received: HeldText;
 }
 
+export interface RecordedSocket {
+  readonly kind: "WebSocket";
+  readonly address: string | null;
+  readonly status: number | null;
+  readonly at?: number;
+  readonly until?: number;
+}
+
+export interface RecordedMessage {
+  readonly at: number;
+  readonly sent?: HeldText;
+  readonly received?: HeldText;
+}
+
 export type RecordedAction = { readonly kind: "navigate"; readonly address: string } | { readonly kind: "click" | "hover" | "press" | "scroll" | "snapshot" | "type" | "wait" };
 
 export interface RecordedCapture {
   readonly action: RecordedAction;
   readonly at?: number;
-  readonly requests: ReadonlyArray<RecordedHop>;
+  readonly requests: ReadonlyArray<RecordedHop | RecordedSocket>;
+  readonly messages?: ReadonlyArray<RecordedMessage>;
 }
 
-export type StateKind = "offline" | "asleep" | "loading" | "slow" | "failed" | "waiting" | "person" | "rateLimited" | "gone";
+export const hopsOf = ({ requests }: RecordedCapture): ReadonlyArray<RecordedHop> => requests.filter((request) => request.kind !== "WebSocket");
+
+export type StateKind = "offline" | "asleep" | "loading" | "waiting" | "person" | "rateLimited" | "gone";
 
 export interface RecordedState {
   readonly kind: StateKind;
-  readonly from: number;
+  readonly at: number;
   readonly until?: number;
   readonly reason?: string;
 }

@@ -89,6 +89,9 @@ export const authorshipOf: (entity: Entity, row: Json, subject: string | undefin
 export const changes: (input: RecipeDocument, task: Task) => boolean;
 
 // @public (undocumented)
+export const changingIn: (input: RecipeDocument, tool: Pick<Tool, "task" | "given">) => ReadonlyArray<string>;
+
+// @public (undocumented)
 export type CheckpointMarker = typeof CheckpointMarker_2.Type;
 
 // @public (undocumented)

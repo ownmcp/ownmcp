@@ -1,10 +1,10 @@
 import { pointerOf } from "@ownmcp.dev/contracts/errors";
-import { type Entity, type Operation, type Paging, type RecipeDocument, rolesOf, tasksOf, type Tool } from "../document.ts";
+import { changingIn, type Entity, type Operation, type Paging, type RecipeDocument, type Tool } from "../document.ts";
 import type { Json } from "../source.ts";
 import { type InputSlot, isObject, type JsonObject, type QueryEntry, type TupleValue } from "../values.ts";
 import { inferredOutput } from "./inferred.ts";
 import type { OutlinedRequest, OutlinedValue, Source } from "./outline.ts";
-import { jsonIn, leavesOf, type Place, type Steps } from "./places.ts";
+import { jsonIn, keyOf, leavesOf, type Place, placesOf, type Steps } from "./places.ts";
 import { cookieIn, headerMark, isComparable, marksIn } from "./recorded.ts";
 
 export interface OperationParts {
@@ -85,7 +85,14 @@ const pagingOf = ({ paging }: OutlinedRequest): Paging | undefined => {
   if (paging === undefined) return undefined;
   const [first, ...rest] = paging.kind === "nextLink" ? paging.values : [];
   if (paging.kind === "nextLink") return first === undefined ? undefined : { kind: "nextLink", next: paging.next, values: [first, ...rest] };
-  return { kind: "cursor", next: paging.next, slot: fieldName(paging.place, []) };
+  const slot = fieldName(paging.place, []);
+  if (paging.kind === "cursor") return { kind: "cursor", next: paging.next, slot };
+  return paging.kind === "pageNumber" ? { kind: "pageNumber", page: slot, first: paging.first } : { kind: "offsetCount", offset: slot, count: fieldName(paging.count, []), size: paging.size, advance: paging.advance };
+};
+
+const pagingPlaces = ({ paging }: OutlinedRequest): ReadonlyArray<readonly [string, Place]> => {
+  if (paging === undefined || paging.kind === "nextLink") return [];
+  return [paging.place, ...(paging.kind === "offsetCount" ? [paging.count] : [])].map((place) => [fieldName(place, []), place] as const);
 };
 
 export const subjectOf = ({ occurrences }: OutlinedRequest, subject: string | undefined) => {
@@ -100,7 +107,7 @@ export const subjectOf = ({ occurrences }: OutlinedRequest, subject: string | un
 
 export const draftedOperation = (request: OutlinedRequest, { fields = {}, choose, entity, set }: OperationParts, subject?: string): DraftedOperation => {
   const path = request.values.flatMap(({ place, seen: [first] }) => (place.in === "path" ? [String(first?.value ?? "")] : []));
-  const taken = new Set<string>();
+  const taken = new Set(pagingPlaces(request).map(([slot]) => slot));
   const filled = request.values.map((value) => {
     const proposed = fieldName(value.place, path);
     const slot = Array.from({ length: taken.size + 1 }, (_, index) => (index === 0 ? proposed : `${proposed}${index + 1}`)).find((name) => !taken.has(name)) ?? proposed;
@@ -109,10 +116,13 @@ export const draftedOperation = (request: OutlinedRequest, { fields = {}, choose
     return { slot: fields[slot] ?? slot, value, source };
   });
   const paging = pagingOf(request);
+  const turned = request.occurrences.find(({ follows }) => follows !== undefined);
+  const sentOrder = turned === undefined ? [] : placesOf(turned.hop).map(({ place }) => keyOf(place));
+  const order = (place: Place) => (sentOrder.includes(keyOf(place)) ? sentOrder.indexOf(keyOf(place)) : sentOrder.length);
   const contents = [
     ...filled.map(({ slot, value, source }) => ({ place: value.place, value: source.from === "constant" ? source.value : templateOf(slot, source) })),
-    ...(request.paging?.kind === "cursor" && paging?.kind === "cursor" ? [{ place: request.paging.place, value: `{${paging.slot}}` }] : []),
-  ];
+    ...pagingPlaces(request).map(([slot, place]) => ({ place, value: `{${slot}}` })),
+  ].toSorted((left, right) => order(left.place) - order(right.place));
   const inQuery = contents.flatMap(({ place, value }) => (place.in === "query" ? [{ name: place.name, at: place.at, value }] : []));
   const query = [...new Set(inQuery.map(({ name }) => name))].map((name): QueryEntry => {
     const entries = inQuery.filter((entry) => entry.name === name);
@@ -151,6 +161,12 @@ export const draftedOperation = (request: OutlinedRequest, { fields = {}, choose
   return { operation, request, slots: filled, cookies: filled.flatMap(({ source }) => (source.from === "cookie" ? [source] : [])) };
 };
 
+const openPages = (name: string, { request: { paging } }: DraftedOperation): ReadonlyArray<string> => {
+  if (paging === undefined || paging.kind === "cursor" || paging.kind === "nextLink") return [];
+  const slot = fieldName(paging.place, []);
+  return paging.isLeftOutAtFirst ? [`The website leaves ${slot} out of its first request, and ${name} always sends it. Record the list once with ${slot} in the first request.`] : [];
+};
+
 const maskedHeaders = ({ occurrences }: OutlinedRequest) => [...new Set(occurrences.flatMap(({ hop }) => Object.entries(hop.headers).flatMap(([name, value]) => (value === headerMark ? [name.toLowerCase()] : []))))];
 
 const openSlots = (name: string, { request, slots }: DraftedOperation): ReadonlyArray<string> =>
@@ -162,11 +178,13 @@ const openSlots = (name: string, { request, slots }: DraftedOperation): Readonly
       return [marksIn(source.value).every(isComparable) ? `${slot} of ${name} is masked and equal in every recording. Allow this field in the app and record once more.` : `${slot} of ${name} is masked without a number, so no recording can be compared. Allow this field in the app and record once more.`];
     }
     if (source.from === "different") return [`${slot} of ${name} differs between the recordings and appears in no address, typed text or earlier reply. It is drafted as an input.`];
+    if (source.from === "message") return [`${slot} of ${name} comes from a live message, and a recipe reads no live message. It is drafted as an input.`];
     return source.from === "constant" && occurrences === 1 && request.occurrences.length === 1 && value.sources.length > 1 ? [`${slot} of ${name} is drafted as a constant, from one recording.`] : [];
   });
 
 export const openIn = (name: string, drafted: DraftedOperation): ReadonlyArray<string> => [
   ...openSlots(name, drafted),
+  ...openPages(name, drafted),
   ...maskedHeaders(drafted.request).map((header) => `The header ${header} of ${name} is masked, so the test cannot tell whether the website needs it.`),
 ];
 
@@ -218,10 +236,6 @@ export interface Draft {
   readonly open: ReadonlyArray<string>;
   readonly changing: ReadonlyArray<string>;
 }
-
-const changingIn = ({ operations }: RecipeDocument, tool: Tool): ReadonlyArray<string> => [
-  ...new Set(tasksOf(tool).flatMap((task) => (task.kind === "press" ? [task.press] : rolesOf(task).flatMap(([, name]) => (operations[name]?.method === "GET" ? [] : [name]))))),
-];
 
 export const draftOf = (base: RecipeDocument, outline: ReadonlyArray<OutlinedRequest>, parts: ToolParts, subject?: string): Draft => {
   const missing = Object.entries(parts.operations).filter(([, { request }]) => outline.every(({ id }) => id !== request));

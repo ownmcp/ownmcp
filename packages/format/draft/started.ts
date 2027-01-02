@@ -3,12 +3,12 @@ import { BrandColor, checkLogo, logoFile, svgNamespace } from "../brand.ts";
 import { formatName, formatVersion, type RecipeDocument } from "../document.ts";
 import { draftedOperation, openIn, subjectOf, withDerived } from "./draft.ts";
 import type { OutlinedRequest } from "./outline.ts";
-import type { PageLook } from "./recorded.ts";
+import type { TaskRecording } from "./recorded.ts";
 
 export const standardLimits: RecipeDocument["limits"] = {
-  classes: { read: { window: "utcDay", recommended: 100, maximum: 200 }, change: { window: "utcDay", recommended: 10, maximum: 20 } },
-  routes: { api: { perMinute: 10 } },
-  accountPerDay: 200,
+  classes: { read: { window: "utcDay", recommended: 200, maximum: 1000 }, change: { window: "utcDay", recommended: 20, maximum: 50 } },
+  routes: { api: { perMinute: 20 } },
+  accountPerDay: 1000,
 };
 
 const neutralLogo = `<svg xmlns="${svgNamespace}" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Z"/></svg>`;
@@ -29,9 +29,11 @@ export interface Started {
   readonly open: ReadonlyArray<string>;
 }
 
-export const startedRecipe = (outline: ReadonlyArray<OutlinedRequest>, { id, name, probe, look = {} }: { readonly id: string; readonly name: string; readonly probe: string; readonly look?: PageLook }, subject?: string): Started | undefined => {
+export const startedRecipe = (outline: ReadonlyArray<OutlinedRequest>, { id, name, probe, recordings }: { readonly id: string; readonly name: string; readonly probe: string; readonly recordings: ReadonlyArray<TaskRecording> }, subject?: string): Started | undefined => {
   const request = probesIn(outline, subject).includes(probe) ? outline.find((one) => one.id === probe) : undefined;
   if (request === undefined) return undefined;
+  const icon = recordings.map(({ look }) => look?.icon).find(isLogo);
+  const themeColor = recordings.map(({ look }) => look?.themeColor).find((color) => Schema.is(BrandColor)(color));
   const pointer = subjectOf(request, subject);
   const drafted = draftedOperation(request, { request: probe, set: { projection: pointer === undefined ? "#" : { id: pointer }, class: "read", route: "api" } }, subject);
   const document: RecipeDocument = {
@@ -40,11 +42,11 @@ export const startedRecipe = (outline: ReadonlyArray<OutlinedRequest>, { id, nam
     id,
     name,
     logo: logoFile,
-    brandColor: look.themeColor !== undefined && Schema.is(BrandColor)(look.themeColor) ? look.themeColor : neutralColor,
+    brandColor: themeColor ?? neutralColor,
     operations: { probe: drafted.operation },
     tools: {},
     auth: { kind: subject === undefined ? "anonymous" : "browserSession", probe: "probe" },
     limits: standardLimits,
   };
-  return { document: { ...document, auth: withDerived(document, [drafted]) }, logo: isLogo(look.icon) ? look.icon : neutralLogo, open: openIn("probe", drafted) };
+  return { document: { ...document, auth: withDerived(document, [drafted]) }, logo: icon ?? neutralLogo, open: openIn("probe", drafted) };
 };

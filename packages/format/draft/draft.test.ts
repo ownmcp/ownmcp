@@ -113,6 +113,15 @@ describe("the message list of the test site", () => {
     expect(tested.cases.map(({ id }) => id)).toEqual(["first-1"]);
   });
 
+  test("is drafted from five recordings, each with another gap", async () => {
+    const lost = threadOf("c-3").map((hop, index) => (index === 2 ? { ...hop, status: null, received: { state: "unavailable" } as const } : hop));
+    const outage: TaskRecording = { ...visited("outage", `${site}/inbox/c-3`, [...lost, ...threadOf("c-3").slice(2)]), states: [{ kind: "offline", at: 2_000, until: 122_000 }] };
+    const stopped = visited("stopped", `${site}/inbox/c-1`, threadOf("c-1").slice(0, 1), "interrupted");
+    const { draft, tested } = await testedWith([stopped, outage, signedOut, second, first], parts());
+    expect(draft.document.operations["listMessages"]).toEqual(listMessages);
+    expect(tested.recordings.map(({ recording, state }) => [recording, state])).toEqual([["stopped", "interrupted"], ["outage", "passed"], ["signed-out", "passed"], ["second", "passed"], ["first", "passed"]]);
+  });
+
   test("names a status that the recipe leaves without an error", async () => {
     const missing = visited("missing", `${site}/inbox/c-9`, [answered(`${site}/api/conversations/c-9/messages`, { error: "not-found" }, { status: 404 })], "failed");
     const { tested } = await testedWith([first, second, missing], parts());
@@ -191,6 +200,23 @@ describe("a request with a cookie header and nested values", () => {
     const given: ToolParts = { ...listing(), operations: { posts: { request: `POST ${origin}/api/likes`, set: { projection: "#", class: "read", route: "api", effect: "read" } } } };
     expect(draftOf(people, outlineOf([saved]), given).changing).toEqual(["posts"]);
     expect(draftOf(people, outlineOf(recordings), listing()).changing).toEqual([]);
+  });
+
+  test("marks a GET as changing when the parts say that it changes something", () => {
+    const followed = visited("followed", `${origin}/home`, [answered(`${origin}/follow?id=person-31`, {})]);
+    const given = (effect: "read" | "write"): ToolParts => ({ ...listing(), operations: { posts: { request: `GET ${origin}/follow`, set: { projection: "#", class: "read", route: "api", effect } } } });
+    expect((["write", "read"] as const).map((effect) => draftOf(people, outlineOf([followed]), given(effect)).changing)).toEqual([["posts"], []]);
+  });
+
+  test.each([
+    ["presses once it is open", { press: "#all" }, undefined, ["people"]],
+    ["presses a button for more", { entries: { select: "li", button: "#more", perLoad: 10, most: 50 } }, undefined, ["people"]],
+    ["presses a number of its pages", {}, { kind: "pager", within: "nav" }, ["people"]],
+    ["is only read", {}, undefined, []],
+  ] as const)("marks a page that %s", (_, page, paging, changing) => {
+    const document: RecipeDocument = { ...people, pages: { people: { origin, path: "/people/", input: { type: "object" }, page: { regions: { main: { select: "main", characters: 900 } }, ...page }, ...(paging === undefined ? {} : { paging }), class: "read", weight: 1, route: "api" } } };
+    const tools = [{ kind: "page", page: "people" }, { kind: "sections", head: { as: "person", input: "person" }, sections: { all: { description: "All.", page: "people" } }, default: ["all"] }] as const;
+    expect(tools.map((task) => draftOf(document, [], { name: "people", tool: { description: "Lists people.", task }, operations: {} }).changing)).toEqual([changing, changing].map((names) => [...names]));
   });
 
   test("fails without the cookie header", async () => {
@@ -320,6 +346,108 @@ describe("the sent message of the test site", () => {
   });
 });
 
+describe("a list with numbered pages", () => {
+  const origin = "https://shop.example";
+  const rows = (first: number, count: number) => Array.from({ length: count }, (_, index) => ({ id: `row-${first + index}` }));
+  const pageOf = (query: string, first: number, count: number, extra: Readonly<Record<string, Json>> = {}) => answered(`${origin}/api/orders${query}`, { orders: rows(first, count), ...extra });
+  const open: RecipeDocument = {
+    ...recipe,
+    id: "shop",
+    operations: { probe: { origin, method: "GET", path: "/api/status", input: { type: "object" }, projection: "#", output: { schema: { type: "object" } }, effect: "read", class: "read", weight: 1, route: "api" } },
+    tools: {},
+    auth: { kind: "anonymous", probe: "probe" },
+  };
+  const orders: ToolParts = {
+    name: "list_orders",
+    tool: { description: "Lists the orders.", task: { kind: "listPaged", list: "orders" } },
+    operations: { orders: { request: `GET ${origin}/api/orders`, set: { projection: "#/orders", class: "read", route: "api" } } },
+  };
+  const draftedFrom = async (...pages: ReadonlyArray<RecordedHop>) => {
+    const { draft, tested } = await testedWith([visited("orders", `${origin}/orders`, pages)], orders, open);
+    return { paging: draft.document.operations["orders"]?.paging, query: draft.document.operations["orders"]?.request?.query, slots: draft.document.operations["orders"]?.request?.slots, open: draft.open, states: tested.recordings.map(({ state }) => state), pages: tested.cases.map(({ then = [] }) => then.length + 1) };
+  };
+
+  test("is drafted with the offset that grows by the entries that came", async () => {
+    expect(await draftedFrom(pageOf("?start=0&count=4&sort=new", 0, 4), pageOf("?start=4&count=4&sort=new", 4, 4), pageOf("?start=8&count=4&sort=new", 8, 0))).toEqual({
+      paging: { kind: "offsetCount", offset: "start", count: "count", size: 4, advance: "rows" },
+      query: [{ name: "start", value: "{start}" }, { name: "count", value: "{count}" }, { name: "sort", value: "new" }],
+      slots: undefined,
+      open: [],
+      states: ["passed"],
+      pages: [3],
+    });
+  });
+
+  test("keeps the offset on a website that sends half of the size asked for", async () => {
+    expect(await draftedFrom(pageOf("?start=0&count=4", 0, 2), pageOf("?start=2&count=4", 2, 2), pageOf("?start=4&count=4", 4, 0))).toMatchObject({ paging: { kind: "offsetCount", size: 4, advance: "rows" }, open: [], states: ["passed"] });
+  });
+
+  test.each([0, 1])("is drafted with the number of its page, from page %i on", async (first) => {
+    expect(await draftedFrom(pageOf(`?page=${first}&size=2`, 0, 2, { last: first + 1 }), pageOf(`?page=${first + 1}&size=2`, 2, 1, { last: first + 1 }), pageOf(`?page=${first + 2}&size=2`, 3, 0))).toMatchObject({
+      paging: { kind: "pageNumber", page: "page", first },
+      query: [{ name: "page", value: "{page}" }, { name: "size", value: "2" }],
+      open: [],
+      states: ["passed"],
+      pages: [3],
+    });
+  });
+
+  test("takes the number from the reply when the reply names it as the next one", async () => {
+    expect(await draftedFrom(pageOf("?page=1", 0, 2, { nextPage: 2 }), pageOf("?page=2", 2, 1, { nextPage: null }))).toMatchObject({ paging: { kind: "cursor", next: "#/nextPage", slot: "page" } });
+  });
+
+  test("grows by the size on a website that counts hidden entries, in the first recording or a later one", async () => {
+    const full = [pageOf("?start=0&count=4", 0, 4), pageOf("?start=4&count=4", 4, 4)];
+    const hidden = [pageOf("?start=0&count=4", 0, 4), pageOf("?start=4&count=4", 4, 3), pageOf("?start=8&count=4", 7, 1), pageOf("?start=12&count=4", 8, 0)];
+    const recordings = [visited("full", `${origin}/orders`, full), visited("hidden", `${origin}/orders`, hidden)];
+    const { draft, tested } = await testedWith(recordings, orders, open);
+    expect(draft.document.operations["orders"]?.paging).toEqual({ kind: "offsetCount", offset: "start", count: "count", size: 4, advance: "size" });
+    expect(tested.recordings.map(({ state }) => state)).toEqual(["passed", "passed"]);
+  });
+
+  test("fails and names the reason when the first request has no number", async () => {
+    expect(await draftedFrom(pageOf("", 0, 2), pageOf("?page=2", 2, 2))).toMatchObject({ paging: { kind: "pageNumber", first: 1 }, states: ["failed"], open: ["The website leaves page out of its first request, and orders always sends it. Record the list once with page in the first request."] });
+  });
+
+  test.each([
+    ["another person", "?person=1", "?person=2"],
+    ["another search", "?page=1&words=red-1", "?page=2&words=blue-2"],
+    ["the page before", "?page=3", "?page=2"],
+  ])("takes %s for no next page", (_, one, two) => {
+    expect(outlineOf([visited("orders", `${origin}/orders`, [pageOf(one, 0, 2), pageOf(two, 2, 2)])]).map(({ paging }) => paging)).toEqual([undefined]);
+  });
+});
+
+describe("a value that only a live message holds", () => {
+  const chat = "https://chat.example";
+  const sent = (id: string, room: string): TaskRecording => ({
+    id,
+    end: "done",
+    captures: [
+      {
+        at: 1_000,
+        action: { kind: "navigate", address: `${chat}/home` },
+        requests: [{ kind: "WebSocket", address: null, status: null }, { ...answered(`${chat}/api/rooms?room=${room}`, { rows: [] }), at: 3_000, until: 3_100 }],
+        messages: [{ at: 2_000, received: { state: "complete", text: JSON.stringify({ room: { id: room } }) } }],
+      },
+    ],
+  });
+  const given: ToolParts = { name: "room", tool: { description: "Reads a room.", task: { kind: "single", operation: "room" } }, operations: { room: { request: `GET ${chat}/api/rooms`, set: { projection: "#/rows", class: "read", route: "api" } } } };
+
+  test("is an input with its reason, and the socket is no request of the draft", () => {
+    const outline = outlineOf([sent("one", "room-81"), sent("two", "room-92")]);
+    expect(outline.map(({ id }) => id)).toEqual([`GET ${chat}/api/rooms`]);
+    const draft = draftOf(recipe, outline, given);
+    expect(draft.document.operations["room"]?.request?.slots).toEqual({ room: { from: "input", field: "room" } });
+    expect(draft.open).toEqual(["room of room comes from a live message, and a recipe reads no live message. It is drafted as an input."]);
+  });
+
+  test("stays unexplained when the message came after the request", () => {
+    const late = [sent("one", "room-81"), sent("two", "room-92")].map((recording) => ({ ...recording, captures: recording.captures.map((capture) => ({ ...capture, messages: (capture.messages ?? []).map((message) => ({ ...message, at: 9_000 })) })) }));
+    expect(draftOf(recipe, outlineOf(late), given).open).toEqual(["room of room differs between the recordings and appears in no address, typed text or earlier reply. It is drafted as an input."]);
+  });
+});
+
 describe("the times of a recording", () => {
   const read = (id: string, conversation: string, at: number, requests: ReadonlyArray<RecordedHop>, states: NonNullable<TaskRecording["states"]> = []): TaskRecording => ({
     id,
@@ -331,7 +459,7 @@ describe("the times of a recording", () => {
   const quick = read("quick", "c-1", 1_000, [{ ...thread("c-1"), at: 1_200, until: 2_000 }]);
   const lost: RecordedHop = { ...thread("c-3"), status: null, received: { state: "unavailable" }, at: 10_200, until: 10_300 };
   const late = { ...thread("c-3"), at: 130_500, until: 131_000 };
-  const offline = { kind: "offline", from: 10_250, until: 130_250 } as const;
+  const offline = { kind: "offline", at: 10_250, until: 130_250 } as const;
   const given = parts({ paging: { kind: "nextLink", next: "#/next", values: ["after"] } });
 
   test("name two minutes without internet and leave them out of the recipe", async () => {
@@ -344,8 +472,13 @@ describe("the times of a recording", () => {
   });
 
   test("say that nothing explains a slow answer", async () => {
-    const recordings = [quick, read("late", "c-3", 10_000, [late], [{ kind: "offline", from: 1_000, until: 2_000 }])];
+    const recordings = [quick, read("late", "c-3", 10_000, [late], [{ kind: "offline", at: 1_000, until: 2_000 }])];
     expect(unevenIn((await testedWith(recordings, given)).draft, recordings)).toEqual(["listMessages took 1 s in quick and 121 s in late. Nothing in the recording explains it."]);
+  });
+
+  test("name the seconds that the website took to answer", async () => {
+    const recordings = [quick, read("slow", "c-3", 10_000, [{ ...thread("c-3"), at: 10_200, until: 40_200 }])];
+    expect(unevenIn((await testedWith(recordings, given)).draft, recordings)).toEqual(["listMessages took 1 s in quick and 30 s in slow. The website took 30 s to answer."]);
   });
 
   test.each([
@@ -364,10 +497,10 @@ describe("the times of a recording", () => {
   });
 
   test("show steps and states in one order", () => {
-    expect(timelineOf(read("outage", "c-3", 10_000, [lost, late], [{ kind: "waiting", from: 131_500, until: 140_000, reason: "The list fills slowly." }, offline]))).toEqual([
-      { from: 10_000, until: 131_000, step: "navigate" },
-      { from: 10_250, until: 130_250, state: "offline" },
-      { from: 131_500, until: 140_000, state: "waiting", reason: "The list fills slowly." },
+    expect(timelineOf(read("outage", "c-3", 10_000, [lost, late], [{ kind: "waiting", at: 131_500, until: 140_000, reason: "The list fills slowly." }, offline]))).toEqual([
+      { at: 10_000, until: 131_000, step: "navigate" },
+      { at: 10_250, until: 130_250, state: "offline" },
+      { at: 131_500, until: 140_000, state: "waiting", reason: "The list fills slowly." },
     ]);
   });
 });
@@ -387,7 +520,7 @@ describe("a website without a recipe", () => {
   test("starts with the request that names the account and with the look of its page", async () => {
     const outline = outlineOf(recordings, "rider-5");
     expect(probesIn(outline, "rider-5")).toEqual([me]);
-    const started = startedRecipe(outline, { id: "trains", name: "Trains", probe: me, look: { icon, themeColor: "#123ABC" } }, "rider-5");
+    const started = startedRecipe(outline, { id: "trains", name: "Trains", probe: me, recordings: [...recordings, { ...visited("look", origin, [], "interrupted"), look: { icon, themeColor: "#123ABC" } }] }, "rider-5");
     if (started === undefined) throw new Error("The recipe starts.");
     expect(started).toMatchObject({ logo: icon, document: { brandColor: "#123ABC", auth: { kind: "browserSession", derived: { sid: { cookie: "sid", transform: "raw" } } }, operations: { probe: { subject: "#/user/id" } } } });
     const { tested } = await testedWith(recordings, given, started.document, "rider-5");
@@ -399,7 +532,7 @@ describe("a website without a recipe", () => {
     const open = [status("one", "north-1"), status("two", "south-2")];
     const outline = outlineOf(open);
     expect(probesIn(outline)).toEqual([`GET ${origin}/api/status`]);
-    const started = startedRecipe(outline, { id: "trains", name: "Trains", probe: `GET ${origin}/api/status`, look: { icon: '<svg onload="x()"/>', themeColor: "red" } });
+    const started = startedRecipe(outline, { id: "trains", name: "Trains", probe: `GET ${origin}/api/status`, recordings: open.map((recording) => ({ ...recording, look: { icon: '<svg onload="x()"/>', themeColor: "red" } })) });
     if (started === undefined) throw new Error("The recipe starts.");
     expect(started.document.auth).toEqual({ kind: "anonymous", probe: "probe" });
     expect(started.document.brandColor).toMatch(/^#[0-9A-F]{6}$/u);
@@ -410,6 +543,6 @@ describe("a website without a recipe", () => {
   });
 
   test("takes no request that differs between the recordings as the one that names the account", () => {
-    expect(startedRecipe(outlineOf(recordings, "rider-5"), { id: "trains", name: "Trains", probe: `GET ${origin}/api/stations/*/trains` }, "rider-5")).toBeUndefined();
+    expect(startedRecipe(outlineOf(recordings, "rider-5"), { id: "trains", name: "Trains", probe: `GET ${origin}/api/stations/*/trains`, recordings }, "rider-5")).toBeUndefined();
   });
 });

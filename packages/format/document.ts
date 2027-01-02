@@ -317,6 +317,22 @@ export const pagesOfTask = (task: Task): ReadonlyArray<string> => (task.kind ===
 export const changes = ({ operations, presses = {} }: RecipeDocument, task: Task): boolean =>
   task.kind === "press" ? own(presses, task.press)?.effect === "write" : rolesOf(task).some(([, id]) => own(operations, id)?.effect === "write");
 
+export const changingIn = ({ operations, pages = {} }: RecipeDocument, tool: Pick<Tool, "task" | "given">): ReadonlyArray<string> => [
+  ...new Set(
+    tasksOf(tool).flatMap((task) => [
+      ...(task.kind === "press" ? [task.press] : []),
+      ...rolesOf(task).flatMap(([, name]) => {
+        const operation = own(operations, name);
+        return operation?.method === "GET" && operation.effect === "read" ? [] : [name];
+      }),
+      ...pagesOfTask(task).filter((name) => {
+        const page = own(pages, name);
+        return page?.page.press !== undefined || page?.page.entries?.button !== undefined || page?.paging?.kind === "pager";
+      }),
+    ]),
+  ),
+];
+
 const addressedId = (template: string, value: string): string | undefined => {
   const given = /^(?:https?:\/\/)?([a-z0-9.-]+)(\/[^?#\s]*)/iu.exec(value.trim());
   const [host = "", ...expected] = template.split("/");
