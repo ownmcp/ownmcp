@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type { AuthorInput } from "@ownmcp.dev/contracts/authoring";
 import { firstConnection } from "@ownmcp.dev/core/account";
 import { memoryCustodian } from "@ownmcp.dev/core/redact";
-import { Cause, Context, Effect, Exit, Layer, Logger, Result, Schema } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Logger, Result } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { Generation } from "../../../../packages/browser/supervisor.ts";
@@ -13,17 +12,16 @@ import { every, makeKeys } from "../../../../packages/browser/test/author.ts";
 import { removeOnceReleased } from "../../../../packages/browser/test/removal.ts";
 import { chainOf, withStore } from "../../../../packages/core/test/author-chain.ts";
 import { fencedBy, grantedFor, session } from "../../../../packages/core/test/dispatch.ts";
-import { makeCaptures } from "../../../../packages/mirror/capture.ts";
 import { Carrier } from "../../../../packages/mirror/carrier.ts";
 import { Credentials } from "../../../../packages/mirror/credential.ts";
-import { openFence } from "../../../../packages/mirror/test/lifetime-support.ts";
-import { carrier, fixedGrowth } from "../../../../packages/mirror/test/support.ts";
+import { carrier } from "../../../../packages/mirror/test/support.ts";
 import { AccountRegistry, unreadRegistry } from "../../src/accounts.ts";
 import { type Author, type AuthorParts, makeAuthor, type Recognized, siteAccount, toolOf } from "../../src/author.ts";
 import { AccountLease } from "../../src/dispatch.ts";
 import type { Instrument } from "../../src/lease.ts";
 import type { Ended } from "../../src/recordings.ts";
 import { chromeEnrolment, enrolled, sourceWith } from "../platform-engine.ts";
+import { capturesAt, closesWindow, inPageOf, signedInAs, temporary } from "./recording.ts";
 
 const roots: Array<string> = [];
 
@@ -31,8 +29,8 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await removeOnceReleased(root);
 });
 
-const temporary = () => {
-  const root = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-author-"));
+const rooted = () => {
+  const root = temporary("ownmcp-author-");
   roots.push(root);
   return root;
 };
@@ -40,18 +38,6 @@ const temporary = () => {
 const account = "a";
 
 const rights = { ...grantedFor(Object.fromEntries([...every].map((action) => [toolOf(action), "write" as const]))), accounts: [{ kind: "account" as const, account, integration: "fixture" }] };
-
-const Targets = Schema.decodeUnknownEffect(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String })) }));
-const Attached = Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String }));
-
-const signedInAs = (chrome: Generation, person: string) =>
-  Effect.gen(function* () {
-    const { targetInfos } = yield* Effect.flatMap(chrome.call("Target.getTargets", {}), Targets);
-    const page = targetInfos.find(({ type }) => type === "page");
-    if (page === undefined) return yield* Effect.die(new Error("The window shows no page."));
-    const { sessionId } = yield* Effect.flatMap(chrome.call("Target.attachToTarget", { targetId: page.targetId, flatten: true }), Attached);
-    yield* chrome.call("Runtime.evaluate", { expression: `fetch("/session", { method: "POST", body: JSON.stringify({ account: "${person}" }) }).then(({ status }) => status)`, awaitPromise: true }, sessionId);
-  });
 
 interface More {
   readonly signedOut?: boolean;
@@ -61,7 +47,7 @@ interface More {
 const recording = (more: More = {}) =>
   Effect.gen(function* () {
     const site = yield* FixtureSite;
-    const root = temporary();
+    const root = rooted();
     const started: Array<Generation> = [];
     const instrument: Instrument = (_, chrome) => Effect.as(Effect.sync(() => started.push(chrome)), chrome);
     const one = enrolled(account);
@@ -95,10 +81,7 @@ const inEngine = <A, E>(use: (given: Given) => Effect.Effect<A, E>, more: More =
           path.join(root, "journal.db"),
           (journal) =>
             Effect.gen(function* () {
-              const fence = yield* openFence(root, "fresh");
-              const growth = yield* fixedGrowth([root], 2 ** 40);
-              const captures = yield* makeCaptures({ directory: path.join(root, "capture"), fence, growth });
-              yield* captures.recover;
+              const captures = yield* capturesAt(root);
               const owner = { _tag: "Account", account } as const;
               const opened: Array<string> = [];
               const parts: AuthorParts<unknown> = {
@@ -248,14 +231,7 @@ describe("a recording of an account", () => {
     }, 120_000);
 });
 
-const signsIn = (window: Generation | undefined, person: string) =>
-  Effect.gen(function* () {
-    if (window === undefined) return yield* Effect.die(new Error("No window opened."));
-    yield* signedInAs(window, person);
-    yield* Effect.ignore(window.call("Browser.close", {}));
-    yield* Effect.exit(window.ended);
-    yield* Effect.sleep("500 millis");
-  });
+const signsIn = (window: Generation | undefined, person: string) => Effect.andThen(inPageOf(window, signedInAs(person)), closesWindow(window));
 
 const profilesIn = (root: string) => (existsSync(path.join(root, "browser")) ? readdirSync(path.join(root, "browser")).filter((name) => Buffer.from(name, "hex").toString("utf8").startsWith("site-")).length : 0);
 

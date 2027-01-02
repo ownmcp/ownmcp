@@ -2538,6 +2538,24 @@ describe("the tab of a recording", () => {
     expect(observed).toEqual({ begun: 0, once: 1, twice: 2, second: "SessionUnavailable", beside: [1, 1], after: [0, 1], last: 0 });
   }, 120_000);
 
+  test("20 calls of the same account and 20 of another one answer beside an open recording, and its tab goes on", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { opened, read, running } = yield* recordedOn(site, [enrolled("a"), enrolled("b")]);
+        const { goes, evaluated, end } = yield* opened("a");
+        yield* goes("/home");
+        const calls = yield* Effect.forkScoped(Effect.forEach(["a", "b"], (account) => Effect.forEach(Array.from({ length: 20 }), () => read(account), { concurrency: 4 }), { concurrency: 2 }));
+        for (const address of ["/next", "/home", "/next"]) yield* goes(address);
+        const answers = yield* Fiber.join(calls);
+        const seen = { answers: answers.map((all) => [all.length, ...new Set(all)]), title: yield* evaluated("document.title"), running: [running("a"), running("b")] };
+        yield* end;
+        return seen;
+      }),
+    );
+    expect(observed).toEqual({ answers: [[20, 200], [20, 200]], title: "Next", running: [1, 1] });
+  }, 120_000);
+
   test("a tab with unsaved text closes with its recording without a question, and the Chrome of its account answers on", async () => {
     const observed = await withSite(
       Effect.gen(function* () {
