@@ -286,7 +286,7 @@ describe("an author action in Chrome", () => {
         );
       }),
     );
-    expect(seen).toEqual({ refused: ["notSent", "not-started", "complete", "look_first"], count: 1, next: works });
+    expect(seen).toEqual({ refused: ["notSent", "not-started", "complete", "correct_input"], count: 1, next: works });
   });
 
   test("types nothing once a window with a name of 17 MiB opened, and says that it may have acted", async () => {
@@ -635,7 +635,7 @@ describe("an author action in Chrome", () => {
         );
       }),
     );
-    const refused = (cause: string) => ["notSent", "not-started", "complete", cause, "look_first", ""];
+    const refused = (cause: string) => ["notSent", "not-started", "complete", cause, "correct_input", ""];
     expect(seen).toEqual([[...works, undefined, "continue", "row10"], [...works, undefined, "continue", "low"], refused("TargetCovered"), [...works, undefined, "continue", "dark-label,dark"], [...works, undefined, "continue", "mail-label,mail"], refused("TargetCovered"), [...works, undefined, "continue", "inner"], [...works, undefined, "continue", "inner"], [...works, undefined, "continue", ""], refused("OriginDenied"), refused("OriginDenied")]);
   });
 
