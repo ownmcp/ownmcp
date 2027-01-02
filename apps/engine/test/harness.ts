@@ -172,11 +172,19 @@ const alive = (pid: number) => {
   }
 };
 
+const signal = (pid: number, name: "SIGTERM" | "SIGKILL") => {
+  try {
+    process.kill(pid, name);
+  } catch {
+    return;
+  }
+};
+
 export const stopPid = async (pid: number) => {
   if (!alive(pid)) return;
-  process.kill(pid, "SIGTERM");
+  signal(pid, "SIGTERM");
   await until(async () => !alive(pid), 5_000, `The exit of process ${pid}`).catch(async () => {
-    process.kill(pid, "SIGKILL");
+    signal(pid, "SIGKILL");
     await until(async () => !alive(pid), 5_000, `The exit of process ${pid} after SIGKILL`);
   });
 };
