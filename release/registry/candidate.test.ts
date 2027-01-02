@@ -3,7 +3,8 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Result } from "effect";
-import { type Registry, signInDigest, validateRegistry } from "../../packages/format/registry.ts";
+import { RecipeVersion, type Registry, signInDigest, validateRegistry, withdrawnBy } from "../../packages/format/registry.ts";
+import { releaseOf } from "../../packages/format/release.ts";
 import { validateRecipe } from "../../packages/format/document.ts";
 import type { State } from "./bytes.ts";
 import { candidateOf } from "./candidate.ts";
@@ -38,6 +39,10 @@ const stateOf = (recipe: string, { version = "1.0.3", ...entry }: Entry = {}, wi
   recipes: new Map([[id, { recipe: encode(recipe), logo: encode(logoText), cases: encode(casesText) }]]),
 });
 const reviewed = stateOf(recipeWith());
+const withReadme = (state: State, readme: Uint8Array): State => ({ ...state, recipes: new Map([...state.recipes].map(([held, files]) => [held, { ...files, readme }])) });
+const missing = (): never => {
+  throw new Error("The registry has no entry.");
+};
 const reasonsOf = (...input: Parameters<typeof candidateOf>): ReadonlyArray<string> => Result.match(candidateOf(...input), { onSuccess: () => [], onFailure: (refused) => refused.map(({ reason }) => reason) });
 const summaryOf = (...input: Parameters<typeof candidateOf>) => Result.getOrThrow(candidateOf(...input)).summary;
 const servedAs = (state: State, previous?: State): Registry => Result.getOrThrow(validateRegistry(Result.getOrThrow(candidateOf(state, previous, undefined)).bytes));
@@ -54,9 +59,50 @@ describe("a release against the last reviewed state", () => {
     expect({ recipe: entry?.recipe === recipeWith(), logo: entry?.logo === logo, name: entry?.name, hash: summary.includes(new Bun.CryptoHasher("sha256").update(bytes).digest("hex")) }).toEqual({ recipe: true, logo: true, name: "Fixture site", hash: true });
   });
 
+  test("signs the source, the README and the hash of every file, in the order of their names", () => {
+    const readme = encode("# Fixture\n");
+    const files = { recipe: recipeWith(), logo, readme: "# Fixture\n", cases };
+    const [entry] = servedAs(withReadme(reviewed, readme)).recipes;
+    const listed = ([["README.md", files.readme], ["cases.json", files.cases], ["icon.svg", files.logo], ["recipe.json", files.recipe]] as const).map(([name, text]) => ({ path: name, length: encode(text).byteLength, sha256: new Bun.CryptoHasher("sha256").update(encode(text)).digest("hex") }));
+    expect({ source: entry?.source, readme: entry?.readme, files: entry?.files }).toEqual({ source, readme: files.readme, files: listed });
+    expect(Result.getOrThrow(releaseOf(entry ?? missing(), encode(cases))).readme).toBe(files.readme);
+  });
+
+  test("takes a README of 64,000 bytes, and refuses a longer one and one that is no UTF-8", () => {
+    const reasonsWith = (readme: Uint8Array) => reasonsOf(withReadme(reviewed, readme), undefined, undefined);
+    expect([encode("a".repeat(64_000)), encode("a".repeat(64_001)), Uint8Array.of(0xff)].map(reasonsWith)).toEqual([[], ["ReadmeInvalid"], ["ReleaseInvalid"]]);
+  });
+
+  test("needs a new version for another README", () => {
+    const before = withReadme(reviewed, encode("One.\n"));
+    const next = (version: string) => reasonsOf(withReadme(stateOf(recipeWith(), { version }), encode("Two.\n")), before, undefined);
+    expect({ same: next("1.0.3"), patch: next("1.0.4") }).toEqual({ same: ["ContentChanged"], patch: [] });
+  });
+
   test("refuses a recipe that comes from another repository, and a repository of another owner", () => {
     const from = (repository: string) => stateOf(described, { version: "1.0.4", source: { ...source, repository } });
     expect({ same: reasonsOf(from(source.repository), reviewed, undefined), moved: reasonsOf(from("ownmcp-integrations/other"), reviewed, undefined), foreign: reasonsOf(from("another-owner/fixture"), undefined, undefined) }).toEqual({ same: [], moved: ["SourceMoved"], foreign: ["SourceInvalid"] });
+  });
+
+  test("starts a new recipe at 1.0.0, unless the host serves it already", () => {
+    const empty: State = { source: encode(JSON.stringify({ recipes: [], withdrawn: [] })), recipes: new Map() };
+    expect({ later: reasonsOf(reviewed, empty, undefined), first: reasonsOf(stateOf(recipeWith(), { version: "1.0.0" }), empty, undefined), served: reasonsOf(reviewed, empty, servedAs(stateOf(recipeWith(), { version: "1.0.2" }))) }).toEqual({ later: ["FirstVersion"], first: [], served: [] });
+  });
+
+  test("retires an id for good: the recipe leaves, every version is withdrawn, and neither the id nor the retirement changes back", () => {
+    const retiredWith = (recipes: ReadonlyArray<Node>): State => ({ ...reviewed, source: encode(JSON.stringify({ recipes, withdrawn: [], retired: [{ id, reason: "The site closed." }] })) });
+    const entry = (version: string) => ({ id, version, source, sameId: [] });
+    const retired = retiredWith([]);
+    const { bytes, summary } = Result.getOrThrow(candidateOf(retired, reviewed, servedAs(reviewed)));
+    const { recipes, withdrawn } = Result.getOrThrow(validateRegistry(bytes));
+    expect({ recipes, covered: ["0.0.0", "1.0.3", "999.0.0"].map((version) => withdrawnBy({ withdrawn }, { id, version: RecipeVersion.make(version) })?.reason) }).toEqual({ recipes: [], covered: Array.from({ length: 3 }, () => "The site closed.") });
+    expect(summary.split("\n").filter((line) => line.startsWith("- "))).toEqual([`- ${id}, every version. Reason: \`The site closed.\``]);
+    expect({ kept: reasonsOf(retired, retired, undefined), listed: reasonsOf(retiredWith([entry("1.0.4")]), reviewed, undefined), back: reasonsOf(stateOf(described, { version: "2.0.0" }), retired, servedAs(retired)), gone: reasonsOf({ source: encode(JSON.stringify({ recipes: [], withdrawn: [] })), recipes: new Map() }, retired, undefined) }).toEqual({
+      kept: [],
+      listed: ["IdRetired"],
+      back: ["FirstVersion", "WithdrawalMissing"],
+      gone: ["WithdrawalMissing"],
+    });
   });
 
   test("refuses changed content at the same version, a lower version, a step below the level of the change and a recipe that is gone", () => {

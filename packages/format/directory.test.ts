@@ -93,17 +93,18 @@ describe("checkDirectory", () => {
   });
 
   test("accepts each file at its limit and refuses one byte more, once and without opening the file", async () => {
-    const limits = { "icon.svg": 8192, "recipe.json": 1_000_000, "cases.json": 4_000_000 };
+    const limits = { "icon.svg": 8192, "recipe.json": 1_000_000, "cases.json": 4_000_000, "README.md": 64_000 };
+    const readByName = Object.keys(limits).filter((name) => name !== "README.md");
     const filled = (extra: number) => Object.fromEntries(Object.entries(limits).map(([name, limit]) => [name, (complete[name] ?? "").padEnd(limit + extra)]));
     const outcome = async (files: Files) => {
       const { refusals, opened } = await checked(files);
       return { refusals: refusals.map(({ file, reason }) => ({ file, reason })), opened };
     };
-    expect(await outcome({ ...filled(0), "README.md": " ".repeat(4_000_001) })).toEqual({ refusals: [], opened: Object.keys(limits) });
+    expect(await outcome(filled(0))).toEqual({ refusals: [], opened: readByName });
     for (const [name, limit] of Object.entries(limits)) {
       expect(await outcome({ ...complete, [name]: filled(1)[name] ?? "" })).toEqual({
         refusals: [{ file: name, reason: `the file has ${limit + 1} bytes, above the limit of ${limit} bytes` }],
-        opened: Object.keys(limits).filter((other) => other !== name),
+        opened: readByName.filter((other) => other !== name),
       });
     }
   });

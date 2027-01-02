@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { RecipeVersion } from "../../packages/format/registry.ts";
 import { fixtureOf } from "../../scripts/check-boundaries-licences.ts";
+import { stateIn } from "./bytes.ts";
 import { type Ask, differences, take as takeVersion } from "./take.ts";
 
 const root = path.join(import.meta.dir, "..", "..");
@@ -12,7 +13,7 @@ const id = "fixture-site";
 const source = { repository: "ownmcp-integrations/fixture", commit: "a".repeat(40) };
 const [recipe = "", logo = "", cases = "", licence = "", mit = ""] = await Promise.all([...["recipe.json", "icon.svg", "cases.json"].map((name) => path.join(fixture, name)), fixtureOf("Elastic-2.0"), fixtureOf("MIT")].map((file) => readFile(file, "utf8")));
 const take = (ask: Ask, registry: string, from: typeof source, version: string) => takeVersion(ask, registry, from, RecipeVersion.make(version));
-const held = { LICENSE: licence, "README.md": "Text.\n", "recipe/recipe.json": recipe, "recipe/icon.svg": logo, "recipe/cases.json": cases, "recipe/README.md": "Text.\n" };
+const held = { LICENSE: licence, "README.md": "Text.\n", "recipe/recipe.json": recipe, "recipe/icon.svg": logo, "recipe/cases.json": cases, "recipe/README.md": "The recipe.\n" };
 
 type Host = {
   readonly status?: string;
@@ -42,32 +43,46 @@ afterEach(async () => {
 
 const other = { id: "another-site", version: "1.0.0", source, sameId: [] };
 const entryOf = (version: string) => ({ id, version, source, sameId: [{ digest: "b".repeat(64), read: "Synthetic." }] });
-const registryWith = async (recipes: ReadonlyArray<object>) => {
+const registryWith = async (recipes: ReadonlyArray<object>, more: object = {}) => {
   const registry = await mkdtemp(path.join(tmpdir(), "ownmcp-take-"));
   folders.push(registry);
-  await writeFile(path.join(registry, "registry.json"), JSON.stringify({ recipes, withdrawn: [] }));
+  await writeFile(path.join(registry, "registry.json"), JSON.stringify({ recipes, withdrawn: [], ...more }));
   return registry;
 };
 const entriesIn = async (registry: string) => (JSON.parse(await readFile(path.join(registry, "registry.json"), "utf8")) as { readonly recipes: ReadonlyArray<unknown> }).recipes;
 const namesIn = (registry: string) => readdir(registry, { recursive: true }).then((names) => names.map((name) => name.replaceAll(path.sep, "/")).sort());
 
 describe("taking a recipe", () => {
-  test("writes the files of the commit and its entry, and leaves the README in its repository", async () => {
+  test("writes the files of the commit and its entry, with the README of the recipe", async () => {
     const registry = await registryWith([other]);
     expect(await take(hostOf(), registry, source, "1.0.0")).toBe(id);
-    const texts = await Promise.all(["recipe.json", "icon.svg", "cases.json"].map((name) => readFile(path.join(registry, "recipes", id, name), "utf8")));
-    expect({ names: await namesIn(registry), same: texts.map((text, index) => text === [recipe, logo, cases][index]), entries: await entriesIn(registry) }).toEqual({
-      names: ["recipes", `recipes/${id}`, `recipes/${id}/cases.json`, `recipes/${id}/icon.svg`, `recipes/${id}/recipe.json`, "registry.json"],
-      same: [true, true, true],
+    const texts = await Promise.all(["recipe.json", "icon.svg", "cases.json", "README.md"].map((name) => readFile(path.join(registry, "recipes", id, name), "utf8")));
+    expect({ names: await namesIn(registry), same: texts.map((text, index) => text === [recipe, logo, cases, held["recipe/README.md"]][index]), entries: await entriesIn(registry) }).toEqual({
+      names: ["recipes", `recipes/${id}`, `recipes/${id}/README.md`, `recipes/${id}/cases.json`, `recipes/${id}/icon.svg`, `recipes/${id}/recipe.json`, "registry.json"],
+      same: [true, true, true, true],
       entries: [other, { id, version: "1.0.0", source, sameId: [] }],
     });
   });
 
-  test("keeps the place and the known sign-in requests of an entry, and drops a reason to wait and cases that are gone", async () => {
+  test("leaves a registry that the release reads with the README", async () => {
+    const registry = await registryWith([]);
+    await take(hostOf(), registry, source, "1.0.0");
+    const state = await stateIn(registry);
+    expect(state?.recipes.get(id)?.readme).toEqual(new TextEncoder().encode(held["recipe/README.md"]));
+  });
+
+  test("keeps the place and the known sign-in requests of an entry, and drops a reason to wait and the files that are gone", async () => {
     const registry = await registryWith([{ ...entryOf("1.0.0"), accountsWait: "Synthetic." }, other]);
     await take(hostOf(), registry, source, "1.0.0");
-    await take(hostOf({ files: { "recipe/cases.json": undefined } }), registry, source, "1.1.0");
-    expect({ entries: await entriesIn(registry), files: await readdir(path.join(registry, "recipes", id)) }).toEqual({ entries: [entryOf("1.1.0"), other], files: expect.not.arrayContaining(["cases.json"]) });
+    await take(hostOf({ files: { "recipe/cases.json": undefined, "recipe/README.md": undefined } }), registry, source, "1.1.0");
+    expect({ entries: await entriesIn(registry), files: (await readdir(path.join(registry, "recipes", id))).sort() }).toEqual({ entries: [entryOf("1.1.0"), other], files: ["icon.svg", "recipe.json"] });
+  });
+
+  test("keeps withdrawals and retired ids", async () => {
+    const more = { withdrawn: [{ id, from: "1.0.0", through: "1.0.1", reason: "Synthetic." }], retired: [{ id: "gone-site", reason: "Synthetic." }] };
+    const registry = await registryWith([other], more);
+    await take(hostOf(), registry, source, "1.0.2");
+    expect(JSON.parse(await readFile(path.join(registry, "registry.json"), "utf8"))).toMatchObject(more);
   });
 
   test("ends with the same registry after a stop before the entry", async () => {
@@ -118,8 +133,8 @@ describe("checking a registry against the commits that it names", () => {
     await take(hostOf(), registry, source, "1.0.0");
     const place = (name: string) => path.join(registry, "recipes", id, name);
     expect(await differences(hostOf(), registry)).toEqual([]);
-    await Promise.all([writeFile(place("recipe.json"), `${recipe} `), rm(place("cases.json")), writeFile(place("README.md"), "Text.\n")]);
-    expect(await differences(hostOf(), registry)).toEqual(["recipe.json", "cases.json", "README.md"].map((name) => `${path.join("recipes", id, name)} differs from ${source.repository}@${source.commit}`));
+    await Promise.all([writeFile(place("recipe.json"), `${recipe} `), rm(place("cases.json")), writeFile(place("README.md"), "Another text.\n")]);
+    expect(await differences(hostOf(), registry)).toEqual(["README.md", "cases.json", "recipe.json"].map((name) => `${path.join("recipes", id, name)} differs from ${source.repository}@${source.commit}`));
   });
 
   test("names an entry whose commit holds another recipe", async () => {

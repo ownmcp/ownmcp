@@ -5,7 +5,7 @@ import { canonical, type Json, sha256 } from "../tuf/metadata.ts";
 
 export const line = "1";
 export const targetName = "recipes.json";
-export const sizeLimit = 4_000_000;
+export const sizeLimit = 32_000_000;
 export const freshnessDays = 14;
 export const metadataLimit = 1_000_000;
 export const notFound = { name: "404.html", text: "Not found\n" } as const;
