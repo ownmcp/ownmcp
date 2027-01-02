@@ -1,21 +1,26 @@
 import type { RedactedJson } from "@ownmcp.dev/core/redact";
 import { Effect, Schema } from "effect";
-import type { Bare, World } from "./binding.ts";
+import type { Bare, Bound, World } from "./binding.ts";
 import type { Redacted } from "./snapshot.ts";
 
-export const copyLimits = { bytes: 2 * 1024 * 1024, text: 65_536, nodes: 20_000 } as const;
+export const copyLimits = { bytes: 2 * 1024 * 1024, text: 65_536, nodes: 20_000, hosts: 200 } as const;
 
 const Style = Schema.Struct({ display: Schema.String, visibility: Schema.String, textTransform: Schema.String, whiteSpace: Schema.String });
 
-const shape = { depth: Schema.Number, tag: Schema.String, style: Schema.Number, width: Schema.Number, height: Schema.Number, without: Schema.optionalKey(Schema.Literals(["entered", "code"])) };
+const shape = { depth: Schema.Number, tag: Schema.String, style: Schema.Number, width: Schema.Number, height: Schema.Number, without: Schema.optionalKey(Schema.Literals(["entered", "code", "frame", "closed"])), origin: Schema.optionalKey(Schema.String) };
 
 const Text = Schema.Struct({ depth: Schema.Number, text: Schema.NullOr(Schema.String) });
 
 const Read = Schema.Struct({
   styles: Schema.Array(Style),
   nodes: Schema.Array(Schema.Union([Text, Schema.Struct({ ...shape, attributes: Schema.Array(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)])) })])),
+  hosts: Schema.Array(Schema.Number),
   cut: Schema.Boolean,
 });
+
+const Listed = Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.optionalKey(Schema.Struct({ objectId: Schema.optionalKey(Schema.String) })) })) }));
+
+const Described = Schema.decodeUnknownEffect(Schema.Struct({ node: Schema.Struct({ shadowRoots: Schema.optionalKey(Schema.Array(Schema.Struct({ shadowRootType: Schema.optionalKey(Schema.String) }))) }) }));
 
 type CopiedElement = Omit<Extract<(typeof Read.Type)["nodes"][number], { readonly tag: string }>, "attributes"> & { readonly attributes: Readonly<Record<string, string>> };
 
@@ -35,14 +40,21 @@ interface PageNode {
   readonly isContentEditable?: boolean;
   readonly matches: (selector: string) => boolean;
   readonly getBoundingClientRect: () => { readonly width: number; readonly height: number };
+  readonly getClientRects: () => { readonly length: number };
+  readonly contentWindow?: { readonly origin: string } | null;
+  readonly contentDocument?: object | null;
+  readonly src?: string;
 }
 
-declare const document: { readonly documentElement: PageNode | null };
+declare const document: { readonly documentElement: PageNode | null; readonly baseURI: string };
 declare const getComputedStyle: (node: PageNode) => typeof Style.Type;
 
-function copyInPage(this: { readonly bare: Bare }, limits: typeof copyLimits): string {
+function copyInPage(this: { readonly bare: Bare; hosts: ReadonlyArray<PageNode> }, limits: typeof copyLimits): string {
   const codes = new Set(["script", "style", "noscript", "template"]);
   const drawing = new Set(["src", "srcset", "href", "xlink:href", "poster", "data", "d", "points", "values", "style"]);
+  const framed = new Set(["iframe", "frame", "embed", "object", "fencedframe"]);
+  const hosting = new Set(["article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "main", "nav", "p", "section", "span"]);
+  const hosts: Array<{ readonly at: number; readonly node: PageNode }> = [];
   const styles = new Map<string, typeof Style.Type & { readonly at: number }>();
   const nodes: Array<(typeof Read.Type)["nodes"][number]> = [];
   let [left, cut]: [number, boolean] = [limits.bytes, false];
@@ -69,6 +81,12 @@ function copyInPage(this: { readonly bare: Bare }, limits: typeof copyLimits): s
     }
     return found.reverse();
   };
+  const originOf = ({ contentWindow, contentDocument, src, data }: PageNode) => {
+    if (contentWindow != null && contentDocument != null) return contentWindow.origin;
+    const address = src ?? data ?? "";
+    return address !== "" && URL.canParse(address, document.baseURI) ? new URL(address, document.baseURI).origin : undefined;
+  };
+  const isEmpty = (element: PageNode) => [...element.childNodes].every((node) => (node.nodeType === 1 ? this.bare(node).getClientRects().length === 0 : node.nodeType !== 3 || (node.data ?? "").trim() === ""));
   const open: ReturnType<typeof inside> = document.documentElement === null ? [] : [{ depth: 0, node: document.documentElement }];
   for (let next = open.pop(); next !== undefined; next = open.pop()) {
     const { depth } = next;
@@ -89,9 +107,15 @@ function copyInPage(this: { readonly bare: Bare }, limits: typeof copyLimits): s
     const isCode = codes.has(localName);
     const attributes = [...element.attributes].map(({ name, value }) => [name, (name === "value" && !isPrinted) || name === "aria-valuetext" ? null : drawing.has(name) ? kept(value) : value] as const);
     const length = attributes.reduce((sum, [name, value]) => sum + name.length + (value?.length ?? 0) + 6, localName.length + 60);
-    const without = isEntered ? { without: "entered" as const } : isCode ? { without: "code" as const } : {};
+    const isFrame = framed.has(localName) && (localName !== "object" || element.contentWindow != null);
+    const origin = isFrame ? originOf(element) : undefined;
+    const without = isFrame ? { without: "frame" as const, ...(origin === undefined ? {} : { origin }) } : isEntered ? { without: "entered" as const } : isCode ? { without: "code" as const } : {};
     if (!show({ depth, tag: localName, style: style.at, width: Math.round(width), height: Math.round(height), ...without, attributes }, length)) break;
-    if (isEntered || isCode) continue;
+    if (isEntered || isCode || isFrame) continue;
+    if (element.shadowRoot === null && width > 0 && height > 0 && (localName.includes("-") || (hosting.has(localName) && isEmpty(element)))) {
+      if (hosts.length < limits.hosts) hosts.push({ at: nodes.length - 1, node: next.node });
+      else cut = true;
+    }
     const isCollapsed = whiteSpace === "normal" || whiteSpace === "nowrap";
     open.push(...inside(element, depth + 1, isCollapsed));
     if (element.shadowRoot !== null) {
@@ -100,14 +124,33 @@ function copyInPage(this: { readonly bare: Bare }, limits: typeof copyLimits): s
       open.push(...parts);
     }
   }
-  return JSON.stringify({ styles: [...styles.values()].map(({ at: _, ...style }) => style), nodes, cut } satisfies typeof Read.Type);
+  this.hosts = hosts.map(({ node }) => node);
+  return JSON.stringify({ hosts: hosts.map(({ at }) => at), styles: [...styles.values()].map(({ at: _, ...style }) => style), nodes, cut } satisfies typeof Read.Type);
 }
 
 const sizeOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value)) + 1;
 
 export type CopyRead = typeof Read.Type;
 
-export const readCopy = (world: World) => world.ask(copyInPage, Schema.fromJsonString(Read), [{ value: copyLimits }]);
+export const readCopy = ({ bound, world }: { readonly bound: Pick<Bound, "call">; readonly world: World }) =>
+  Effect.gen(function* () {
+    const read = yield* world.ask(copyInPage, Schema.fromJsonString(Read), [{ value: copyLimits }]);
+    if (read.hosts.length === 0) return read;
+    const { result } = yield* Effect.flatMap(bound.call("Runtime.getProperties", { ...(yield* world.held("hosts")), ownProperties: true }), Listed);
+    const closed = yield* Effect.forEach(
+      read.hosts,
+      (at, index) =>
+        Effect.gen(function* () {
+          const objectId = result.find(({ name }) => name === String(index))?.value?.objectId;
+          if (objectId === undefined) return [];
+          const { node } = yield* Effect.flatMap(bound.call("DOM.describeNode", { objectId }), Described);
+          return node.shadowRoots?.some(({ shadowRootType }) => shadowRootType === "closed") === true ? [at] : [];
+        }),
+      { concurrency: 16 },
+    );
+    const isClosed = new Set(closed.flat());
+    return { ...read, nodes: read.nodes.map((node, at) => (isClosed.has(at) && "tag" in node ? { ...node, without: "closed" as const } : node)) };
+  });
 
 export const copyOf = (read: CopyRead, redacted: Redacted) =>
   Effect.gen(function* () {
@@ -122,7 +165,7 @@ export const copyOf = (read: CopyRead, redacted: Redacted) =>
       }
       const { isProtected, attributes } = yield* redacted.attributes(node.attributes, protectedFrom < Infinity);
       if (isProtected) protectedFrom = Math.min(protectedFrom, node.depth);
-      copies.push({ ...node, attributes });
+      copies.push({ ...node, ...(node.origin === undefined ? {} : { origin: yield* redacted.part(node.origin, protectedFrom < Infinity) }), attributes });
     }
     let left = copyLimits.bytes - sizeOf({ styles: read.styles, nodes: [], cut: false });
     const nodes: Array<PageCopy["nodes"][number]> = [];

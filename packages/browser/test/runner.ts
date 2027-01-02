@@ -102,9 +102,10 @@ const closedOf = (entries: ReadonlyArray<{ readonly kind: string; readonly detai
 const copied = (tab: Tab, teaches: (taught: Taught) => void = () => undefined) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const world = yield* worldOf(yield* bind(tab));
+      const bound = yield* bind(tab);
+      const world = yield* worldOf(bound);
       const taught = makeTaught();
-      const read = yield* readCopy(world);
+      const read = yield* readCopy({ bound, world });
       teaches(taught);
       const { copy } = yield* copyOf(read, yield* makeRedacted({ required: ["session"], custodians: Effect.succeed([memoryCustodian("session", [{ value: secret, identified: true }])]), marks: makeMarks(), taught }));
       return copy;
@@ -1233,6 +1234,24 @@ describe("an author action in Chrome", () => {
     const middle = Math.floor(secret.length / 2);
     expect([secret, late, secret.slice(0, middle), secret.slice(middle), secret.slice(0, 14), secret.slice(14), named, named.slice(6), "harbour lights", "bour lights", "Seen one time", "Seen much later", ...[...code].map((digit) => `"text":"${digit}"`), `"text":"${card}"`, `"${code.slice(0, 3)}"`, `"${code.slice(3)}"`].filter((text) => said.includes(text))).toEqual([]);
     expect(["Key [redacted", "Learnt [redacted", "Results for [redacted:known]", "Inside [redacted", "#shadow-root", "data-csrf", "is right", "Password"].filter((text) => !said.includes(text))).toEqual([]);
+  });
+
+  test("says in the copy of a page where a frame and a closed part stand, and of which site the frame is", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, tab, site } = yield* at();
+        const body = `<iframe id="near" src="/next"></iframe><iframe id="far" src="${site.secondOrigin}/landing"></iframe><div data-view-once="true"><iframe src="/next"></iframe></div><div id="shut" style="height:20px"></div><x-card id="card">Light</x-card><div id="spacer" style="height:20px"></div><p id="plain">Words</p>`;
+        yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(body)}; for (const id of ["shut", "card"]) document.getElementById(id).attachShadow({ mode: "closed" }).innerHTML = "<p>Out of sight <slot></slot></p>"; document.getElementById("card").style.display = "block"; ${framesOf("document")}`);
+        yield* page.evaluate(`document.body.insertAdjacentHTML("beforeend", '<iframe id="blank"></iframe>'); 1`);
+        const { nodes } = yield* copied(tab);
+        const marks = nodes.flatMap((node) => ("tag" in node && node.attributes["id"] !== undefined ? [[node.attributes["id"], node.without, node.origin]] : []));
+        return { marks, framed: nodes.flatMap((node) => ("tag" in node && node.without === "frame" ? [node.origin] : [])), origins: [site.origin, site.secondOrigin], said: JSON.stringify(nodes).includes("Out of sight") };
+      }),
+    );
+    const [own, other] = seen.origins;
+    expect(seen.marks).toEqual([["near", "frame", own], ["far", "frame", other], ["shut", "closed", undefined], ["card", "closed", undefined], ["spacer", undefined, undefined], ["plain", undefined, undefined], ["blank", "frame", own]]);
+    expect(seen.framed).toEqual([own, other, "[protected]", own]);
+    expect(seen.said).toBe(false);
   });
 
   test("ends the copy of a page at 20,000 elements and texts and says so", async () => {

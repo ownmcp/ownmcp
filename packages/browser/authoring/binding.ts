@@ -54,7 +54,7 @@ export interface World {
   readonly context: number;
   readonly ask: <A>(look: Function, answer: Schema.Decoder<A>, given?: ReadonlyArray<Given | { readonly value: unknown }>, within?: Duration.Duration) => Effect.Effect<A, BrowserFailure | Schema.SchemaError | Lost>;
   readonly named: Effect.Effect<void, BrowserFailure | Schema.SchemaError | Lost>;
-  readonly held: (name: "found" | "active") => Effect.Effect<Given, BrowserFailure | Schema.SchemaError | Lost>;
+  readonly held: (name: "found" | "active" | "hosts") => Effect.Effect<Given, BrowserFailure | Schema.SchemaError | Lost>;
   readonly node: (backendNodeId: number) => Effect.Effect<Given | undefined, BrowserFailure | Schema.SchemaError | Lost>;
 }
 
