@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createServer } from "node:http";
 import { memoryCustodian } from "@ownmcp.dev/core/redact";
-import { Duration, Effect, Exit, Fiber, Schema } from "effect";
+import { Duration, Effect, Exit, Fiber, PubSub, Schema } from "effect";
 import { attach } from "../cdp.ts";
 import { makeMarks, type Observation, record } from "../authoring/recorder.ts";
 import { blank, browser, prepared, readerAt, readsInOneChrome, textIn, visitTo, whole } from "./page-support.ts";
@@ -61,14 +61,32 @@ const cursor = () => (process.platform === "darwin" ? Bun.spawnSync(["osascript"
 describe("the tab of a recording", () => {
   readsInOneChrome();
 
-  for (const allowed of [undefined, true, false])
-    for (const kind of ["prerender", "prefetch"] as const)
-      test(`speculation ${kind}, allowed ${allowed}`, async () => {
+  const predicts = (value: number) =>
+    Effect.gen(function* () {
+      const targetId = yield* Effect.acquireRelease(blank(browser, process.platform === "darwin" ? { background: true, hidden: true } : { background: true, newWindow: true }), (id) => Effect.ignore(browser.call("Target.closeTarget", { targetId: id })));
+      const { id } = yield* attach(browser, targetId);
+      yield* browser.call("Page.navigate", { url: "chrome://settings/" }, id);
+      for (let round = 0; round < 60; round += 1) {
+        const expression = `new Promise((done) => chrome.settingsPrivate.setPref("net.network_prediction_options", ${value}, "", () => chrome.settingsPrivate.getPref("net.network_prediction_options", ({ value }) => done(value))))`;
+        const held = yield* Effect.option(Effect.flatMap(browser.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, id), Schema.decodeUnknownEffect(Answer)));
+        if (held._tag === "Some" && held.value.result.value === value) return value;
+        yield* Effect.sleep(Duration.millis(100));
+      }
+      return "not written";
+    });
+
+  for (const [allowed, kind, setting] of [[undefined, "prerender", 2], [undefined, "prefetch", 2], [undefined, "prerender", 0], [undefined, "prefetch", 0], [false, "prerender", 0], [false, "prefetch", 0]] as const)
+      test(`speculation ${kind}, allowed ${allowed}, setting ${setting}`, async () => {
         const seen = await Effect.runPromise(
           Effect.scoped(
             Effect.gen(function* () {
+              const written = yield* predicts(setting);
               const site = yield* served({ "/": `<a id="link" href="/next">Next</a><script type="speculationrules">{"${kind}":[{"source":"list","urls":["/next"],"eagerness":"immediate"}]}</script>`, "/next": `<h1>Next</h1><script>fetch("/from-next")</script>`, "/from-next": "1" });
               const tab = yield* recordingTab(site.origin);
+              const told: Array<string> = [];
+              const events = yield* browser.events;
+              yield* Effect.forkScoped(Effect.forever(Effect.map(PubSub.take(events), ({ method, params }) => void (method.startsWith("Preload.") && !method.includes("ruleSet") && told.push(`${method.slice(8)} ${JSON.stringify(params).slice(0, 260)}`)))));
+              yield* Effect.ignore(tab.call("Preload.enable"));
               const set = allowed === undefined ? "unset" : Exit.isSuccess(yield* Effect.exit(tab.call("Page.setPrerenderingAllowed", { isAllowed: allowed })));
               yield* tab.goes(`${site.origin}/`);
               yield* Effect.sleep(Duration.seconds(2));
@@ -83,18 +101,18 @@ describe("the tab of a recording", () => {
               yield* Effect.sleep(Duration.seconds(1));
               const at = yield* Effect.match(tab.ask(`location.pathname + " " + (performance.getEntriesByType("navigation")[0]?.activationStart > 0 ? "activated" : "loaded")`), { onFailure: ({ _tag }) => _tag, onSuccess: String });
               const receipt = yield* Effect.match(recorder.end({ startedAt, listeners: [] }), { onFailure: () => "failed", onSuccess: ({ hops, closed, unheard }) => ({ hops, closed, unheard }) });
-              return { set, before, extra, after: site.asked.slice(before.length).map(({ path, purpose }) => `${path} ${purpose}`), at, receipt, recorded: requests.map(({ address }) => address?.replace(site.origin, "")), loader: loader !== "" };
+              return { written, set, told, before, extra, after: site.asked.slice(before.length).map(({ path, purpose }) => `${path} ${purpose}`), at, receipt, recorded: requests.map(({ address }) => address?.replace(site.origin, "")), loader: loader !== "" };
             }),
           ),
         );
-        say(`speculation ${kind} ${allowed}`, seen);
+        say(`speculation ${kind} ${allowed} setting ${setting}`, seen);
         expect(seen.loader).toBe(true);
       }, 60_000);
 
   test("a menu on hover and a press in it", async () => {
     const front = await frontWindow();
     const [frontBefore, cursorBefore] = [front(), cursor()];
-    const page = `<style>body{margin:0}#head{position:absolute;left:40px;top:40px;width:120px;height:30px;background:#ccc}#drop{display:none;position:absolute;left:0;top:30px;width:160px;height:80px;background:#eee}#head:hover #drop{display:block}#late{position:absolute;left:300px;top:40px;width:100px;height:30px;visibility:hidden}#card{position:absolute;left:280px;top:20px;width:200px;height:100px}</style>
+    const page = `<style>body{margin:0}#head{position:absolute;left:40px;top:40px;width:120px;height:30px;background:#ccc}#drop{display:none;position:absolute;left:0;top:30px;width:160px;height:80px;background:#eee}#head:hover #drop{display:block}#late{position:absolute;left:20px;top:20px;width:100px;height:30px;visibility:hidden}#card{position:absolute;left:280px;top:20px;width:200px;height:100px}</style>
       <div id="head">Menu<div id="drop"><button id="entry" style="width:120px;height:30px">Entry</button></div></div><div id="card"><button id="late">Late</button></div>
       <script>const seen = []; for (const name of ["pointerenter","mouseenter","mouseleave"]) document.getElementById("head").addEventListener(name, (event) => seen.push(name + (event.isTrusted ? "" : "!")));
       const card = document.getElementById("card"); card.addEventListener("mouseenter", () => document.getElementById("late").style.visibility = "visible"); card.addEventListener("mouseleave", () => document.getElementById("late").style.visibility = "hidden");
