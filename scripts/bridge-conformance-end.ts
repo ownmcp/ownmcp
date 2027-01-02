@@ -5,7 +5,7 @@ import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { KeyUnread, WriterRetired } from "../packages/bridge-sdk/session-store.ts";
 import { calls, stopped, withPatience } from "./bridge-conformance-calls.ts";
 import { apart, type Asked, besideAFile, fetched, held, isDownloading, isObject, isSoon, judged, known, lateAfter, type NamedProbe, outgoing, said, shared, stalled, streamOf, uncounted, wrongCount, wrongOutcome, wrongReason } from "./bridge-conformance-files.ts";
-import { turnsOf, withinTurns } from "./bridge-conformance-time.ts";
+import { turnsOf, withinTurns } from "../fixtures/chat/time.ts";
 
 const text = "An invented text at the end";
 

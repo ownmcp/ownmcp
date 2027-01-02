@@ -18,7 +18,7 @@ import { fileProbes } from "./bridge-conformance-files.ts";
 import { endProbes } from "./bridge-conformance-end.ts";
 import { lookupProbes } from "./bridge-conformance-lookup.ts";
 import { sessionProbes } from "./bridge-conformance-session.ts";
-import { withinTurns } from "./bridge-conformance-time.ts";
+import { withinTurns } from "../fixtures/chat/time.ts";
 import { casesFolder, conformance, contractFile, coverageProblems, generalCases, operationProblems, readContract, readSuites, resendWatch, runCase, sampleOf, type Suite, suiteReport } from "./bridge-conformance.ts";
 
 const contract = readContract(readFileSync(contractFile, "utf8"));
