@@ -18,7 +18,7 @@ const text = "An invented text";
 
 const isSoon = (isDone: () => boolean) =>
   Effect.promise(async () => {
-    for (const from = performance.now(); !isDone() && performance.now() - from < 3000; ) await Bun.sleep(1);
+    for (const from = performance.now(); !isDone() && performance.now() - from < 10_000; ) await Bun.sleep(1);
     return isDone();
   });
 

@@ -120,6 +120,14 @@ export const probeBridge = (mark: string): Bridge => {
                   return input;
                 }),
             },
+            brings: {
+              effect: "read",
+              run: (count) =>
+                Effect.sync(() => {
+                  for (let number = 1; number <= Number(count); number += 1) Queue.offerUnsafe(events, batch(number, 1));
+                  return count;
+                }),
+            },
             flood: {
               effect: "read",
               run: (input) =>
