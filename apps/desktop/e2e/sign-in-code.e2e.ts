@@ -422,6 +422,7 @@ test.describe("the phone number", () => {
 
   for (const [name, written] of [
     ["spaces, brackets and hyphens", "+1 (415) 555-0132"],
+    ["dashes and slashes", "+1 415/555\u20130132"],
     ["two zeros for the plus", "00 1 415 555 0132"],
     ["the zero that only calls at home need", "+1 (0) 415/555.0132"],
     ["the invisible marks of a contact", "\u202a+1\u00a0415\u00a0555\u20110132\u202c"],
@@ -438,6 +439,7 @@ test.describe("the phone number", () => {
     ["without a number", "", start],
     ["without a plus", "0415 555 0132", start],
     ["with letters", "+1 415 CALL", "Check the number and try again."],
+    ...["#5", ",5", ";5", "*5"].map((extension) => [`with the extension ${extension}`, `+1 415 555 0132 ${extension}`, "Check the number and try again."] as const),
     ["with a plus alone", "+", start],
   ] as const)
     test(`stays on this device ${name}`, async ({ page }) => {

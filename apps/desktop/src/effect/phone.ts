@@ -14,7 +14,7 @@ const international = (typed: string) =>
   typed
     .normalize("NFKC")
     .replaceAll("(0)", "")
-    .replace(/[\s\p{P}\p{Cf}]/gu, "")
+    .replace(/[\s().\/\p{Pd}\p{Cf}]/gu, "")
     .replace(/^00/, "+");
 
 const begun = (typed: string) => international(typed).replace(/[^0-9+]/gu, "");
