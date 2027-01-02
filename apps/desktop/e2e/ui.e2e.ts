@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { fadesOut } from "./fading.ts";
 import { expect, settle, test } from "./fixture.ts";
 
 test.beforeEach(async ({ page }) => {
@@ -99,6 +100,19 @@ test("the menu opens by keyboard, picks, closes on Escape and returns focus", as
   await expect(page.getByRole("menu")).toBeHidden();
   await expect(trigger).toBeFocused();
 });
+
+for (const [name, trigger, slots] of [
+  ["menu", "#level", ["dropdown-menu-content"]],
+  ["select", "#writes", ["select-content"]],
+  ["dialog", "#discard", ["dialog-overlay", "dialog-content"]],
+] as const)
+  test(`a ${name} that fades out does not come back, also the second time`, async ({ page }) => {
+    const parts = page.locator(slots.map((slot) => `[data-slot=${slot}]`).join(",")).filter({ visible: true });
+    for (const _ of ["first", "second"]) {
+      await page.locator(trigger).click();
+      await fadesOut(page, parts, slots.length, () => page.keyboard.press("Escape"));
+    }
+  });
 
 test("an overflowing row shows a scrollbar and the fade at its hidden edge, a short row neither", async ({ page }) => {
   const fades = (section: string) =>
