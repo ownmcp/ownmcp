@@ -7,7 +7,7 @@ import { DeviceActivity } from "./device-activity.ts";
 import { EventAuthority } from "./events/authority.ts";
 import { AuthorityGate } from "./gate.ts";
 import type { CurrentGrant } from "./grant-generation.ts";
-import { accessOf, closedConnection, closedGrant, type Connection, regrantOf, tailscale, unknownPrincipal } from "./profiles.ts";
+import { accessOf, closedConnection, closedGrant, type Connection, regrantOf, tailscale, unknownPrincipal, withoutAccounts } from "./profiles.ts";
 import { ShellControl } from "./supervised.ts";
 import { type Issuer, IssuerStore, type IssuerUnavailable } from "./tailscale-route/issuer/issuer.ts";
 import type { Registered, Rights } from "./tailscale-route/issuer/rows.ts";
@@ -30,6 +30,7 @@ export type Registrations = {
   readonly setDesktopControl: (registration: Registration, desktopControl: boolean) => Effect.Effect<RegistrationEntry, CatalogError>;
   readonly setRecording: (registration: Registration, recording: boolean) => Effect.Effect<RegistrationEntry, CatalogError>;
   readonly remove: (registration: Registration) => Effect.Effect<RegistrationEntry, CatalogError>;
+  readonly forget: (accounts: ReadonlyArray<string>) => Effect.Effect<void, CatalogError>;
 };
 
 const desktopControlRefused: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "This version keeps desktop control off for an assistant on the private network." }], paths: ["/desktopControl"] };
@@ -84,6 +85,7 @@ const make = (issuer: Issuer, gate: AuthorityGate, authority: EventAuthority): E
       authority.change<RegistrationEntry, CatalogError>([], () => (Option.isSome(Option.flatMap(issuer.held(registration), entryOf)) ? [] : [{ _tag: "AssistantEnded", principal: tailscale(registration), connections: true }]))(
         answered(registration, issuer.remove(registration), entryOf),
       ),
+    forget: (accounts) => Effect.mapError(issuer.reduce((grant) => withoutAccounts(grant, accounts)), ({ refusal }) => refusal),
   };
   return Effect.as(issuer.onEnd(({ registration, ended }) => Effect.sync(() => void (ended === "registration" && turns.delete(registration.clientId)))), registrations);
 };
@@ -106,6 +108,7 @@ export const Registrations = Context.Reference<Registrations>("ownmcp/engine/Reg
     setDesktopControl: noRegistration,
     setRecording: noRegistration,
     remove: noRegistration,
+    forget: () => Effect.void,
   }),
 });
 

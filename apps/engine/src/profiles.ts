@@ -52,6 +52,7 @@ export type Profiles = {
   readonly grants: (principal: GrantPrincipal) => Stream.Stream<Grant>;
   readonly access: (principal: GrantPrincipal) => Effect.Effect<GrantAccess, CatalogError>;
   readonly save: (save: GrantSave, inventory: Effect.Effect<Inventory, CatalogError>) => Effect.Effect<GrantAccess, CatalogError>;
+  readonly forget: (accounts: ReadonlyArray<string>) => Effect.Effect<void, CatalogError>;
 };
 
 type Held = {
@@ -270,7 +271,7 @@ const defaultOf = (grant: Grant) => (grant.selection.kind === "allAccounts" ? gr
 
 const accountsAt = (resources: ReadonlyArray<Resource>) => resources.filter((resource) => resource.kind === "account");
 
-const entryAt = (resource: Resource & { readonly kind: "account" }, level: Level, exceptions: ReadonlyArray<string>): Entry => ({ kind: "account", account: resource.account, integration: resource.integration, level, exceptions });
+const entryAt = (resource: Pick<Resource & { readonly kind: "account" }, "account" | "integration">, level: Level, exceptions: ReadonlyArray<string>): Entry => ({ kind: "account", account: resource.account, integration: resource.integration, level, exceptions });
 
 const selected = ({ grant, edit }: GrantSave): Grant => ({
   ...grant,
@@ -348,6 +349,17 @@ export const committed = (saved: Grant, save: GrantSave, { resources, tools, uns
   return { ...grant, entries: [...entries.map((entry) => ({ ...entry, exceptions: unionOf(entry.exceptions, exceptionsOf(entry)) })), ...joined] };
 };
 
+const closedFor = (grant: Grant, entry: Entry): ReadonlyArray<Entry> => {
+  const defaultLevel = defaultOf(grant);
+  if (entry.kind !== "account" || defaultLevel === undefined || defaultLevel === "none") return [];
+  return lower(entry.level, defaultLevel) !== defaultLevel || entry.exceptions.length > 0 ? [entryAt(entry, "none", [])] : [];
+};
+
+export const withoutAccounts = (grant: Grant, accounts: ReadonlyArray<string>): Grant => {
+  const next = { ...grant, entries: grant.entries.flatMap((entry) => (entry.kind === "account" && accounts.includes(entry.account) ? closedFor(grant, entry) : [entry])) };
+  return isUnchanged(grant, next) ? grant : next;
+};
+
 const unnamedIn = (saved: Grant, next: Grant, uninstalled: ReadonlyArray<Resource>) =>
   saved.newTools === "off" && next.newTools === "level" ? unionOf(uninstalled.flatMap((account) => (resourceLevel(next, account) === "none" ? [] : [account.integration]))) : [];
 
@@ -390,7 +402,7 @@ export const regrantOf = (saved: Grant, request: GrantSave, inventory: Effect.Ef
     if (firstOfEach(entries).length < entries.length) return yield* Effect.fail(twoEntries);
     if (revisionOf(saved) !== request.expectedRevision) return yield* Effect.fail(conflict);
     const current = yield* inventory;
-    const next = committed(saved, request, current);
+    const next = withoutAccounts(committed(saved, request, current), current.erased);
     const unnamed = unnamedIn(saved, next, current.uninstalled);
     return unnamed.length > 0 ? yield* Effect.fail(newToolsUnnamed(unnamed)) : next;
   });
@@ -635,6 +647,15 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
         }),
       ));
     },
+    forget: (accounts) =>
+      Effect.uninterruptible(
+        SubscriptionRef.modifyEffect(held, (state) => {
+          const grants = state.grants.map((grant) => withoutAccounts(grant, accounts));
+          if (grants.every((grant, index) => grant === state.grants[index])) return Effect.succeed([undefined, state] as const);
+          const next = { ...state, grants };
+          return Effect.as(save(stored(next)), [undefined, next] as const);
+        }),
+      ),
   };
 };
 

@@ -115,7 +115,7 @@ export const layerNoSource: Layer.Layer<AccountSource | Recipes> = Layer.merge(
 
 export const integrationsOf = (enrolled: ReadonlyArray<{ readonly integration: string }>) => [...new Set(enrolled.map(({ integration }) => integration))];
 
-export type Inventory = { readonly resources: ReadonlyArray<Resource>; readonly tools: ReadonlyArray<CurrentTool>; readonly unseen: ReadonlyArray<CurrentTool>; readonly absent: ReadonlyArray<Resource>; readonly uninstalled: ReadonlyArray<Resource> };
+export type Inventory = { readonly resources: ReadonlyArray<Resource>; readonly tools: ReadonlyArray<CurrentTool>; readonly unseen: ReadonlyArray<CurrentTool>; readonly absent: ReadonlyArray<Resource>; readonly uninstalled: ReadonlyArray<Resource>; readonly erased: ReadonlyArray<string> };
 
 export const inventory = Effect.gen(function* () {
   const { ever, formerly, integrationOf } = yield* Installed;
@@ -134,6 +134,7 @@ export const inventory = Effect.gen(function* () {
     uninstalled: rows.flatMap(({ account, integration, state }): ReadonlyArray<Resource> =>
       state === "erased" || state === "deleting" || Option.isSome(formerly(integration)) ? [] : [{ kind: "account", account, integration }],
     ),
+    erased: rows.flatMap(({ account, state }) => (state === "erased" ? [account] : [])),
   } satisfies Inventory;
 });
 

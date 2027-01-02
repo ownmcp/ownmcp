@@ -4,21 +4,25 @@ import path from "node:path";
 import { isListedAttempt } from "@ownmcp.dev/contracts/device-activity";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { Grant, GrantSave, Level, Principal as GrantPrincipal, Registration } from "@ownmcp.dev/contracts/grant";
-import { authorize, type CurrentTool, type Resource } from "@ownmcp.dev/core/grant";
+import { authorize, type CurrentTool, profileOf, registrationOf, type Resource, scopeOf } from "@ownmcp.dev/core/grant";
 import { Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope, Stream } from "effect";
 import { type Client, connected } from "../actions-client.ts";
 import { accountsOf, layerNoPlatform } from "../admission-seams.ts";
 import { noEdit, regranted } from "../grants.ts";
-import { type CommitFailure, enrolmentOf, type FixtureOptions, fixtureRecipe, scriptedLease, sourceWith } from "../platform-engine.ts";
+import { type CommitFailure, enrolmentOf, type FixtureOptions, fixtureRecipe, integration, scriptedLease, sourceWith } from "../platform-engine.ts";
 import { scratch } from "../harness.ts";
+import { joinedIn } from "../registered-accounts.ts";
+import { budgetOf, writeOf } from "../../../../packages/core/test/journal-store.ts";
 import { absentShell, standInRegistry } from "../stand-in-registry.ts";
-import { Installed, type Known, toolsOf } from "../../src/accounts.ts";
+import { AccountRegistry, Installed, type Known, toolsOf } from "../../src/accounts.ts";
 import { recipeProvider } from "../../src/offered.ts";
 import { layerActionsFor } from "../../src/actions.ts";
 import { installationIn } from "../../src/clients/installation.ts";
 import { platformOf } from "../../src/engine.ts";
 import { Accounts, PlatformTools } from "../../src/admission.ts";
 import { DeviceActivity } from "../../src/device-activity.ts";
+import { makeGrantAuthority } from "../../src/grant-generation.ts";
+import { DeviceJournal, DeviceStores } from "../../src/platform.ts";
 import { fencedFor } from "../../src/policy.ts";
 import { type ActionCaller, actingAs, type Caller, closedGrant, desktop, freshGrant, owner, Principal, Profiles, stdio, tailscale } from "../../src/profiles.ts";
 import { type RegistrationEntry, Registrations } from "../../src/registrations.ts";
@@ -37,7 +41,7 @@ const other: Resource = { kind: "account", account: "b", integration: "site" };
 
 const tools: ReadonlyArray<CurrentTool> = [{ name: "site_send", effect: "write", integration: "site" }];
 
-const inventory = Effect.succeed({ resources: [account, other], tools, unseen: [], absent: [], uninstalled: [] });
+const inventory = Effect.succeed({ resources: [account, other], tools, unseen: [], absent: [], uninstalled: [], erased: [] });
 
 const platform = Layer.mergeAll(accountsOf([account, other]), Layer.succeed(PlatformTools)({ current: Effect.succeed(tools) }));
 
@@ -229,6 +233,68 @@ describe("the rights of a registration", () => {
     expect({ closed, next: { access: await run(held.access(registrations.A)), recording: await recording() } }).toEqual({ closed: { access: before, recording: false }, next: { access: before, recording: false } });
     const own = before.grant.entries.filter((entry) => entry.kind === "account" && entry.account === "a");
     expect({ ...before.grant, own }).toMatchObject({ newTools: "off", known: ["site_send"], own: grant.entries });
+  });
+
+  test("in a deleted account go without a new number and without the end of a sign-in, also from a registration whose sign-in ended, and a level below the one of all accounts leaves no access behind", async () => {
+    const root = scratch("issuer");
+    const [gone = "", kept = ""] = await joinedIn(root, 2);
+    const { held, run, issuer, levelled, context, passes, signIn, ends } = await engineAt({}, { root });
+    await signIn("B");
+    const entryAt = (account: string, level: Level) => ({ kind: "account" as const, account, integration, level, exceptions: [] });
+    await run(issuer.regrant(registrations.A, () => Effect.succeed(levelled("readWrite", { entries: [entryAt(gone, "read"), entryAt(kept, "read")] }))));
+    await run(issuer.regrant(registrations.B, ({ principal }) => Effect.succeed({ ...closedGrant(principal), entries: [entryAt(gone, "readWrite")] })));
+    await run(issuer.close(registrations.B));
+    const seen = async () => {
+      const [a, b] = [Option.getOrThrow(issuer.held(registrations.A)), Option.getOrThrow(issuer.held(registrations.B))];
+      return { numbers: [a.grantGeneration, b.grantGeneration], grants: [a.rights?.grant, b.rights?.grant] };
+    };
+    const before = await seen();
+    const heard = await ends();
+    const registry = Context.get(context, AccountRegistry);
+    await run(Effect.forEach(["Disconnect", "Delete", "Forget", "Erase"] as const, (_tag) => registry.apply(gone, { _tag })));
+    const closed = levelled("readWrite", { entries: [entryAt(gone, "none"), entryAt(kept, "read")] });
+    await eventually(seen, { numbers: before.numbers, grants: [closed, closedGrant(tailscale(registrations.B))] });
+    expect({ heard, passes: await passes(accessOf("A")), access: (await run(held.access(registrations.A))).grant }).toEqual({ heard: [], passes: true, access: closed });
+  });
+
+  test("narrow an open access at once under its old number: its token stays good, and its next call and its next read of changes have the narrower rights alone", async () => {
+    const { held, context, handoff, issuer, levelled, passes, run, writes } = await engineAt();
+    const both = ["a", "b"].map((account) => ({ kind: "account" as const, account, integration: "site", level: "readWrite" as const, exceptions: [] }));
+    const named = levelled("readWrite", { selection: { kind: "namedAccounts" }, entries: both });
+    await run(issuer.regrant(registrations.A, () => Effect.succeed(named)));
+    const authority = makeGrantAuthority(Context.get(context, Profiles), held);
+    const first = await run(authority.current(tailscale(registrations.A)));
+    const { answer, release } = await handoff(callerOf("A"));
+    await run(held.forget(["a"]));
+    const next = await run(authority.current(tailscale(registrations.A)));
+    const later = await writes(callerOf("A"));
+    release();
+    expect({ started: await answer, later, passes: await passes(accessOf("A")), same: next.generation === first.generation, entries: next.grant.entries }).toEqual({ started: "allowed", later: "GrantDenied", passes: true, same: true, entries: both.slice(1) });
+  });
+
+  test("leave no time of a deletion behind once the registration is removed, and a living one and a local assistant keep theirs", async () => {
+    const { held, run, context, signIn } = await engineAt();
+    await signIn("B");
+    await run(Context.get(context, DeviceStores).ensure);
+    const journal = Context.get(context, DeviceJournal);
+    const scopes = [Result.getOrThrow(registrationOf(registrations.A)), Result.getOrThrow(registrationOf(registrations.B)), Result.getOrThrow(profileOf("default"))].map(scopeOf);
+    await run(
+      journal.use((opened) =>
+        Effect.gen(function* () {
+          for (const scope of scopes) {
+            const { claim } = yield* opened.admit(budgetOf(), writeOf({ account: "a", scope, identity: scope }));
+            yield* opened.handoff(claim.id, Effect.void);
+            yield* opened.settle(claim.id, { outcome: "committed" }, "succeeded");
+          }
+          yield* opened.forget(["a"]);
+        }),
+      ),
+    );
+    const known = () => run(journal.use((opened) => Effect.forEach(scopes, (scope) => Effect.map(opened.emptiedAt("a", scope), (at) => at !== undefined))));
+    const before = await known();
+    await run(held.remove(registrations.A));
+    await eventually(known, [false, true, true]);
+    expect(before).toEqual([true, true, true]);
   });
 
   test("a new sign-in keeps the grant, turns both switches off and gives its own time, also when a switch went on between two families", async () => {

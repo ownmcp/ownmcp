@@ -87,10 +87,10 @@ export const startOf = ({ renewedAt }: Journal) => Effect.map(renewedAt, startAt
 
 const absentIn = (journal: Journal) => Effect.map(startOf(journal), (start): AttemptState => ({ state: "absent", ...start }));
 
-const absentFor = (authority: Authority<"write">, { renewedAt, emptiedAt }: Journal) =>
-  Effect.map(Effect.all([renewedAt, ...scopesOf(authority).map((scope) => emptiedAt(authority, scope))]), (times): AttemptState => {
+const startFor = (authority: Authority<"write">, { renewedAt, emptiedAt }: Journal) =>
+  Effect.map(Effect.all([renewedAt, ...scopesOf(authority).map((scope) => emptiedAt(authority, scope))]), (times) => {
     const known = times.filter((at) => at !== undefined);
-    return { state: "absent", ...startAt(known.length === 0 ? undefined : Math.max(...known)) };
+    return startAt(known.length === 0 ? undefined : Math.max(...known));
   });
 
 const checked = <A, E>(fenced: Fenced, work: (current: Authorities) => Effect.Effect<A, E>): Effect.Effect<A, E | GrantDenied | LookupFailure> =>
@@ -113,7 +113,7 @@ const intended = (fenced: Fenced, request: Call & { readonly intentId: string },
   Effect.gen(function* () {
     const authority = yield* checked(fenced, (current) => Effect.fromResult(writeAuthority(current, request)));
     const held = yield* firstIn(scopesOf(authority), (scope) => journal.find(authority, request.intentId, scope));
-    const absent = yield* absentFor(authority, journal);
+    const absent: AttemptState = { state: "absent", ...(yield* startFor(authority, journal)) };
     return yield* checked(fenced, (current) =>
       Option.isNone(held) ? Effect.as(Effect.fromResult(writeAuthority(current, request)), absent) : recorded(current, held.value.scope, held.value.found, request.account),
     );
@@ -126,7 +126,7 @@ type Listing = JournalStart & { readonly attempts: ReadonlyArray<ListedAttempt> 
 export const listAttempts = (fenced: Fenced, request: ListRequest, journal: Journal): Effect.Effect<Listing, GrantDenied | LookupFailure> =>
   Effect.gen(function* () {
     const authority = yield* checked(fenced, (current) => Effect.fromResult(writeAuthority(current, request)));
-    const listing: Listing = { attempts: yield* journal.list(authority, request.limit), ...(yield* startOf(journal)) };
+    const listing: Listing = { attempts: yield* journal.list(authority, request.limit), ...(yield* startFor(authority, journal)) };
     return yield* checked(fenced, (current) => Effect.as(Effect.fromResult(writeAuthority(current, request)), listing));
   });
 

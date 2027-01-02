@@ -53,6 +53,7 @@ export type Issuer = {
   readonly verify: (access: string) => Effect.Effect<Option.Option<Bearer>, IssuerUnavailable>;
   readonly standingOf: (bearer: Bearer) => Standing;
   readonly regrant: <E>(registration: Registration, next: (saved: Grant) => Effect.Effect<Grant, E>) => Changed<E>;
+  readonly reduce: (next: (saved: Grant) => Grant) => Effect.Effect<void, IssuerUnavailable>;
   readonly turn: (registration: Registration, switches: rows.Switches) => Changed;
   readonly note: (registration: Registration, event: "used" | "answered") => Changed;
   readonly remove: (registration: Registration) => Changed;
@@ -304,6 +305,17 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
         return held !== undefined && rows.isSame(held.registration, registration) && held.family === family && held.generation === generation && clock.currentTimeMillisUnsafe() < held.expiresAt ? "current" : "ended";
       },
       regrant: (registration, next) => altered(registration, hasRights, (sql, { rights }) => (rights === undefined ? Effect.void : Effect.flatMap(next(rights.grant), (grant) => rows.regrant(sql, registration, grant)))),
+      reduce: (next) =>
+        alone(
+          Effect.gen(function* () {
+            const { sql, held } = yield* settled;
+            const reduced = [...held.registered.values()].flatMap(({ registration, rights }) => {
+              const grant = rights === undefined ? undefined : next(rights.grant);
+              return grant === undefined || grant === rights?.grant ? [] : [{ registration, grant }];
+            });
+            if (reduced.length > 0) yield* written(yield* sql, (within) => Effect.forEach(reduced, ({ registration, grant }) => rows.reduced(within, registration, grant), { discard: true }));
+          }),
+        ),
       turn: (registration, switches) => altered(registration, hasRights, (sql) => rows.turn(sql, registration, switches)),
       note: (registration, event) => altered(registration, () => true, (sql, _, now) => rows.note(sql, registration, event, now)),
       remove: (registration) =>

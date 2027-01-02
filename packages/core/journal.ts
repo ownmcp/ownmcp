@@ -193,6 +193,10 @@ export const journalMigrations = {
     yield* sql`CREATE TABLE deleted_account (account TEXT PRIMARY KEY, at INTEGER NOT NULL)`;
     yield* sql`CREATE TABLE deleted_intent (seal TEXT NOT NULL, account TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (seal, account))`;
   }),
+  "15_deleted_writer": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE deleted_writer (account TEXT NOT NULL, scope TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (account, scope)) WITHOUT ROWID`;
+  }),
 };
 
 export const renewedAtIn = (sql: SqlClient.SqlClient) => Effect.map(sql<{ readonly at: number }>`SELECT at FROM renewal`, ([renewal]) => renewal?.at);
@@ -424,11 +428,18 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
 
   const lapse = (now: number) =>
     Effect.gen(function* () {
-      const lapsed = sql`(SELECT account FROM deleted_account WHERE at <= ${now - sealedSpan})`;
-      yield* sql`DELETE FROM held_send WHERE attempt IN (SELECT id FROM claim WHERE account IN ${lapsed} AND content IS NOT NULL)`;
-      yield* sql`UPDATE claim SET content = NULL, request = NULL, unique_values = NULL WHERE account IN ${lapsed} AND content IS NOT NULL`;
-      yield* sql`DELETE FROM deleted_account WHERE account IN ${lapsed}`;
       yield* sql`DELETE FROM deleted_intent WHERE at <= ${now - sealedSpan}`;
+      const lapsed = yield* sql<{ readonly account: string }>`SELECT account FROM deleted_account WHERE at <= ${now - sealedSpan}`;
+      if (lapsed.length === 0) return;
+      const accounts = among(lapsed.map(({ account }) => account));
+      const ended = sql`(SELECT id FROM claim WHERE account IN ${accounts} AND ${isOver})`;
+      yield* sql`DELETE FROM held_send WHERE attempt IN ${ended}`;
+      for (const table of ["invalidation", "claim_role", "occurrence", "author_action"]) yield* sql`DELETE FROM ${sql.literal(table)} WHERE claim IN ${ended}`;
+      yield* sql`DELETE FROM author_session WHERE account IN ${accounts} AND NOT EXISTS (SELECT 1 FROM author_action WHERE author_action.session = author_session.id)`;
+      yield* sql`DELETE FROM claim WHERE id IN ${ended}`;
+      for (const table of ["slot", "share", "history"]) yield* sql`DELETE FROM ${sql.literal(table)} WHERE account IN ${accounts}`;
+      yield* sql`DELETE FROM former_account WHERE former IN ${accounts}`;
+      yield* sql`DELETE FROM deleted_account WHERE account IN ${accounts} AND account NOT IN (SELECT account FROM claim)`;
     });
   const columns = sql.literal("id, account, scope, operation, effect, identity, state, outcome, repeat_of");
 
@@ -889,6 +900,10 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
       if (yield* isSwept) yield* vacuumed(claims);
     });
 
+  const writersNoted = (claims: Statement.Fragment) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) => sql`INSERT INTO deleted_writer (account, scope, at) SELECT DISTINCT account, scope, ${now} FROM claim WHERE ${claims} AND effect = 'write' AND class <> ''
+      AND outcome IN ('committed', 'maybe_committed') AND (account NOT IN (SELECT account FROM deleted_account) OR ${isTelling}) ON CONFLICT DO NOTHING`);
+
   const intentsSealed = (claims: Statement.Fragment) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
@@ -905,13 +920,13 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
         yield* sql`DELETE FROM held_send WHERE attempt IN (SELECT id FROM claim WHERE account IN (SELECT value FROM ${among(accounts)} UNION SELECT former FROM former_account WHERE account IN ${among(accounts)})
           AND account NOT IN (SELECT former FROM former_account WHERE account NOT IN ${among(accounts)}))`;
         yield* sql`DELETE FROM repeated_send WHERE ${theirs}`;
-        yield* sql`INSERT INTO deleted_account (account, at) SELECT DISTINCT account, ${yield* Clock.currentTimeMillis} FROM claim WHERE ${theirs} AND content IS NOT NULL ON CONFLICT DO NOTHING`;
+        yield* sql`INSERT INTO deleted_account (account, at) SELECT DISTINCT account, ${yield* Clock.currentTimeMillis} FROM claim WHERE ${theirs} ON CONFLICT DO NOTHING`;
         yield* sql`DELETE FROM author_action WHERE claim IN ${ended}`;
         yield* sql`DELETE FROM author_session WHERE ${theirs} AND ended_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM author_action WHERE author_action.session = author_session.id)`;
         yield* sql`DELETE FROM invalidation WHERE claim IN ${ended}`;
         yield* sql`DELETE FROM fence WHERE ${theirs} AND NOT EXISTS (SELECT 1 FROM claim JOIN invalidation ON invalidation.claim = claim.id WHERE claim.account = fence.account AND invalidation.entity = fence.entity)`;
       }),
-      intentsSealed(theirs),
+      Effect.andThen(writersNoted(theirs), intentsSealed(theirs)),
     );
   };
 
@@ -951,10 +966,13 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
     );
 
   const emptiedAt = (account: string, scope: string) =>
-    Effect.map(
-      sql<{ readonly at: number | null }>`SELECT MAX(settled_at) AS at FROM claim WHERE account = ${account} AND scope = ${scope} AND effect = 'write' AND class <> '' AND outcome IN ('committed', 'maybe_committed') AND intent IS NULL AND COALESCE(identity, ${swept}) = ${swept}`,
-      ([row]) => row?.at ?? undefined,
-    );
+    Effect.map(sql<{ readonly at: number }>`SELECT at FROM deleted_writer WHERE account = ${account} AND scope = ${scope}`, ([row]) => row?.at);
+
+  const forgetWriters = (isGone: (scope: string) => boolean) =>
+    Effect.gen(function* () {
+      const scopes = (yield* sql<{ readonly scope: string }>`SELECT DISTINCT scope FROM deleted_writer`).map(({ scope }) => scope).filter(isGone);
+      if (scopes.length > 0) yield* sql`DELETE FROM deleted_writer WHERE scope IN ${among(scopes)}`;
+    });
 
   const settle = (claim: string, settlement: Settlement, result: HistoryResult) =>
     Effect.flatMap(settled(claim, settlement, result), (account) => afterwards(account, Effect.map(sql<{ readonly session: string }>`SELECT session FROM author_action WHERE claim = ${claim}`, ([row]) => row?.session)));
@@ -1239,7 +1257,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
   const captureEnded = ({ account, scope }: SessionOwner, id: string, disposition: CaptureDisposition) =>
     Effect.asVoid(sql`UPDATE author_action SET disposition = ${disposition} WHERE claim = ${id} AND disposition = 'pending' AND session IN (SELECT id FROM author_session WHERE account = ${account} AND scope = ${scope})`);
 
-  return { openSession, endSession, isSessionOpen, chainPosition, receiptOf, markAction, pendingCaptures, captureEnded, admit, handoff, clearAt, inLine, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, longestCooldown, cooldownAfter, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences, forget, drop, emptiedAt };
+  return { openSession, endSession, isSessionOpen, chainPosition, receiptOf, markAction, pendingCaptures, captureEnded, admit, handoff, clearAt, inLine, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, longestCooldown, cooldownAfter, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences, forget, forgetWriters, drop, emptiedAt };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

@@ -557,7 +557,7 @@ export const integrationActions = action("integration actions", {
 });
 
 export const attemptShow = action("attempt show", {
-  description: "Returns the state of an earlier write by its tool, account and intent id, or by its attempt id. An unclear write returns attemptId and until, before which no second copy goes out. The caller needs its current write grant for the tool and account of that write, and the read sends nothing to a platform. journalSince is the time when OwnMCP started a new journal, or the time of the last write on an account whose data was deleted. A write up to that time has the state absent here, but it may have reached the site. With journalSince, absent does not mean never sent, so ask the user before you send it again.",
+  description: "Returns the state of an earlier write by its tool, account and intent id, or by its attempt id. An unclear write returns attemptId and until, before which no second copy goes out. The caller needs its current write grant for the tool and account of that write, and the read sends nothing to a platform. journalSince is the time when OwnMCP started a new journal, or the time when the data of the account was deleted. A write up to that time has the state absent here, but it may have reached the site. With journalSince, absent does not mean never sent, so ask the user before you send it again.",
   effect: "read",
   audience: "client",
   mcp: "client",
@@ -568,7 +568,7 @@ export const attemptShow = action("attempt show", {
 
 export const attemptList = action("attempt list", {
   description:
-    "Lists the caller's writes of one tool on one account, newest first, each with its attempt id and state, at most limit of them (20 when limit is absent). The caller needs its current write grant for the tool and account, and the read sends nothing to a platform. journalSince is the time when OwnMCP started a new journal. A write from before that time is missing from this list, but it may have reached the site, so ask the user before you send it again.",
+    "Lists the caller's writes of one tool on one account, newest first, each with its attempt id and state, at most limit of them (20 when limit is absent). The caller needs its current write grant for the tool and account, and the read sends nothing to a platform. journalSince is the time when OwnMCP started a new journal, or the time when the data of the account was deleted. A write from before that time can be missing here but may have reached the site, so ask the user before you send it again.",
   effect: "read",
   audience: "client",
   mcp: "client",

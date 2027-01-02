@@ -643,7 +643,7 @@ describe("a kept session of an account", () => {
         yield* grant(everyAccount);
         const profiles = yield* Profiles;
         const { revision } = yield* profiles.access(everyAccount.principal);
-        const nothing = { resources: [], tools: [], unseen: [], absent: [], uninstalled: [] };
+        const nothing = { resources: [], tools: [], unseen: [], absent: [], uninstalled: [], erased: [] };
         const saving = yield* Effect.forkChild(profiles.save({ grant: everyAccount, expectedRevision: revision, edit: noEdit }, Effect.andThen(Deferred.succeed(reached, undefined), Effect.as(Deferred.await(released), nothing))));
         yield* Deferred.await(reached);
         const waiting = yield* Effect.forkChild(call(profile, "send_message", { account: "a", ...message("hi", { intentId: "i-1" }) }));

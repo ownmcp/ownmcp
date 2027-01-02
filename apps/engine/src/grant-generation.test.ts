@@ -26,7 +26,7 @@ const [work, registered] = [stdio("work"), tailscale(clients.A)];
 
 const narrowed = (principal: Principal): Grant => ({ ...freshGrant(principal), selection: { kind: "allAccounts", defaultLevel: "read" } });
 
-const inventory = Effect.succeed({ resources: [], tools: [], unseen: [], absent: [], uninstalled: [] });
+const inventory = Effect.succeed({ resources: [], tools: [], unseen: [], absent: [], uninstalled: [], erased: [] });
 
 const engineAt = async (options: FixtureOptions = {}) => {
   const file = path.join(scratch("grant-authority"), "profiles.json");

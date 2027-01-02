@@ -270,6 +270,8 @@ export const regrant = (sql: SqlClient.SqlClient, { clientId }: Registration, gr
     yield* sql`UPDATE registration_grant SET value = ${encodeGrant(grant)}, grant_generation = (SELECT value FROM grant_counter) WHERE client = ${clientId}`;
   });
 
+export const reduced = (sql: SqlClient.SqlClient, { clientId }: Registration, grant: Grant) => sql`UPDATE registration_grant SET value = ${encodeGrant(grant)} WHERE client = ${clientId}`;
+
 export const turn = (sql: SqlClient.SqlClient, { clientId }: Registration, { desktopControl, recording }: Switches) =>
   Effect.gen(function* () {
     if (desktopControl !== undefined) yield* sql`UPDATE registration_grant SET desktop_control = 0 WHERE client = ${clientId}`;

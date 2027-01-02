@@ -8,7 +8,7 @@ import { foundOf, lookupEnrolment, lookupService, Messages, sendingAgain, writin
 import { actionOver, callAction, grantOver, integration, scriptedLease, servesFrom } from "../test/platform-engine.ts";
 import { answerOf, assistantAt, closeAll, enrolmentWith, gate, grantedIn, joinedIn, startedOn } from "../test/registered-accounts.ts";
 import type { Endpoint } from "./endpoint.ts";
-import { stdio } from "./profiles.ts";
+import { freshGrant, stdio } from "./profiles.ts";
 
 afterEach(closeAll);
 
@@ -245,6 +245,7 @@ describe("a check that reads nothing", () => {
 
   test("knows no write of an account that is deleted, and says from when one can be missing", async () => {
     const { target, account, service, send, check } = await started("deleted");
+    await grantOver(target, { ...freshGrant(stdio("default")), entries: [] });
     service.script.ends = "lost";
     await send("i-1");
     await callAction(target, "account disconnect", { account });

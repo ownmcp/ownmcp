@@ -6,6 +6,7 @@ import type { CatalogError, StoreName } from "@ownmcp.dev/contracts/errors";
 import { type CheckedStore, LostState } from "@ownmcp.dev/contracts/storage";
 import type { CursorExpired } from "@ownmcp.dev/core/activity";
 import { type AttemptRecord, type LookupFailure, recordOf } from "@ownmcp.dev/core/attempt";
+import { forgetSettings } from "@ownmcp.dev/core/forgotten-settings";
 import { scopeOf } from "@ownmcp.dev/core/grant";
 import { type Journal, makeJournal, type RecordedWrites, renewedAtIn, type StoredAttempt } from "@ownmcp.dev/core/journal";
 import { MirrorAnswers, rowFenceOf } from "@ownmcp.dev/core/mirror-answers";
@@ -179,11 +180,17 @@ const settingsStore = "the settings store";
 
 const emptiedEvery = Duration.days(1);
 
-const emptied = (registry: AccountRegistry, journal: Journal) =>
+const emptied = (registry: AccountRegistry, records: string, forget: (accounts: ReadonlyArray<string>) => Effect.Effect<unknown, unknown>) =>
   Effect.gen(function* () {
     const rows = yield* registry.known;
-    yield* journal.forget(rows.filter((row) => row.held?._tag === "Erased").map((row) => row.account));
-  }).pipe(Effect.catchCause((cause) => Effect.logWarning(`The record of the writes of deleted accounts was not emptied: ${described(Cause.squash(cause))}`)));
+    yield* forget(rows.filter((row) => row.held?._tag === "Erased").map((row) => row.account));
+  }).pipe(Effect.catchCause((cause) => Effect.logWarning(`The ${records} of deleted accounts were not emptied: ${described(Cause.squash(cause))}`)));
+
+const emptiedAgain = (emptying: Effect.Effect<void>) => Effect.andThen(emptying, Effect.asVoid(Effect.forkScoped(Effect.forever(Effect.delay(emptying, emptiedEvery)))));
+
+const withoutWrites = (registry: AccountRegistry, journal: Journal) => emptied(registry, "writes", journal.forget);
+
+const withoutSettings = (registry: AccountRegistry, sql: SqlClient.SqlClient) => emptied(registry, "times and limits", (accounts) => forgetSettings(sql, accounts));
 
 const journalOpener = (place: MirrorPlace, registry: AccountRegistry): Opener<Journal> => ({
   name: journalStore,
@@ -198,8 +205,7 @@ const journalOpener = (place: MirrorPlace, registry: AccountRegistry): Opener<Jo
       const journal = makeJournal(sql, { sealed: (content) => createHmac("sha256", secret).update(content).digest("hex") });
       const recovered = yield* Effect.exit(journal.recover);
       if (Exit.isSuccess(recovered)) {
-        yield* emptied(registry, journal);
-        yield* Effect.forkScoped(Effect.forever(Effect.delay(emptied(registry, journal), emptiedEvery)));
+        yield* emptiedAgain(withoutWrites(registry, journal));
         return journal;
       }
       const error = Cause.squash(recovered.cause);
@@ -208,7 +214,7 @@ const journalOpener = (place: MirrorPlace, registry: AccountRegistry): Opener<Jo
     }),
 });
 
-const settingsOpener = (place: MirrorPlace): Opener<SqlClient.SqlClient> => ({ name: settingsStore, key: place.stores.keys.settings, store: "settings", create: place.stores.created.settings, renew: place.stores.renewed.settings, open: place.stores.settings, ready: (sql) => Effect.succeed(sql) });
+const settingsOpener = (place: MirrorPlace, registry: AccountRegistry): Opener<SqlClient.SqlClient> => ({ name: settingsStore, key: place.stores.keys.settings, store: "settings", create: place.stores.created.settings, renew: place.stores.renewed.settings, open: place.stores.settings, ready: (sql) => Effect.as(emptiedAgain(withoutSettings(registry, sql)), sql) });
 
 const opened = <S>(opener: Opener<S>, file: string, services: Services, onDamage: () => void): Effect.Effect<Sampled<S>, never, Scope.Scope> =>
   Effect.gen(function* () {
@@ -458,7 +464,7 @@ export const layerPlatform = (place: MirrorPlace) =>
       if (initial._tag === "Started") registerFile.opened();
       if (yield* Effect.isSuccess(registry.known)) listFile.opened();
       const registrations = yield* KeptRegistrations;
-      const settings = yield* deviceAt(settingsOpener(place), settingsFile(place.installation), services, inUse);
+      const settings = yield* deviceAt(settingsOpener(place, registry), settingsFile(place.installation), services, inUse);
       const status = yield* device.status;
       if (status.readiness === "ready") yield* reconciled(registry, initial);
       yield* Effect.logInfo(journalLine(status));
@@ -581,7 +587,7 @@ export const layerPlatform = (place: MirrorPlace) =>
         const barred = refused !== undefined || after.some(({ state }) => state === "locked");
         return yield* Effect.forEach([...after, yield* listSeen], (held) => Effect.map(renewedAts[held.store], (renewedAt) => ({ ...held, canRenew: held.canRenew && !barred, renewedAt })));
       });
-      const emptying = Effect.ignore(device.use((opened) => emptied(registry, opened)));
+      const emptying = Effect.andThen(Effect.ignore(device.use((opened) => withoutWrites(registry, opened))), Effect.ignore(settings.device.use((opened) => withoutSettings(registry, opened))));
       const deleting = <A>({ handles, fence: register, captures, files }: StartedMirror, use: (deletions: Deletions) => Effect.Effect<A, unknown>) =>
         Effect.catch(
           Effect.tap(Effect.flatMap(services, (context) => use(deletionsOf(handles, register, Context.get(context, Credentials), registry, captures, files))), () => emptying),

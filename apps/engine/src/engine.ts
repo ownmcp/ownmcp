@@ -28,6 +28,7 @@ import { layerCompanions } from "./companion.ts";
 import { companionOrigin } from "./companion-origin.ts";
 import { layerConnects } from "./connect.ts";
 import { Broken, daemonWith, type MirrorPlace, type OwnInstallation, type RouteDriver, stores } from "./daemon.ts";
+import { layerDeletedAccounts } from "./deleted-accounts.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
 import { AccountLease, layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { dataDirectory, type Endpoint } from "./endpoint.ts";
@@ -174,7 +175,7 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
   });
 
 export const platformOf = (place: MirrorPlace, installation: OwnInstallation, enrolment: Enrolment, follow: RecipeFollower = followRegistry, origin = companionOrigin) =>
-  Layer.mergeAll(Layer.provideMerge(layerBusy, layerActions), layerPlatformDispatcher, layerNeeds, layerArrivals, layerFeeds(installation).pipe(Layer.provide(layerGrantAuthority))).pipe(
+  Layer.mergeAll(Layer.provideMerge(layerBusy, layerActions), layerPlatformDispatcher, layerNeeds, layerArrivals, layerDeletedAccounts, layerFeeds(installation).pipe(Layer.provide(layerGrantAuthority))).pipe(
     Layer.provideMerge(Layer.mergeAll(layerRegistrations.pipe(Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json")))), layerDeviceActivity(path.join(place.installation, "activity.json")), layerRouteSwitch(path.join(place.installation, "tailscale-route.json")), Layer.provideMerge(Layer.merge(layerAccountData, layerRecipeChanges(follow)), layerConnects))),
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation, installation))),
     Layer.provideMerge(layerAccountTurns),

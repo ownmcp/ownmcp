@@ -45,7 +45,7 @@ describe("account delete-data", () => {
     const root = scratch("delete-owner");
     const [gone = "", left = ""] = await joinedIn(root, 2);
     const site = fixtureSite();
-    grantedIn(root, { [gone]: "readWrite", [left]: "readWrite" });
+    writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }], grants: [freshGrant(stdio("default"))] }));
     const { target } = await startedAt(root, () => Effect.succeed(site.executor));
     const { outcome } = await assistantAt(target);
     const erase = (account: string, classes: ReadonlyArray<string> = ["mirror"]) => answerOf(actionOver(target, "account delete-data", { account, classes }));

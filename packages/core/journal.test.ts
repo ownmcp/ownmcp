@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { AttemptRecord } from "@ownmcp.dev/contracts/attempt";
-import { Cause, Effect, Exit, Option, Result, Schema } from "effect";
+import { Cause, Effect, Equal, Exit, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { ArrivedCall, type Call, calling } from "./call-order.ts";
 import type { Cooldown } from "./executor.ts";
@@ -828,6 +828,53 @@ describe("the record of a deleted account", () => {
         }), fresh),
       );
       expect(seen).toEqual({ before: undefined, known: true, same: true, others: [undefined, undefined, undefined] });
+    });
+  });
+
+  test("has no row of any call 30 days after the deletion, and keeps alone who wrote there, when the account was deleted and what was used up", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const named = (account: string) => Effect.promise(() => runAt(tellingCells(file, [account])));
+          for (const account of ["account-a", "account-b"]) {
+            yield* arrived(journal, write(`one-${account}`, { account }), `place-${account}`);
+            yield* messaged(journal, account, "lost", { outcome: "maybe_committed" });
+            yield* arrived(journal, write(`refused-${account}`, { account, scope: "profile-2" }), undefined, { outcome: "rejected" });
+            yield* journal.settle((yield* Effect.tap(journal.admit(budgetOf(), readOf({ account, scope: "profile-3" })), ({ claim }) => sent(journal, claim.id))).claim.id, { outcome: "committed" }, "succeeded");
+            yield* (yield* recordedIn(journal, account)).steps;
+            yield* journal.setShare(account, "class", "message", 1, 2);
+          }
+          const roles = () => Effect.promise(() => runAt(withSql(file, journalMigrations, (sql) => Effect.map(sql<{ readonly held: number }>`SELECT COUNT(*) AS held FROM claim_role`, ([row]) => row?.held))));
+          const reserved = yield* roles();
+          const other = yield* named("account-b");
+          yield* advance(hour);
+          yield* journal.forget(["account-a"]);
+          yield* advance(sealedSpan - 1);
+          yield* journal.forget(["account-a"]);
+          const last = (yield* journal.writesOf({ account: "account-a", limit: 9 })).writes.length;
+          yield* advance(1);
+          yield* journal.forget(["account-a"]);
+          const times = yield* Effect.forEach(["profile-1", "profile-2", "profile-3"], (scope) => journal.emptiedAt("account-a", scope));
+          return { last, writes: (yield* journal.writesOf({ account: "account-a", limit: 9 })).writes.length, left: yield* named("account-a"), times, same: Equal.equals(other, yield* named("account-b")), half: (yield* roles()) === (reserved ?? 0) / 2 };
+        }), fresh),
+      );
+      expect(seen).toEqual({ last: 5, writes: 0, left: ["counter.account", "deleted_writer.account"], times: [start + hour, undefined, undefined], same: true, half: true });
+    });
+  });
+
+  test("forgets with a removed assistant that it wrote in a deleted account, and keeps that of the others", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const scopes = ["profile-1", "profile-2"];
+          for (const scope of scopes) yield* arrived(journal, write(scope, { scope }));
+          yield* journal.forget(["account-a"]);
+          yield* journal.forgetWriters((scope) => scope === "profile-2");
+          yield* journal.forget(["account-a"]);
+          return yield* Effect.forEach(scopes, (scope) => journal.emptiedAt("account-a", scope));
+        }), fresh),
+      );
+      expect(seen).toEqual([start, undefined]);
     });
   });
 

@@ -3,9 +3,9 @@ import fs from "node:fs";
 import promises from "node:fs/promises";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
-import type { Grant, Principal } from "@ownmcp.dev/contracts/grant";
+import type { Grant, Level, Principal } from "@ownmcp.dev/contracts/grant";
 import { Clock, DateTime, Deferred, Effect, Fiber, Layer, Logger, Option, Result, Stream } from "effect";
-import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp.dev/core/grant";
+import { checkGrant, type CurrentTool, listed, type Resource, resourceLevel } from "@ownmcp.dev/core/grant";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { Accounts } from "./admission.ts";
@@ -667,6 +667,75 @@ describe("grant storage", () => {
   });
 });
 
+describe("the rights in a deleted account", () => {
+  const [deleted, left, later] = ["a1", "a2", "a3"].map((account): Resource => ({ kind: "account", account, integration: "site" })) as [Resource, Resource, Resource];
+  const entry = (account: string, level: Level, exceptions: ReadonlyArray<string> = []) => ({ kind: "account" as const, account, integration: "site", level, exceptions });
+  const all = (defaultLevel: Level) => ({ kind: "allAccounts" as const, defaultLevel });
+  const named = { kind: "namedAccounts" as const };
+  const grantWith = (selection: Grant["selection"], entries: Grant["entries"]): Grant => ({ ...closedGrant(stdio("default")), selection, entries });
+  const blocked = entry("a1", "none");
+
+  test.each([
+    ["all accounts and a lower level", all("readWrite"), entry("a1", "read"), [blocked]],
+    ["all accounts and a tool that is off", all("readWrite"), entry("a1", "readWrite", ["site_send"]), [blocked]],
+    ["all accounts and no access", all("read"), entry("a1", "none", ["site_send"]), [blocked]],
+    ["all accounts and the same level", all("read"), entry("a1", "read"), []],
+    ["all accounts and a higher level", all("read"), entry("a1", "readWrite"), []],
+    ["all accounts at no access", all("none"), entry("a1", "readWrite", ["site_send"]), []],
+    ["named accounts", named, entry("a1", "readWrite"), []],
+    ["named accounts at no access", named, entry("a1", "none"), []],
+  ] as const)("with %s leave at most no access behind, and no account gets more than before", async (_, selection, held, expected) => {
+    const grant = grantWith(selection, [held, entry("a2", "read", ["site_send"])]);
+    const file = storeWith({ profiles: withoutGrants.profiles.slice(0, 1), grants: [grant] });
+    const access = (profiles: Profiles) => profiles.current(stdio("default"));
+    const [before, after, again] = await opened(file, Effect.flatMap(Profiles, (profiles) => Effect.all([access(profiles), Effect.andThen(profiles.forget(["a1"]), access(profiles)), Effect.andThen(profiles.forget(["a1"]), access(profiles))])));
+    const levels = (of: Grant) => [deleted, left, later].map((account) => ["none", "read", "readWrite"].indexOf(resourceLevel(of, account)));
+    const gained = levels(after.grant).filter((level, index) => level > (levels(before.grant)[index] ?? 0));
+    expect({ after: after.grant, gained, numbers: [after.generation, again.generation], same: again.grant === after.grant, restarted: await opened(file, Effect.flatMap(Profiles, (profiles) => profiles.grant(stdio("default")))) }).toEqual({
+      after: grantWith(selection, [...expected, entry("a2", "read", ["site_send"])]),
+      gained: [],
+      numbers: [before.generation, before.generation],
+      same: true,
+      restarted: after.grant,
+    });
+  });
+
+  test("of an assistant with that account alone stay named and empty, so an account that is added later is closed", async () => {
+    const file = storeWith({ profiles: withoutGrants.profiles.slice(0, 1), grants: [grantWith(named, [entry("a1", "readWrite")])] });
+    const grant = await opened(file, Effect.flatMap(Profiles, (profiles) => Effect.andThen(profiles.forget(["a1"]), profiles.grant(stdio("default")))));
+    expect({ grant, later: resourceLevel(grant, later) }).toEqual({ grant: grantWith(named, []), later: "none" });
+  });
+
+  test("stay closed when a later Save opens all accounts, and that Save names the deleted account with no access alone", async () => {
+    const file = storeWith({ profiles: withoutGrants.profiles.slice(0, 1), grants: [grantWith(all("read"), [])] });
+    const inventory = Effect.succeed({ resources: [left], tools: [], unseen: [], absent: [deleted], uninstalled: [], erased: ["a1"] });
+    const saved = await opened(
+      file,
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        const { revision } = yield* profiles.access(stdio("default"));
+        return (yield* profiles.save({ grant: grantWith(all("readWrite"), []), expectedRevision: revision, edit: noEdit }, inventory)).grant.entries;
+      }),
+    );
+    expect(saved).toEqual([blocked, entry("a2", "read")]);
+  });
+
+  test("stay as they are while the file cannot be saved, and go with the next try", async () => {
+    const grant = grantWith(named, [entry("a1", "readWrite")]);
+    const file = storeWith({ profiles: withoutGrants.profiles.slice(0, 1), grants: [grant] });
+    const seen = await opened(
+      file,
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        const refusal = spyOn(promises, "rename").mockRejectedValue(new Error("no more renames"));
+        const first = yield* Effect.result(profiles.forget(["a1"])).pipe(Effect.ensuring(Effect.sync(() => refusal.mockRestore())));
+        return [tagOf(first), yield* profiles.grant(stdio("default")), tagOf(yield* Effect.result(profiles.forget(["a1"]))), yield* profiles.grant(stdio("default"))];
+      }),
+    );
+    expect(seen).toEqual(["NotSaved", grant, "saved", grantWith(named, [])]);
+  });
+});
+
 describe("the number of a grant", () => {
   const work = stdio("work");
   const desktop: Principal = { entry: "desktop" };
@@ -1129,7 +1198,7 @@ describe("a stored grant with two entries for one account or connection", () => 
       Effect.gen(function* () {
         const profiles = yield* Profiles;
         const { grant, revision } = yield* profiles.access(stdio("default"));
-        yield* profiles.save({ grant: { ...grant, selection: { kind: "allAccounts", defaultLevel: "read" } }, expectedRevision: revision, edit: noEdit }, Effect.succeed({ resources: [], tools: [], unseen: [], absent: [], uninstalled: [] }));
+        yield* profiles.save({ grant: { ...grant, selection: { kind: "allAccounts", defaultLevel: "read" } }, expectedRevision: revision, edit: noEdit }, Effect.succeed({ resources: [], tools: [], unseen: [], absent: [], uninstalled: [], erased: [] }));
       }),
     );
     const [written] = (JSON.parse(fs.readFileSync(file, "utf8")) as { readonly grants: readonly Grant[] }).grants;

@@ -17,6 +17,7 @@
     "./describe": "./describe.ts",
     "./dispatcher": "./dispatcher.ts",
     "./executor": "./executor.ts",
+    "./forgotten-settings": "./forgotten-settings.ts",
     "./grant": "./grant.ts",
     "./journal": "./journal.ts",
     "./json-text": "./json-text.ts",
