@@ -230,6 +230,27 @@ describe("an application for the same job", () => {
     expect(outcomes.slice(1)).toEqual([expect.objectContaining({ look: { tool: "get_messages" } }), expect.objectContaining({ look: {} })]);
   });
 
+  test.each<readonly [string, ReadonlyArray<Edit>]>([
+    ["another address", [[["presses", "apply", "path"], "/jobs/view/{job}/"]]],
+    ["one more value in the address", [[["presses", "apply", "request", "query"], [{ name: "from", value: "list" }]]]],
+  ])("is pressed once if its page has %s in a new version of the recipe", async (_, edits) => {
+    const seen = await played(({ page, first, updated }) => Effect.gen(function* () {
+      page.after.push("arrives unseen");
+      yield* first("apply", application);
+      yield* advance(2 * minute);
+      return { outcome: tagOf(yield* (yield* updated(...edits))("apply", application)), presses: page.submitted.length };
+    }));
+    expect(seen).toEqual({ outcome: "AttemptOpen", presses: 1 });
+  });
+
+  test("goes out after another change with the same input lost its reply", async () => {
+    const seen = await played(({ page, first }) => Effect.gen(function* () {
+      page.after.push("arrives unseen");
+      return [yield* first("archive_job", job), yield* first("apply", job)].map(tagOf);
+    }), [["presses", "apply", "input", "required"], ["job", "title"]], [["presses", "archive", "repeatable"], undefined]);
+    expect(seen).toEqual(["OutcomeUnknown", "sent"]);
+  });
+
   test("is pressed once if two assistants call at the same time", async () => {
     const seen = await played(({ page, first, second: other }) => Effect.map(Effect.all([first("apply", application), other("apply", application)], { concurrency: "unbounded" }), (outcomes) => ({ states: outcomes.map(stateOf).toSorted(), submitted: page.submitted.length })));
     expect(seen).toEqual({ states: ["AttemptHeld", "done"], submitted: 1 });

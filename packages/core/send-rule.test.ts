@@ -32,6 +32,11 @@ describe("a message with the same recipient and text", () => {
     expect(sendRuling(earlier, repeat("a"), now)).toEqual({ _tag: "Send", sentBefore: now - 9 * minute });
   });
 
+  test("takes a time that is still to come as now", () => {
+    expect(sendRuling([sent("a", -2 * minute)], none, now)).toEqual({ _tag: "AlreadySent", attempt: "a", at: now });
+    expect(sendRuling([lost("a", -2 * minute)], intent, now)).toEqual({ _tag: "AskPerson", attempt: "a", until: now + minute });
+  });
+
   test("goes out 10 min after a success, and names the earlier time", () => {
     for (const request of [none, intent]) expect(sendRuling([sent("a", 10 * minute)], request, now)).toEqual({ _tag: "Send", sentBefore: now - 10 * minute });
   });

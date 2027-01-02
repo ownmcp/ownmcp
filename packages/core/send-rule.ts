@@ -23,8 +23,12 @@ const sinceLastSuccess = (earlier: ReadonlyArray<EarlierSend>) => {
 
 const clearFrom = ({ at, outcome, endedAt = at }: EarlierSend) => (outcome === "open" ? at : Math.max(at, endedAt)) + sendSpans.underway;
 
+const notAfter =
+  (now: number) =>
+  ({ at, endedAt = at, ...earlier }: EarlierSend): EarlierSend => ({ ...earlier, at: Math.min(at, now), endedAt: Math.min(endedAt, now) });
+
 export const sendRuling = (earlier: ReadonlyArray<EarlierSend>, request: SendRequest, now: number): SendRuling => {
-  const { success, unclear } = sinceLastSuccess(earlier);
+  const { success, unclear } = sinceLastSuccess(earlier.map(notAfter(now)));
   const newest = unclear.at(-1) ?? success;
   if (newest === undefined) return { _tag: "Send" };
   const waiting = unclear.filter((attempt) => now < clearFrom(attempt)).toSorted((left, right) => clearFrom(right) - clearFrom(left))[0];

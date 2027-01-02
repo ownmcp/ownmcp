@@ -5,6 +5,7 @@ import path from "node:path";
 import { toToolResult } from "@ownmcp.dev/contracts/errors";
 import { Effect, Fiber, Layer, Result } from "effect";
 import { Digest } from "effect/crypto";
+import { TestClock } from "effect/testing";
 import type { Edit } from "../format/test/people.ts";
 import { makeDispatcher, settingsOf } from "./dispatcher.ts";
 import { ExecutorLease, fixedLease } from "./executor.ts";
@@ -12,7 +13,7 @@ import { profileOf, scopeOf } from "./grant.ts";
 import { layerZones } from "./schedule.ts";
 import { answer, assistantsOf, compiledWith, hello, idOf, type Input, makeSite, minute, type Outcome, pat, reached, type Reply, second, tagOf, tokens } from "./test/changes.ts";
 import { always, fencedBy, grantedFor, session } from "./test/dispatch.ts";
-import { advance, runAt, start, withJournal } from "./test/journal-store.ts";
+import { advance, hour, runAt, start, withJournal } from "./test/journal-store.ts";
 
 const scratch = async <A>(use: (file: string) => Promise<A>) => {
   const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-change-"));
@@ -259,6 +260,47 @@ describe("a message with the same recipient and text", () => {
     expect(seen).toEqual({ outcomes: ["OutcomeUnknown", "AttemptOpen", "sent"], sent: 2, different: 1 });
   });
 
+  test.each<readonly [string, Reply, string]>([
+    ["a lost reply", "arrives unseen", "AttemptOpen"],
+    ["a success", "arrives", "AttemptHeld"],
+  ])("is held after %s if a new version of the recipe names the recipient by another value", async (_, reply, held) => {
+    const seen = await withAssistants(({ site, first, updated }) => Effect.gen(function* () {
+      site.replies.push(reply);
+      yield* first("send_message", hello);
+      yield* advance(61 * second);
+      return { outcome: tagOf(yield* (yield* updated([["operations", "relation", "projection", "member"], "#/id"]))("send_message", hello)), sent: site.sent.length };
+    }));
+    expect(seen).toEqual({ outcome: held, sent: 1 });
+  });
+
+  test.each([
+    ["2 min", 2 * minute, 61 * second],
+    ["8 h", 8 * hour, 8 * hour + 11 * minute],
+  ])("asks the person about a lost second copy after the clock was set back by %s", async (_, back, wait) => {
+    const seen = await withAssistants(({ site, first }) => Effect.gen(function* () {
+      yield* advance(9 * hour);
+      const one = yield* first("send_message", hello);
+      yield* TestClock.setTime(start + 9 * hour - back);
+      site.replies.push("arrives unseen");
+      yield* first("send_message", { ...hello, repeatOf: idOf(one) });
+      yield* advance(wait);
+      return { outcomes: [yield* first("send_message", hello), yield* first("send_message", { ...hello, repeatOf: idOf(one) })].map(tagOf), sent: site.sent.length };
+    }));
+    expect(seen).toEqual({ outcomes: ["AttemptOpen", "AttemptOpen"], sent: 2 });
+  });
+
+  test("goes out once for two yes at the same time", async () => {
+    const seen = await withAssistants(({ site, first }) => Effect.gen(function* () {
+      site.replies.push("arrives unseen");
+      yield* first("send_message", hello);
+      yield* advance(61 * second);
+      yield* first("send_message", hello);
+      yield* Effect.all(["a", "b", "a"].map((intentId) => first("send_message", { ...hello, intentId })), { concurrency: "unbounded" });
+      return { sent: site.sent.length, different: new Set(tokens(site)).size };
+    }));
+    expect(seen).toEqual({ sent: 2, different: 1 });
+  });
+
   test("goes out once if two assistants send it at the same time", async () => {
     const seen = await withAssistants(({ site, first, second: other }) => Effect.map(Effect.all([first("send_message", hello), other("reply", answer), first("send_message", hello)], { concurrency: "unbounded" }), (outcomes) => ({ outcomes: outcomes.map(tagOf).toSorted(), sent: site.sent.length })));
     expect(seen).toEqual({ outcomes: ["AttemptHeld", "AttemptHeld", "sent"], sent: 1 });
@@ -369,6 +411,34 @@ describe("a class with a smallest distance", () => {
       return { outcomes: (yield* Fiber.join(calls)).map(tagOf), sent: tokens(site).filter((token) => token !== undefined).length };
     }), spaced(10));
     expect(seen).toEqual({ outcomes: ["AttemptOpen", "AttemptOpen"], sent: 1 });
+  });
+
+  test("leaves its places to the next call if nobody waits for it any more", async () => {
+    const seen = await withAssistants(({ site, first, waits }) => Effect.gen(function* () {
+      yield* first("dismiss_job", { job: "1" });
+      const message = yield* Effect.forkChild(first("send_message", hello));
+      yield* advance(second);
+      waits(false);
+      yield* advance(20 * second);
+      const left = { outcome: tagOf(yield* Fiber.join(message)), reads: site.reads() };
+      waits(true);
+      return { left, next: tagOf(yield* first("send_message", { ...hello, text: "Next" })), texts: site.sent.flatMap(({ body }) => ("text" in body ? [body["text"]] : [])) };
+    }), spaced(20), [["limits", "routes", "api", "perMinute"], 3], [["operations", "dismiss", "route"], "page"]);
+    expect(seen).toEqual({ left: { outcome: "NetworkUnavailable", reads: 0 }, next: "sent", texts: ["Next"] });
+  });
+
+  test.each([5 * minute, 8 * hour])("names the time after 30 s of pauses if the clock was set back by %d ms", async (back) => {
+    const seen = await withAssistants(({ site, first }) => Effect.gen(function* () {
+      yield* advance(9 * hour);
+      yield* first("dismiss_job", { job: "1" });
+      yield* TestClock.setTime(start + 9 * hour - back);
+      const waiting = yield* Effect.forkChild(first("dismiss_job", { job: "2" }));
+      for (let passed = 0; passed < 31; passed += 1) yield* advance(second);
+      const ended = waiting.pollUnsafe() !== undefined;
+      yield* Fiber.interrupt(waiting);
+      return { ended, sent: site.sent.length };
+    }), spaced(10));
+    expect(seen).toEqual({ ended: true, sent: 1 });
   });
 
   test("names the time if it is longer than a call may wait", async () => {

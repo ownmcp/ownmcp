@@ -881,17 +881,17 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
           });
         const tooEarly = (until: number) => new LimitReached({ key: "class", resetAt: until, share: false });
         const { apart } = binding;
-        const clear = (apart: Apart): Effect.Effect<void, LimitReached> =>
+        const clear = (apart: Apart, paused = 0): Effect.Effect<void, LimitReached> =>
           Effect.gen(function* () {
             const until = yield* Effect.orDie(journal.clearAt(claim, session.account, apart));
             if (until === undefined) return;
-            const pause = until - (yield* Clock.currentTimeMillis);
-            if (pause > longestPause) return yield* Effect.fail(tooEarly(until));
-            yield* Effect.sleep(Duration.millis(Math.max(1, pause)));
-            return yield* clear(apart);
+            const pause = Math.max(1, until - (yield* Clock.currentTimeMillis));
+            if (paused + pause > longestPause) return yield* Effect.fail(tooEarly(until));
+            yield* Effect.sleep(Duration.millis(pause));
+            return yield* clear(apart, paused + pause);
           });
         const write = Effect.suspend(() => binding.write(content, handoff));
-        const inTime = apart === undefined ? write : journal.inLine(session.account, apart, Effect.andThen(clear(apart), write));
+        const inTime = apart === undefined ? write : journal.inLine(session.account, apart, Effect.andThen(Effect.andThen(clear(apart), wanted), write));
         const writing = Effect.catchIf(inTime, (failure): failure is Ended => failure instanceof Ended, ({ value }) => Effect.sync(() => void (ended = Option.some(value))));
         const judged = Effect.catchCauseIf(sorted(running(writing)), brokeOnItsOwn, (cause) => Effect.as(Effect.logError(cause), Result.fail(refusedCall)));
         const ran = yield* Effect.onError(judged, () => kept(claim));

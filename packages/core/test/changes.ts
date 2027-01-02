@@ -69,7 +69,7 @@ export const makeSite = (presses?: Presses) => {
   return { sent, replies, onRead, answers, executor, reads: () => reads };
 };
 
-export type Parts = { readonly site: ReturnType<typeof makeSite>; readonly journal: Journal; readonly first: Caller; readonly second: Caller; readonly elsewhere: Caller; readonly withdraw: () => void; readonly waits: (isWaiting: boolean) => void };
+export type Parts = { readonly site: ReturnType<typeof makeSite>; readonly journal: Journal; readonly first: Caller; readonly second: Caller; readonly elsewhere: Caller; readonly withdraw: () => void; readonly waits: (isWaiting: boolean) => void; readonly updated: (...edits: ReadonlyArray<Edit>) => Effect.Effect<Caller, unknown> };
 
 export interface Offered {
   readonly tools: ReadonlyArray<string>;
@@ -94,16 +94,17 @@ export const assistantsOf = (scratch: Scratch, offered: Offered, pressing?: () =
           const site = makeSite(pressing?.());
           let level: "readWrite" | "read" = "readWrite";
           let wanted = true;
-          const callerFor = (profile: string, granted: ReadonlyArray<string>, account = session.account) =>
+          const callerFor = (profile: string, granted: ReadonlyArray<string>, account = session.account, { limits, bindings } = compiled) =>
             Effect.gen(function* () {
               const principal = Result.getOrThrow(profileOf(profile));
               const rights = grantedFor(Object.fromEntries(granted.map((name) => [name, offered.reads.includes(name) ? "read" : "write"] as const)));
               const authority = { ...rights, accounts: rights.accounts.map((entry) => ({ ...entry, account })), principal, grant: { ...rights.grant, principal: { entry: "stdio" as const, profile } } };
-              const dispatcher = yield* makeDispatcher<never>(journal, settingsOf(compiled.limits, always), compiled.bindings, { ...session, account, wanted: Effect.sync(() => wanted), scope: scopeOf(principal), authorities: fencedBy(Effect.sync(() => ({ ...authority, grant: { ...authority.grant, selection: { kind: "allAccounts" as const, defaultLevel: level } } }))) });
+              const dispatcher = yield* makeDispatcher<never>(journal, settingsOf(limits, always), bindings, { ...session, account, wanted: Effect.sync(() => wanted), scope: scopeOf(principal), authorities: fencedBy(Effect.sync(() => ({ ...authority, grant: { ...authority.grant, selection: { kind: "allAccounts" as const, defaultLevel: level } } }))) });
               return callerOf(dispatcher.dispatch);
             });
           return Effect.gen(function* () {
-            return yield* use({ site, journal, withdraw: () => void (level = "read"), waits: (isWaiting) => void (wanted = isWaiting), first: yield* callerFor("profile-1", offered.tools), second: yield* callerFor("profile-2", offered.tools.filter((name) => !offered.reads.includes(name))), elsewhere: yield* callerFor("profile-1", offered.tools, "account-b") });
+            const context = yield* Effect.context<Effect.Services<ReturnType<typeof callerFor>>>();
+            return yield* use({ site, journal, withdraw: () => void (level = "read"), waits: (isWaiting) => void (wanted = isWaiting), first: yield* callerFor("profile-1", offered.tools), second: yield* callerFor("profile-2", offered.tools.filter((name) => !offered.reads.includes(name))), elsewhere: yield* callerFor("profile-1", offered.tools, "account-b"), updated: (...more) => Effect.provideContext(callerFor("profile-3", offered.tools, session.account, compiledWith(offered, ...edits, ...more)), context) });
           }).pipe(Effect.provideService(ExecutorLease, fixedLease(site.executor)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)), Effect.scoped);
         },
         { generation: "fresh" },
