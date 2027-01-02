@@ -36,7 +36,7 @@ const tellShell = Effect.gen(function* () {
     yield* need(needs);
     told = next;
   });
-  yield* Stream.runForEach(Stream.mergeAll([registry.changes, recipes.changes, relabelled, Stream.fromEffect(opened)], { concurrency: "unbounded" }), () => Effect.ignore(tell));
+  yield* Stream.runForEach(Stream.merge(Stream.merge(registry.changes, recipes.changes), Stream.merge(relabelled, Stream.fromEffect(opened))), () => Effect.ignore(tell));
 });
 
 export const layerNeeds = Layer.effectDiscard(Effect.forkScoped(tellShell));

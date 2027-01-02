@@ -89,6 +89,7 @@ test("the deletion of saved data and of recordings, and the list of who has some
     erase: (account) => Effect.sync(() => (asked.push(account), { _tag: "Done" as const, state: "erased" as const, classes: [] })),
     filesOf: () => Effect.die(new Error("No file is asked for.")),
     relabel: () => Effect.succeed({ _tag: "Absent" as const }),
+    relabelled: Stream.empty,
     captureOwners: Effect.succeed([]),
     eraseCaptures: (owned) => Effect.sync(() => void asked.push(owned._tag === "Site" ? owned.site : owned.account)),
   });
