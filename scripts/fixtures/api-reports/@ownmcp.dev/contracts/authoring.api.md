@@ -149,6 +149,31 @@ export const AuthorInput: Schema.toTaggedUnion<"action", readonly [Schema.Struct
         readonly selector: Schema.optionalKey<Schema.Never>;
     }>]>;
 }>, Schema.Struct<{
+    readonly action: Schema.Literal<"hover">;
+    readonly after: Schema.String;
+    readonly target: Schema.Union<readonly [Schema.Struct<{
+        readonly selector: Schema.NonEmptyString;
+        readonly role: Schema.optionalKey<Schema.Never>;
+        readonly name: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly role: Schema.NonEmptyString;
+        readonly name: Schema.NonEmptyString;
+        readonly selector: Schema.optionalKey<Schema.Never>;
+    }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"scroll">;
+    readonly after: Schema.String;
+    readonly target: Schema.optionalKey<Schema.Union<readonly [Schema.Struct<{
+        readonly selector: Schema.NonEmptyString;
+        readonly role: Schema.optionalKey<Schema.Never>;
+        readonly name: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly role: Schema.NonEmptyString;
+        readonly name: Schema.NonEmptyString;
+        readonly selector: Schema.optionalKey<Schema.Never>;
+    }>]>>;
+    readonly direction: Schema.Literals<readonly ["down", "up"]>;
+}>, Schema.Struct<{
     readonly action: Schema.Literal<"type">;
     readonly after: Schema.String;
     readonly target: Schema.Union<readonly [Schema.Struct<{
@@ -286,6 +311,7 @@ export const AuthorReceipt: Schema.Struct<{
     }>;
     readonly change: Schema.optionalKey<Schema.Literals<readonly ["none", "sameDocument", "newDocument", "closed"]>>;
     readonly settled: Schema.optionalKey<Schema.Boolean>;
+    readonly atEnd: Schema.optionalKey<Schema.Boolean>;
     readonly structure: Schema.optionalKey<Schema.Struct<{
         readonly elements: Schema.$Array<Schema.Struct<{
             readonly depth: Schema.Int;
@@ -387,6 +413,12 @@ export const PageStructure: Schema.Struct<{
 
 // @public (undocumented)
 export type PageStructure = typeof PageStructure.Type;
+
+// @public (undocumented)
+export const ScrollDirection: Schema.Literals<readonly ["down", "up"]>;
+
+// @public (undocumented)
+export type ScrollDirection = typeof ScrollDirection.Type;
 
 // (No @packageDocumentation comment for this package)
 

@@ -1,19 +1,19 @@
 import { AuthorCause, type AuthorFailure, type AuthorInput, type AuthorNext, type AuthorOutcome, type AuthorReceipt, type AuthorStanding, type AuthorTarget, type CaptureCause, type CaptureDisposition, type CaptureHoldings, type ChangingAction, type ChangingInput, type DispatchState, type PageChange, type PageStructure } from "@ownmcp.dev/contracts/authoring";
-import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
 import type { Acted, ActionReceipt, AuthorAction, AuthorChain, Settlement } from "@ownmcp.dev/core/dispatcher";
 import type { Cooldown } from "@ownmcp.dev/core/executor";
 import { type Custodian, CustodianUnavailable, type RedactedJson, type RedactedText } from "@ownmcp.dev/core/redact";
 import { Clock, Duration, Effect, Exit, Option, Predicate, Schema, type Scope } from "effect";
-import { click, fieldOf, find, focusOf, focusing, type Handoff, isInFront, navigate, password, pointOf, press, type } from "./actions.ts";
+import { areaOf, click, fieldOf, find, focusOf, focusing, type Handoff, hover, isInFront, navigate, password, type Pointer, press, scroll, sought, type } from "./actions.ts";
 import { bind, type Bound, originOf, type Tab, type World, worldOf } from "./binding.ts";
 import { type Answers, type Listener, type Look, looks, makeListener } from "./listener.ts";
+import type { PathFailure, PathFor } from "./path.ts";
 import { type CookieObservation, type Marks, type Observation, type Observed, type Receipt, record } from "./recorder.ts";
 import { makeRedacted, type PageRead, readPage, structureOf } from "./snapshot.ts";
 import { type Masking, maskingOf, type Taught } from "./taught.ts";
 
 export type { Tab } from "./binding.ts";
 
-export type NamedAction = { readonly kind: "navigate"; readonly address: RedactedText } | { readonly kind: "type"; readonly role: RedactedText; readonly number: number } | { readonly kind: "click" | "press" | "wait" | "snapshot"; readonly target: RedactedJson };
+export type NamedAction = { readonly kind: "navigate"; readonly address: RedactedText } | { readonly kind: "type"; readonly role: RedactedText; readonly number: number } | { readonly kind: "click" | "hover" | "scroll" | "press" | "wait" | "snapshot"; readonly target: RedactedJson };
 
 export interface Loss {
   readonly cause: "closed" | "unreadable" | "diskFull";
@@ -51,6 +51,7 @@ export interface RunnerOptions {
   readonly chain: Pick<AuthorChain, "lookup" | "dispatch" | "captureEnded">;
   readonly session: string;
   readonly tab: Tab;
+  readonly pathFor: PathFor;
   readonly offered: ReadonlySet<ChangingAction>;
   readonly toolOf: (action: ChangingAction) => string;
   readonly invalidates: (action: ChangingAction) => ReadonlyArray<string>;
@@ -72,7 +73,7 @@ const lookAgain = 100;
 
 const SqlFailure = Schema.decodeUnknownOption(Schema.Struct({ _tag: Schema.Literal("SqlError"), reason: Schema.Struct({ _tag: Schema.String, cause: Schema.optionalKey(Schema.Unknown) }) }));
 
-const causeOf = (error: ToolResultError | StoreError): AuthorCause => {
+const causeOf = (error: PathFailure | StoreError): AuthorCause => {
   switch (error._tag) {
     case "SqlError": {
       const reason = Option.getOrUndefined(SqlFailure(error))?.reason;
@@ -167,10 +168,11 @@ const Seen = Schema.decodeUnknownOption(
     outcome: Schema.Literals(["delivered", "navigated", "download", "failed", "superseded", "unconfirmed"]),
     change: Schema.Literals(["none", "sameDocument", "newDocument", "closed"]),
     settled: Schema.Boolean,
+    atEnd: Schema.optionalKey(Schema.Boolean),
   }),
 );
 
-type SeenAttempt = { readonly dispatch: DispatchState; readonly outcome: AuthorOutcome; readonly page?: string; readonly change?: PageChange; readonly settled?: boolean };
+type SeenAttempt = { readonly dispatch: DispatchState; readonly outcome: AuthorOutcome; readonly page?: string; readonly change?: PageChange; readonly settled?: boolean; readonly atEnd?: boolean };
 
 const attemptOf = ({ attempt }: ActionReceipt): SeenAttempt => {
   switch (attempt.state) {
@@ -245,10 +247,12 @@ const keptOf = ({ closed, hops, unheard, sockets, candidates, proposed }: Receip
 
 const unsent: Settlement = { outcome: "rejected", retry: "as_is" };
 
-const commandOf = ({ after: _, ...command }: ChangingInput): AuthorAction["command"] => ({ ...command, ...("target" in command ? { target: { ...command.target } } : {}) });
+const commandOf = ({ after: _, ...command }: ChangingInput): AuthorAction["command"] => ({ ...command, ...("target" in command && command.target !== undefined ? { target: { ...command.target } } : {}) });
 
 const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
   const { chain, session, tab, offered, toolOf, invalidates, allows, standing, open, required, custodians, marks, taught, masksEarlier, isSessionOpen } = options;
+
+  const pointer: Pointer = {};
 
   const allowed = (action: AuthorInput["action"]) => Effect.flatMap(allows(action), (isAllowed) => (isAllowed ? Effect.void : refuse({ _tag: "GrantDenied" })));
 
@@ -276,7 +280,8 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
         return Effect.void;
       });
       const site = (answers: Answers): Site => ({ ...(stood === undefined ? {} : { standing: stood }), ...answers });
-      const isOpen = Effect.raceFirst(Effect.andThen(opened.stopped, Effect.fail(captureUnavailable("locked"))), Effect.yieldNow);
+      const halted = Effect.andThen(opened.stopped, Effect.fail(captureUnavailable("locked")));
+      const isOpen = Effect.raceFirst(halted, Effect.yieldNow);
 
       let startedAt: number | undefined;
       let navigation: { readonly loader: string; readonly address: string } | undefined;
@@ -320,14 +325,14 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
 
       const names = (action: NamedAction) => Effect.mapError(opened.action(action), ({ cause }) => lostBefore(cause));
 
-      return { id: opened.id, bound, isOpen, stands, site, begins, navigates: (to: { readonly loader: string; readonly address: string }) => void (navigation = to), prepared, names, stops, number: typed.length };
+      return { id: opened.id, bound, halted, isOpen, stands, site, begins, navigates: (to: { readonly loader: string; readonly address: string }) => void (navigation = to), prepared, names, stops, number: typed.length };
     });
 
   type Live = Effect.Success<ReturnType<typeof recording>>;
 
   const reached = <A, R>(seen: Effect.Effect<A, unknown, R>) => Effect.mapError(seen, (error): AuthorCause => (isCause(error) ? error : unreachable));
 
-  const targeted = (world: World, target: AuthorTarget) => Effect.flatMap(reached(find(world, target)), (found) => (found === 1 ? Effect.void : Effect.fail<AuthorCause>({ _tag: "TargetMissing", found })));
+  const targeted = (world: World, target: AuthorTarget) => reached(sought(world, target));
 
   const freshList = (live: Live) =>
     Effect.gen(function* () {
@@ -351,12 +356,17 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
         case "navigate":
           yield* live.names({ kind: "navigate", address: yield* redacted.text(input.address) });
           return (handoff: Handoff) => navigate(handoff, input.address);
-        case "click": {
+        case "click":
+        case "hover": {
           yield* targeted(world, input.target);
-          if ((yield* reached(pointOf(world))) === "hidden") return yield* Effect.fail(missing);
-          yield* live.names({ kind: "click", target: yield* redacted.fields({ ...input.target }) });
-          return click;
+          if ((yield* reached(areaOf(world))) === "hidden") return yield* Effect.fail(missing);
+          yield* live.names({ kind: input.action, target: yield* redacted.fields({ ...input.target }) });
+          return input.action === "hover" ? hover : (handoff: Handoff) => click(handoff, input.target);
         }
+        case "scroll":
+          if (input.target !== undefined) yield* targeted(world, input.target);
+          yield* live.names({ kind: "scroll", target: yield* redacted.fields({ direction: input.direction, ...input.target }) });
+          return (handoff: Handoff) => scroll(handoff, input.direction);
         case "type": {
           yield* targeted(world, input.target);
           const { role, isEditable, isPassword } = yield* reached(fieldOf(world));
@@ -416,16 +426,16 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
                     return bound.call(method, params, within);
                   }),
                 );
-              const performed = Effect.flatMap(plan({ bound, world, check, preparing, acting }), (ended) => ended(watching));
+              const performed = Effect.flatMap(plan({ bound, world, check, halted: live.halted, pointer, pathFor: (press) => Effect.mapError(options.pathFor(press), causeOf), left: Effect.map(Clock.currentTimeMillis, (now) => notAfter - now), preparing, acting }), (ended) => ended(watching));
               const shown = Effect.gen(function* () {
                 yield* check;
-                const { outcome, loader } = yield* preparing(bound.call(...focusing(true))).pipe(Effect.andThen(performed), Effect.ensuring(Effect.ignore(bound.call(...focusing(false)))));
-                return { outcome, loader, look: yield* watching.settled(looks.longest) };
+                const { outcome, loader, atEnd } = yield* preparing(bound.call(...focusing(true))).pipe(Effect.andThen(performed), Effect.ensuring(Effect.ignore(bound.call(...focusing(false)))));
+                return { outcome, loader, atEnd, look: yield* watching.settled(looks.longest) };
               });
               return Effect.gen(function* () {
-                const { outcome, look, loader } = yield* input.action === "navigate" || (yield* isInFront(world)) ? performed : shown;
+                const { outcome, look, loader, atEnd } = yield* input.action === "navigate" || (yield* isInFront(world)) ? performed : shown;
                 if (loader !== undefined && input.action === "navigate") live.navigates({ loader, address: input.address });
-                return { outcome: "committed", value: { page: yield* bound.pageOf(look.loader), outcome, change: look.change, settled: look.settled } } satisfies Settlement;
+                return { outcome: "committed", value: { page: yield* bound.pageOf(look.loader), outcome, change: look.change, settled: look.settled, ...(atEnd === undefined ? {} : { atEnd: atEnd && look.settled }) } } satisfies Settlement;
               }).pipe(
                 Effect.catch((error) =>
                   Effect.sync((): Settlement => {

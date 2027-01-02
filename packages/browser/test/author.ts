@@ -14,15 +14,16 @@ import { Carrier } from "../../mirror/carrier.ts";
 import { type CredentialRef, credentialId, Credentials, found, missing, ready, removal, unavailable } from "../../mirror/credential.ts";
 import { openFence } from "../../mirror/test/lifetime-support.ts";
 import { carrier, fixedGrowth } from "../../mirror/test/support.ts";
+import { straightTo } from "../authoring/path.ts";
 import { makeRunner, type Opening, type OpenRecording, type Runner, type RunnerOptions, type Standing, type Tab } from "../authoring/runner.ts";
 import { reconcile, type StoredCaptures } from "../authoring/reconciliation.ts";
 import { makeMarks, makeTaught } from "../authoring/recorder.ts";
 
-export const every: ReadonlySet<ChangingAction> = new Set(["navigate", "click", "type", "press"]);
+export const every: ReadonlySet<ChangingAction> = new Set(["navigate", "click", "hover", "scroll", "type", "press"]);
 
 const toolOf = (action: string) => `page_${action}`;
 
-const rights = grantedFor({ page_navigate: "write", page_click: "write", page_type: "write", page_press: "write", message_send: "write" });
+const rights = grantedFor({ page_navigate: "write", page_click: "write", page_hover: "write", page_scroll: "write", page_type: "write", page_press: "write", message_send: "write" });
 
 export const without = (tool: string): Authorities => ({ ...rights, tools: rights.tools.filter(({ name }) => name !== tool) });
 
@@ -124,6 +125,7 @@ export const seated = <A, E, R>(tab: Tab, { root, keys = makeKeys(), available =
           chain,
           session: own,
           tab,
+          pathFor: straightTo,
           offered: every,
           toolOf,
           invalidates: () => [],

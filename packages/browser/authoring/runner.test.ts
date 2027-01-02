@@ -17,6 +17,7 @@ import type { Event } from "../supervisor.ts";
 import { type Desk, type Keys, makeKeys, noRoom, owner, type Post, refusing, seated, secret, told, without } from "../test/author.ts";
 import { exchange, makeFeed, navigated, tab } from "../test/feed.ts";
 import { looks as settling } from "./listener.ts";
+import type { PathFor, Press } from "./path.ts";
 import { reconcile } from "./reconciliation.ts";
 import type { Runner, Tab } from "./runner.ts";
 import { makeTaught } from "./taught.ts";
@@ -38,11 +39,15 @@ const place = () => {
   return directory;
 };
 
-const acting = new Set(["Page.navigate", "DOM.focus", "Input.dispatchMouseEvent", "Input.insertText", "Input.dispatchKeyEvent"]);
+const acting = new Set(["Page.navigate", "DOM.focus", "hovered", "mouseWheel", "Input.dispatchMouseEvent", "Input.insertText", "Input.dispatchKeyEvent"]);
 
-const preparing = new Set(["scrollInPage", "Emulation.setFocusEmulationEnabled"]);
+const preparing = new Set(["scrollInPage", "mouseMoved", "Emulation.setFocusEmulationEnabled"]);
 
-const nameOf = (method: string, params: object = {}) => (method === "Runtime.callFunctionOn" ? (/^function (\w+)/u.exec(String(Reflect.get(params, "functionDeclaration")))?.[1] ?? method) : method);
+const nameOf = (method: string, params: object = {}) => {
+  if (method === "Runtime.callFunctionOn") return /^function (\w+)/u.exec(String(Reflect.get(params, "functionDeclaration")))?.[1] ?? method;
+  const type = String(Reflect.get(params, "type"));
+  return type === "mouseMoved" || type === "mouseWheel" ? type : method;
+};
 
 const event = (method: string, params: object): Event => ({ method, params, sessionId: tab.session });
 
@@ -55,9 +60,10 @@ const makePage = Effect.gen(function* () {
     () => Effect.sync(() => void (listeners -= 1)),
   );
   const feed = yield* makeFeed(ended);
-  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object>, state: "complete" };
+  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object>, state: "complete", hovers: false, scrolled: 0, isAtEnd: false };
   const during: { before: (method: string, index: number, params: object | undefined, sessionId: string | undefined) => Effect.Effect<void, BrowserFailure>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
   const calls: Array<string> = [];
+  const seen = { view: { width: 1000, height: 800 }, left: 0, top: 0 };
   const answered = (value: unknown) => Effect.succeed({ result: { value } });
   const answersTo = (method: string): Effect.Effect<unknown> | undefined => {
     switch (method) {
@@ -73,8 +79,12 @@ const makePage = Effect.gen(function* () {
         return answered(page.matches);
       case "fieldInPage":
         return answered({ role: "textbox", isEditable: page.editable, isPassword: page.password });
-      case "pointInPage":
-        return answered(page.top < 800 ? { x: 20, y: page.top + 10, left: 0, top: 0 } : "outside");
+      case "areaInPage":
+        return answered(page.top < 800 ? { box: { left: 10, top: page.top, width: 20, height: 20 }, ...seen } : "outside");
+      case "scrollerInPage":
+        return answered({ box: { left: 0, top: 0, width: 40, height: 600 }, ...seen, by: 600, at: page.scrolled, isAtEnd: page.isAtEnd });
+      case "mouseWheel":
+        return Effect.as(Effect.sync(() => void (page.scrolled += 600)), {});
       case "scrollInPage":
         return Effect.andThen(Effect.sync(() => void (page.top = 10)), answered(true));
       case "DOM.getNodeForLocation":
@@ -105,7 +115,9 @@ const makePage = Effect.gen(function* () {
     events: feed.generation.events,
     call: (command, params, sessionId, within) =>
       Effect.gen(function* () {
-        const method = nameOf(command, params);
+        if (command === "Storage.getCookies") return yield* feed.generation.call(command, params, sessionId, within);
+        const name = nameOf(command, params);
+        const method = name === "mouseMoved" && page.hovers ? "hovered" : name;
         const index = calls.push(method) - 1;
         yield* during.before(method, index, params, sessionId);
         const reply = yield* answersTo(method) ?? feed.generation.call(command, params, sessionId, within);
@@ -150,9 +162,13 @@ const click = (after: string, selector = "#save") => ({ action: "click", after, 
 const changing = {
   navigate: (after: string) => ({ action: "navigate", after, address: `${fixture}/next` }),
   click,
+  hover: (after: string) => ({ action: "hover", after, target: { selector: "#save" } }),
+  scroll: (after: string) => ({ action: "scroll", after, direction: "down" }),
   type: (after: string) => ({ action: "type", after, target: { selector: "#note" }, text: "hello" }),
   press: (after: string) => ({ action: "press", after, key: "Enter" }),
 } as const satisfies { readonly [name: string]: (after: string) => AuthorInput };
+
+const changes = Object.keys(changing).length;
 
 const snapshot = { action: "snapshot" } as const;
 
@@ -166,10 +182,10 @@ const brief = (answer: object) => {
 
 const closedOf = (entries: ReadonlyArray<{ readonly kind: string; readonly detail: unknown }>) => Reflect.get(Object(entries.find(({ kind }) => kind === "observed")?.detail), "closed");
 
-describe("the six inputs of an author", () => {
+describe("the inputs of an author", () => {
   test("take a predecessor in each changing action and in no observation, a wait of at most 30 s and one form of a target", () => {
     const isInput = Schema.is(AuthorInput);
-    const accepted = [changing.navigate("a"), changing.click("a"), changing.type("a"), changing.press("a"), snapshot, { action: "wait", upTo: 30_000 }, { action: "click", after: "a", target: { role: "button", name: "Save" } }];
+    const accepted = [changing.navigate("a"), changing.click("a"), changing.hover("a"), changing.scroll("a"), { ...changing.scroll("a"), target: { selector: "main" } }, changing.type("a"), changing.press("a"), snapshot, { action: "wait", upTo: 30_000 }, { action: "click", after: "a", target: { role: "button", name: "Save" } }];
     const refused = [
       { action: "snapshot", after: "a" },
       { action: "wait", after: "a", upTo: 1 },
@@ -177,6 +193,8 @@ describe("the six inputs of an author", () => {
       { action: "wait" },
       { action: "click", target: { selector: "#save" } },
       { action: "press", after: "a", key: "F13" },
+      { action: "hover", after: "a" },
+      { action: "scroll", after: "a", direction: "left" },
       { action: "click", after: "a", target: { selector: "#save", role: "button", name: "Save" } },
       { action: "drag", after: "a" },
     ];
@@ -196,6 +214,7 @@ describe("a changing action", () => {
             const own = yield* chain.open("page_click");
             const act = yield* ready(browser, runner({ tab: browser.tab, session: own }));
             browser.page.top = 2000;
+            browser.page.hovers = name === "hover";
             browser.page.isVisible = state === "visible";
             browser.during.before = (method, index) => (index === failing ? Effect.fail(new Refused({ method, detail: "no" })) : Effect.void);
             const first = yield* told(act(changing[name](own)));
@@ -218,14 +237,15 @@ describe("a changing action", () => {
       if (isActing) expect([failed, first]).toEqual([failed, ["OutcomeUnknown", "unknown", "complete"]]);
       if (sent > 0) expect([failed, isSame, sentAgain - 2]).toEqual([failed, true, 0]);
     }
-    expect(seen.filter(({ failed = "" }) => acting.has(failed)).length).toBe({ navigate: 1, click: 2, type: 2, press: 2 }[name]);
-    expect(seen.filter(({ failed = "" }) => preparing.has(failed)).length).toBe((name === "click" ? 1 : 0) + (state === "visible" || name === "navigate" ? 0 : 2));
+    expect(seen.filter(({ failed = "" }) => acting.has(failed)).length).toBe({ navigate: 1, click: 2, hover: 1, scroll: 1, type: 2, press: 2 }[name]);
+    expect(seen.filter(({ failed = "" }) => preparing.has(failed)).length).toBe((name === "click" ? 2 : name === "hover" || name === "scroll" ? 1 : 0) + (state === "visible" || name === "navigate" ? 0 : 2));
   });
 
   test.each(names)("%s whose answer from Chrome was too large reads as unknown, and its repeat sends nothing", async (name) => {
     const seen = await run(
       at({}, ({ act, session: own, browser }) =>
         Effect.gen(function* () {
+          browser.page.hovers = name === "hover";
           browser.during.before = (method) => (acting.has(method) ? Effect.fail(new AnswerTooLarge({ budget: 1 })) : Effect.void);
           const first = yield* told(act(changing[name](own)));
           browser.during.before = () => Effect.void;
@@ -300,7 +320,7 @@ describe("a changing action", () => {
     expect(seen).toEqual({ change: "newDocument", settled: false, isKnown: false, kinds: ["source", "click", "observed", "outcome"], closed: "lost" });
   });
 
-  const releases: { readonly [name in keyof typeof changing]: number } = { navigate: 0, click: 1, type: 0, press: 1 };
+  const releases: { readonly [name in keyof typeof changing]: number } = { navigate: 0, click: 1, hover: 0, scroll: 0, type: 0, press: 1 };
 
   test.each(names.flatMap((name) => [[name, "visible"], [name, "hidden"]] as const))("%s in a %s tab sends no input after a skipped page event, and reads as not started only when no input had left", async (name, state) => {
     const seen = await run(
@@ -310,6 +330,7 @@ describe("a changing action", () => {
             const browser = yield* makePage;
             const own = yield* chain.open("page_click");
             browser.page.top = 2000;
+            browser.page.hovers = name === "hover";
             browser.page.isVisible = state === "visible";
             browser.during.before = (_, index) => (index === skippedAt ? browser.publish([{ method: "Page.windowOpen", sessionId: tab.session, skipped: true }]) : Effect.void);
             const { dispatch, outcome, cause } = (yield* told(Effect.flatMap(runner({ tab: browser.tab, session: own }), (act) => act(changing[name](own))))) as { readonly dispatch: string; readonly outcome?: string; readonly cause?: { readonly _tag: string } };
@@ -435,10 +456,10 @@ describe("a changing action", () => {
         }),
       ),
     );
-    expect(seen.kept).toEqual(["navigate", "click", "type", "press", "snapshot", "wait"].map((kind) => ["source", kind, "observed", "outcome"]));
-    expect(seen.first).toEqual(Array.from({ length: 6 }, () => ({ browser: "ownChrome" })));
+    expect(seen.kept).toEqual([...Object.keys(changing), "snapshot", "wait"].map((kind) => ["source", kind, "observed", "outcome"]));
+    expect(seen.first).toEqual(Array.from({ length: changes + 2 }, () => ({ browser: "ownChrome" })));
     expect(seen.last).toEqual(seen.receipts.map(({ dispatch, outcome }) => ({ dispatch, outcome })));
-    expect(seen.purposes).toEqual(["externalMutation", "externalMutation", "externalMutation", "externalMutation", "observation", "observation"]);
+    expect(seen.purposes).toEqual([...Array.from({ length: changes }, () => "externalMutation" as const), "observation", "observation"]);
   });
 
   test("outside the qualified set sends no command and leaves the chain alone, with a used predecessor and with a fresh one", async () => {
@@ -454,7 +475,7 @@ describe("a changing action", () => {
         }),
       ),
     );
-    expect(seen).toEqual({ refused: Array.from({ length: 8 }, () => ["ActionWithheld", "not-started"]), commands: 0, next: ["delivered", "sent", "complete"] });
+    expect(seen).toEqual({ refused: Array.from({ length: 2 * changes }, () => ["ActionWithheld", "not-started"]), commands: 0, next: ["delivered", "sent", "complete"] });
   });
 
   test.each([
@@ -680,7 +701,7 @@ describe("a changing action", () => {
           let waiting = 0;
           browser.during.before = (method) =>
             Effect.suspend(() => {
-              if (method !== "pointInPage" || waiting > 1) return Effect.void;
+              if (method !== "areaInPage" || waiting > 1) return Effect.void;
               waiting += 1;
               return waiting === 2 ? Effect.asVoid(Deferred.succeed(both, undefined)) : Deferred.await(both);
             });
@@ -759,7 +780,7 @@ describe("a changing action", () => {
           let waiting = 0;
           browser.during.before = (method) =>
             Effect.suspend(() => {
-              if (method !== "pointInPage" || waiting > 1) return Effect.void;
+              if (method !== "areaInPage" || waiting > 1) return Effect.void;
               waiting += 1;
               return waiting === 2 ? Effect.asVoid(Deferred.succeed(both, undefined)) : Deferred.await(both);
             });
@@ -780,7 +801,7 @@ describe("a changing action", () => {
 
   test.each([
     ["while its recorder starts", "Target.attachToBrowserTarget", { dispatch: "not-started" }],
-    ["before its marker", "pointInPage", { dispatch: "not-started" }],
+    ["before its marker", "areaInPage", { dispatch: "not-started" }],
     ["during its send", "Input.dispatchMouseEvent", { dispatch: "unknown", outcome: "OutcomeUnknown" }],
   ] as const)("whose caller goes away %s says so in its recording, which has an end", async (_, held, ending) => {
     const seen = await run(
@@ -1078,7 +1099,7 @@ describe("the binding of an action", () => {
         }),
       ),
     );
-    expect(seen).toEqual({ answers: Array.from({ length: 4 }, () => [cause, "not-started"]), sent: 0, free: "Free", looked: [cause, "not-started"] });
+    expect(seen).toEqual({ answers: Array.from({ length: changes }, () => [cause, "not-started"]), sent: 0, free: "Free", looked: [cause, "not-started"] });
   });
 
   test.each(losses)("sends nothing on %s between the marker and the send, says %s, and the journal knows that nothing was sent", async (loss, cause, change) => {
@@ -1108,7 +1129,7 @@ describe("the binding of an action", () => {
     );
     const closed = loss === "another document of the same origin" ? "lost" : "complete";
     expect(seen).toEqual(
-      Array.from({ length: 8 }, () => ({ first: ["notSent", "not-started", closed, cause], sent: 0, prepared: [], attempt: { state: "rejected", retry: "as_is" }, again: ["notSent", "not-started", closed], next: ["delivered", "sent", "complete"] })),
+      Array.from({ length: 2 * changes }, () => ({ first: ["notSent", "not-started", closed, cause], sent: 0, prepared: [], attempt: { state: "rejected", retry: "as_is" }, again: ["notSent", "not-started", closed], next: ["delivered", "sent", "complete"] })),
     );
   });
 
@@ -1147,6 +1168,148 @@ describe("the binding of an action", () => {
       ["notSent", "not-started", "complete", "OriginDenied", next("correct_input"), ["scrollInPage"]],
       ["delivered", "sent", "complete", next("continue"), ["Input.dispatchMouseEvent", "Input.dispatchMouseEvent"]],
     ]);
+  });
+
+  const pointing = (method: string) => ["mouseMoved", "findInPage", "Input.dispatchMouseEvent"].includes(method);
+
+  test.each([
+    ["stays where it is", () => undefined, ["delivered", "sent", "complete"], ["mouseMoved 20", "findInPage", "Input.dispatchMouseEvent 20", "Input.dispatchMouseEvent 20"]],
+    ["moves once under the pointer", (page, moves) => void (page.top = moves === 1 ? 110 : page.top), ["delivered", "sent", "complete"], ["mouseMoved 20", "findInPage", "mouseMoved 120", "findInPage", "Input.dispatchMouseEvent 120", "Input.dispatchMouseEvent 120"]],
+    ["leaves under the pointer", (page) => void (page.matches = 0), ["notSent", "not-started", "complete", "TargetMissing"], ["mouseMoved 20", "findInPage"]],
+    ["gets a twin under the pointer", (page) => void (page.matches = 2), ["notSent", "not-started", "complete", "TargetMissing"], ["mouseMoved 20", "findInPage"]],
+    ["never rests", (page, moves) => void (page.top = 10 + 100 * moves), ["notSent", "not-started", "complete", "TargetCovered"], ["mouseMoved 20", "findInPage", "mouseMoved 120", "findInPage", "mouseMoved 220", "findInPage"]],
+  ] as ReadonlyArray<readonly [string, (page: Page["page"], moves: number) => void, ReadonlyArray<string>, ReadonlyArray<string>]>)("moves the pointer before a press, looks for the target again and presses only there, when it %s", async (_, moved, answer, commands) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          const told: Array<string> = [];
+          let moves = 0;
+          browser.during.before = (method, _index, params) =>
+            Effect.sync(() => {
+              const y = Reflect.get(params ?? {}, "y");
+              if ((moves > 0 || method === "mouseMoved") && pointing(method)) told.push(y === undefined ? method : `${method} ${y}`);
+              if (method === "mouseMoved") moved(browser.page, (moves += 1));
+            });
+          return { answer: brief(yield* act(changing.click(own))), told };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ answer: [...answer], told: [...commands] });
+  });
+
+  const pointed = (browser: Page, answers: (type: string, sent: number) => Effect.Effect<void> = () => Effect.void) => {
+    const sent: Array<{ readonly type: string; readonly x: number; readonly y: number; readonly at: number }> = [];
+    browser.during.before = (_method, _index, params) =>
+      Effect.suspend(() => {
+        const { type, x = 0, y = 0 } = (params ?? {}) as { readonly type?: string; readonly x?: number; readonly y?: number };
+        if (type?.startsWith("mouse") !== true) return Effect.void;
+        return answers(type, sent.push({ type, x, y, at: performance.now() }));
+      });
+    return sent;
+  };
+
+  test("follows the path to its end at the times it names, rests there, holds the button and starts the next path from there", async () => {
+    const asked: Array<Press> = [];
+    const pathFor: PathFor = (press) => {
+      asked.push(press);
+      return Effect.succeed({ steps: [{ x: 300, y: 200, at: 0 }, { x: 90, y: 60, at: 40 }, { x: 14, y: 15, at: 80 }], rest: 70, hold: 60 });
+    };
+    const seen = await run(
+      at({}, ({ runner, session: own, browser }) =>
+        Effect.gen(function* () {
+          const act = yield* runner({ pathFor });
+          const sent = pointed(browser);
+          const first = yield* act(changing.click(own));
+          yield* act(changing.click(first.id));
+          return { first: brief(first), sent, asked };
+        }),
+      ),
+    );
+    const { sent, ...told } = seen;
+    const [target, view] = [{ left: 10, top: 10, width: 20, height: 20 }, { width: 1000, height: 800 }];
+    const [one, , three, down, up] = sent.map(({ at: when }) => when) as [number, number, number, number, number];
+    expect(told).toEqual({ first: ["delivered", "sent", "complete"], asked: [{ target, view, within: 5000 }, { from: { x: 14, y: 15 }, target, view, within: 5000 }] });
+    expect(sent.slice(0, 5).map(({ type, x, y }) => `${type} ${x} ${y}`)).toEqual(["mouseMoved 300 200", "mouseMoved 90 60", "mouseMoved 14 15", "mousePressed 14 15", "mouseReleased 14 15"]);
+    expect([three - one >= 75, down - three >= 65, up - down >= 55]).toEqual([true, true, true]);
+  });
+
+  test("takes another path when the end of the first one is covered", async () => {
+    let paths = 0;
+    const pathFor: PathFor = () => Effect.succeed({ steps: [{ x: (paths += 1) % 4 === 0 ? 27 : 12, y: 15, at: 0 }], rest: 0, hold: 0 });
+    const seen = await run(
+      at({}, ({ runner, session: own, browser }) =>
+        Effect.gen(function* () {
+          const act = yield* runner({ pathFor });
+          const pressed: Array<unknown> = [];
+          browser.during.before = (method, _index, params) =>
+            Effect.sync(() => {
+              const x: unknown = Reflect.get(params ?? {}, "x");
+              if (method === "DOM.getNodeForLocation") browser.page.under = x === 12 ? "other" : "target";
+              if (Reflect.get(params ?? {}, "type") === "mousePressed") pressed.push(x);
+            });
+          return { answer: brief(yield* act(changing.click(own))), pressed };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ answer: ["delivered", "sent", "complete"], pressed: [27] });
+  });
+
+  test.each(["click", "hover", "scroll"] as const)("starts no %s without a path, and names why", async (name) => {
+    const seen = await run(
+      at({}, ({ runner, session: own, browser }) =>
+        Effect.gen(function* () {
+          const act = yield* runner({ pathFor: () => Effect.fail({ _tag: "StoreLocked" }) });
+          const sent = pointed(browser);
+          return { answer: brief(yield* act(changing[name](own))), sent };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ answer: ["notSent", "not-started", "complete", "StoreLocked"], sent: [] });
+  });
+
+  test("leaves its path and presses nothing once the recording closes", async () => {
+    const pathFor: PathFor = () => Effect.succeed({ steps: Array.from({ length: 50 }, (_, index) => ({ x: 20, y: 20, at: 20 * index })), rest: 0, hold: 0 });
+    const seen = await run(
+      at({}, ({ runner, captures, session: own, browser }) =>
+        Effect.gen(function* () {
+          const closes = yield* Deferred.make<void>();
+          const act = yield* runner({ pathFor, open: (opening) => Effect.map(captures.open(owner, opening), (opened) => ({ ...opened, stopped: Deferred.await(closes) })) });
+          const sent = pointed(browser, (_type, count) => (count === 3 ? Effect.asVoid(Deferred.succeed(closes, undefined)) : Effect.void));
+          const { outcome, dispatch, cause } = yield* act(changing.click(own));
+          return { outcome, dispatch, cause, isShort: sent.length < 6, presses: sent.filter(({ type }) => type !== "mouseMoved").length };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ outcome: "notSent", dispatch: "not-started", cause: { _tag: "CaptureUnavailable", cause: "locked" }, isShort: true, presses: 0 });
+  });
+
+  test.each([
+    ["turns the wheel", {}, 0, ["mouseWheel 600"], false],
+    ["moves the part itself when the wheel reaches it not", { stuck: true }, 1, ["mouseWheel 600"], false],
+    ["moves the part itself over a frame of another origin", { under: "foreign" }, 1, [], false],
+    ["says that a part is at its end", { isAtEnd: true }, 0, ["mouseWheel 600"], true],
+    ["says no end while the page still loads", { isAtEnd: true, loads: true }, 0, ["mouseWheel 600"], false],
+  ] as ReadonlyArray<readonly [string, { readonly stuck?: true; readonly under?: string; readonly isAtEnd?: true; readonly loads?: true }, number, ReadonlyArray<string>, boolean]>)("scrolls one screen: %s", async (_, { stuck, under = "other", isAtEnd = false, loads }, turned, wheels, atEnd) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, entries }) =>
+        Effect.gen(function* () {
+          Object.assign(browser.page, { under, isAtEnd });
+          const sent: Array<string> = [];
+          let turns = 0;
+          browser.during.before = (method, _index, params) =>
+            Effect.sync(() => {
+              if (method === "mouseWheel") sent.push(`${method} ${Reflect.get(params ?? {}, "deltaY")}`);
+              if (method === "mouseWheel" && stuck === true) browser.page.scrolled -= 600;
+              if (method === "scrollerInPage" && JSON.stringify(Reflect.get(params ?? {}, "arguments")).includes("true")) turns += 1;
+            });
+          if (loads === true) browser.during.onSend = browser.publish([event("Network.requestWillBeSent", { requestId: "more", loaderId: "l1", frameId: tab.frame, request: { url: fixture, method: "GET", headers: {} }, type: "Fetch" })]);
+          const scrolled = yield* act(changing.scroll(own));
+          const again = yield* act(changing.scroll(own));
+          return { brief: brief(scrolled), ends: [scrolled.atEnd, again.atEnd], sent, turns, detail: (yield* entries(scrolled.capture.id))[1]?.detail };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ brief: ["delivered", "sent", "complete"], ends: [atEnd, atEnd], sent: [...wheels], turns: turned, detail: { direction: "down" } });
   });
 
   test("lets no key and no text into a frame of another origin, and says unknown when its own focus step moved there", async () => {
@@ -1573,7 +1736,7 @@ describe("a website that asks for a wait", () => {
       ),
     );
     expect(seen).toEqual({
-      refused: Array.from({ length: 4 }, () => ({ refused: { _tag: "CoolingDown", ...waiting }, dispatch: "not-started", standing: "signedIn", next: { kind: "wait_until", until: waiting.until } })),
+      refused: Array.from({ length: changes }, () => ({ refused: { _tag: "CoolingDown", ...waiting }, dispatch: "not-started", standing: "signedIn", next: { kind: "wait_until", until: waiting.until } })),
       sent: 0,
       free: "Free",
       looks: [["observed", "sent", "complete"], ["found", "sent", "complete"]],

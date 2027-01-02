@@ -338,6 +338,73 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual({ before: "hidden", told: [works, works, works, works], left: [true, true, true, true], counts: [2, 1], value: "ab" });
   });
 
+  test.each(["in front", "behind another tab"] as const)("reaches a menu and a button that show only under the pointer, %s", async (place) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, browser, page, desk } = yield* at();
+        const html = `<style>.items { display: none } .menu:hover .items { display: block } .row button { visibility: hidden } .row:hover button { visibility: visible }</style>
+<div class="menu" style="width: 200px"><button id="open">Menu</button><div class="items"><button id="item">Archive</button></div></div><div class="row" style="width: 300px; height: 60px; margin-top: 100px">Anna <button id="delete">Delete</button></div>`;
+        yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(html)}; window.hits = []; for (const type of ["mousemove", "click"]) document.addEventListener(type, (event) => event.isTrusted && hits.push(type + " " + event.target.id)); 1`);
+        if (place === "behind another tab") {
+          const other = yield* opened(browser, site.secondOrigin);
+          yield* browser.call("Target.activateTarget", { targetId: other.targetId });
+          yield* page.until(`document.visibilityState === "hidden"`);
+        }
+        const button = (name: string): AuthorTarget => ({ role: "button", name });
+        return yield* desk(({ act, session: own, entries }) =>
+          Effect.gen(function* () {
+            const missed = yield* told(act({ action: "click", after: own, target: button("Archive") }));
+            const opens = yield* act({ action: "hover", after: own, target: button("Menu") });
+            const item = yield* act({ action: "click", after: opens.id, target: button("Archive") });
+            const row = yield* act({ action: "hover", after: item.id, target: { selector: ".row" } });
+            const removed = yield* act({ action: "click", after: row.id, target: button("Delete") });
+            return { answers: [missed, opens, item, row, removed].map(brief), hits: yield* page.evaluate("hits.join()"), kept: (yield* entries(opens.capture.id)).slice(1, 2).map(({ kind, detail }) => [kind, detail]) };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ answers: [["TargetMissing", "not-started"], works, works, works, works], hits: "mousemove open,mousemove item,click item,mousemove ,mousemove delete,click delete", kept: [["hover", { role: "button", name: "Menu" }]] });
+  });
+
+  test("scrolls the part under the middle or the one that is named, by the wheel, and says when a list that loads more is at its end", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        const cards = (kind: string, count: number) => Array.from({ length: count }, (_, index) => `<p style="height: 100px; margin: 0">${kind} ${index}</p>`).join("");
+        const html = `<aside style="position: fixed; inset: 0 auto 0 0; width: 150px; overflow: auto">${cards("Side", 40)}</aside><main style="position: fixed; inset: 0 0 0 150px; overflow: auto">${cards("Card", 20)}</main>`;
+        yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(html)}; window.wheels = []; window.more = false;
+          const main = document.querySelector("main");
+          document.addEventListener("wheel", (event) => event.isTrusted && wheels.push(Math.sign(event.deltaY)));
+          main.addEventListener("scroll", () => {
+            if (more || main.scrollTop + main.clientHeight < main.scrollHeight - 2) return;
+            more = true;
+            fetch("/controls").then((answer) => answer.text()).then(() => main.insertAdjacentHTML("beforeend", ${JSON.stringify(cards("Late", 20))}));
+          }); 1`);
+        const tops = page.evaluate(`[...document.querySelectorAll("main, aside")].map(({ scrollTop, clientHeight }) => Math.round(10 * scrollTop / clientHeight) / 10).join()`);
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const first = yield* act({ action: "scroll", after: own, direction: "down" });
+            const places = [yield* tops];
+            const side = yield* act({ action: "scroll", after: first.id, target: { selector: "aside" }, direction: "down" });
+            places.push(yield* tops);
+            const back = yield* act({ action: "scroll", after: side.id, direction: "up" });
+            places.push(yield* tops);
+            const wheels = yield* page.evaluate("wheels.join()");
+            let [after, atEnd, endsBeforeMore] = [back.id, false, false];
+            for (let turn = 0; turn < 20 && !atEnd; turn += 1) {
+              const turned = yield* act({ action: "scroll", after, direction: "down" });
+              [after, atEnd] = [turned.id, turned.atEnd === true];
+              endsBeforeMore ||= atEnd && (yield* page.evaluate(`document.querySelectorAll("main p").length`)) === 20;
+            }
+            const last = (yield* act({ action: "snapshot" })).structure?.elements.some(({ name }) => name === "Late 19");
+            return { answers: [first, side, back].map(brief), ends: [first.atEnd, side.atEnd, back.atEnd], places, wheels, atEnd, endsBeforeMore, last };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ answers: [works, works, works], ends: [false, false, true], places: ["0,1", "1,1", "1,0"], wheels: "1,1,-1", atEnd: true, endsBeforeMore: false, last: true });
+  });
+
   test("names the new page when a click submits a form, and says that the recording missed the end of the old one", async () => {
     const seen = await run(
       Effect.gen(function* () {

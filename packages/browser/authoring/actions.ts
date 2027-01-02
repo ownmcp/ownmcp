@@ -1,12 +1,21 @@
-import type { AuthorCause, AuthorKey, AuthorOutcome, AuthorTarget } from "@ownmcp.dev/contracts/authoring";
-import { Duration, Effect, Schema } from "effect";
+import type { AuthorCause, AuthorKey, AuthorOutcome, AuthorTarget, ScrollDirection } from "@ownmcp.dev/contracts/authoring";
+import { Clock, Duration, Effect, Schema } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { Apart, Bare, Bound, Given, World } from "./binding.ts";
 import { type Look, looks, type Watch } from "./listener.ts";
+import { type Box, middleOf, type Path, type Place, type Press } from "./path.ts";
 
 const navigationWithin = Duration.seconds(30);
 
 const paintedWithin = Duration.seconds(5);
+
+const looksBeforePress = 3;
+
+const endsTried = 5;
+
+const longestPath = 5_000;
+
+const turnedWithin = Duration.millis(200);
 
 interface PageNode {
   readonly localName?: string;
@@ -26,13 +35,6 @@ interface PageText {
   readonly nodeType: number;
   readonly data: string;
   readonly assignedSlot: PageElement | null;
-}
-
-interface Box {
-  readonly left: number;
-  readonly top: number;
-  readonly width: number;
-  readonly height: number;
 }
 
 interface Boxed {
@@ -56,10 +58,15 @@ interface PageElement extends PageNode {
   readonly assignedSlot: PageElement | null;
   readonly getRootNode: () => { readonly host?: PageElement };
   readonly scrollIntoView: (options: object) => void;
+  readonly scrollTo: (options: object) => void;
+  readonly scrollTop: number;
+  readonly scrollHeight: number;
+  readonly clientHeight: number;
 }
 
 interface PageRoot {
   readonly activeElement: PageElement | null;
+  readonly elementFromPoint: (x: number, y: number) => PageElement | null;
   readonly querySelectorAll: (selector: string) => Iterable<PageElement>;
   readonly childNodes: Iterable<PageText | PageElement>;
 }
@@ -74,10 +81,11 @@ interface Held {
   boxed?: PageElement | undefined;
   called?: string | undefined;
   active?: PageElement;
+  scroller?: PageElement;
 }
 
-declare const document: PageRoot & { readonly visibilityState: string; readonly hasFocus: () => boolean; readonly createRange: () => Boxed & { readonly selectNodeContents: (text: PageText) => void } };
-declare const getComputedStyle: (element: PageElement) => { readonly display: string; readonly visibility: string; readonly contentVisibility: string; readonly overflow: string };
+declare const document: PageRoot & { readonly scrollingElement: PageElement | null; readonly documentElement: PageElement; readonly visibilityState: string; readonly hasFocus: () => boolean; readonly createRange: () => Boxed & { readonly selectNodeContents: (text: PageText) => void } };
+declare const getComputedStyle: (element: PageElement) => { readonly display: string; readonly visibility: string; readonly contentVisibility: string; readonly overflow: string; readonly overflowY: string };
 declare const innerWidth: number;
 declare const innerHeight: number;
 declare const scrollX: number;
@@ -135,7 +143,7 @@ function fieldInPage(this: Held, password: string) {
   return { role: found?.getAttribute("role")?.slice(0, 64) ?? "textbox", isEditable: found?.matches(takesText) === true, isPassword: found?.matches(password) === true };
 }
 
-function pointInPage(this: Held) {
+function areaInPage(this: Held) {
   let place: "hidden" | "outside" = "hidden";
   const drawn = (boxed: Boxed) => [...boxed.getClientRects()].filter(({ width, height }) => width * height >= 1);
   const boxesOfText = (element: PageElement, text: PageText) => {
@@ -170,7 +178,11 @@ function pointInPage(this: Held) {
     this.boxed ??= element;
     const { left, top, width, height } = shown(box);
     const [x, y] = [Math.round(left + width / 2), Math.round(top + height / 2)];
-    if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight) return { x, y, left: Math.round(scrollX), top: Math.round(scrollY) };
+    if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight) {
+      const [fromLeft, fromTop] = [Math.max(0, left), Math.max(0, top)];
+      const seen = { left: fromLeft, top: fromTop, width: Math.min(innerWidth, left + width) - fromLeft, height: Math.min(innerHeight, top + height) - fromTop };
+      return { box: seen, view: { width: innerWidth, height: innerHeight }, left: Math.round(scrollX), top: Math.round(scrollY) };
+    }
     place = "outside";
   }
   return place;
@@ -228,6 +240,39 @@ function scrollInPage(this: Held) {
   return true;
 }
 
+function scrollerInPage(this: Held, direction: ScrollDirection, turns: boolean) {
+  const page = document.scrollingElement ?? document.documentElement;
+  const middle = (root: PageRoot): PageElement | undefined => {
+    const hit = root.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    if (hit === null) return undefined;
+    const { shadowRoot } = this.bare(hit);
+    return shadowRoot === null || shadowRoot === root ? hit : (middle(shadowRoot) ?? hit);
+  };
+  const scrolls = (element: PageElement) => {
+    const { scrollHeight, clientHeight } = this.bare(element);
+    return element !== page && scrollHeight > clientHeight + 1 && /auto|scroll/u.test(getComputedStyle(element).overflowY);
+  };
+  const scrollerOf = (element: PageElement | undefined): PageElement => {
+    for (let outer = element; outer !== undefined; ) {
+      if (scrolls(outer)) return outer;
+      const own: PageElement = this.bare(outer);
+      outer = own.assignedSlot ?? own.parentElement ?? own.getRootNode().host;
+    }
+    return page;
+  };
+  this.scroller ??= scrollerOf(this.found ?? middle(document));
+  const scroller = this.bare(this.scroller);
+  const isPage = this.scroller === page;
+  if (!isPage) scroller.scrollIntoView({ block: "nearest", behavior: "instant" });
+  const placed = isPage ? { left: 0, top: 0, width: innerWidth, height: innerHeight } : scroller.getBoundingClientRect();
+  const [left, top] = [Math.max(0, placed.left), Math.max(0, placed.top)];
+  const [width, height] = [Math.min(innerWidth, placed.left + placed.width) - left, Math.min(innerHeight, placed.top + placed.height) - top];
+  const by = direction === "down" ? height : -height;
+  if (turns) scroller.scrollTo({ top: scroller.scrollTop + by, behavior: "instant" });
+  const isAtEnd = direction === "down" ? scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2 : scroller.scrollTop <= 1;
+  return { box: { left, top, width, height }, view: { width: innerWidth, height: innerHeight }, left: Math.round(scrollX), top: Math.round(scrollY), by: width < 1 || height < 1 ? 0 : Math.round(by), at: scroller.scrollTop, isAtEnd };
+}
+
 function frontInPage() {
   return document.visibilityState === "visible" && document.hasFocus();
 }
@@ -238,26 +283,50 @@ function paintedInPage() {
 
 export const find = (world: World, target: AuthorTarget) => Effect.andThen(target.selector === undefined ? world.named : Effect.void, world.ask(findInPage, Schema.Number, [{ value: target }]));
 
+export const sought = (world: World, target: AuthorTarget) => Effect.flatMap(find(world, target), (found) => (found === 1 ? Effect.void : Effect.fail<AuthorCause>({ _tag: "TargetMissing", found })));
+
 export const fieldOf = (world: World) => world.ask(fieldInPage, Schema.Struct({ role: Schema.String, isEditable: Schema.Boolean, isPassword: Schema.Boolean }), [{ value: passwordField }]);
 
-const Point = Schema.Struct({ x: Schema.Number, y: Schema.Number, left: Schema.Number, top: Schema.Number });
+const Size = { width: Schema.Number, height: Schema.Number };
 
-export const pointOf = (world: World) => world.ask(pointInPage, Schema.Union([Schema.Literals(["hidden", "outside"]), Point]));
+const Area = Schema.Struct({ box: Schema.Struct({ left: Schema.Number, top: Schema.Number, ...Size }), view: Schema.Struct(Size), left: Schema.Number, top: Schema.Number });
+
+type Area = typeof Area.Type;
+
+export const areaOf = (world: World) => world.ask(areaInPage, Schema.Union([Schema.Literals(["hidden", "outside"]), Area]));
+
+const visible = (world: World) =>
+  Effect.flatMap(areaOf(world), (area) => (area === "hidden" ? Effect.fail<AuthorCause>({ _tag: "TargetMissing", found: 0 }) : area === "outside" ? Effect.fail<AuthorCause>({ _tag: "TargetCovered" }) : Effect.succeed(area)));
+
+const isIn = ({ left, top, width, height }: Box, { x, y }: Place) => x >= left && y >= top && x <= left + width && y <= top + height;
 
 const Located = Schema.decodeUnknownEffect(Schema.Struct({ backendNodeId: Schema.Number }));
 
-const aim = ({ bound, world }: Pick<Handoff, "bound" | "world">) =>
+const hitAt = ({ bound, world }: Handoff, { x, y }: Place, { left, top }: Pick<Area, "left" | "top">) =>
   Effect.gen(function* () {
-    const point = yield* pointOf(world);
-    if (point === "hidden") return yield* Effect.fail<AuthorCause>({ _tag: "TargetMissing", found: 0 });
-    if (point === "outside") return yield* Effect.fail<AuthorCause>({ _tag: "TargetCovered" });
-    const { x, y, left, top } = point;
     const { backendNodeId } = yield* Effect.flatMap(bound.call("DOM.getNodeForLocation", { x: x + left, y: y + top }), Located);
     const hit = yield* world.node(backendNodeId);
-    const held = hit === undefined ? "foreign" : yield* world.ask(hitInPage, Schema.Literals(["target", "other", "foreign"]), [hit]);
-    if (held !== "target") return yield* Effect.fail<AuthorCause>({ _tag: held === "foreign" ? "OriginDenied" : "TargetCovered" });
-    return { x, y };
+    return hit === undefined ? "foreign" : yield* world.ask(hitInPage, Schema.Literals(["target", "other", "foreign"]), [hit]);
   });
+
+const pathInto = ({ pointer: { from }, pathFor, left }: Handoff, { box, view }: Area) =>
+  Effect.flatMap(left, (time) => pathFor({ ...(from === undefined ? {} : { from }), target: box, view, within: Math.max(0, Math.min(longestPath, time)) }));
+
+const wayTo = (handoff: Handoff, area: Area) =>
+  Effect.gen(function* () {
+    let held: "other" | "foreign" = "other";
+    for (let attempt = 0; attempt < endsTried; attempt += 1) {
+      const path = yield* pathInto(handoff, area);
+      const end = path.steps.at(-1);
+      if (end === undefined) continue;
+      const hit = yield* hitAt(handoff, end, area);
+      if (hit === "target") return { ...path, end: { x: end.x, y: end.y } };
+      held = hit;
+    }
+    return yield* Effect.fail<AuthorCause>({ _tag: held === "foreign" ? "OriginDenied" : "TargetCovered" });
+  });
+
+const aim = (handoff: Handoff) => Effect.flatMap(visible(handoff.world), (area) => wayTo(handoff, area));
 
 const Described = Schema.decodeUnknownEffect(Schema.Struct({ node: Schema.Struct({ shadowRoots: Schema.optionalKey(Schema.Array(Schema.Struct({ backendNodeId: Schema.Number, shadowRootType: Schema.optionalKey(Schema.String) }))) }) }));
 
@@ -311,15 +380,23 @@ const keyOf: { readonly [K in AuthorKey]: Key } = {
 
 export const focusing = (enabled: boolean) => ["Emulation.setFocusEmulationEnabled", { enabled }] as const;
 
+export interface Pointer {
+  from?: Place;
+}
+
 export interface Handoff {
   readonly bound: Bound;
   readonly world: World;
   readonly check: Effect.Effect<void, AuthorCause>;
+  readonly halted: Effect.Effect<never, AuthorCause>;
+  readonly pointer: Pointer;
+  readonly pathFor: (press: Press) => Effect.Effect<Path, AuthorCause>;
+  readonly left: Effect.Effect<number>;
   readonly preparing: <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<A, E>;
   readonly acting: (method: string, params: object, within?: Duration.Duration) => Effect.Effect<unknown, BrowserFailure>;
 }
 
-export type Ended = (watching: Watch) => Effect.Effect<{ readonly outcome: AuthorOutcome; readonly look: Look; readonly loader?: string }>;
+export type Ended = (watching: Watch) => Effect.Effect<{ readonly outcome: AuthorOutcome; readonly look: Look; readonly loader?: string; readonly atEnd?: boolean }>;
 
 const Navigation = Schema.decodeUnknownEffect(Schema.Struct({ loaderId: Schema.optionalKey(Schema.String), errorText: Schema.optionalKey(Schema.String), isDownload: Schema.optionalKey(Schema.Boolean) }));
 
@@ -339,18 +416,94 @@ export const navigate = ({ bound, check, acting }: Handoff, address: string) =>
     return ended;
   });
 
-export const click = ({ bound, world, check, preparing, acting }: Handoff) =>
+const isInReach = (handoff: Handoff) => Effect.flatMap(visible(handoff.world), (area) => Effect.map(hitAt(handoff, middleOf(area.box), area), (hit) => hit === "target"));
+
+const brought = (handoff: Handoff) =>
   Effect.gen(function* () {
-    if (!(yield* Effect.isSuccess(aim({ bound, world })))) {
+    const { world, check, preparing } = handoff;
+    if (!(yield* Effect.orElseSucceed(isInReach(handoff), () => false))) {
       yield* check;
       yield* preparing(world.ask(scrollInPage, Schema.Boolean));
     }
     yield* painted(world);
-    const pressed = { ...(yield* aim({ bound, world })), button: "left", clickCount: 1 };
-    yield* check;
+    return yield* aim(handoff);
+  });
+
+const travels = <E>({ pointer, halted }: Handoff, steps: Path["steps"], moves: (method: string, params: object) => Effect.Effect<unknown, E>) =>
+  Effect.gen(function* () {
+    const begun = yield* Clock.currentTimeMillis;
+    for (const { x, y, at } of steps) {
+      yield* Effect.sleep(Math.max(0, begun + at - (yield* Clock.currentTimeMillis)));
+      yield* moves("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      pointer.from = { x, y };
+    }
+  }).pipe(Effect.raceFirst(halted));
+
+const nears = (handoff: Handoff, steps: Path["steps"]) => travels(handoff, steps, (method, params) => handoff.preparing(handoff.bound.call(method, params)));
+
+const presses = ({ acting }: Handoff, { end, hold }: { readonly end: Place; readonly hold: number }) =>
+  Effect.gen(function* () {
+    const pressed = { ...end, button: "left", clickCount: 1 };
+    const releases = acting("Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...pressed });
     yield* acting("Input.dispatchMouseEvent", { type: "mousePressed", buttons: 1, ...pressed });
-    yield* acting("Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...pressed });
+    yield* Effect.onInterrupt(Effect.sleep(hold), () => Effect.ignore(releases));
+    yield* releases;
+  });
+
+export const click = (handoff: Handoff, target: AuthorTarget) =>
+  Effect.gen(function* () {
+    const { world, check } = handoff;
+    let way = yield* brought(handoff);
+    for (let look = 0; look < looksBeforePress; look += 1) {
+      yield* check;
+      yield* nears(handoff, way.steps);
+      yield* Effect.all([painted(world), Effect.sleep(way.rest)], { concurrency: 2, discard: true });
+      yield* sought(world, target);
+      const area = yield* visible(world);
+      if (isIn(area.box, way.end) && (yield* hitAt(handoff, way.end, area)) === "target") {
+        yield* check;
+        yield* presses(handoff, way);
+        return delivered;
+      }
+      way = yield* wayTo(handoff, area);
+    }
+    return yield* Effect.fail<AuthorCause>({ _tag: "TargetCovered" });
+  });
+
+export const hover = (handoff: Handoff) =>
+  Effect.gen(function* () {
+    const { steps } = yield* brought(handoff);
+    yield* handoff.check;
+    yield* travels(handoff, steps, handoff.acting);
     return delivered;
+  });
+
+const Scroller = Schema.Struct({ ...Area.fields, by: Schema.Number, at: Schema.Number, isAtEnd: Schema.Boolean });
+
+export const scroll = (handoff: Handoff, direction: ScrollDirection) =>
+  Effect.gen(function* () {
+    const { world, check, preparing, acting, pointer } = handoff;
+    const scroller = (turns: boolean) => world.ask(scrollerInPage, Scroller, [{ value: direction }, { value: turns }]);
+    yield* check;
+    const before = yield* preparing(scroller(false));
+    if (before.by === 0) return yield* Effect.fail<AuthorCause>({ _tag: "TargetMissing", found: 0 });
+    yield* painted(world);
+    const steps = pointer.from !== undefined && isIn(before.box, pointer.from) ? [] : (yield* pathInto(handoff, before)).steps;
+    const end = steps.at(-1) ?? pointer.from;
+    yield* check;
+    if (end !== undefined && (yield* hitAt(handoff, end, before)) !== "foreign") {
+      yield* nears(handoff, steps);
+      yield* check;
+      yield* acting("Input.dispatchMouseEvent", { type: "mouseWheel", x: end.x, y: end.y, deltaX: 0, deltaY: before.by });
+      yield* Effect.sleep(turnedWithin);
+    }
+    if (!before.isAtEnd && (yield* scroller(false)).at === before.at) {
+      yield* check;
+      yield* preparing(scroller(true));
+    }
+    const ended: Ended = (watching) =>
+      Effect.flatMap(watching.settled(looks.longest), (look) => Effect.map(Effect.orElseSucceed(scroller(false), () => undefined), (after) => ({ outcome: "delivered", look, atEnd: look.settled && after?.isAtEnd === true })));
+    return ended;
   });
 
 export const type = ({ bound, world, check, acting }: Handoff, text: string) =>

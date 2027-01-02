@@ -66,7 +66,7 @@ const CookieChange = Schema.Literals(["set", "deleted", "refused", "withheld"]);
 export type RecordedAction =
   | { readonly kind: "navigate"; readonly address: RedactedText }
   | { readonly kind: "type"; readonly role: RedactedText; readonly number: number }
-  | { readonly kind: "click" | "press" | "wait" | "snapshot"; readonly target: RedactedJson };
+  | { readonly kind: "click" | "hover" | "scroll" | "press" | "wait" | "snapshot"; readonly target: RedactedJson };
 
 const RecordedSource = Schema.Literals(["ownChrome"]);
 export type RecordedSource = typeof RecordedSource.Type;

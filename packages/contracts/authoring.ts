@@ -12,6 +12,10 @@ export const AuthorTarget = Schema.Union([Schema.Struct({ selector: named(4096),
 
 export type AuthorTarget = typeof AuthorTarget.Type;
 
+export const ScrollDirection = Schema.Literals(["down", "up"]);
+
+export type ScrollDirection = typeof ScrollDirection.Type;
+
 export const AuthorKey = Schema.Literals(["Enter", "Tab", "Escape", "Backspace", "Delete", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
 
 export type AuthorKey = typeof AuthorKey.Type;
@@ -22,6 +26,8 @@ export const AuthorInput = Schema.Union([
   Schema.Struct({ action: Schema.Literal("snapshot"), after: absent }),
   Schema.Struct({ action: Schema.Literal("navigate"), after: AttemptId, address: named(8192) }),
   Schema.Struct({ action: Schema.Literal("click"), after: AttemptId, target: AuthorTarget }),
+  Schema.Struct({ action: Schema.Literal("hover"), after: AttemptId, target: AuthorTarget }),
+  Schema.Struct({ action: Schema.Literal("scroll"), after: AttemptId, target: Schema.optionalKey(AuthorTarget), direction: ScrollDirection }),
   Schema.Struct({ action: Schema.Literal("type"), after: AttemptId, target: AuthorTarget, text: named(32_768) }),
   Schema.Struct({ action: Schema.Literal("press"), after: AttemptId, key: AuthorKey }),
   Schema.Struct({ action: Schema.Literal("wait"), after: absent, target: Schema.optionalKey(AuthorTarget), upTo: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: longestWait })) }),
@@ -136,6 +142,7 @@ export const AuthorReceipt = Schema.Struct({
   capture: Schema.Struct({ id: Schema.String, disposition: CaptureDisposition, holds: Schema.optionalKey(CaptureHoldings) }),
   change: Schema.optionalKey(PageChange),
   settled: Schema.optionalKey(Schema.Boolean),
+  atEnd: Schema.optionalKey(Schema.Boolean),
   structure: Schema.optionalKey(PageStructure),
   ...site,
   next: AuthorNext,
