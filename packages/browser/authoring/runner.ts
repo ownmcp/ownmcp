@@ -268,7 +268,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
         required,
         custodians,
         marks,
-        sink: { request: opened.request, cookie: opened.cookie, observed: opened.observed, stopped: opened.stopped },
+        sink: { request: opened.request, cookie: opened.cookie, message: opened.message, observed: opened.observed, stopped: opened.stopped },
       }).pipe(restore, Effect.exit);
 
       const stops = Effect.gen(function* () {

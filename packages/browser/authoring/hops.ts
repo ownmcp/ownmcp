@@ -3,6 +3,7 @@ import type { Event } from "../supervisor.ts";
 import { bodyLimits, type HeldBody, kindOf } from "./body.ts";
 import type { Compared } from "./compared.ts";
 import { declaresBody, HeaderFields, type Headers, typeOf } from "./headers.ts";
+import { frameIn, type Message } from "./messages.ts";
 import type { Room } from "./room.ts";
 import type { Scope, Source } from "./scope.ts";
 
@@ -31,15 +32,16 @@ export interface Hop {
   readonly frame: string | undefined;
   readonly loader: string;
   readonly document: string;
-  readonly at: number;
-  readonly began: number | undefined;
+  at: number;
+  began: number | undefined;
   readonly redirect: boolean;
   readonly redirectedFrom: number | undefined;
-  readonly headers: Headers;
+  headers: Headers;
   readonly stack: ReadonlyArray<Place>;
   sent: HeldBody;
   status: number | null;
   answered: Headers;
+  charset: string | undefined;
   received: HeldBody;
   failure: Failure | undefined;
   ended: number | undefined;
@@ -47,9 +49,11 @@ export interface Hop {
 }
 
 export interface Hops {
-  readonly see: (event: Event) => Hop | undefined;
+  readonly see: (event: Event, now: number) => Hop | undefined;
   readonly overhear: (event: Event) => void;
+  readonly openAt: (event: Event) => Hop | undefined;
   readonly list: () => ReadonlyArray<Hop>;
+  readonly messages: () => ReadonlyArray<Message>;
   readonly sockets: () => { readonly sent: number; readonly received: number };
   readonly excluded: () => number;
   readonly stop: () => void;
@@ -77,7 +81,7 @@ const Requested = Schema.decodeUnknownOption(
     frameId: Schema.optionalKey(Schema.String),
   }),
 );
-const Responded = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, response: Schema.Struct({ status: Schema.Number, headers: HeaderFields, mimeType: Schema.optionalKey(Schema.String) }) }));
+const Responded = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, response: Schema.Struct({ status: Schema.Number, headers: HeaderFields, mimeType: Schema.optionalKey(Schema.String), charset: Schema.optionalKey(Schema.String) }) }));
 const Arrived = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, dataLength: Schema.Number }));
 const Ended = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String }));
 const Timed = Schema.decodeUnknownOption(Schema.Struct({ timestamp: Schema.Number }));
@@ -91,6 +95,10 @@ const Failed = Schema.decodeUnknownOption(
   }),
 );
 
+const Opened = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, url: Schema.String }));
+const Shaken = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, timestamp: Schema.Number, wallTime: Schema.Number, request: Schema.Struct({ headers: HeaderFields }) }));
+const Broken = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, errorMessage: Schema.String }));
+
 const named = (text: string | undefined, shape = /^[A-Za-z][A-Za-z-]{0,63}$/u) => (text !== undefined && shape.test(text) ? text : undefined);
 
 const failureIn = ({ errorText, canceled, blockedReason, corsErrorStatus }: Omit<Option.Option.Value<ReturnType<typeof Failed>>, "requestId">): Failure => {
@@ -103,6 +111,12 @@ const bodiless = new Set([101, 204, 205, 304]);
 const code = new Set(["Script", "Stylesheet"]);
 
 const pictured = new Set(["Font", "Image", "Media"]);
+const isText = ({ type, answered }: Hop) => {
+  const kind = kindOf(typeOf(answered));
+  return !code.has(type) && kind !== undefined && !(kind === "bytes" && pictured.has(type));
+};
+
+export const isStreamed = (hop: Hop) => hop.method !== "HEAD" && hop.status !== null && !bodiless.has(hop.status) && isText(hop) && /^(?:utf-?8|us-ascii)?$/iu.test(hop.charset ?? "");
 
 const placesIn = (stack: Stack | undefined): ReadonlyArray<Place> => {
   const places: Array<Place> = [];
@@ -117,6 +131,10 @@ export const heldIn = (room: Room, text: string): HeldBody => {
 
 const base = 1024;
 
+const ofMessage = 128;
+
+export const socketKind = "WebSocket";
+
 const sizeOf = (headers: Headers) => Object.entries(headers).reduce((sum, [name, value]) => sum + name.length + value.length, 0);
 
 const describing = (headers: Headers): Headers => Object.fromEntries(Object.entries(headers).filter(([name, value]) => /^content-(?:type|length)$/iu.test(name) && value.length < base));
@@ -128,6 +146,7 @@ export interface Rooms {
 
 export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Compared): Hops => {
   const hops: Array<Hop> = [];
+  const messages: Array<Message> = [];
   const open = new Map<string, Hop>();
   const occurrences = new Map<string, number>();
   const sockets = { sent: 0, received: 0 };
@@ -199,6 +218,7 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
       sent: body ?? { state: hasPostData === true ? "unavailable" : "absent" },
       status: null,
       answered: {},
+      charset: undefined,
       received: { state: "incomplete" },
       failure: undefined,
       ended: undefined,
@@ -206,6 +226,73 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
     };
     hops.push(hop);
     open.set(key, hop);
+  };
+
+  const connects = (event: Event, requestId: string, address: string, now: number): Hop | undefined => {
+    if (!entries.take(base + address.length)) {
+      excluded += 1;
+      return undefined;
+    }
+    const hop: Hop = {
+      reference: hops.length + 1,
+      session: event.sessionId ?? "",
+      request: requestId,
+      occurrence: 0,
+      source: "page",
+      method: "GET",
+      address,
+      type: socketKind,
+      frame: undefined,
+      loader: scope.document(),
+      document: scope.document(),
+      at: now,
+      began: undefined,
+      redirect: false,
+      redirectedFrom: undefined,
+      headers: {},
+      stack: [],
+      sent: { state: "absent" },
+      status: null,
+      answered: {},
+      charset: undefined,
+      received: { state: "absent" },
+      failure: undefined,
+      ended: undefined,
+      size: undefined,
+    };
+    hops.push(hop);
+    open.set(keyOf(event, requestId), hop);
+    return hop;
+  };
+
+  const shaken = (event: Event) => {
+    const seen = Option.getOrUndefined(Shaken(event.params));
+    const hop = seen === undefined ? undefined : open.get(keyOf(event, seen.requestId));
+    if (seen === undefined || hop === undefined) return;
+    [hop.at, hop.began] = [seen.wallTime * 1000, seen.timestamp];
+    const { headers } = seen.request;
+    hop.headers = entries.take(sizeOf(headers)) ? headers : describing(headers);
+  };
+
+  const carried = (event: Event, isSent: boolean, now: number) => {
+    sockets[isSent ? "sent" : "received"] += 1;
+    const frame = frameIn(event);
+    if (frame === undefined) return;
+    const hop = open.get(keyOf(event, frame.requestId)) ?? connects(event, frame.requestId, "", now);
+    if (hop === undefined) return;
+    if (!entries.take(ofMessage)) {
+      excluded += 1;
+      return;
+    }
+    hop.began ??= frame.timestamp;
+    const at = frame.timestamp === undefined || hop.began === undefined ? now : hop.at + Math.max(0, frame.timestamp - hop.began) * 1000;
+    const content: HeldBody = frame.state !== "text" ? { state: frame.state } : heldIn(bodies, frame.text ?? "");
+    messages.push({ socket: hop.reference, document: scope.document(), at, isSent, content, size: frame.size });
+  };
+
+  const disconnects = (event: Event, requestId: string, failure?: Failure) => {
+    const key = keyOf(event, requestId);
+    if (open.get(key)?.type === socketKind) settled(event, key, { state: "absent" }, failure);
   };
 
   const finished = (event: Event): Hop | undefined => {
@@ -217,8 +304,7 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
       hop.received = { state: "absent" };
       return undefined;
     }
-    const kind = kindOf(typeOf(hop.answered));
-    if (code.has(hop.type) || kind === undefined || (kind === "bytes" && pictured.has(hop.type))) {
+    if (!isText(hop)) {
       hop.received = { state: "unsupported" };
       return undefined;
     }
@@ -231,7 +317,7 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
     compared.passing(event);
   };
 
-  const see = (event: Event): Hop | undefined => {
+  const see = (event: Event, now: number): Hop | undefined => {
     if (stopped || !scope.hears(event)) return undefined;
     compared.learn(event);
     if (scope.isClosed() || !scope.holds(event)) {
@@ -242,10 +328,14 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
       case "Network.requestWillBeSent":
         requested(event);
         return undefined;
+      case "Network.webSocketHandshakeResponseReceived":
       case "Network.responseReceived": {
         const seen = Option.getOrUndefined(Responded(event.params));
         const hop = seen === undefined ? undefined : open.get(keyOf(event, seen.requestId));
-        if (seen !== undefined && hop !== undefined) answered(hop, seen.response.status, seen.response.headers);
+        if (seen !== undefined && hop !== undefined) {
+          answered(hop, seen.response.status, seen.response.headers);
+          hop.charset = seen.response.charset;
+        }
         return undefined;
       }
       case "Network.dataReceived": {
@@ -262,11 +352,29 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
         return undefined;
       }
       case "Network.webSocketFrameSent":
-        sockets.sent += 1;
+        carried(event, true, now);
         return undefined;
       case "Network.webSocketFrameReceived":
-        sockets.received += 1;
+        carried(event, false, now);
         return undefined;
+      case "Network.webSocketCreated": {
+        const opened = Option.getOrUndefined(Opened(event.params));
+        if (opened !== undefined) connects(event, opened.requestId, opened.url, now);
+        return undefined;
+      }
+      case "Network.webSocketWillSendHandshakeRequest":
+        shaken(event);
+        return undefined;
+      case "Network.webSocketFrameError": {
+        const broken = Option.getOrUndefined(Broken(event.params));
+        if (broken !== undefined) disconnects(event, broken.requestId, failureIn({ errorText: /net::[A-Z\d_]+/u.exec(broken.errorMessage)?.[0] ?? "" }));
+        return undefined;
+      }
+      case "Network.webSocketClosed": {
+        const closed = Option.getOrUndefined(Ended(event.params));
+        if (closed !== undefined) disconnects(event, closed.requestId);
+        return undefined;
+      }
       default:
         return undefined;
     }
@@ -275,6 +383,7 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
   const stop = () => {
     stopped = true;
     hops.length = 0;
+    messages.length = 0;
     open.clear();
     occurrences.clear();
     bodies.clear();
@@ -285,7 +394,12 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
   return {
     see,
     overhear,
+    openAt: (event) => {
+      const named = Option.getOrUndefined(Ended(event.params));
+      return named === undefined ? undefined : open.get(keyOf(event, named.requestId));
+    },
     list: () => hops,
+    messages: () => messages,
     sockets: () => sockets,
     excluded: () => excluded,
     stop,

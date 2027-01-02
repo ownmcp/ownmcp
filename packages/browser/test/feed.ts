@@ -1,6 +1,6 @@
 import { memoryCustodian } from "@ownmcp.dev/core/redact";
 import { Effect, PubSub } from "effect";
-import { type ActionSeen, type CookieObservation, makeMarks, type Observation, type Observed, type Receipt, record, type Recorder, type RecorderOptions } from "../authoring/recorder.ts";
+import { type ActionSeen, type CookieObservation, makeMarks, type MessageObservation, type Observation, type Observed, type Receipt, record, type Recorder, type RecorderOptions } from "../authoring/recorder.ts";
 import { type BrowserFailure, Refused } from "../errors.ts";
 import type { Event, Generation } from "../supervisor.ts";
 
@@ -30,6 +30,7 @@ export interface Exchange {
   readonly redirects?: { readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly isTold?: boolean };
   readonly status?: number;
   readonly answered?: Readonly<Record<string, string>>;
+  readonly charset?: string;
   readonly body?: string | Uint8Array;
   readonly size?: number;
   readonly until?: "sent" | "answered" | "failed" | "finished";
@@ -63,7 +64,7 @@ export const exchange = (options: Exchange): ReadonlyArray<Event> => {
     }),
   ];
   if (until === "sent") return events;
-  events.push(event("responseReceived", { type, response: { url, status, headers: answered }, ...(frame === undefined ? {} : { frameId: frame }) }));
+  events.push(event("responseReceived", { type, response: { url, status, headers: answered, ...(options.charset === undefined ? {} : { charset: options.charset }) }, ...(frame === undefined ? {} : { frameId: frame }) }));
   if (until === "answered") return events;
   const size = options.size ?? (typeof body === "string" ? Buffer.byteLength(body) : body.length);
   events.push(event("dataReceived", { dataLength: size }));
@@ -194,17 +195,19 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
 export interface Taken {
   readonly requests: ReadonlyArray<Observation>;
   readonly cookies: ReadonlyArray<CookieObservation>;
+  readonly messages: ReadonlyArray<MessageObservation>;
   readonly observed: Observed | undefined;
   readonly receipt: Receipt;
 }
 
 export type Setup = Partial<Omit<RecorderOptions<never>, "generation" | "sink">> & { readonly action?: Partial<ActionSeen>; readonly holds?: ReadonlyArray<string> };
 
-export const recordingOn = <A>(feed: Feed, { action: _, holds = [], ...options }: Setup, during: (recorder: Recorder<never>, taken: Pick<Taken, "requests" | "cookies"> & { observed: Observed | undefined }) => Effect.Effect<A>): Effect.Effect<A> =>
+export const recordingOn = <A>(feed: Feed, { action: _, holds = [], ...options }: Setup, during: (recorder: Recorder<never>, taken: Pick<Taken, "requests" | "cookies" | "messages"> & { observed: Observed | undefined }) => Effect.Effect<A>): Effect.Effect<A> =>
   Effect.gen(function* () {
     const requests: Array<Observation> = [];
     const cookies: Array<CookieObservation> = [];
-    const taken: Pick<Taken, "requests" | "cookies"> & { observed: Observed | undefined } = { requests, cookies, observed: undefined };
+    const messages: Array<MessageObservation> = [];
+    const taken: Pick<Taken, "requests" | "cookies" | "messages"> & { observed: Observed | undefined } = { requests, cookies, messages, observed: undefined };
     const recorder = yield* Effect.orDie(
       record<never>({
         generation: feed.generation,
@@ -219,6 +222,7 @@ export const recordingOn = <A>(feed: Feed, { action: _, holds = [], ...options }
         sink: {
           request: (observation) => Effect.sync(() => void requests.push(observation)),
           cookie: (cookie) => Effect.sync(() => void cookies.push(cookie)),
+          message: (message) => Effect.sync(() => void messages.push(message)),
           observed: (last) =>
             Effect.sync(() => {
               taken.observed = last;

@@ -109,6 +109,14 @@ export interface RecordedCookie {
   readonly reasons: ReadonlyArray<string>;
 }
 
+export interface RecordedMessage {
+  readonly socket: number;
+  readonly at: number;
+  readonly size?: number;
+  readonly sent?: RecordedBody;
+  readonly received?: RecordedBody;
+}
+
 export interface RecordedObserved {
   readonly sockets: { readonly sent: number; readonly received: number };
   readonly excluded: number;
@@ -146,6 +154,7 @@ export interface Recording {
   readonly action: (action: RecordedAction) => Effect.Effect<void, CaptureLost>;
   readonly request: (request: RecordedRequest) => Effect.Effect<void, CaptureLost>;
   readonly cookie: (cookie: RecordedCookie) => Effect.Effect<void, CaptureLost>;
+  readonly message: (message: RecordedMessage) => Effect.Effect<void, CaptureLost>;
   readonly observed: (observed: RecordedObserved) => Effect.Effect<void, CaptureLost>;
   readonly outcome: (outcome: RecordedOutcome) => Effect.Effect<void, CaptureLost>;
   readonly stopped: Effect.Effect<void>;
@@ -244,6 +253,8 @@ const CookieDetail = Schema.Struct({
   reasons: Schema.Array(Schema.String),
 });
 
+const MessageDetail = Schema.Struct({ socket: Count, size: Schema.optionalKey(Count) });
+
 const ObservedDetail = Schema.Struct({ sockets: Schema.Struct({ sent: Count, received: Count }), excluded: Count, closed: Closed, cookies: Schema.optionalKey(Compared) });
 
 const SourceDetail = Schema.Struct({ browser: RecordedSource });
@@ -259,6 +270,7 @@ const details: { readonly [kind: string]: (detail: unknown) => unknown } = {
   source: Schema.decodeUnknownSync(SourceDetail),
   request: Schema.decodeUnknownSync(RequestDetail),
   cookie: Schema.decodeUnknownSync(CookieDetail),
+  message: Schema.decodeUnknownSync(MessageDetail),
   observed: Schema.decodeUnknownSync(ObservedDetail),
   outcome: Schema.decodeUnknownSync(OutcomeDetail),
 };
@@ -417,7 +429,7 @@ export const makeCaptures = (options: CaptureOptions) =>
             ),
           );
 
-        const entry = (at: number, kind: string, detail: string, bodies?: { readonly sent: RecordedBody; readonly received: RecordedBody }) =>
+        const entry = (at: number, kind: string, detail: string, bodies: { readonly sent?: RecordedBody | undefined; readonly received?: RecordedBody | undefined } = {}) =>
           Effect.suspend(() => {
             let cost = captureLimits.row + sizeOf(detail);
             if (cost > room.left - reserved) return Effect.sync(() => void uncounted++);
@@ -427,8 +439,8 @@ export const makeCaptures = (options: CaptureOptions) =>
               cost += size;
               return whole(body);
             };
-            const sent = bodies === undefined ? undefined : placed(bodies.sent);
-            const received = bodies === undefined ? undefined : placed(bodies.received);
+            const sent = bodies.sent === undefined ? undefined : placed(bodies.sent);
+            const received = bodies.received === undefined ? undefined : placed(bodies.received);
             const insert = sql`INSERT INTO entry (capture, at, kind, detail, sent_state, sent, received_state, received) SELECT number, ${at}, ${kind}, ${detail}, ${sent?.state ?? null}, ${sent?.text ?? null}, ${received?.state ?? null}, ${received?.text ?? null} FROM capture WHERE id = ${id}`;
             return written(cost, Effect.andThen(insert, sql`UPDATE capture SET bytes = bytes + ${cost} WHERE id = ${id}`));
           });
@@ -449,6 +461,7 @@ export const makeCaptures = (options: CaptureOptions) =>
             inTurn(entry(at, "request", JSON.stringify({ reference, until, kind, size, evidence, positions, redirectedFrom, failed, method, address, status, headers, cookies }), { sent, received })),
           cookie: ({ at, by, change, request, name, value, domain, path: of, expires, httpOnly, reasons }) =>
             inTurn(entry(at, "cookie", JSON.stringify({ by, change, request, name, value, domain, path: of, expires, httpOnly, reasons }))),
+          message: ({ socket, at, size, sent, received }) => inTurn(entry(at, "message", JSON.stringify({ socket, size }), { sent, received })),
           observed: ({ sockets: { sent, received }, excluded, closed, cookies }) =>
             Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, "observed", JSON.stringify({ sockets: { sent, received }, excluded, closed, cookies })))),
           outcome: (outcome) =>

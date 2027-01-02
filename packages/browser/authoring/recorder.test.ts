@@ -4,7 +4,7 @@ import { Deferred, Duration, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { type BrowserFailure, NoAnswer, PipeEnded, Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
-import { alone, exchange, type Exchange, type Feed, gone, makeFeed, mixed, navigated, opened, recorded, recordedOn, recordingOn, requested, shared, site, slashed, stored, type StoredCookie, tab, type Taken, windowOpened, withCookies, written } from "../test/feed.ts";
+import { alone, exchange, type Exchange, type Feed, gone, makeFeed, mixed, navigated, opened, recorded, recordedOn, recordingOn, requested, type Setup, shared, site, slashed, stored, type StoredCookie, tab, type Taken, windowOpened, withCookies, written } from "../test/feed.ts";
 import { makeCookies } from "./cookies.ts";
 import { searchedAtMost } from "./posted.ts";
 import { makeMarks, type Observation, type ObservedBody, record, type Recorder } from "./recorder.ts";
@@ -514,21 +514,19 @@ describe("a request in a recording", () => {
     ]);
   });
 
-  test("is read up to 8,388,608 bytes and keeps 1 MiB that ends with a whole character", async () => {
+  test("is kept whole up to 8,388,608 bytes", async () => {
     const limit = 8 * mebibyte;
     const { requests } = await recorded({ ceiling: 64 * mebibyte }, [
       { id: "at", body: "é".repeat(limit / 2), answered: { "content-type": "text/plain" } },
       { id: "above", body: `${"é".repeat(limit / 2)}x`, answered: { "content-type": "text/plain" } },
-      { id: "odd", body: `x${"é".repeat(mebibyte)}`, answered: { "content-type": "text/plain" } },
     ]);
     expect(requests.map(({ received: body }): ReadonlyArray<unknown> => [body.state, Buffer.byteLength(textOf(body) ?? ""), textOf(body)?.at(-1)])).toEqual([
-      ["cut", mebibyte, "é"],
+      ["complete", limit, "é"],
       ["overLimit", 0, undefined],
-      ["cut", mebibyte - 1, "é"],
     ]);
   });
 
-  test("is asked for only when its type is recorded and its size keeps the connection open", async () => {
+  test("is asked for only when its type is recorded and its size stays within 8 MiB", async () => {
     const [asked, unasked] = await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
@@ -540,8 +538,83 @@ describe("a request in a recording", () => {
         return [feed.calls.filter(({ method }) => method === "Network.getResponseBody").map(({ params }) => params), requests.slice(1).map(({ received: { state } }) => state)] as const;
       }),
     );
-    expect(asked).toEqual([{ requestId: "small" }]);
+    expect(asked).toEqual([{ requestId: "small" }, { requestId: "large" }]);
     expect(unasked).toEqual(["unavailable", "overLimit", "unsupported", "absent"]);
+  });
+
+  describe("that arrives in pieces", () => {
+    const narrow = { ceiling: 64 * 1024 + 6 * 100 };
+    const bytes = (text: string) => new TextEncoder().encode(text);
+    const inBase64 = (piece: Uint8Array) => Buffer.from(piece).toString("base64");
+    const arriving = async (type: string, whole: Uint8Array, at: ReadonlyArray<number>, { until = "finished", early, body, charset, setup = narrow }: { charset?: string; until?: "answered" | "finished"; early?: Effect.Effect<object, Refused>; body?: string; setup?: Setup } = {}) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const feed = yield* makeFeed();
+          const [first = new Uint8Array(), ...later] = [0, ...at].map((from, index) => whole.slice(from, at[index]));
+          feed.replies.set("Network.streamResourceContent s", early ?? Effect.succeed({ bufferedData: inBase64(first) }));
+          if (body !== undefined) feed.answer("r", body);
+          const events = exchange({ id: "r", answered: { "content-type": type }, size: first.length, ...(charset === undefined ? {} : { charset }) });
+          const pieces = later.map((piece) => ({ method: "Network.dataReceived", params: { requestId: "r", dataLength: piece.length, data: inBase64(piece) }, sessionId: "s" }));
+          const { requests, held } = yield* recordingOn(feed, setup, (recorder, taken) =>
+            Effect.gen(function* () {
+              yield* feed.publish([...events.slice(0, 3), ...pieces, ...(until === "finished" ? events.slice(3) : [])]);
+              yield* recorder.end({ startedAt: 0, listeners: [] });
+              return { requests: taken.requests, held: yield* recorder.held };
+            }),
+          );
+          return { received: requests[0]?.received, held, asked: feed.calls.flatMap(({ method }) => (/streamResourceContent|getResponseBody/u.test(method) ? [method.replace("Network.", "")] : [])) };
+        }),
+      );
+
+    test("is whole, and a known value across two pieces is masked", async () => {
+      const text = JSON.stringify({ name: "Zoë", filler: "plain ".repeat(40), token: mixed });
+      const whole = bytes(text);
+      const { received: body, held, asked } = await arriving("application/json", whole, [120, whole.length - 10], { setup: { ...narrow, holds: [mixed] } });
+      expect([body?.state, held, asked]).toEqual(["complete", 0, ["streamResourceContent"]]);
+      expect(JSON.parse(String(body && textOf(body)))).toEqual({ name: "Zoë", filler: "plain ".repeat(40), token: expect.stringMatching(/^\[/u) });
+      expect(JSON.stringify(body)).not.toContain(mixed.slice(0, 8));
+    });
+
+    test("is asked for as a whole when a piece is missing or Chrome refuses to follow it", async () => {
+      const body = JSON.stringify({ items: "plain ".repeat(40) });
+      const short = await arriving("application/json", bytes(body), [120], { early: Effect.succeed({ bufferedData: "" }), body });
+      const refused = await arriving("application/json", bytes(body), [120], { early: Effect.fail(new Refused({ method: "Network.streamResourceContent", detail: "already finished loading" })), body });
+      for (const { received, asked } of [short, refused]) expect([received, asked]).toEqual([{ state: "complete", text: body }, ["streamResourceContent", "getResponseBody"]] as never);
+    });
+
+    test("is left to Chrome when its text has another encoding", async () => {
+      const text = JSON.stringify({ token: mixed, filler: "plain ".repeat(40) });
+      const wide = Buffer.from(text, "utf16le");
+      const told = await arriving("application/json", wide, [120], { body: text, charset: "UTF-16LE" });
+      expect([told.received?.state, told.asked]).toEqual(["complete", ["getResponseBody"]]);
+      expect(await arriving("application/json", wide, [120])).toMatchObject({ received: { state: "invalid" }, asked: ["streamResourceContent"] });
+      expect(await arriving("application/x-ndjson", Buffer.from(`{"token":"${mixed}"}\n\n`, "utf16le"), [20], { until: "answered" })).toMatchObject({ received: { state: "incomplete" } });
+    });
+
+    test("is followed only when one answer may be too small for it", async () => {
+      const body = JSON.stringify({ items: "plain" });
+      expect(await arriving("application/json", bytes(body), [], { body })).toMatchObject({ received: { state: "complete", text: body }, asked: ["getResponseBody"] });
+    });
+
+    test.each([
+      ["text/event-stream", "data: {\"n\":1}\n\ndata: {\"name\":\"Zoë\"}\n\n", `data: {"token":"${mixed}`],
+      ["application/x-ndjson", "{\"n\":1}\n{\"name\":\"Zoë\"}\n", `{"token":"${mixed}`],
+    ])("keeps the whole messages of a %s that still runs at the end", async (type, messages, unfinished) => {
+      const whole = bytes(`${messages}${unfinished}é`).slice(0, -1);
+      const inside = bytes(messages).indexOf(0xc3) + 1;
+      const { received: body, held } = await arriving(type, whole, [inside, whole.length - 4], { until: "answered" });
+      expect([body, held]).toEqual([{ state: "cut", text: messages }, 0] as never);
+    });
+
+    test("stays incomplete while it runs when it has no messages", async () => {
+      const { received: body } = await arriving("application/json", bytes(JSON.stringify({ token: mixed, filler: "plain ".repeat(40) })), [120], { until: "answered" });
+      expect(body).toEqual({ state: "incomplete" });
+    });
+
+    test("is left out above 8 MiB and leaves the memory", async () => {
+      const whole = bytes("plain text ".repeat(800_000));
+      expect(await arriving("text/plain", whole, [mebibyte, 5 * mebibyte])).toMatchObject({ received: { state: "overLimit" }, held: 0 });
+    });
   });
 
   test("takes at most 32 MiB of bodies per action, and the memory is free at the end", async () => {
@@ -558,7 +631,7 @@ describe("a request in a recording", () => {
             required: ["never"],
             custodians: Effect.succeed([]),
             marks: makeMarks("s"),
-            sink: { request: (request) => Effect.sync(() => void seen.push(request)), cookie: () => Effect.void, observed: () => Effect.void, stopped: Effect.never },
+            sink: { request: (request) => Effect.sync(() => void seen.push(request)), cookie: () => Effect.void, message: () => Effect.void, observed: () => Effect.void, stopped: Effect.never },
           });
           yield* feed.publish(Array.from({ length: 17 }, (_, index) => exchange({ id: `${index}`, method: "POST", sent: "x".repeat(2 * mebibyte), until: "sent" })).flat());
           while ((yield* recorder.held) < 32 * mebibyte) yield* Effect.sleep(1);
@@ -587,7 +660,7 @@ describe("a request in a recording", () => {
         const recorder = yield* Effect.scoped(
           Effect.gen(function* () {
             const begun = yield* record<never>({ generation: feed.generation, target: tab.target, navigates: false, typed: [], required: [], marks: makeMarks("s"),
-            custodians: Effect.succeed([]), sink: { request: () => Effect.void, cookie: () => Effect.void, observed: () => Effect.void, stopped: Effect.never } });
+            custodians: Effect.succeed([]), sink: { request: () => Effect.void, cookie: () => Effect.void, message: () => Effect.void, observed: () => Effect.void, stopped: Effect.never } });
             yield* feed.publish(exchange({ id: "r", method: "POST", headers: { "x-handle": "a-handle" }, sent: "text", until: "sent" }));
             while ((yield* begun.held) === 0) yield* Effect.sleep(1);
             return begun;
@@ -640,7 +713,7 @@ describe("a request in a recording", () => {
             required: [],
             custodians: Effect.succeed([]),
             marks: makeMarks("s"),
-            sink: { request: () => Effect.void, cookie: () => Effect.void, observed: () => Effect.void, stopped: Deferred.await(deleted) },
+            sink: { request: () => Effect.void, cookie: () => Effect.void, message: () => Effect.void, observed: () => Effect.void, stopped: Deferred.await(deleted) },
           });
           yield* feed.publish(exchange({ id: "r", method: "POST", sent: "text", until: "sent" }));
           while ((yield* recorder.held) === 0) yield* Effect.sleep(1);
@@ -2136,7 +2209,7 @@ describe("a credential in a recording", () => {
             required: [],
             custodians: Effect.succeed([]),
             marks: makeMarks("s"),
-            sink: { request: (request) => Effect.sync(() => void requests.push(request)), cookie: () => Effect.void, observed: () => Effect.void, stopped: Deferred.await(deleted) },
+            sink: { request: (request) => Effect.sync(() => void requests.push(request)), cookie: () => Effect.void, message: () => Effect.void, observed: () => Effect.void, stopped: Deferred.await(deleted) },
           });
           feed.answer("issue", JSON.stringify({ t: issued, rows: Array.from({ length: 2000 }, (_, index) => ({ name: `row ${index}` })) }));
           yield* feed.publish([...exchange({ id: "issue" }), ...exchange({ id: "u", url: `${site}/v/${issued}/x`, headers: bearer, until: "sent" })]);

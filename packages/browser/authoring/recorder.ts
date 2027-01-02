@@ -4,21 +4,22 @@ import { type BrowserFailure, NoAnswer } from "../errors.ts";
 import { frameBudget } from "../framing.ts";
 import type { Event, Generation } from "../supervisor.ts";
 import { type ActionSeen, attribute, automaticOperation } from "./attribution.ts";
-import { bodyLimits, kindOf, textIn } from "./body.ts";
+import { bodyLimits, hasMessages, kindOf, messagesIn, textIn, textOfBytes } from "./body.ts";
 import { type Candidate, candidateOf } from "./candidates.ts";
 import { makeCompared } from "./compared.ts";
 import { type Asking, makeCookies } from "./cookies.ts";
 import { answering, hearing } from "./entered.ts";
 import { declaresBody, typeOf } from "./headers.ts";
-import { heldIn, type Hop, makeHops } from "./hops.ts";
+import { heldIn, type Hop, isStreamed, makeHops, socketKind } from "./hops.ts";
 import { makeMarks, markerOf, type Marks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
-import { bareOf, batchesIn, type CookieObservation, type Observation, observing } from "./observation.ts";
+import { bareMessage, bareOf, batchesIn, type CookieObservation, type MessageObservation, type Observation, observing } from "./observation.ts";
 import { makePosted } from "./posted.ts";
 import { type Document, makeProofs } from "./proofs.ts";
 import { framesIn, reportedTypes, unreported } from "./reported.ts";
 import { makeRoom } from "./room.ts";
 import { makeScope } from "./scope.ts";
+import { makeStreams } from "./streams.ts";
 import { type Earlier, makeTabs } from "./tabs.ts";
 import { makeTaught, type Taught } from "./taught.ts";
 import { typedText } from "./typed.ts";
@@ -28,7 +29,7 @@ export type { ObservedBody } from "./body.ts";
 export { makeTaught, type Masking, maskingOf, type StoredEntry, type Taught } from "./taught.ts";
 export type { Candidate } from "./candidates.ts";
 export { makeMarks, type Marks } from "./marks.ts";
-export type { CookieObservation, Observation } from "./observation.ts";
+export type { CookieObservation, MessageObservation, Observation } from "./observation.ts";
 
 export interface Observed {
   readonly sockets: { readonly sent: number; readonly received: number };
@@ -47,6 +48,7 @@ export interface Receipt extends Observed {
 export interface Sink<E> {
   readonly request: (observation: Observation) => Effect.Effect<void, E>;
   readonly cookie: (cookie: CookieObservation) => Effect.Effect<void, E>;
+  readonly message: (message: MessageObservation) => Effect.Effect<void, E>;
   readonly observed: (observed: Observed) => Effect.Effect<void, E>;
   readonly stopped: Effect.Effect<void>;
 }
@@ -128,6 +130,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const cookies = makeCookies(entries, session, compared.cookie);
     const answersFields = (of: string) => generation.call(answering.method, answering.params, of);
     const hearsFields = (of: string) => Effect.andThen(generation.call(hearing.method, hearing.params, of), answersFields(of));
+    const streams = makeStreams((requestId, of) => generation.call("Network.streamResourceContent", { requestId }, of));
     const readsCookies = (event: Event) => Effect.map(Clock.currentTimeMillis, (now) => (scope.hears(event) ? cookies.see(event, now) : undefined));
     for (const [, origin = ""] of framesIn(before)) cookies.visits(origin);
     const listed = Effect.timeoutOrElse(generation.call("Storage.getCookies"), { duration: lastAnswer, orElse: () => Effect.fail(new NoAnswer({ method: "Storage.getCookies" })) });
@@ -141,11 +144,12 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       isForgotten = true;
       hops.stop();
       cookies.stop();
+      streams.stop();
     });
     yield* Effect.addFinalizer(() => forgets);
 
-    const responseCeiling = Math.floor((ceiling - envelope) / escapedSize);
     const requestCeiling = Math.floor((ceiling - envelope) / (escapedSize + 2));
+    const replyCeiling = Math.floor((ceiling - envelope) / escapedSize);
     const watched = (of: string) => generation.call("Network.enable", { maxPostDataSize: Math.min(bodyLimits.decoded, requestCeiling), maxResourceBufferSize: 2 * bodyLimits.decoded, maxTotalBufferSize: 2 * bodyLimits.held }, of);
 
     const joining = (of: string, attaches: boolean, pauses: boolean) => generation.call("Target.setAutoAttach", { autoAttach: attaches, waitForDebuggerOnStart: pauses, flatten: true }, of);
@@ -231,11 +235,10 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
           hop.received = { state: "overLimit" };
           return;
         }
-        if (size > responseCeiling) return;
-        const reply = Option.getOrUndefined(Body(yield* generation.call("Network.getResponseBody", { requestId: hop.request }, hop.session)));
-        if (reply === undefined || hops.list()[hop.reference - 1] !== hop) return;
-        const { body, base64Encoded } = reply;
-        const text = textIn(body, base64Encoded);
+        const streamed = yield* streams.whole(hop.session, hop.request, size);
+        const reply = streamed === undefined ? Option.getOrUndefined(Body(yield* generation.call("Network.getResponseBody", { requestId: hop.request }, hop.session))) : undefined;
+        if ((streamed === undefined && reply === undefined) || hops.list()[hop.reference - 1] !== hop) return;
+        const text = reply === undefined ? streamed && textOfBytes(streamed) : textIn(reply.body, reply.base64Encoded);
         if (text === undefined) hop.received = { state: kindOf(typeOf(hop.answered)) === "bytes" ? "unsupported" : "invalid" };
         else if (text !== "") hop.received = heldIn(bodies, text);
         else if (!declaresBody(hop.answered)) hop.received = { state: "absent" };
@@ -279,9 +282,31 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         yield* readsCookies(event);
         yield* followsWindows(event);
         yield* followsFields(event);
-        const finished = hops.see(event);
+        const finished = hops.see(event, yield* Clock.currentTimeMillis);
+        yield* streamed(event);
         if (finished !== undefined) yield* FiberSet.run(work, fetched(finished));
       });
+
+    const followedHops = new WeakSet<Hop>();
+    const streamed = (event: Event) =>
+      Effect.gen(function* () {
+        if (event.method === "Network.dataReceived") streams.see(event);
+        else if (event.method !== "Network.responseReceived") return;
+        const hop = hops.openAt(event);
+        if (hop === undefined || followedHops.has(hop) || !isStreamed(hop)) return;
+        if (!hasMessages(typeOf(hop.answered)) && (hop.size ?? 0) <= replyCeiling) return;
+        followedHops.add(hop);
+        const asks = streams.begins(event);
+        if (asks !== undefined) yield* FiberSet.run(work, asks);
+      });
+
+    const keepsMessages = () => {
+      for (const hop of hops.list()) {
+        const bytes = hop.received.state === "incomplete" ? streams.soFar(hop.session, hop.request) : undefined;
+        const text = bytes === undefined ? undefined : messagesIn(bytes, typeOf(hop.answered));
+        if (text !== undefined && text !== "") hop.received = { ...heldIn(bodies, text), isPart: true };
+      }
+    };
 
     const waiting = PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
     const caughtUp = Effect.flatMap(waiting, Effect.forEach(seen, { discard: true }));
@@ -386,7 +411,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     });
 
     const established = (isLost: boolean) => Effect.gen(function* () {
-      const learnt = yield* compared.credentials(hops.list());
+      const learnt = yield* compared.credentials(hops.list(), hops.messages());
       taught.reads(!isForgotten && cookies.isRead());
       const guarded = cookies.guarded();
       if (learnt === undefined || guarded === undefined) {
@@ -410,6 +435,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const end = (action: Omit<ActionSeen, "frame" | "loader">) =>
       Effect.gen(function* () {
         const missed = yield* settled;
+        keepsMessages();
         const list = [...hops.list()];
         const positions = batchesIn(list);
         const { evidence, proposed } = attribute(list, positions, { ...action, frame: frame.id, loader: frame.loaderId }, automatic);
@@ -425,10 +451,15 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         for (const hop of list) {
           const label = evidence.get(hop.reference) ?? "unlinked";
           const bare = Effect.sync(() => bareOf(hop, label));
-          const observation = yield* observe === undefined || (isBefore(hop) && !isLost) ? bare : Effect.catchTag(isLost ? observe.outlined(hop, label) : observe.request(hop, label, positions.get(hop.reference)), "CustodianUnavailable", () => bare);
+          const observation = yield* observe === undefined || hop.address === "" || (isBefore(hop) && !isLost) ? bare : Effect.catchTag(isLost ? observe.outlined(hop, label) : observe.request(hop, label, positions.get(hop.reference)), "CustodianUnavailable", () => bare);
           yield* sink.request(observation);
           yield* keeps(hop.reference);
-          candidates.push(candidateOf(isLost ? bareOf(hop, label) : observation));
+          if (hop.type !== socketKind) candidates.push(candidateOf(isLost ? bareOf(hop, label) : observation));
+        }
+        for (const message of hops.messages()) {
+          const bare = Effect.sync(() => bareMessage(message));
+          const isOlder = scope.document() !== frame.loaderId && message.document !== scope.document();
+          yield* sink.message(yield* observe === undefined || (isOlder && !isLost) ? bare : Effect.catchTag(observe.message(message, isLost), "CustodianUnavailable", () => bare));
         }
         yield* keeps(undefined);
         const observed: Observed = { sockets: { ...hops.sockets() }, excluded: hops.excluded() + cookies.dropped(), closed: isLost ? "lost" : "ended", cookies: observe !== undefined && cookies.isCompared() ? "compared" : "unread" };
@@ -436,5 +467,5 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         return { ...observed, hops: list.length, unheard: missed, candidates, ...(proposed === undefined ? {} : { proposed }) };
       }).pipe(Effect.ensuring(forgets));
 
-    return { frame: frame.id, loader: frame.loaderId, held: Effect.sync(() => bodies.used() + entries.used() + compared.used()), end };
+    return { frame: frame.id, loader: frame.loaderId, held: Effect.sync(() => bodies.used() + entries.used() + compared.used() + streams.used()), end };
   });

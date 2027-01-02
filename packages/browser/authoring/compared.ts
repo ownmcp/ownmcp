@@ -4,6 +4,7 @@ import type { Event } from "../supervisor.ts";
 import { bodyLimits } from "./body.ts";
 import { HeaderFields, type Headers, keptAnswers, keptHeaders } from "./headers.ts";
 import type { Hop } from "./hops.ts";
+import type { Message } from "./messages.ts";
 import { codesIn, issuing, taughtNames } from "./names.ts";
 import { isPlain } from "./plain.ts";
 import { rejoined } from "./rejoined.ts";
@@ -22,7 +23,7 @@ export interface Compared {
   readonly cookie: (name: string, value: string) => void;
   readonly passing: (event: Event) => void;
   readonly posted: (text: string) => Effect.Effect<void>;
-  readonly credentials: (hops: ReadonlyArray<Hop>) => Effect.Effect<Learnt | undefined>;
+  readonly credentials: (hops: ReadonlyArray<Hop>, messages: ReadonlyArray<Message>) => Effect.Effect<Learnt | undefined>;
   readonly used: () => number;
   readonly clear: () => void;
 }
@@ -179,7 +180,7 @@ export const makeCompared = (): Compared => {
       written(request.url);
       if (request.postData !== undefined) written(request.postData);
     },
-    credentials: (hops) =>
+    credentials: (hops, messages) =>
       Effect.gen(function* () {
         for (const text of texts) yield* named(text, usedFrom);
         for (const { address, sent, received } of hops) {
@@ -187,6 +188,7 @@ export const makeCompared = (): Compared => {
           if (sent.state === "held") yield* named(sent.text, usedFrom);
           if (received.state === "held") yield* named(rejoined(received.text), issuedFrom);
         }
+        for (const { content, isSent } of messages) if (!isSent && content.state === "held") yield* named(rejoined(content.text), issuedFrom);
         return complete ? { credentials: [...known.values()], isNamed: (value) => known.has(value) && !sent.has(value) } : undefined;
       }),
     used: room.used,

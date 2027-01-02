@@ -7,6 +7,7 @@ import { type Headers, keptAnswers, keptHeaders, typeOf } from "./headers.ts";
 import type { CookieChange, CookieChanger, CookieTold } from "./cookies.ts";
 import { cookieIn, type CookieSent, isSimple } from "./header-values.ts";
 import type { Failure, Hop } from "./hops.ts";
+import type { Message } from "./messages.ts";
 import { isUnmarked, type Marks, valueMark, withMarks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { isApart, isApartIn, isApartText, isProtectedFields, isProtectedText, protectedMark, withoutProtected } from "./protected.ts";
@@ -34,6 +35,14 @@ export interface Observation {
   readonly cookies?: ReadonlyArray<RedactedText>;
   readonly sent: ObservedBody;
   readonly received: ObservedBody;
+}
+
+export interface MessageObservation {
+  readonly socket: number;
+  readonly at: number;
+  readonly size?: number;
+  readonly sent?: ObservedBody;
+  readonly received?: ObservedBody;
 }
 
 export interface CookieObservation {
@@ -91,7 +100,7 @@ const withheld = (state: Exclude<ObservedBody["state"], "complete" | "cut" | "ou
 
 const bareBody = (body: HeldBody): ObservedBody => withheld(body.state === "held" ? "unavailable" : body.state);
 
-const sizeOf = ({ size }: Hop, { state }: ObservedBody) => (size !== undefined && (state === "unsupported" || state === "overLimit") ? { size } : {});
+const sizeOf = ({ size }: Pick<Hop, "size">, { state }: ObservedBody) => (size !== undefined && (state === "unsupported" || state === "overLimit") ? { size } : {});
 
 export const bareOf = (hop: Hop, evidence: Evidence): Observation => ({
   reference: hop.reference,
@@ -109,6 +118,10 @@ export const bareOf = (hop: Hop, evidence: Evidence): Observation => ({
   sent: bareBody(hop.sent),
   received: bareBody(hop.received),
 });
+
+const messageOf = ({ socket, at, isSent, size }: Message, body: ObservedBody): MessageObservation => ({ socket, at: Math.round(at), ...sizeOf({ size }, body), ...(isSent ? { sent: body } : { received: body }) });
+
+export const bareMessage = (message: Message): MessageObservation => messageOf(message, bareBody(message.content));
 
 export interface Observing {
   readonly comparison: Established;
@@ -196,8 +209,8 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
       const whole = copy === undefined || !isOfRemote ? copy : withoutArgumentsInBody(copy, argument, markOf);
       const last = whole === undefined ? undefined : withMarks(whole, marks, argument === undefined ? [] : [argument.inAnswer]);
       if (last === undefined) return withheld("invalid");
-      const text = clip(marked(last), bodyLimits.retained);
-      const observed: ObservedBody = { state: text.length === last.length ? "complete" : "cut", text };
+      const text = clip(marked(last), bodyLimits.decoded);
+      const observed: ObservedBody = { state: text.length === last.length && body.isPart !== true ? "complete" : "cut", text };
       return observed;
     }).pipe(Effect.catchDefect(() => Effect.succeed(withheld("invalid"))));
 
@@ -296,7 +309,7 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
       if (body.state !== "held") return withheld(body.state);
       const text = yield* outline.ofBody(body.text, type);
       if (text === undefined) return withheld("unsupported");
-      const shown: ObservedBody = Buffer.byteLength(text) > bodyLimits.retained ? withheld("overLimit") : { state: "outline", text: marked(text) };
+      const shown: ObservedBody = Buffer.byteLength(text) > bodyLimits.decoded ? withheld("overLimit") : { state: "outline", text: marked(text) };
       return shown;
     });
 
@@ -315,5 +328,8 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
       };
     }).pipe(Effect.catchDefect(() => Effect.succeed(bareOf(hop, evidence))));
 
-  return { request, outlined, cookie };
+  const message = (carried: Message, isOutline: boolean): Effect.Effect<MessageObservation, CustodianUnavailable> =>
+    Effect.map(isOutline ? outlineOf(carried.content, undefined) : bodyOf(carried.content, undefined, false), (body) => messageOf(carried, body)).pipe(Effect.catchDefect(() => Effect.succeed(bareMessage(carried))));
+
+  return { request, outlined, cookie, message };
 };

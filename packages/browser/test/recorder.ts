@@ -612,7 +612,7 @@ describe("a recording in Chrome", () => {
         yield* page.evaluate(`globalThis.left = new Set(); globalThis.kept = []; globalThis.count = 0; void (globalThis.more = setInterval(() => { if (left.size >= 4) return; const number = (count += 1); left.add(number); ${starts.replace("OTHER", other)} }, ${gap}))`);
         const pause = (round: number) => Effect.sleep(Duration.millis((round % 8) * 5));
         for (let round = 0; round < rounds || (round < 5 * rounds && (yield* page.evaluate(`count <= 10`)) === true); round += 1) {
-          if (round % 3 === 0) yield* Effect.scoped(Effect.andThen(record<never>({ generation: browser, target: page.targetId, navigates: false, typed: [], required: [], custodians: Effect.succeed([]), marks: makeMarks("s"), sink: { request: () => Effect.void, cookie: () => Effect.void, observed: () => Effect.void, stopped: Effect.never } }), pause(round)));
+          if (round % 3 === 0) yield* Effect.scoped(Effect.andThen(record<never>({ generation: browser, target: page.targetId, navigates: false, typed: [], required: [], custodians: Effect.succeed([]), marks: makeMarks("s"), sink: { request: () => Effect.void, cookie: () => Effect.void, message: () => Effect.void, observed: () => Effect.void, stopped: Effect.never } }), pause(round)));
           else yield* recording(browser, page, {}, pause(round));
         }
         yield* page.evaluate(`clearInterval(more); new Promise((resolve) => { const since = Date.now(); const look = setInterval(() => { if (left.size > 0 && Date.now() - since < 10_000) return; clearInterval(look); resolve(); }, 50); })`);
