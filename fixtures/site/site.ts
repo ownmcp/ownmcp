@@ -40,7 +40,7 @@ import {
 } from "./state.ts";
 import { openStream } from "./stream.ts";
 import { lacksVersion, mixedId, siteVersion, strictType, versionHeader } from "./strict.ts";
-import { askedTooOften, lateSignIn, morePosts, movingButton, newTabLink, postList } from "./unsteady.ts";
+import { askedTooOften, lateSignIn, morePosts, movingButton, newTabLink, postList, signInElsewhere } from "./unsteady.ts";
 
 export type { FeedEvent, Gap, LiveConnection, LiveRoute, NewEvent, Place } from "./feed.ts";
 export { botTokens, gatewayEvent } from "./gateway.ts";
@@ -267,12 +267,14 @@ const connectFinish = (state: State) =>
     withSetCookies(document("Signed in", `<script>opener.postMessage("signed-in", location.origin); close();</script>`), [`${sessionCookie}=${id}; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax`]),
   );
 
+const ownPath = (to: string | null) => (to !== null && /^\/(?!\/)[\w/?=&-]*$/u.test(to) ? to : undefined);
+
 const loginFinish = (state: State, csrf: CsrfOptions, { searchParams }: URL) =>
   Effect.gen(function* () {
     const account = searchParams.get("account") === "b" ? "b" : "a";
     const { id, session } = yield* state.signIn(account);
     const lasting = searchParams.has("lasting") ? "; Max-Age=3600" : "";
-    const page = searchParams.has("popup") ? document("Signed in", `<script>opener.location.href = "/home"; close();</script>`) : HttpServerResponse.redirect("/home", { status: 302 });
+    const page = searchParams.has("popup") ? document("Signed in", `<script>opener.location.href = "/home"; close();</script>`) : HttpServerResponse.redirect(ownPath(searchParams.get("to")) ?? "/home", { status: 302 });
     return withSetCookies(page, [`${sessionCookie}=${id}; Path=/; HttpOnly; SameSite=Lax${lasting}`, csrfSetCookie(csrf, session.csrf)]);
   });
 
@@ -653,7 +655,7 @@ const routes = (state: State, csrf: CsrfOptions, strict: boolean, secondOrigin: 
     HttpRouter.route("GET", "/strict", counted(state, "page", () => Effect.succeed(strictPage))),
     HttpRouter.route("*", "/stalled/:name", counted(state, "stalled", (request) => stalled(state, request))),
     HttpRouter.route("GET", "/unsteady/button", counted(state, "page", () => Effect.succeed(document("Moving button", movingButton)))),
-    HttpRouter.route("GET", "/unsteady/sign-in", counted(state, "page", (request) => Effect.map(state.session(request.cookies[sessionCookie]), (session) => document("Late sign-in", lateSignIn(stepIn(request), Option.isSome(session)))))),
+    HttpRouter.route("GET", "/unsteady/sign-in", counted(state, "page", (request) => Effect.map(state.session(request.cookies[sessionCookie]), (session) => document("Late sign-in", lateSignIn(stepIn(request), Option.isSome(session), located(request).searchParams.get("at") === "second" ? secondOrigin : undefined))))),
     HttpRouter.route("GET", "/unsteady/new-tab", counted(state, "page", () => Effect.succeed(document("New tab", newTabLink)))),
     HttpRouter.route("GET", "/unsteady/posts", counted(state, "page", () => postsPage(state))),
     HttpRouter.route("GET", "/unsteady/posts/more", counted(state, "limited", (request) => morePostsFrom(state, count(located(request).searchParams.get("from"), 0, 1000)))),
@@ -684,9 +686,13 @@ const framed = (request: HttpServerRequest.HttpServerRequest) => {
   return /^http:\/\/127\.0\.0\.1:\d+\/$/.test(source) ? document("Frame", `<iframe src="${source}"></iframe>`) : failure(404, "not-found");
 };
 
+const signInFor = (request: HttpServerRequest.HttpServerRequest) =>
+  /^https?:\/\/127\.0\.0\.1:\d+\/login\/finish\?/u.test(located(request).searchParams.get("back") ?? "") ? document("Sign in", signInElsewhere) : failure(404, "not-found");
+
 const secondOriginRoutes = (state: State) =>
   HttpRouter.addAll([
     HttpRouter.route("GET", "/frame", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), framed(request))),
+    HttpRouter.route("GET", "/unsteady/sign-in", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), signInFor(request))),
     HttpRouter.route("*", "/stalled/:name", (request) => Effect.andThen(state.secondOriginRequest(located(request).pathname), stalled(state, request))),
     HttpRouter.route("GET", "/obeying", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), obeyingPage)),
     HttpRouter.route("*", "/*", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), HttpServerResponse.text("second origin"))),
