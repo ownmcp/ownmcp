@@ -90,3 +90,5 @@ document.querySelector("#more").addEventListener("click", async () => {
   for (const post of posts) list.append(Object.assign(document.createElement("li"), { textContent: post }));
 });
 </script>`;
+
+export const newTabLink = `<a id="open" href="/next" target="_blank">Open the next page in a new tab</a>`;
