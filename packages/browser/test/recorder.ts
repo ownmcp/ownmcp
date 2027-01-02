@@ -25,6 +25,7 @@ const recording = <A>(browser: Generation, page: Pick<Page, "targetId">, options
         target: page.targetId,
         navigates: false,
         typed: [],
+        types: true,
         required: ["accounts"],
         custodians: Effect.succeed([memoryCustodian("accounts", [])]),
         marks: makeMarks("s"),
@@ -197,7 +198,7 @@ describe("a recording in Chrome", () => {
       }),
     );
     for (let length = 3; length <= typed.length; length += 1) for (const written of [typed.slice(0, length), encodeURIComponent(typed.slice(0, length)), typed.slice(0, length).replaceAll(" ", "+")]) expect(stored).not.toContain(written);
-    expect(paths.toSorted()).toEqual(["/typing/form", "/typing/json", "/typing/path/[typed]", "/typing/query?lang=en&q=[typed]"]);
+    expect(paths.toSorted()).toEqual(["/typing/form", "/typing/json", "/typing/path/[typed:1]", "/typing/query?lang=en&q=[typed:1]"]);
     expect(states).toEqual(new Set(["absent", "complete"]));
   });
 

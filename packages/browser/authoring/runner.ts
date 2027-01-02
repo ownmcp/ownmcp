@@ -12,7 +12,7 @@ import { makeRedacted, structureOf } from "./snapshot.ts";
 
 export type { Tab } from "./binding.ts";
 
-export type NamedAction = { readonly kind: "navigate"; readonly address: RedactedText } | { readonly kind: "type"; readonly role: RedactedText } | { readonly kind: "click" | "press" | "wait" | "snapshot"; readonly target: RedactedJson };
+export type NamedAction = { readonly kind: "navigate"; readonly address: RedactedText } | { readonly kind: "type"; readonly role: RedactedText; readonly number: number } | { readonly kind: "click" | "press" | "wait" | "snapshot"; readonly target: RedactedJson };
 
 export interface Loss {
   readonly cause: "closed" | "unreadable" | "diskFull";
@@ -242,6 +242,7 @@ const commandOf = ({ after: _, ...command }: ChangingInput): AuthorAction["comma
 
 const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
   const { chain, session, tab, offered, toolOf, invalidates, allows, standing, open, required, custodians, marks, isSessionOpen } = options;
+  const typed: Array<string> = [];
 
   const allowed = (action: AuthorInput["action"]) => Effect.flatMap(allows(action), (isAllowed) => (isAllowed ? Effect.void : refuse({ _tag: "GrantDenied" })));
 
@@ -249,6 +250,8 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
 
   const recording = (input: AuthorInput, bound: Bound, restore: Restore) =>
     Effect.gen(function* () {
+      if (input.action === "type") typed.push(input.text);
+      const number = typed.length;
       const opened = yield* Effect.mapError(open({ purpose: input.after === undefined ? "observation" : "externalMutation", source: "ownChrome" }), ({ cause }) => captureUnavailable(cause));
       const isOpen = Effect.raceFirst(Effect.andThen(opened.stopped, Effect.fail(captureUnavailable("locked"))), Effect.yieldNow);
 
@@ -260,7 +263,8 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
         generation: tab.generation,
         target: tab.target,
         navigates: input.action === "navigate",
-        typed: input.action === "type" ? [input.text] : [],
+        typed: [...typed],
+        types: input.action === "type",
         required,
         custodians,
         marks,
@@ -291,7 +295,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
 
       const names = (action: NamedAction) => Effect.mapError(opened.action(action), ({ cause }) => lostBefore(cause));
 
-      return { id: opened.id, bound, isOpen, begins, navigates: (to: { readonly loader: string; readonly address: string }) => void (navigation = to), prepared, names, stops };
+      return { id: opened.id, bound, isOpen, begins, navigates: (to: { readonly loader: string; readonly address: string }) => void (navigation = to), prepared, names, stops, number };
     });
 
   type Live = Effect.Success<ReturnType<typeof recording>>;
@@ -319,7 +323,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           const { role, isEditable, isPassword } = yield* reached(fieldOf(world));
           if (isPassword) return yield* Effect.fail(password);
           if (!isEditable) return yield* Effect.fail(missing);
-          yield* live.names({ kind: "type", role: yield* redacted.text(role) });
+          yield* live.names({ kind: "type", role: yield* redacted.text(role), number: live.number });
           return (handoff: Handoff) => type(handoff, input.text);
         }
         case "press":

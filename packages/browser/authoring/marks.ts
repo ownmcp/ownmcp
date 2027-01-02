@@ -41,7 +41,7 @@ const floor = 8;
 
 const longest = 4096;
 
-const own = /^\[(?:(?:redacted|value):[a-z]+(?::[a-z]+)?(?::\d+)*|typed|protected)\]$/u;
+const own = /^\[(?:(?:redacted|value):[a-z]+(?::[a-z]+)?(?::\d+)*|typed(?::\d+)?|protected)\]$/u;
 
 const readOf = (written: string) => {
   const read = decodings(written) ?? [];

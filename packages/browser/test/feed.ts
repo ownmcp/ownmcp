@@ -75,9 +75,10 @@ export interface Jar {
   readonly sets?: ReadonlyArray<string>;
   readonly refused?: ReadonlyArray<readonly [line: string, reason: string]>;
   readonly withheld?: ReadonlyArray<readonly [name: string, value: string, reason: string]>;
+  readonly sends?: ReadonlyArray<readonly [name: string, value: string]>;
 }
 
-export const withCookies = (id: string, { session = tab.session, sets = [], refused = [], withheld }: Jar): Event =>
+export const withCookies = (id: string, { session = tab.session, sets = [], refused = [], sends, withheld = sends?.map(([name, value]) => [name, value, ""] as const) }: Jar): Event =>
   withheld === undefined
     ? { method: "Network.responseReceivedExtraInfo", params: { requestId: id, headers: { "set-cookie": [...sets, ...refused.map(([line]) => line)].join("\n") }, blockedCookies: refused.map(([cookieLine, reason]) => ({ cookieLine, blockedReasons: [reason] })) }, sessionId: session }
     : { method: "Network.requestWillBeSentExtraInfo", params: { requestId: id, headers: {}, associatedCookies: withheld.map(([name, value, reason]) => ({ cookie: { name, value, domain: "shop.example", path: "/", expires: -1 }, blockedReasons: reason === "" ? [] : [reason] })) }, sessionId: session };
@@ -194,6 +195,7 @@ export const recordingOn = <A>(feed: Feed, { action: _, holds = [], ...options }
         target: tab.target,
         navigates: false,
         typed: [],
+        types: true,
         required: ["accounts"],
         marks: makeMarks("s"),
         custodians: Effect.succeed([memoryCustodian("accounts", holds.map((value) => ({ value, identified: true })))]),

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
 import type { Event } from "../supervisor.ts";
 import { expiryOf, serverTimeOf } from "./expiry.ts";
+import { type CookieSent, formsOf } from "./header-values.ts";
 import { HeaderFields } from "./headers.ts";
 import { issuing } from "./names.ts";
 import type { Room } from "./room.ts";
@@ -32,6 +33,8 @@ export interface CookieSeen extends CookieTold {
 export interface Cookies {
   readonly see: (event: Event, now: number) => void;
   readonly list: () => ReadonlyArray<CookieSeen>;
+  readonly sentWith: (asking: Asking) => ReadonlyArray<CookieSent>;
+  readonly values: () => ReadonlySet<string> | undefined;
   readonly dropped: () => number;
   readonly stop: () => void;
 }
@@ -54,6 +57,7 @@ interface Chain {
   readonly request: string;
   readonly steps: Array<Step>;
   readonly asked: Array<ReadonlyArray<CookieTold>>;
+  readonly sent: Array<ReadonlyArray<CookieSent>>;
   readonly answered: Array<ReadonlyArray<CookieTold>>;
 }
 
@@ -95,22 +99,43 @@ export const makeCookies = (room: Room, learn: (name: string, value: string) => 
   const chains = new Map<string, Chain>();
   const withheld = new Set<string>();
   const learnt = new Map<string, boolean>();
-  let [dropped, isStopped] = [0, false];
+  const jar = new Map<string, CookieSent>();
+  const values = new Set<string>();
+  let [dropped, isStopped, isWhole] = [0, false, true];
 
   const chainOf = (event: Event, request: string) => {
     const session = event.sessionId ?? "";
     const key = `${session}/${request}`;
-    const chain = chains.get(key) ?? { session, request, steps: [], asked: [], answered: [] };
+    const chain = chains.get(key) ?? { session, request, steps: [], asked: [], sent: [], answered: [] };
     chains.set(key, chain);
     return chain;
   };
 
-  const noted = ({ name, value }: Pick<CookieTold, "name" | "value">) => {
+  const noted = ({ name, value }: CookieSent) => {
     const isNamed = issuing.test(name);
     const before = learnt.get(value);
-    if (before === true || before === isNamed) return;
+    if (before === true || before === isNamed) return true;
     learn(name, value);
-    if (before !== undefined || room.take(value.length)) learnt.set(value, isNamed);
+    const forms = before === undefined ? formsOf(value) : [];
+    if (!room.take(forms.reduce((size, form) => size + form.length, 0))) isWhole = false;
+    else {
+      learnt.set(value, isNamed);
+      for (const form of forms) values.add(form);
+    }
+    return learnt.has(value);
+  };
+
+  const shared = ({ name, value }: CookieSent): ReadonlyArray<CookieSent> => {
+    const key = JSON.stringify([name, value]);
+    const before = jar.get(key);
+    if (before !== undefined) return [before];
+    if (!room.take(key.length)) {
+      isWhole = false;
+      return [];
+    }
+    const cookie = { name, value };
+    jar.set(key, cookie);
+    return [cookie];
   };
 
   const held = (told: ReadonlyArray<CookieTold>, more = 0): ReadonlyArray<CookieTold> => {
@@ -137,14 +162,15 @@ export const makeCookies = (room: Room, learn: (name: string, value: string) => 
   const asked = (event: Event, now: number) => {
     const sent = Option.getOrUndefined(Sent(event.params));
     if (sent === undefined) return;
-    for (const { cookie } of sent.associatedCookies ?? []) noted(cookie);
     const told = (sent.associatedCookies ?? [])
       .filter(({ blockedReasons }) => blockedReasons.some((reason) => !elsewhere.has(reason)))
       .map(({ cookie: { expires = -1, ...cookie }, blockedReasons }): CookieTold => ({ at: now, change: "withheld", ...cookie, ...(expires < 0 ? {} : { expires: expires * 1000 }), reasons: blockedReasons }))
       .filter((one) => !withheld.has(sameness(one)));
     const kept = held(told, told.length * samenessSize);
     for (const one of kept) withheld.add(sameness(one));
-    chainOf(event, sent.requestId).asked.push(kept);
+    const chain = chainOf(event, sent.requestId);
+    chain.asked.push(kept);
+    chain.sent.push((sent.associatedCookies ?? []).flatMap(({ cookie, blockedReasons }) => (noted(cookie) && blockedReasons.length === 0 ? shared(cookie) : [])));
   };
 
   const answered = (event: Event, now: number) => {
@@ -180,20 +206,35 @@ export const makeCookies = (room: Room, learn: (name: string, value: string) => 
     }
   };
 
-  const cookiesIn = ({ session, request, steps, asked: before, answered: after }: Chain): ReadonlyArray<CookieSeen> => {
-    const told = steps.flatMap(({ isTold }, occurrence) => (isTold ? [{ session, request, occurrence }] : []));
-    return [before, after].flatMap((messages) => messages.flatMap((found, index) => found.map((one): CookieSeen => ({ asking: told[index], ...one }))));
+  const toldIn = ({ steps }: Chain) => steps.flatMap(({ isTold }, occurrence) => (isTold ? [occurrence] : []));
+
+  const cookiesIn = (chain: Chain): ReadonlyArray<CookieSeen> => {
+    const { session, request } = chain;
+    const told = toldIn(chain);
+    return [chain.asked, chain.answered].flatMap((messages) =>
+      messages.flatMap((found, index) => {
+        const occurrence = told[index];
+        return found.map((one): CookieSeen => ({ asking: occurrence === undefined ? undefined : { session, request, occurrence }, ...one }));
+      }),
+    );
   };
 
   return {
     see,
     list: () => [...chains.values()].flatMap(cookiesIn),
+    sentWith: ({ session, request, occurrence }) => {
+      const chain = chains.get(`${session}/${request}`);
+      return (isWhole ? chain?.sent[toldIn(chain).indexOf(occurrence)] : undefined) ?? [];
+    },
+    values: () => (isWhole ? values : undefined),
     dropped: () => dropped,
     stop: () => {
       isStopped = true;
       chains.clear();
       withheld.clear();
       learnt.clear();
+      jar.clear();
+      values.clear();
     },
   };
 };

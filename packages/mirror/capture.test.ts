@@ -468,7 +468,7 @@ test("a capture gives back its requests, its actions and the state of each body"
       Effect.gen(function* () {
         const recording = yield* captures.open(account);
         yield* recording.action({ kind: "navigate", address: redacted("https://shop.example:8443/") });
-        yield* recording.action({ kind: "type", role: redacted("searchbox") });
+        yield* recording.action({ kind: "type", role: redacted("searchbox"), number: 2 });
         yield* recording.action({ kind: "click", target: json({ role: "button" }) });
         yield* recording.request(request({ sent: body(3), received: { state: "unavailable" } }));
         const [open] = yield* captures.list(account);
@@ -481,7 +481,7 @@ test("a capture gives back its requests, its actions and the state of each body"
   expect(seen.after).toBe("closed");
   expect(seen.entries?.map(({ at: _at, ...entry }) => entry)).toEqual([
     { kind: "navigate", detail: { address: "https://shop.example:8443/" } },
-    { kind: "type", detail: { role: "searchbox", text: "[typed]" } },
+    { kind: "type", detail: { role: "searchbox", text: "[typed:2]" } },
     { kind: "click", detail: { role: "button" } },
     { kind: "request", detail: { reference: 1, evidence: "unlinked", method: "GET", address: "https://shop.example:8443/items", status: 200, headers: { accept: "application/json" } }, sent: { state: "complete", text: "xxx" }, received: { state: "unavailable" } },
   ]);
@@ -695,7 +695,7 @@ test("the content of a capture is redacted text alone", () => {
     readonly method: Takes<string, RecordedRequest["method"]>;
     readonly headers: Takes<{ readonly accept: string }, RecordedRequest["headers"]>;
     readonly body: Takes<{ readonly state: "complete"; readonly text: string }, RecordedRequest["received"]>;
-    readonly typed: Takes<{ readonly kind: "type"; readonly role: RedactedText; readonly text: RedactedText }, Required<Extract<RecordedAction, { readonly kind: "type" }>> & { readonly text: never }>;
+    readonly typed: Takes<{ readonly kind: "type"; readonly role: RedactedText; readonly number: number; readonly text: RedactedText }, Required<Extract<RecordedAction, { readonly kind: "type" }>> & { readonly text: never }>;
     readonly target: Takes<{ readonly kind: "click"; readonly target: string }, RecordedAction>;
   } = { address: false, method: false, headers: false, body: false, typed: false, target: false };
   expect(Object.values(raw)).not.toContain(true);

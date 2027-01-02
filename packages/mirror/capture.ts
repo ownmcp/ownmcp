@@ -63,7 +63,7 @@ const CookieChange = Schema.Literals(["set", "deleted", "refused", "withheld"]);
 
 export type RecordedAction =
   | { readonly kind: "navigate"; readonly address: RedactedText }
-  | { readonly kind: "type"; readonly role: RedactedText }
+  | { readonly kind: "type"; readonly role: RedactedText; readonly number: number }
   | { readonly kind: "click" | "press" | "wait" | "snapshot"; readonly target: RedactedJson };
 
 const RecordedSource = Schema.Literals(["ownChrome"]);
@@ -185,11 +185,9 @@ const nameOf = (row: CaptureRow) => `${accountOf(row)}/${row.generation}`;
 
 const ownerOf = ({ id, site }: CaptureRow): CaptureOwner => (site === null ? { _tag: "Account", account: id } : { _tag: "Site", site });
 
-const typed = "[typed]";
-
 const actionDetail = (action: RecordedAction) => {
   if (action.kind === "navigate") return JSON.stringify({ address: action.address });
-  return action.kind === "type" ? JSON.stringify({ role: action.role, text: typed }) : serialized(action.target);
+  return action.kind === "type" ? JSON.stringify({ role: action.role, text: `[typed:${action.number}]` }) : serialized(action.target);
 };
 
 const sizeOf = (text: string) => Buffer.byteLength(text);

@@ -2048,7 +2048,7 @@ describe("the text of a page", () => {
     console.error("console line");
     for (const spy of spies) spy.mockRestore();
     const [said, logged, stored] = [JSON.stringify(seen.answers), lines.join("\n"), JSON.stringify(seen.kept)];
-    expect([seen.looked.structure?.elements.map(({ role }) => role), said.includes("Shop"), logged.includes("control line"), logged.includes("console line"), stored.includes("textbox"), stored.includes("/suggest?q=[typed]")]).toEqual([["RootWebArea", "button", "textbox"], true, true, true, true, true]);
+    expect([seen.looked.structure?.elements.map(({ role }) => role), said.includes("Shop"), logged.includes("control line"), logged.includes("console line"), stored.includes("textbox"), stored.includes("/suggest?q=[typed:1]")]).toEqual([["RootWebArea", "button", "textbox"], true, true, true, true, true]);
     for (const marker of [secret, typed]) expect([said.includes(marker), logged.includes(marker), stored.includes(marker)]).toEqual([false, false, false]);
     expect([said.includes("address-marker"), logged.includes("address-marker")]).toEqual([false, false]);
   });

@@ -5,6 +5,8 @@ export const typedMark = "[typed]";
 
 const beginning = 3;
 
+export const laterFrom = 3;
+
 const inside = 16;
 
 const fieldName = /^[\w$-]{1,15}$/u;
@@ -89,10 +91,34 @@ export interface Typed {
   readonly inJson: (node: Node) => Node;
 }
 
-export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>): Typed => {
+interface Turn {
+  readonly text: string;
+  readonly number: number;
+}
+
+const turnsOf = (texts: ReadonlyArray<string>): ReadonlyArray<Turn> => texts.map((text, index) => ({ text, number: index + 1 }));
+
+const numbersOf = (turns: ReadonlyArray<Turn>) => {
+  const shown = turns.flatMap(({ text, number }) => asShown([text, ...linesOf(text), text.trim()]).map((one) => ({ text: one, number })));
+  const spelled = shown.flatMap(({ text, number }) => spellings(text).map((one) => ({ text: one, number })));
+  const known = new Map<string, number>();
+  const look = (text: string) => [...shown, ...spelled].find((turn) => turn.text === text)?.number ?? [...shown, ...spelled].find((turn) => turn.text.startsWith(text))?.number ?? 1;
+  return (text: string) => {
+    const number = known.get(text) ?? look(text);
+    known.set(text, number);
+    return number;
+  };
+};
+
+export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>, current: number | undefined): Typed => {
   const groups = given.map((group) => group.map(spaced));
-  const texts = asShown(groups.flat().flatMap(linesOf));
-  const joined = groups.filter(({ length }) => length > 1).flatMap((group) => [group, group.map((text) => text.trim())].flatMap((turns, index) => suffixesOf(turns, index === 0 ? "" : " ")));
+  const isKept = ({ text, number }: Turn) => number === current || text.trim().length >= laterFrom;
+  const alone = groups.flatMap((group) => turnsOf(group).filter(isKept));
+  const texts = asShown(alone.flatMap(({ text }) => linesOf(text)));
+  const inARow = groups.filter(({ length }) => length > 1).flatMap((group) => [group, group.map((text) => text.trim())].flatMap((turns, index) => turnsOf(suffixesOf(turns, index === 0 ? "" : " ")).filter((turn) => current !== undefined || isKept(turn))));
+  const joined = inARow.map(({ text }) => text);
+  const numberOf = numbersOf([...alone, ...inARow]);
+  const markOf = (text: string) => `[typed:${numberOf(text)}]`;
   const plain = new Set(asShown([...texts, ...texts.map((text) => text.trim()), ...joined]));
   const values = [...new Set(asShown([...texts, ...groups.flatMap((group) => [group.join(""), group.map((text) => text.trim()).join(" ")])]).flatMap(spellings))];
   const longestAt = longestIn([...plain]);
@@ -112,7 +138,7 @@ export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>): Typed =>
     return length >= beginning ? [length] : [];
   };
 
-  const marksIn = ({ text: written, original }: Decoded): ReadonlyArray<Range> => {
+  const marksIn = ({ text: written, original }: Decoded): ReadonlyArray<Range & { readonly mark: string }> => {
     const text = spaced(written);
     const found: Array<Range> = [];
     for (const { 0: opening, index } of text.matchAll(start)) {
@@ -120,18 +146,18 @@ export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>): Typed =>
       for (const length of [...beginningAt(text, at), ...wholeAt(text, at).filter((whole) => endsAt(text, at + whole))]) found.push({ start: at, end: at + length });
     }
     found.push(...long(text));
-    return found.map(original);
+    return found.map((range) => ({ ...original(range), mark: markOf(text.slice(range.start, range.end)) }));
   };
 
   const inText = (text: string): string | undefined => {
-    if (texts.length === 0) return text;
-    if (isValue(spaced(text))) return typedMark;
+    if (plain.size === 0) return text;
+    if (isValue(spaced(text))) return markOf(spaced(text));
     const read = decodings(text);
     if (read === undefined) return undefined;
     const copies: Array<string> = [];
     let at = 0;
     for (const mark of read.flatMap(marksIn).toSorted((left, right) => left.start - right.start || right.end - left.end)) {
-      if (mark.start >= at) copies.push(text.slice(at, mark.start), typedMark);
+      if (mark.start >= at) copies.push(text.slice(at, mark.start), mark.mark);
       at = Math.max(at, mark.end);
     }
     return copies.join("") + text.slice(at);
@@ -148,7 +174,7 @@ export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>): Typed =>
 
   const inNode = (node: Node, depth: number): Node => {
     if (typeof node === "string") return inLeaf(node, depth);
-    if (node instanceof NumberText) return isValue(node.source) ? typedMark : node;
+    if (node instanceof NumberText) return isValue(node.source) ? markOf(node.source) : node;
     if (node === null || typeof node === "boolean") return node;
     if (isList(node)) {
       const items = node.map((item) => inNode(item, depth));
@@ -165,5 +191,5 @@ export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>): Typed =>
     return copies.every(([name, copy], index) => name === entries[index]?.[0] && copy === entries[index][1]) ? node : Object.fromEntries(copies);
   };
 
-  return { inText, inJson: (node) => (texts.length === 0 ? node : inNode(node, 0)) };
+  return { inText, inJson: (node) => (plain.size === 0 ? node : inNode(node, 0)) };
 };
