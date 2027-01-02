@@ -241,8 +241,9 @@ export const SettingsNoDeps = Html.component({
           h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children(text),
         ),
         Switch(h, {
-          props: { checked: model.kept?.[setting] ?? false, disabled: model.kept === null || model.changing.includes(setting) || model.current?.phase !== "running" },
+          props: { checked: model.kept?.[setting] ?? false, disabled: model.kept === null || model.current?.phase !== "running", readOnly: model.changing.includes(setting) },
           onToggle: ({ checked }) => SettingsMessage.Toggled({ setting, on: checked }),
+          class: "data-readonly:cursor-not-allowed data-readonly:opacity-50",
         }).attr("id", setting),
       );
     return h.div.class("contents").children(
@@ -256,7 +257,7 @@ export const SettingsNoDeps = Html.component({
                   h.p.class("truncate text-sm leading-5 font-medium").children(recovery.title),
                   h.p.class("text-muted-foreground truncate text-xs leading-4").children(recovery.sentence),
                 ),
-                Button(h, { size: "sm", props: { disabled: recovery.action !== "ready" }, onPress: SettingsMessage.ClickedRestart({ episode }) })
+                Button(h, { size: "sm", props: { disabled: recovery.action !== "ready", focusableWhenDisabled: true }, onPress: SettingsMessage.ClickedRestart({ episode }) })
                   .attr("data-test", "restart-engine")
                   .children(Icon(h, RotateCwIcon), "Restart engine"),
               )
