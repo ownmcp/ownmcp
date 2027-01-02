@@ -5,6 +5,8 @@ import { compiled, engineEntry, executable } from "../../build.ts";
 import { type Package, withoutLibrary } from "../../test/bridge/library.ts";
 import { appOf, linesOf, outcomeOf, packagesAbsent, placeAt, placeOf, tried, withVariables, workerProgram } from "../../test/bridge/worker.ts";
 import { isolatedEnvironment, run, scratch } from "../../test/harness.ts";
+import { listVersions } from "../../../../release/public-suffixes.ts";
+import { publicSuffixList } from "./public-suffix-list.ts";
 import { workerMode } from "./wire.ts";
 
 const absent = "ownmcp-absent-package";
@@ -74,6 +76,11 @@ module.exports = () => ["ws", "undici", "stray"].map((name) => tried(() => requi
   test("requires no package for a bridge without a library", async () => {
     const { worker, told } = placeAt(scratch("worker"), withoutLibrary, { program: { executable: binaries.worker, args: [workerMode, JSON.stringify({ bridge: "own" })] } });
     expect({ outcome: await outcomeOf(worker), told: told() }).toEqual({ outcome: "ready", told: packagesAbsent });
+  }, 60_000);
+
+  test("has the day of its Public Suffix List as a text that the release check reads", async () => {
+    const found = Buffer.from(await Bun.file(binaries.engine).arrayBuffer()).toString("latin1").match(listVersions);
+    expect([...new Set(found)]).toEqual([publicSuffixList.match(listVersions)?.[0] ?? "no list"]);
   }, 60_000);
 
   test("is a mode of the engine that its help leaves out, and it refuses a bridge that the engine lacks", async () => {
