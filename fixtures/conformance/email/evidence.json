@@ -33,10 +33,10 @@
       "id": "e-mail-one-recipient-refused",
       "suite": "cases.json",
       "case": "one-recipient-refused",
-      "caseSha256": "5fd94f2c64e27a9ad12974bf6e6a27769628b651ddeb3d0204ca2ec6ffd07342",
+      "caseSha256": "9a516fdc895a10c412ac64cbf8ad2b7d52844f3ed05bcab2e022a41c944c634a",
       "expectation": {
         "basis": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
-        "sha256": "390b0ebd089fe1c78d604af7deaf7286a2bce5c903153f2222ed656ce04cd1d3"
+        "sha256": "1d62927b74a0f1be5a66445ac6a8cd068b8ebd0b0b89511ca9167fe2bc257bd5"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",
@@ -60,10 +60,10 @@
       "id": "e-mail-accepted-and-not-delivered",
       "suite": "cases.json",
       "case": "accepted-and-not-delivered",
-      "caseSha256": "e19bd5ce4a36549710559d3bbc9afcda241fca36ca850ee5aa0abb01918380f8",
+      "caseSha256": "80de645d10edef6cbf5e6573b53bfcc46643ee9a72a82e818d2c38f3fdc3f911",
       "expectation": {
         "basis": "`Submitted` says that the provider took the write. Later facts are events",
-        "sha256": "088ecbcb02390672f053b91bf88cb1ed9e53115c5d94b35537ef1a5bc7b6a6c3"
+        "sha256": "86874387def1378dc3930d62210fcac40037a4cb0f7bc208b72e4fa501b7a1fb"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",

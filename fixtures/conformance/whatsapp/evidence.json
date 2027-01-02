@@ -357,10 +357,10 @@
       "id": "whatsapp-receipts-per-recipient",
       "suite": "cases.json",
       "case": "receipts-per-recipient",
-      "caseSha256": "52dd64b249ef378e2900f4657b0626086c863b1cfef41e2280a5fac0b2a7f796",
+      "caseSha256": "0db4c15e39bb1bf38814684e5a9b634ab097c25d6075138a8fa2980e3394d154",
       "expectation": {
         "basis": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
-        "sha256": "039ff3701edc9651d69abd10e5c7a65e40829de5ba101543e7b3325c6d82e051"
+        "sha256": "17c8d32e17d794aa223375f888816d2ba52534a4356e8c30f862c35b4316d623"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",

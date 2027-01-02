@@ -33,10 +33,10 @@
       "id": "signal-message-known-by-author-and-time",
       "suite": "cases.json",
       "case": "message-known-by-author-and-time",
-      "caseSha256": "c642c7e2ae392d5070e66c5045bc2a3aa20b51264e22f695adf2879c29f51e1d",
+      "caseSha256": "a7a04679a9383c40388f48ffa27bdb78da826a843c543d30d6303203e1606b3f",
       "expectation": {
         "basis": "A bridge links a message to a write by an id, never by equal text, author or time.",
-        "sha256": "c9d0cd82099c37af6c3ada15ee0ec6797ff4cb6a035a059eecc0a26a11c1657d"
+        "sha256": "7b72b4cddc29c397c75fb1df3b4139034552ae33b01bd774f2027df7a390f9d0"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",
@@ -60,10 +60,10 @@
       "id": "signal-state-for-each-recipient",
       "suite": "cases.json",
       "case": "state-for-each-recipient",
-      "caseSha256": "07e7d50169677ada4a1670facddf2654c06037f0648fc3fdff30bd4c8d99fc76",
+      "caseSha256": "a46b807e607ecd21254593c3b65bd7ca2ba3323c8db9701bc7b0dacb50806400",
       "expectation": {
         "basis": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
-        "sha256": "bbfd1244904a45f8a4649fb07437390a72d8942cf9e1e3f6b003691ec996a035"
+        "sha256": "e9ee64f8ab20a3ed22052957b8e0fc8c67e899110346dd68f0d102f32e66b9d2"
       },
       "integrationRevision": "bridge-sdk draft",
       "transformationRevision": "written by hand",

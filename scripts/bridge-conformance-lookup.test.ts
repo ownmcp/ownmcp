@@ -28,7 +28,7 @@ const failing = (name: string, ...problems: ReadonlyArray<string>) => ({ lines: 
 
 const right = { lines: [], failures: 0 };
 
-const addressed = (id: string, minute: string) => JSON.stringify({ id, thread: { platform: "invented", account: "account-1", id: "chat-1" }, timestamp: `2026-12-01T10:${minute}:00.000Z` });
+const addressed = (id: string, minute: string) => JSON.stringify({ id, thread: { platform: "invented", account: "account-1", id: "chat-1" }, timestamp: `2026-12-01T10:${minute}:00.000Z`, authorId: "person-1", contentState: "normal" });
 
 const nullBeforeReady = `a post whose answer was lost, right after the next connect: findPost answered null, and only a failure or ${addressed("message-5", "20")} is right`;
 

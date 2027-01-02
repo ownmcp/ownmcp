@@ -427,6 +427,8 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
         };
       });
 
+    const postedOf = (id: string, thread: ThreadAddress, timestamp: Posted["timestamp"]): Posted => ({ id: MessageId.make(id), thread, timestamp, authorId: PersonId.make(person), contentState: "normal" });
+
     const write = (path: string, id: WriteRequestId, thread: ThreadAddress, body: Schema.JsonObject): Effect.Effect<WriteOutcome> =>
       Effect.suspend(() => {
         let mayHaveLeft = false;
@@ -441,14 +443,14 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
           if (reason?._tag === "InvalidResponse") return { _tag: "Unknown", request: id } as const;
           if (reason !== undefined) return { _tag: "Rejected", request: id, reason } as const;
           const accepted = Schema.decodeUnknownSync(Accepted)(yield* Effect.tryPromise((): Promise<unknown> => response.json()));
-          if (accepted.id !== undefined && accepted.at !== undefined) yield* report({ _tag: "PostLinked", request: id, posted: { id: MessageId.make(accepted.id), thread, timestamp: instant(accepted.at) } });
+          if (accepted.id !== undefined && accepted.at !== undefined) yield* report({ _tag: "PostLinked", request: id, posted: postedOf(accepted.id, thread, instant(accepted.at)) });
           return { _tag: "Submitted", request: id, ...(accepted.reference === undefined ? {} : { reference: accepted.reference }) } as const;
         });
         return whileOpen(notSent, answered).pipe(Effect.catchCause(() => Effect.succeed(mayHaveLeft ? ({ _tag: "Unknown", request: id } as const) : ({ _tag: "Rejected", request: id, reason: notSent() } as const))));
       });
 
     const findPost = (id: WriteRequestId): Effect.Effect<Posted | null, BridgeFailure> =>
-      Effect.map(read("findPost", Held, `/post?key=${encodeURIComponent(id)}`), (held) => (held === null ? null : { id: MessageId.make(held.id), thread: addressIn(host, held.chat), timestamp: held.at }));
+      Effect.map(read("findPost", Held, `/post?key=${encodeURIComponent(id)}`), (held) => (held === null ? null : postedOf(held.id, addressIn(host, held.chat), held.at)));
 
     const uploaded = (upload: string, { content }: OutgoingFile) => {
       let from = 0;

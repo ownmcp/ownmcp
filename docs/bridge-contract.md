@@ -141,6 +141,8 @@ Mentions count in UTF-16 units of the text as it arrived. `validMentions` leaves
 - A bridge sends once. It turns off the retries of its library.
 - `DeleteRequest` has the author of the message as far as OwnMCP knows it, because a provider can ask for it. Both fields are null if OwnMCP does not know it.
 - `Submitted` says that the provider took the write. Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient. With `upTo` the state holds for all earlier messages of the thread too.
+- `Posted` has the time, `authorId` and `contentState` of the provider, the same as in `MessageCreated`. `authorId` is null only if the bridge names no author in any change.
+- `contentState` of `Posted` is `expiring` for a message that goes away by itself, with `expiresAt` if the provider gives the time.
 - A write ends with its connection. One that has not left answers `Rejected` with `Transport` and `retry: "retry"`, and one that may have left answers `Unknown`.
 - A bridge links a message to a write by an id, never by equal text, author or time.
 - The message of a write may also arrive as `MessageCreated`, with the id that `PostLinked` names, before or after it. The engine keeps one message per id.

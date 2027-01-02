@@ -109,7 +109,7 @@
         { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "00000000-0000-4000-8000-000000000003", "at": "2026-12-01T10:02:00.000Z" } },
         { "engine": { "_tag": "Post", "id": "write-1", "chat": "iMessage;-;bo@example.com", "text": "I bring the watering can" } },
         { "answer": { "_tag": "Submitted", "request": "write-1" } },
-        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "00000000-0000-4000-8000-000000000003", "thread": "iMessage;-;bo@example.com", "timestamp": "2026-12-01T10:02:00.000Z" } } },
+        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "00000000-0000-4000-8000-000000000003", "thread": "iMessage;-;bo@example.com", "timestamp": "2026-12-01T10:02:00.000Z", "authorId": "mailto:ada@example.com", "contentState": "normal" } } },
         { "service": { "_tag": "Receipt", "chat": "iMessage;-;bo@example.com", "id": "00000000-0000-4000-8000-000000000003", "who": "tel:+15550100", "state": "read", "at": "2026-12-01T10:03:00.000Z" } },
         { "event": { "_tag": "PostUpdated", "update": { "thread": "iMessage;-;bo@example.com", "messageId": "00000000-0000-4000-8000-000000000003", "state": "read", "recipient": "tel:+15550100", "timestamp": "2026-12-01T10:03:00.000Z" } } },
         { "engine": { "_tag": "People" } },

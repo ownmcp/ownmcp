@@ -91,7 +91,7 @@
         { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "$mine", "at": "$mine.at" } },
         { "engine": { "_tag": "Post", "id": "write-1", "chat": "$chat", "text": "The key is under the pot" } },
         { "answer": { "_tag": "Submitted", "request": "write-1" } },
-        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "$mine", "thread": "$chat", "timestamp": "$mine.at" } } },
+        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "$mine", "thread": "$chat", "timestamp": "$mine.at", "authorId": "$self", "contentState": "normal" } } },
         { "service": { "_tag": "MessageSent", "message": { "chat": "$chat", "id": "$later", "at": "$later.at", "from": "$self", "mine": true, "text": "The key is under the pot" } } },
         { "change": { "_tag": "MessageCreated", "message": { "id": "$later", "thread": "$chat", "timestamp": "$later.at", "contentState": "normal", "author": { "id": "$self", "isSelf": true }, "text": "The key is under the pot", "mentions": [], "attachments": [] } }, "source": "live" }
       ]

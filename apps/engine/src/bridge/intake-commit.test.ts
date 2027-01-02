@@ -524,7 +524,7 @@ describe("what a person deleted", () => {
 });
 
 describe("the message of a write", () => {
-  const linked = news({ _tag: "PostLinked", request: "w1", posted: { thread: address("garden"), id: "one", timestamp: now } });
+  const linked = news({ _tag: "PostLinked", request: "w1", posted: { thread: address("garden"), id: "one", timestamp: now, authorId: "me", contentState: "normal" } });
   const arrived = batch([said("one", "Violet harbour")]);
   interface Kept {
     readonly held: Array<string>;

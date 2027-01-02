@@ -345,7 +345,7 @@
         { "service": { "_tag": "NextWrite", "ends": "accepted", "id": "3EB0000000000000000001", "at": "2026-12-01T10:00:00.000Z" } },
         { "engine": { "_tag": "Post", "id": "write-1", "chat": "120363000000000001@g.us", "text": "An invented plan for Friday" } },
         { "answer": { "_tag": "Submitted", "request": "write-1" } },
-        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "3EB0000000000000000001", "thread": "120363000000000001@g.us", "timestamp": "2026-12-01T10:00:00.000Z" } } },
+        { "event": { "_tag": "PostLinked", "request": "write-1", "posted": { "id": "3EB0000000000000000001", "thread": "120363000000000001@g.us", "timestamp": "2026-12-01T10:00:00.000Z", "authorId": "12025550101@s.whatsapp.net", "contentState": "normal" } } },
         { "service": { "_tag": "Receipt", "chat": "120363000000000001@g.us", "id": "3EB0000000000000000001", "who": "12025550102@s.whatsapp.net", "state": "delivered", "at": "2026-12-01T10:00:01.000Z" } },
         { "event": { "_tag": "PostUpdated", "update": { "thread": "120363000000000001@g.us", "messageId": "3EB0000000000000000001", "state": "delivered", "recipient": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:00:01.000Z" } } },
         { "service": { "_tag": "Receipt", "chat": "120363000000000001@g.us", "id": "3EB0000000000000000001", "who": "12025550103@s.whatsapp.net", "state": "read", "at": "2026-12-01T10:05:00.000Z" } },

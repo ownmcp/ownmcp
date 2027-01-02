@@ -23,7 +23,7 @@ const posted = (asked: Asked, id: string, ends: "accepted" | "lost", place: { re
     return outcomeOf(answer) === wanted ? [] : [`the post ${id} answered ${shown(answer)}, and only ${wanted} is right`];
   });
 
-const addressOf = ({ engine, sample }: Asked, { id, at }: { readonly id: string; readonly at: string }): Schema.Json => ({ id, thread: { ...engine.address(sample.chat) }, timestamp: at });
+const addressOf = ({ engine, sample }: Asked, { id, at }: { readonly id: string; readonly at: string }): Schema.Json => ({ id, thread: { ...engine.address(sample.chat) }, timestamp: at, authorId: sample.self, contentState: "normal" });
 
 const lookedUp = (asked: Asked, id: string, when: string, isRight: (answer: Answered) => boolean, right: string) =>
   Effect.gen(function* () {

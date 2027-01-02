@@ -78,6 +78,9 @@ export const Posted: Schema.Struct<{
         readonly id: Schema.brand<Schema.NonEmptyString, "ThreadId">;
     }>;
     readonly timestamp: Schema.DateTimeUtcFromString;
+    readonly authorId: Schema.NullOr<Schema.brand<Schema.NonEmptyString, "PersonId">>;
+    readonly contentState: Schema.Literals<readonly ["normal", "expiring"]>;
+    readonly expiresAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
 }>;
 
 // @public (undocumented)

@@ -54,7 +54,14 @@ export const WriteOutcome = Schema.TaggedUnion({
 
 export type WriteOutcome = typeof WriteOutcome.Type;
 
-export const Posted = Schema.Struct({ id: MessageId, thread: ThreadAddress, timestamp: Schema.DateTimeUtcFromString }).annotate({ identifier: "Posted" });
+export const Posted = Schema.Struct({
+  id: MessageId,
+  thread: ThreadAddress,
+  timestamp: Schema.DateTimeUtcFromString,
+  authorId: Schema.NullOr(PersonId),
+  contentState: Schema.Literals(["normal", "expiring"]),
+  expiresAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
+}).annotate({ identifier: "Posted" });
 
 export type Posted = typeof Posted.Type;
 

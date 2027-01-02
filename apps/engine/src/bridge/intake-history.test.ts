@@ -274,7 +274,7 @@ describe("a proven range", () => {
       Effect.gen(function* () {
         for (let at = 0; at < 100; at += 1) yield* life.takes(batch([said(`n${at}`, `Number ${at}`, { chat: at % 2 === 0 ? "garden" : "yard" })], { checkpoint: step(at === 0 ? null : `${at}`, `${at + 1}`) }));
         const before = yield* life.ranges;
-        yield* life.takes(news({ _tag: "PostLinked", request: "w1", posted: { thread: { platform: invented.platform, account: invented.id, id: "garden" }, id: "n0", timestamp: now } }));
+        yield* life.takes(news({ _tag: "PostLinked", request: "w1", posted: { thread: { platform: invented.platform, account: invented.id, id: "garden" }, id: "n0", timestamp: now, authorId: "me", contentState: "normal" } }));
         yield* asksAndAnswers(life, []);
         return { before, garden: yield* life.covers("garden", "09:00", "11:00"), yard: yield* life.covers("yard", "09:00", "11:00"), ranges: yield* claimed(life), members: yield* life.sql`SELECT kind FROM coverage WHERE kind <> 'searchable'` };
       }),
