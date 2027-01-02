@@ -58,7 +58,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$EVENT" = push ]; then
-            bun scripts/tested-trees.ts platform.yml 'platform / platform macos-latest' | tee -a "$GITHUB_OUTPUT"
+            bun scripts/tested-trees.ts platform.yml 'platform / platform macos-latest' 'platform / recorder macos-latest' | tee -a "$GITHUB_OUTPUT"
           else
             echo macos=true | tee -a "$GITHUB_OUTPUT"
           fi
