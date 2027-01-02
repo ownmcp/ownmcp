@@ -229,7 +229,7 @@ The engine decides what `fetch` and `webSocket` of the `Host` may reach. These r
 
 `fetch` and `webSocket` reject a refused address with `RequestRefused`. The error has the origin alone, because the rest of an address can have a secret. After a redirect it does not prove that nothing was sent: a write then ends with `Unknown`.
 
-Both reject with `NotConnected` if no connection came about: the name is unknown, the lookup got no answer, or no address opened. Its `code` says which, such as `ENOTFOUND`. Nothing was sent then, so a write that follows no redirect may end with `Rejected` and `Transport`. If a name has one address alone and that one refuses the connection, `fetch` fails in another way, and the write ends with `Unknown`.
+`NotConnected` always means that nothing was sent: the name is unknown, the lookup got no answer, or no address opened. Its `code` says which, such as `ENOTFOUND`. A write may then end with `Rejected` and `Transport`. Every other failure of `fetch` leaves that open, and the write ends with `Unknown`: a failure after a redirect, and a name with one address alone that refuses the connection.
 
 `webSocket` answers with a promise, because the engine looks the name up first. A bridge adds its listeners right after the `await`, else it can miss the first message. If its `signal` ends before that, the promise rejects and no socket opens. Later the `signal` changes nothing, and the bridge closes the socket itself.
 
