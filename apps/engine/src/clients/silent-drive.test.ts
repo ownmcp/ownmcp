@@ -226,6 +226,67 @@ describe("a settings folder that does not answer", () => {
     expect(seen).toEqual({ refused: "ConfigUnreadable", state: "unknown", connect: "applied", entry: true });
   });
 
+  test.each([
+    ["codex-cli", "silent"],
+    ["codex-cli", "healthy"],
+    ["claude-code", "silent"],
+    ["claude-code", "healthy"],
+  ] as const)("an undo is kept when OwnMCP ends while %s hangs, and the next start with a %s folder takes the entry out", async (id, folder) => {
+    const where = rootIn(`silent-end-${id}`);
+    const client = definition(id);
+    prepareDirectory(where, client);
+    installVendor(where, id);
+    const file = destinationIn(where, client);
+    fs.writeFileSync(file, id === "codex-cli" ? 'model = "x"\n' : '{"theme":"dark"}');
+    const drive = driveAt(path.dirname(file));
+    const life = <A, E>(use: (configurator: Configurator) => Effect.Effect<A, E>) =>
+      Effect.runPromise(Effect.scoped(Effect.flatMap(configuratorIn(where, { reach: drive.reach(), retryAfter: 20, qualifies: (_, operation) => Effect.succeed(operation === "vendorWrite") }), (configurator) => Effect.andThen(configurator.reconcile, use(configurator)))));
+    await life(({ connect }) => connect({ client, profile: id }));
+    installVendor(where, id, { fault: "hangs" });
+    fs.rmSync(vendorCalls(where), { force: true });
+    await life(({ undo }) =>
+      Effect.gen(function* () {
+        const clicked = yield* Effect.forkChild(undo({ client }));
+        yield* eventually(() => fs.existsSync(vendorCalls(where)));
+        yield* drive.stop;
+        yield* Fiber.interrupt(clicked);
+      }),
+    );
+    installVendor(where, id);
+    if (folder === "healthy") await Effect.runPromise(drive.answer);
+    const seen = await life(({ registration }) =>
+      Effect.gen(function* () {
+        const page = Effect.map(registration(client, { chosen: id, find: () => Effect.succeed(Option.some({})) }), ({ state }) => state);
+        const first = yield* page;
+        const kept = entryIn(file);
+        yield* drive.answer;
+        const then = yield* page.pipe(Effect.repeat({ until: (state) => state !== "not_answering", schedule: Schedule.spaced("20 millis") }), Effect.timeout("15 seconds"));
+        return { first, kept, then, entry: entryIn(file) };
+      }),
+    );
+    expect(seen).toEqual({ first: "not_answering", kept: true, then: "absent", entry: false });
+  });
+
+  test.skipIf(system === "win32")("missing rights are no silent folder while an undo waits, and the entry goes once the rights are back", async () => {
+    const { file, drive, life } = onDrive();
+    const seen = await life(
+      (configurator) =>
+        Effect.gen(function* () {
+          yield* configurator.connect(request);
+          yield* drive.stop;
+          yield* answerOf(configurator.undo({ client: codex }));
+          fs.chmodSync(file, 0o000);
+          yield* drive.answer;
+          const without = yield* settled(configurator);
+          fs.chmodSync(file, 0o600);
+          yield* eventually(() => !entryIn(file));
+          return { without, then: yield* settled(configurator), entry: entryIn(file) };
+        }),
+      { retryAfter: 20 },
+    );
+    expect(seen).toEqual({ without: "unknown", then: "absent", entry: false });
+  });
+
   test("an entry that somebody changed meanwhile stays, and the page says that it changed", async () => {
     const { file, drive, life } = onDrive();
     const seen = await life((configurator) =>
