@@ -77,10 +77,10 @@ test.each<[string, string, number | undefined]>([
 const root = join(import.meta.dir, "..");
 const workflow = async (file: string): Promise<unknown> => Bun.YAML.parse(await Bun.file(join(root, ".github/workflows", file)).text());
 const jobOf = async (file: string, job: string): Promise<unknown> => field(field(await workflow(file), "jobs"), job);
-const called = async (): Promise<string> => `${String(field(await jobOf("platform.yml", "platform"), "name"))} / ${String(field(await jobOf("ci.yml", "platform_macos"), "name"))}`;
+const called = (): Promise<readonly string[]> => Promise.all(["platform_macos", "recorder_macos"].map(async (job) => `${String(field(await jobOf("platform.yml", "platform"), "name"))} / ${String(field(await jobOf("ci.yml", job), "name"))}`));
 type Gate = { readonly file: string; readonly job: string; readonly decides: string; readonly compares: string; readonly macs: () => Promise<readonly string[]> };
 const packageGate: Gate = { file: "release.yml", job: "inputs", decides: "Decide whether the macOS packages need a run", compares: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')", macs: () => Promise.resolve(packageJobs) };
-const testGate: Gate = { file: "platform.yml", job: "tested", decides: "Decide whether this tree needs a Mac", compares: "github.event_name == 'pull_request'", macs: async () => [await called()] };
+const testGate: Gate = { file: "platform.yml", job: "tested", decides: "Decide whether this tree needs a Mac", compares: "github.event_name == 'pull_request'", macs: called };
 const compare = "Compare the tree of the train with the tree under test";
 const stepOf = async ({ file, job }: Gate, name: string): Promise<{ readonly run: string; readonly condition: unknown; readonly env: unknown; readonly id: unknown }> => {
   const steps = field(await jobOf(file, job), "steps");
@@ -151,6 +151,11 @@ describe.each([
 
 test("the gate in front of the Mac of platform.yml starts it for a train without a question", async () => {
   expect(await decision(testGate, "pull_request", () => undefined, "success")).toEqual({ exitCode: 0, output: "macos=true", asked: false });
+});
+
+test.each([0, 1])("the gate in front of the Macs of platform.yml starts them when the train lacks one of its two jobs", async (kept) => {
+  const one: Gate = { ...testGate, macs: async () => (await called()).slice(kept, kept + 1) };
+  expect(await decision(one, "push", () => undefined, "success")).toEqual({ exitCode: 0, output: "macos=true", asked: true });
 });
 
 const imported = async (file: string, known = new Set<string>()): Promise<ReadonlySet<string>> => {

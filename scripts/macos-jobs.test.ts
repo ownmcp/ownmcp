@@ -31,6 +31,7 @@ const macosJobs = async () => {
 test("a pull request starts macOS jobs only as a train, and the package jobs only through the gate on the package inputs", async () => {
   expect(await macosJobs()).toEqual([
     { workflow: "ci.yml", name: "platform macos-latest", needs: undefined, if: "inputs.platform" },
+    { workflow: "ci.yml", name: "recorder macos-latest", needs: undefined, if: "inputs.platform && inputs.request == 1" },
     { workflow: "coherence.yml", name: "coherence macos-latest", needs: undefined, if: "github.event_name != 'pull_request'" },
     { workflow: "release.yml", name: "package macos-latest", needs: "inputs", if: packageGate },
     { workflow: "release.yml", name: "update drill macos-latest", needs: "inputs", if: packageGate.replace("${{ ", "${{ !inputs.production && ") },
@@ -40,6 +41,11 @@ test("a pull request starts macOS jobs only as a train, and the package jobs onl
 test("the report on main counts exactly the macOS jobs of release.yml", async () => {
   const jobs = (await macosJobs()).filter(({ workflow }) => workflow === "release.yml");
   expect(jobs.map(({ name }) => name)).toEqual([...packageJobs]);
+});
+
+test("the report on main counts exactly the macOS jobs of ci.yml that platform.yml starts", async () => {
+  const jobs = (await macosJobs()).filter(({ workflow }) => workflow === "ci.yml");
+  expect(jobs.map(({ name }) => `platform / ${String(name)}`)).toEqual([...macosTests.jobs]);
 });
 
 const heardBy = async (file: string, types = ["completed"]): Promise<readonly string[]> => {
@@ -114,7 +120,7 @@ test("a new push replaces the run of a pull request, and no other run replaces t
   expect(of("pull_request", 1, 440, 1, 2)).toBe(of("pull_request", 2, 440, 1, 2));
 });
 
-const chromeSteps = /chrome-stable\.sh offline|e2e:(?:browser|executor|runner|fixture)|coherence\/coherence\.ts/gu;
+const chromeSteps = /chrome-stable\.sh offline|e2e:(?:browser|executor|runner|recorder|sign-in|fixture)|coherence\/coherence\.ts/gu;
 
 test("a macOS job keeps Chrome off the internet before its Chrome suites, and never for the comparison with an ordinary Chrome", async () => {
   const names = (await readdir(workflows)).filter((name) => name.endsWith(".yml")).sort();
@@ -130,7 +136,25 @@ test("a macOS job keeps Chrome off the internet before its Chrome suites, and ne
     }),
   );
   expect(found.flat()).toEqual([
-    { name: "platform macos-latest", chrome: ["chrome-stable.sh offline", "e2e:browser", "e2e:executor", "e2e:runner", "e2e:fixture"] },
+    { name: "platform macos-latest", chrome: ["chrome-stable.sh offline", "e2e:browser", "e2e:executor", "e2e:fixture"] },
+    { name: "recorder macos-latest", chrome: ["chrome-stable.sh offline", "e2e:runner", "e2e:recorder", "e2e:sign-in"] },
     { name: "coherence macos-latest", chrome: ["coherence/coherence.ts"] },
   ]);
+});
+
+test.each(["recorder ubuntu-latest", "recorder windows-latest", "recorder macos-latest"])("the job %s runs the tests of the runner, of the recorder and of the sign-in window", async (name) => {
+  const jobs = field(Bun.YAML.parse(await Bun.file(new URL("ci.yml", workflows)).text()), "jobs");
+  const steps = field(Object.values(isObject(jobs) ? jobs : {}).find((job) => field(job, "name") === name), "steps");
+  const suites = (Array.isArray(steps) ? steps : []).filter((step) => String(field(step, "run")).includes("bun run e2e:"));
+  const scripts = (step: unknown) => [...new Set([...String(field(step, "run")).matchAll(/bun run (e2e:[a-z-]+)/gu)].map(([, script]) => script))];
+  expect(suites.map((step) => [scripts(step), field(step, "if"), field(step, "continue-on-error")])).toEqual(["e2e:runner", "e2e:recorder", "e2e:sign-in"].map((suite) => [[suite], undefined, undefined]));
+});
+
+test("each file with browser tests for a suite of its own runs in exactly one suite", async () => {
+  const folder = new URL("../packages/browser/test/", import.meta.url);
+  const named = (await Promise.all(["package.json", ".github/gnome-keyring.sh", "apps/engine/test/fixture-run.ts"].map((file) => Bun.file(new URL(`../${file}`, import.meta.url)).text()))).join("\n");
+  const files = (await readdir(folder)).filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"));
+  const suites = (await Promise.all(files.map(async (name) => (/^(?:test|describe)[.(]/mu.test(await Bun.file(new URL(name, folder)).text()) ? [name] : [])))).flat();
+  expect(suites).toContain("sign-in.ts");
+  expect(suites.filter((name) => named.split(`packages/browser/test/${name}`).length !== 2)).toEqual([]);
 });

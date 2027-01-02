@@ -421,8 +421,8 @@ describe("the report", () => {
   });
 
   describe("on the macOS tests", () => {
-    const [tests = ""] = macosTests.jobs;
-    const tested = (id: number, age: number, conclusion = "success"): Run => ({ url: `https://github.com/ownmcp/ownmcp/actions/runs/${id}`, event: "push", jobsOfEveryAttempt: [{ name: "tested tree", attempt: 1, started: now - age, ended: now - age, conclusion: "success" }, { name: tests, attempt: 1, started: now - age, ended: now - age + 10 * minute, conclusion }] });
+    const [tests = "", ...others] = macosTests.jobs;
+    const tested = (id: number, age: number, conclusion = "success"): Run => ({ url: `https://github.com/ownmcp/ownmcp/actions/runs/${id}`, event: "push", jobsOfEveryAttempt: [{ name: "tested tree", attempt: 1, started: now - age, ended: now - age, conclusion: "success" }, { name: tests, attempt: 1, started: now - age, ended: now - age + 10 * minute, conclusion }, ...others.map((name) => ({ name, attempt: 1, started: now - age, ended: now - age + 10 * minute, conclusion: "success" }))] });
     const first = commit("a".repeat(40), 9 * hour, tested(1, 9 * hour));
     const on = (commits: readonly Commit[], issues: readonly Issue[] = [], trains: Readonly<Record<string, Run>> = {}, whole = [tested(99, 20 * hour)]) => reported(commits, issues, {}, trains, whole, 0, macosTests);
 
