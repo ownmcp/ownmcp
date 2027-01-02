@@ -3,8 +3,10 @@ import type { RowAttribution } from "@ownmcp.dev/contracts/result";
 import { partOf, spentClasses, type ToolSummary } from "@ownmcp.dev/format/summary";
 import { Effect, Result, type Schema } from "effect";
 import { listPaged, listThenDetail, lookupThenRead, type PageRole, readPage, type Role, type SessionExecutor, single, tokenThenWrite, type WriteRole } from "./executor.ts";
+import { liveThenWrite, type LiveThenWrite } from "./change-task.ts";
+import { pressThenProve, type PressThenProve } from "./page-press.ts";
 import type { Admission, RoleReservation, SpentClasses } from "./journal.ts";
-import type { Operation, ReadFailure } from "./kernel.ts";
+import type { Operation, ReadFailure, WriteOperation } from "./kernel.ts";
 import type { EntityRef, MirrorRule } from "./mirror-answers.ts";
 import type { Paged, PageRule } from "./mirror-pages.ts";
 import type { PagesRead } from "./page-read.ts";
@@ -21,6 +23,10 @@ export type ReadTask =
   | { readonly kind: "listThenDetail"; readonly list: Role<Json, ReadonlyArray<unknown>>; readonly detail: Role<unknown, Json>; readonly cap: number }
   | { readonly kind: "page"; readonly page: PageRole<Json, Json> }
   | { readonly kind: "pages"; readonly read: PagesRead };
+
+export type LiveWriteTask = { readonly kind: "write" } & LiveThenWrite<Json, Json>;
+
+export type PressedTask = { readonly kind: "press" } & PressThenProve<Json>;
 
 export type WriteTask = {
   readonly kind: "tokenThenWrite";
@@ -41,14 +47,21 @@ type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | 
 
 export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule; readonly rows?: (value: Json) => ReadonlyArray<RowAttribution>; readonly given?: { readonly sets: (input: Json) => boolean; readonly binding: ReadBinding } };
 
-export type WriteBinding = Bound<WriteTask> & {
-  readonly invalidates?: ReadonlyArray<EntityRef>;
-  readonly canonical?: (input: Json) => Schema.JsonObject;
-};
+type Changing<Task> = Bound<Task> & Pick<WriteOperation, "invalidates" | "canonical">;
 
-export type Binding = ReadBinding | WriteBinding;
+export type WriteBinding = Changing<WriteTask>;
 
-export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T extends WriteTool ? T["name"] : never]: WriteBinding } & {
+type Ruled = Pick<WriteOperation, "repeatable" | "keyed" | "apart">;
+
+export type LiveWriteBinding = Changing<LiveWriteTask> & Ruled;
+
+export type PressBinding = Changing<PressedTask> & Ruled;
+
+type ChangingBinding = WriteBinding | LiveWriteBinding | PressBinding;
+
+export type Binding = ReadBinding | ChangingBinding;
+
+export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T extends WriteTool ? T["name"] : never]: ChangingBinding } & {
   readonly [T in Tools as T extends WriteTool ? never : T["name"]]?: ReadBinding;
 };
 
@@ -88,7 +101,7 @@ const readTask = (task: Exclude<ReadTask, { readonly kind: "pages" }>, input: Js
   }
 };
 
-const isWrite = (binding: Binding): binding is WriteBinding => binding.task.kind === "tokenThenWrite";
+export const isWrite = (binding: Binding): binding is ChangingBinding => binding.task.kind === "tokenThenWrite" || binding.task.kind === "write" || binding.task.kind === "press";
 
 export const operationOf = (binding: Binding): Result.Result<Operation, ToolResultError> => Result.map(planOf(binding), (plan) => plannedAs(binding, plan));
 
@@ -97,13 +110,15 @@ const plannedAs = (binding: Binding, plan: Operation["plan"]): Operation => {
   const spent = binding.summary === undefined ? {} : { spent: spentOf(binding.summary) };
   if (isWrite(binding)) {
     const { allowance, summary, task, ...shared } = binding;
+    const common = { ...shared, ...spent, effect: "write", plan, bounds } as const;
+    if (task.kind === "press") return { ...common, needs: () => [shared.operation], write: (content, handoff) => pressThenProve(task, content, handoff) };
+    if (task.kind === "write") {
+      const { live } = task;
+      return { ...common, needs: (content) => [...(live === undefined ? [] : [live.request(content).operation]), shared.operation], write: (content, handoff) => liveThenWrite(task, content, handoff) };
+    }
     const { live, token, write, target } = task;
     return {
-      ...shared,
-      ...spent,
-      effect: "write",
-      plan,
-      bounds,
+      ...common,
       needs: (content) => [live.request(content).operation, token.request(content).operation, shared.operation],
       write: (content, handoff) => tokenThenWrite({ live, token, write, target: target(content) }, content, handoff),
     };

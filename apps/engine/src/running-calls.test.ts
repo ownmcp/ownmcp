@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { type ExecutorFailure, type PageExecutor, SessionUnavailable, type SessionRequest } from "@ownmcp.dev/core/executor";
 import { Admitted } from "@ownmcp.dev/core/journal";
-import { Clock, Duration, Effect, Exit, Fiber, Option, Scope } from "effect";
+import type { NotSent, Presses, PressVisit } from "@ownmcp.dev/core/page-press";
+import { Clock, Duration, Effect, Exit, Fiber, Latch, Option, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { departures, runningCalls } from "./running-calls.ts";
 
@@ -9,19 +10,22 @@ const request: SessionRequest = { account: "a", operation: "sendMessage", method
 
 const reply = { status: 200, headers: {}, body: "" };
 
+const visit: PressVisit = { account: "a", operation: "archive", url: "/jobs", press: { origin: "", path: "/jobs", language: "en", effect: "write", class: "changes", weight: 1, route: "page", input: {}, open: [{ select: "button" }] }, startBy: 0, notAfter: 0 };
+
 const executor: PageExecutor = {
   name: "desktop",
   prepare: () => Effect.void,
   read: () => Effect.succeed(reply),
   write: () => Effect.succeed(reply),
   visits: () => Effect.die(new Error("These calls open no page.")),
+  presses: () => Effect.die(new Error("These calls press nothing.")),
 };
 
 const settled = Effect.replicateEffect(Effect.yieldNow, 20, { discard: true });
 
 const timed = <A, E>(work: Effect.Effect<A, E>) => Effect.runPromise(Effect.provide(work, TestClock.layer()));
 
-const tagOf = <A>(work: Effect.Effect<A, ExecutorFailure>) => Effect.match(work, { onFailure: ({ _tag }) => _tag, onSuccess: () => "answered" });
+const tagOf = <A>(work: Effect.Effect<A, ExecutorFailure | NotSent>) => Effect.match(work, { onFailure: ({ _tag }) => _tag, onSuccess: () => "answered" });
 
 const world = Effect.gen(function* () {
   const calls = runningCalls();
@@ -115,6 +119,35 @@ describe("the calls of a Chrome that has to go", () => {
     );
     expect(observed).toEqual([false, true]);
   });
+});
+
+test.each([
+  ["hold", "once its button is handed over", "after", { during: false, press: "answered" }],
+  ["do not hold", "before that, and the press is refused", "before", { during: true, press: "SessionUnavailable" }],
+] as const)("the calls of a Chrome that has to go %s it past the limit for a press, %s", async (_holds, _when, waits, expected) => {
+  const observed = await timed(
+    Effect.gen(function* () {
+      const calls = runningCalls();
+      const page = yield* Latch.make();
+      const scope = yield* Scope.make();
+      const call = yield* Scope.provide(calls.entered(() => true), scope);
+      if (call === undefined) return yield* Effect.die(new Error("The call was not admitted."));
+      const shown = (when: "after" | "before") => (when === waits ? page.await : Effect.void);
+      const presses: Presses = (_visit, handOver) => Effect.as(Effect.andThen(shown("before"), Effect.andThen(handOver<never>(() => Effect.void), shown("after"))), { kind: "did", did: { state: "done" } });
+      const lent = calls.lent(call, { ...executor, presses }, new SessionUnavailable({ account: "a" }));
+      const pressing = yield* Effect.forkChild(tagOf(lent.presses(visit, (submit) => submit(0))));
+      const leaving = yield* Effect.forkChild(calls.left(Duration.minutes(1)));
+      yield* settled;
+      yield* TestClock.adjust("2 minutes");
+      yield* settled;
+      const during = leaving.pollUnsafe() !== undefined;
+      yield* page.open;
+      const press = yield* Fiber.join(pressing);
+      yield* Fiber.join(leaving);
+      return { during, press };
+    }),
+  );
+  expect(observed).toEqual(expected);
 });
 
 test("a call that waits for the next Chrome goes on when the old one has left, and gives up after 75 seconds", async () => {

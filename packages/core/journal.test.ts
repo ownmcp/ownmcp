@@ -542,7 +542,7 @@ describe("the migration to the author chain", () => {
         Effect.gen(function* () {
           yield* seeded(file);
           const old = yield* rowsIn(file, migrationsBefore("13_executor"));
-          const migrated = yield* rowsIn(file, journalMigrations);
+          const migrated = yield* rowsIn(file, migrationsBefore("14_content"));
           expect(old.get("claim")?.length).toBeGreaterThan(0);
           expect(migrated).toEqual(new Map([...old].map(([name, rows]) => [name, name === "claim" ? rows.map((row) => ({ ...row, executor: null })) : rows])));
           const observed = yield* withJournal(file, (journal) =>
@@ -1408,7 +1408,7 @@ describe("the attempt migration", () => {
         ),
       "fresh",
     );
-  const cut = { ...journalMigrations, [`${Object.keys(journalMigrations).length + 1}_cut`]: Effect.die(new Error("cut after the attempt migration ran")) };
+  const cut = { ...journalMigrations, [`${Math.max(...Object.keys(journalMigrations).map((name) => Number.parseInt(name, 10))) + 1}_cut`]: Effect.die(new Error("cut after the attempt migration ran")) };
 
   test("a cut before the commit keeps the old schema, and the store after the commit finds every original intent, answers incomplete and sends nothing again", async () => {
     await scratch((file) =>

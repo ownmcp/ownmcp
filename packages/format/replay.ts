@@ -265,7 +265,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
       const decideWrite = (operation: CompiledOperation, reply: RecordedReply | undefined, roles: ReadonlyMap<RoleName, Json>): WriteDecision => {
         const { outcomes } = operation.declaration;
         if (reply === undefined) return { write: "maybe_committed", error: "OutcomeUnknown" };
-        if (reply.status >= 300 && reply.status < 400) return { write: "maybe_committed", error: "Redirected" };
+        if (reply.status >= 300 && reply.status < 400) return { write: "maybe_committed", error: "OutcomeUnknown" };
         if (signInMayHaveChanged(operation.declaration, reply.status)) return { write: "maybe_committed", error: "OutcomeUnknown" };
         const matched = matchedOutcomes(outcomes ?? [], { status: reply.status, text: hasNoBody(reply) ? "" : textOf(reply) }, (operand) => operandValue(operand, roles));
         const settled = new Set(matched.map(({ outcome }) => outcome));
@@ -442,7 +442,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
             if (found === undefined) return live.row === undefined ? yield* refused("UpstreamChanged") : { state: live.row.none };
             const row = withOthers(live, found, binding.subject);
             if (row === undefined) return yield* refused("UpstreamChanged");
-            if (targetOf(live, row, input) === undefined) return yield* refused("InputInvalid");
+            if (targetOf(live, row, input) === undefined) return yield* refused("RecipientMismatch");
             const end = endOf(live, row);
             if (end !== undefined) return { state: end };
             roles.set("live", row);
