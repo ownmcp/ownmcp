@@ -1,0 +1,185 @@
+import { describe, expect, test } from "bun:test";
+import { Deferred, Duration, Effect, Exit, Fiber, Result, Scope } from "effect";
+import { TestClock } from "effect/testing";
+import { type Ended, makeRecordings, type Place, type RecordingOwner, type RecordingRows, type Step } from "./recordings.ts";
+
+type Row = Place & { readonly id: string; readonly begunAt: number; ended?: Ended };
+
+const store = () => {
+  const held: Array<Row> = [];
+  const rows: RecordingRows<never> = {
+    begin: (place) => Effect.clockWith((clock) => Effect.sync(() => held.push({ ...place, id: `r-${held.length + 1}`, begunAt: clock.currentTimeMillisUnsafe() })).pipe(Effect.map((count) => `r-${count}`))),
+    end: ({ account, scope }: RecordingOwner, id, ended) =>
+      Effect.sync(() => {
+        const row = held.find((each) => each.id === id && each.account === account && each.scope === scope && each.ended === undefined);
+        if (row !== undefined) row.ended = ended;
+      }),
+    unended: Effect.sync(() => held.filter(({ ended }) => ended === undefined).map(({ id, account, scope, begunAt }) => ({ id, account, scope, seenAt: begunAt }))),
+  };
+  return { held, rows };
+};
+
+const at = (account: string, scope = "claude"): Place => ({ account, scope, website: "https://example.com" });
+
+const step: Step = { id: "s-1", action: "navigate", at: 7, answer: "navigated" };
+
+const minute = (minutes: number) => TestClock.adjust(Duration.minutes(minutes));
+
+const setUp = Effect.gen(function* () {
+  const { held, rows } = store();
+  const closed: Array<string> = [];
+  const recordings = yield* makeRecordings<string, never>(rows);
+  const start = (account: string, scope?: string) => recordings.start(at(account, scope), Effect.as(Effect.addFinalizer(() => Effect.sync(() => closed.push(account))), account));
+  const endOf = (id: string) => held.find((row) => row.id === id)?.ended;
+  return { held, rows, closed, recordings, start, endOf };
+});
+
+const played = <A, E>(work: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Effect.scoped(work).pipe(Effect.provide(TestClock.layer())));
+
+const tagOf = <A, E extends { readonly _tag: string }>(result: Result.Result<A, E>) => (Result.isFailure(result) ? result.failure._tag : "answered");
+
+describe("the clock of a recording", () => {
+  test("ends it after 5 minutes without a step, with its last step, and answers the next call with the reason", async () => {
+    const seen = await played(
+      Effect.gen(function* () {
+        const { recordings, start, endOf, closed } = yield* setUp;
+        const id = yield* start("a");
+        yield* minute(4);
+        yield* recordings.within("claude", id, (_, notes) => Effect.sync(() => notes.step(step)));
+        yield* minute(4.9);
+        const before = endOf(id);
+        yield* minute(0.1);
+        const next = yield* Effect.flip(recordings.within("claude", id, () => Effect.void));
+        return { before, ended: endOf(id), closed, next: next._tag === "RecordingOver" ? next.ended.reason : next._tag };
+      }),
+    );
+    const reason = "The assistant took no step for 5 minutes.";
+    expect(seen).toEqual({ before: undefined, ended: { state: "interrupted", reason, at: 9 * 60_000, last: step }, closed: ["a"], next: reason });
+  });
+
+  test("stands still while a step runs and while the person has the window, and starts anew after both", async () => {
+    const seen = await played(
+      Effect.gen(function* () {
+        const { recordings, start, endOf } = yield* setUp;
+        const id = yield* start("a");
+        const running = yield* Effect.forkChild(recordings.within("claude", id, () => Effect.sleep(Duration.minutes(20))));
+        yield* minute(20);
+        yield* Fiber.join(running);
+        const afterStep = endOf(id);
+        const person = yield* Deferred.make<void>();
+        yield* recordings.waitsFor("claude", id, Deferred.await(person));
+        yield* minute(60);
+        const beside = endOf(id);
+        yield* Deferred.succeed(person, undefined);
+        yield* minute(4.9);
+        const before = endOf(id);
+        yield* minute(0.2);
+        return { afterStep, beside, before, state: endOf(id)?.state };
+      }),
+    );
+    expect(seen).toEqual({ afterStep: undefined, beside: undefined, before: undefined, state: "interrupted" });
+  });
+});
+
+describe("the ends of a recording", () => {
+  test("done and not done keep the sentence of the assistant, and say when typed text is gone", async () => {
+    const seen = await played(
+      Effect.gen(function* () {
+        const { recordings, start, endOf, closed } = yield* setUp;
+        const [done, not] = [yield* start("a"), yield* start("b")];
+        yield* recordings.within("claude", not, (_, notes) => Effect.sync(() => notes.typed()));
+        yield* recordings.end("claude", done);
+        yield* recordings.end("claude", not, "The button is missing.");
+        return { done: endOf(done), not: endOf(not), closed };
+      }),
+    );
+    expect(seen).toEqual({ done: { state: "done", reason: "Task done.", at: 0 }, not: { state: "notDone", reason: "The button is missing.", at: 0, lost: "Text that was typed and not sent is gone." }, closed: ["a", "b"] });
+  });
+
+  test("an end waits for the step that runs, and a step that waits behind it learns of the end", async () => {
+    const seen = await played(
+      Effect.gen(function* () {
+        const { recordings, start, endOf } = yield* setUp;
+        const id = yield* start("a");
+        const running = yield* Effect.forkChild(recordings.within("claude", id, (_, notes) => Effect.as(Effect.andThen(Effect.sleep(Duration.seconds(10)), Effect.sync(() => notes.step(step))), "ran")));
+        yield* Effect.yieldNow;
+        const ending = yield* Effect.forkChild(recordings.end("claude", id));
+        yield* Effect.yieldNow;
+        const late = yield* Effect.forkChild(Effect.result(recordings.within("claude", id, () => Effect.void)));
+        yield* TestClock.adjust(Duration.seconds(9));
+        const early = endOf(id);
+        yield* TestClock.adjust(Duration.seconds(1));
+        return { early, ran: yield* Fiber.join(running), last: (yield* Fiber.join(ending)).last, late: tagOf(yield* Fiber.join(late)) };
+      }),
+    );
+    expect(seen).toEqual({ early: undefined, ran: "ran", last: step, late: "RecordingOver" });
+  });
+
+  test("taking it away cuts the step that runs and names who did it, and leaves the recording of another account", async () => {
+    const seen = await played(
+      Effect.gen(function* () {
+        const { recordings, start, endOf } = yield* setUp;
+        const [a, b] = [yield* start("a"), yield* start("b")];
+        const running = yield* Effect.forkChild(Effect.result(recordings.within("claude", a, () => Effect.never)));
+        yield* Effect.yieldNow;
+        yield* recordings.takeAway("accountDeleted", ({ account }) => account === "a");
+        return { running: tagOf(yield* Fiber.join(running)), a: endOf(a)?.reason, b: endOf(b) };
+      }),
+    );
+    expect(seen).toEqual({ running: "RecordingOver", a: "The account was deleted.", b: undefined });
+  });
+
+  test("a stop closes the tab at once, and the next start writes that OwnMCP stopped", async () => {
+    const seen = await played(
+      Effect.gen(function* () {
+        const { held, rows } = store();
+        const closed: Array<string> = [];
+        const engine = yield* Scope.make();
+        const recordings = yield* Scope.provide(makeRecordings<string, never>(rows), engine);
+        yield* minute(1);
+        const id = yield* recordings.start(at("a"), Effect.as(Effect.addFinalizer(() => Effect.sync(() => closed.push("a"))), "a"));
+        yield* Scope.close(engine, Exit.void);
+        const stopped = { closed: [...closed], ended: held[0]?.ended };
+        yield* minute(60);
+        const next = yield* makeRecordings<string, never>(rows);
+        const call = yield* Effect.flip(next.within("claude", id, () => Effect.void));
+        return { stopped, ended: held[0]?.ended, call: call._tag };
+      }),
+    );
+    expect(seen).toEqual({ stopped: { closed: ["a"], ended: undefined }, ended: { state: "interrupted", reason: "OwnMCP stopped.", at: 60_000 }, call: "RecordingUnknown" });
+  });
+});
+
+describe("who may record", () => {
+  test("one recording of each account and three on the device, and the refusal names the open ones with their last step", async () => {
+    const seen = await played(
+      Effect.gen(function* () {
+        const { recordings, start } = yield* setUp;
+        const first = yield* start("a");
+        yield* recordings.within("claude", first, (_, notes) => Effect.sync(() => notes.step(step)));
+        const same = yield* Effect.flip(start("a", "codex"));
+        yield* start("b", "codex");
+        yield* start("c");
+        const fourth = yield* Effect.flip(start("d"));
+        yield* recordings.end("claude", first);
+        return { same: { limit: same.limit, open: same.open }, fourth: { limit: fourth.limit, accounts: fourth.open.map(({ account }) => account) }, then: yield* start("d") };
+      }),
+    );
+    expect(seen).toEqual({ same: { limit: "account", open: [{ account: "a", website: "https://example.com", last: step }] }, fourth: { limit: "device", accounts: ["a", "b", "c"] }, then: "r-4" });
+  });
+
+  test("another assistant and a wrong id reach no recording, neither while it is open nor after its end", async () => {
+    const seen = await played(
+      Effect.gen(function* () {
+        const { recordings, start, endOf } = yield* setUp;
+        const id = yield* start("a");
+        const asked = (scope: string, of: string) => Effect.map(Effect.result(recordings.within(scope, of, () => Effect.void)), tagOf);
+        const open = [yield* asked("codex", id), yield* asked("claude", "r-9"), tagOf(yield* Effect.result(recordings.end("codex", id))), yield* asked("claude", id)];
+        const untouched = endOf(id);
+        yield* recordings.end("claude", id);
+        return { open, untouched, after: [yield* asked("codex", id), yield* asked("claude", id)] };
+      }),
+    );
+    expect(seen).toEqual({ open: ["RecordingUnknown", "RecordingUnknown", "RecordingUnknown", "answered"], untouched: undefined, after: ["RecordingUnknown", "RecordingOver"] });
+  });
+});
