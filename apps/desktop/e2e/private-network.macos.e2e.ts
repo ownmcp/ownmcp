@@ -12,6 +12,7 @@ for (const [state, text] of [
     await openPage(page, "/settings/private-network", { shown: inState(state, { system: "darwin", address }) });
     await expect(networkView(page).state).toHaveText(text);
     await expect(page.getByText("Assistants on your other computers reach this Mac over Tailscale.", { exact: true })).toBeVisible();
+    await expect(page.getByText("While this is on, anyone with a user account on this Mac can also reach your connected accounts.", { exact: true })).toBeVisible();
   });
 }
 
