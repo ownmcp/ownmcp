@@ -166,6 +166,21 @@ test("nothing is sent for an account that is disconnected while the text of a po
   expect({ outcome: await outcome, held: await running.held(), waiting: await running.waiting(), posts: posts(place) }).toEqual({ outcome: "Rejected", held: [], waiting: [], posts: 0 });
 }, 60_000);
 
+test("the text of a post goes if its worker ends before the post leaves", async () => {
+  const place = await placeWith();
+  const reached = Latch.makeUnsafe();
+  const open = Latch.makeUnsafe();
+  const around = (intake: Intake): Intake => ({ ...intake, posts: (...given) => intake.posts(...given).pipe(Effect.andThen(Effect.sync(() => reached.openUnsafe())), Effect.andThen(open.await)) });
+  const running = await place.engine({ around });
+  const outcome = sends(running);
+  await Effect.runPromise(reached.await);
+  const before = await running.waiting();
+  for (const pid of running.pids()) process.kill(pid, "SIGKILL");
+  await settled(() => endsOf(running).length === 1);
+  open.openUnsafe();
+  expect({ before, outcome: await outcome, held: await running.held(), waiting: await running.waiting(), posts: posts(place) }).toEqual({ before: ["w1 0"], outcome: "Rejected", held: [], waiting: [], posts: 0 });
+}, 60_000);
+
 test("the log of an engine has no word of a post, also if the store refuses it", async () => {
   const { carrier, arm } = refusingOnce(refusals["the disk is full"]);
   const around = (intake: Intake): Intake => ({ ...intake, posts: (...given) => Effect.andThen(Effect.sync(arm), intake.posts(...given)) });

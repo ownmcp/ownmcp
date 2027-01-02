@@ -650,16 +650,15 @@ describe("the posts that wait too long", () => {
 
   test("hold back a worker that is wanted meanwhile until the look is over", async () => {
     const [reached, open] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
-    const { pool, use, starts } = await sweeping(() => Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(open)), {});
+    const { pool, use, starts, pids } = await sweeping(() => Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(open)), {});
     const sweep = Effect.runFork(pool.lapsing(Effect.succeed(["a"])));
     await Effect.runPromise(Deferred.await(reached));
     const call = Effect.runPromise(use("a", read("echo", 1)));
-    await Bun.sleep(300);
-    const during = starts("a");
+    const during = await settled(() => pids().length > 0, 2_000);
     await Effect.runPromise(Deferred.succeed(open, undefined));
     const answer = await call;
     await Effect.runPromise(Fiber.interrupt(sweep));
-    expect({ during, answer, starts: starts("a") }).toEqual({ during: 0, answer: 1, starts: 1 });
+    expect({ during, answer, starts: starts("a") }).toEqual({ during: false, answer: 1, starts: 1 });
   }, 30_000);
 });
 
