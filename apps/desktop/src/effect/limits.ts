@@ -47,16 +47,16 @@ const Edit = Schema.Struct({ draft: Schema.NullOr(Draft), sent: Schema.NullOr(Se
 type Edit = typeof Edit.Type;
 
 const LimitsMessage = UiSchema.TaggedEnum({
-  Read: { limits: Schema.Array(LimitRow), at: Schema.Number },
+  Read: { limits: Schema.NullOr(Schema.Array(LimitRow)), at: Schema.Number },
   Failed: { failure: Schema.NullOr(Schema.String) },
   Moved: { id: Schema.String, value: Schema.Number },
   Committed: { id: Schema.String, value: Schema.Number },
   LetGo: { id: Schema.String },
   Rested: { id: Schema.String },
-  Saved: { id: Schema.String, seen: Schema.NullOr(Seen), note: Schema.NullOr(Note), limits: Schema.NullOr(Schema.Array(LimitRow)) },
+  Saved: { id: Schema.String, seen: Schema.NullOr(Seen), note: Schema.NullOr(Note), limits: Schema.NullOr(Schema.Array(LimitRow)), gone: Schema.Boolean },
 });
 
-const Model = Schema.Struct({ limits: Schema.NullOr(Schema.Array(LimitRow)), unread: Schema.NullOr(Schema.String), edits: Schema.Record(Schema.String, Edit), now: Schema.Number });
+const Model = Schema.Struct({ limits: Schema.NullOr(Schema.Array(LimitRow)), gone: Schema.Boolean, unread: Schema.NullOr(Schema.String), edits: Schema.Record(Schema.String, Edit), now: Schema.Number });
 
 type Model = typeof Model.Type;
 
@@ -64,12 +64,14 @@ const idOf = ({ key, name }: Pick<LimitRow, "key" | "name">) => `${key} ${name ?
 
 const untouched: Edit = { draft: null, sent: null, note: null };
 
-export const readLimits = (account: string): Effect.Effect<ReadonlyArray<LimitRow>, CatalogError> =>
+const readHeld = (account: string): Effect.Effect<ReadonlyArray<LimitRow> | null, CatalogError> =>
   Effect.scoped(Effect.flatMap(engine, (client) => client["limit show"]({ account }))).pipe(
     Effect.map(({ limits }) => limits),
-    Effect.catch((error) => (missingAccount(error) ? Effect.succeed([]) : Effect.fail(error))),
-    Effect.tap((limits) => noteLimits(account, limits)),
+    Effect.catch((error) => (missingAccount(error) ? Effect.succeed(null) : Effect.fail(error))),
+    Effect.tap((limits) => noteLimits(account, limits ?? [])),
   );
+
+export const readLimits = (account: string) => Effect.map(readHeld(account), (limits) => limits ?? []);
 
 const standing = (edits: Model["edits"], limits: ReadonlyArray<LimitRow>): Model["edits"] =>
   Object.fromEntries(
@@ -105,12 +107,13 @@ class SaveLimit extends Command.Service<SaveLimit>()("ownmcp/SaveLimit", {
     Effect.gen(function* () {
       const { account, value } = change;
       const done = yield* Effect.result(Effect.flatMap(outlivingThePage(change), Fiber.join));
-      const read = yield* inTurnResult(readLimits(account));
+      const read = yield* inTurnResult(readHeld(account));
       const limits = Result.isSuccess(read) ? read.success : null;
+      const gone = Result.isSuccess(read) && limits === null;
       const id = idOf(change);
-      if (Result.isSuccess(done)) return LimitsMessage.Saved({ id, seen: { limit: value, revision: done.success.revision }, note: null, limits });
+      if (Result.isSuccess(done)) return LimitsMessage.Saved({ id, seen: { limit: value, revision: done.success.revision }, note: null, limits, gone });
       const elsewhere = done.failure._tag === "SettingsConflict" && limits !== null;
-      return LimitsMessage.Saved({ id, seen: null, note: { text: elsewhere ? copy.elsewhere : failureText(done.failure, changing), wanted: value, failed: !elsewhere }, limits });
+      return LimitsMessage.Saved({ id, seen: null, note: { text: elsewhere ? copy.elsewhere : failureText(done.failure, changing), wanted: value, failed: !elsewhere }, limits, gone });
     }),
   );
 }
@@ -121,9 +124,9 @@ export const LimitsNoDeps = Html.component({
   model: Model,
   message: LimitsMessage,
 }).make({
-  init: () => ({ limits: null, unread: null, edits: {}, now: Date.now() }),
+  init: () => ({ limits: null, gone: false, unread: null, edits: {}, now: Date.now() }),
   update: ($, message) => {
-    const { limits: rows, edits } = $.model;
+    const { limits: rows, gone: locked, edits } = $.model;
     const editOf = (id: string) => edits[id] ?? untouched;
     const write = (id: string, edit: Edit, change: Partial<Model> = {}) => $.evolve({ ...change, edits: { ...(change.edits ?? edits), [id]: edit } });
     const send = (id: string, edit: Edit, change: Partial<Model> = {}) => {
@@ -136,9 +139,10 @@ export const LimitsNoDeps = Html.component({
       return write(id, { draft: null, sent: { value: draft.value, seen: draft.seen }, note: null }, change).run(SaveLimit.make(saving));
     };
     return LimitsMessage.match(message, {
-      Read: ({ limits, at }) => $.evolve({ limits, now: at, unread: null, edits: standing(edits, limits) }),
+      Read: ({ limits, at }) => (limits === null ? $.evolve({ gone: true, now: at, unread: null, edits: {} }) : $.evolve({ limits, gone: false, now: at, unread: null, edits: standing(edits, limits) })),
       Failed: ({ failure }) => $.evolve({ unread: failure === stoppedText ? null : failure }),
       Moved: ({ id, value }) => {
+        if (locked) return $;
         const edit = editOf(id);
         const seen = edit.draft === null ? (edit.sent === null ? (rows?.find((limit) => idOf(limit) === id)?.configured ?? null) : null) : edit.draft.seen;
         return write(id, { ...edit, draft: { value, seen, step: edit.draft?.step === "letGo" ? "letGo" : "moving", presses: edit.draft?.presses ?? 0 } });
@@ -155,7 +159,8 @@ export const LimitsNoDeps = Html.component({
         return edit.draft?.step === "moving" ? write(id, { ...edit, draft: { ...edit.draft, step: "letGo" } }) : $;
       },
       Rested: ({ id }) => (editOf(id).draft?.step === "resting" ? send(id, editOf(id)) : $),
-      Saved: ({ id, seen, note, limits }) => {
+      Saved: ({ id, seen, note, limits, gone }) => {
+        if (gone) return $.evolve({ gone, unread: null, edits: { [id]: { ...untouched, note } } });
         const { draft, sent } = editOf(id);
         const known = limits ?? (seen === null ? rows : (rows?.map((limit) => (idOf(limit) === id ? { ...limit, configured: seen } : limit)) ?? null));
         const edit: Edit = { draft: draft === null ? null : { ...draft, seen: draft.seen ?? seen ?? sent?.seen ?? null }, sent: null, note };
@@ -167,13 +172,13 @@ export const LimitsNoDeps = Html.component({
   subscriptions: ({ props: { account, state }, model: { edits } }) => [
     Subscription.make(
       `limits ${account} ${state}`,
-      rereading(readLimits(account), loading).pipe(Stream.map((read) => ("failure" in read ? LimitsMessage.Failed({ failure: read.failure }) : LimitsMessage.Read({ limits: read.answer, at: read.at })))),
+      rereading(readHeld(account), loading).pipe(Stream.map((read) => ("failure" in read ? LimitsMessage.Failed({ failure: read.failure }) : LimitsMessage.Read({ limits: read.answer, at: read.at })))),
     ),
     ...Object.entries(edits).flatMap(([id, { draft }]) =>
       draft?.step === "resting" ? [Subscription.make(`rest ${id} ${draft.presses}`, Stream.fromEffect(Effect.as(Effect.sleep("800 millis"), LimitsMessage.Rested({ id }))))] : [],
     ),
   ],
-  view: (h, { limits, unread, edits, now }) => {
+  view: (h, { limits, gone, unread, edits, now }) => {
     const rows = limits ?? [];
     if (rows.length === 0 && unread === null) return h.div.class("contents");
     return h.section.attrs({ "aria-labelledby": "account-limits", "data-part": "limits" }).class("flex flex-col gap-2").children(
@@ -199,6 +204,7 @@ export const LimitsNoDeps = Html.component({
                     onMove: ({ value }) => LimitsMessage.Moved({ id, value }),
                     onCommit: ({ value }) => LimitsMessage.Committed({ id, value }),
                     onLetGo: LimitsMessage.LetGo({ id }),
+                    class: gone ? "cursor-not-allowed opacity-50" : undefined,
                   }),
                 ),
                 spent === null ? null : h.p.class("text-muted-foreground col-span-full text-xs leading-4 text-pretty").children(spent),

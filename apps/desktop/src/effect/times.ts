@@ -6,6 +6,7 @@ import { DateTime, Effect, Fiber, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
+import { LookForAccount } from "./accounts.ts";
 import { failureText, missingAccount, type Place, places } from "./catalog.ts";
 import { noteTimes } from "./halts.ts";
 import { readLimits } from "./limits.ts";
@@ -190,7 +191,7 @@ class ChangeTimes extends Command.Service<ChangeTimes>()("ownmcp/ChangeTimes", {
 
 const line = "flex min-h-14 items-center px-4 py-2 text-sm leading-5";
 
-const Model = Schema.Struct({ times: Schema.NullOr(Known), unread: Schema.NullOr(Schema.String), pending: Schema.NullOr(Schema.Boolean), note: Schema.NullOr(Note) });
+const Model = Schema.Struct({ times: Schema.NullOr(Known), gone: Schema.Boolean, unread: Schema.NullOr(Schema.String), pending: Schema.NullOr(Schema.Boolean), note: Schema.NullOr(Note) });
 
 const standing = (note: typeof Note.Type | null, times: Known | null) => (note?.wanted === times?.on ? null : note);
 
@@ -200,20 +201,22 @@ export const TimesNoDeps = Html.component({
   model: Model,
   message: TimesMessage,
 }).make({
-  init: () => ({ times: null, unread: null, pending: null, note: null }),
+  init: () => ({ times: null, gone: false, unread: null, pending: null, note: null }),
   update: ($, message) => {
-    const { times: before, pending, note } = $.model;
+    const { times: before, gone, pending, note } = $.model;
+    const seek = LookForAccount.make({}).pipe(Command.asNoop);
     return TimesMessage.match(message, {
-      Read: ({ times }) => $.evolve({ times, unread: null, note: standing(note, times) }),
+      Read: ({ times }) => (times === null ? $.evolve({ gone: true, unread: null }).run(seek) : $.evolve({ times, gone: false, unread: null, note: standing(note, times) })),
       Failed: ({ failure }) => $.evolve({ unread: failure === stoppedText ? null : failure }),
       Toggled: ({ on }) =>
-        before === null || pending !== null
+        before === null || pending !== null || gone
           ? $
           : $.evolve({ pending: on, note: null }).run(ChangeTimes.make({ account: $.props.account, on, revision: before.revision, rules: before.rules.map(({ id, rule }) => ({ id, rule })) })),
       Changed: ({ wanted, revision, note, read }) => {
         const answered = before === null || revision === null ? before : { ...before, on: wanted, revision };
-        const times = read === null ? answered : read.times;
-        return $.evolve({ times, pending: null, note: standing(note, times), ...(read === null ? {} : { unread: null }) });
+        const times = read?.times ?? answered;
+        const changed = $.evolve({ times, pending: null, note: standing(note, times), ...(read === null ? {} : { gone: read.times === null, unread: null }) });
+        return read?.times === null ? changed.run(seek) : changed;
       },
     });
   },
@@ -223,7 +226,7 @@ export const TimesNoDeps = Html.component({
       rereading(readTimes(account), loading).pipe(Stream.map((read) => ("failure" in read ? TimesMessage.Failed({ failure: read.failure }) : TimesMessage.Read({ times: read.answer })))),
     ),
   ],
-  view: (h, { times, unread, pending, note }) => {
+  view: (h, { times, gone, unread, pending, note }) => {
     if (times === null ? unread === null : times.rules.length === 0) return h.div.class("contents");
     const { state, waits } = h.props;
     return h.section.attrs({ "aria-labelledby": "account-times", "data-part": "times" }).class("flex flex-col gap-2").children(
@@ -237,7 +240,7 @@ export const TimesNoDeps = Html.component({
                 note === null ? null : h.p.attr("role", note.failed ? "alert" : "status").class(cn("text-xs leading-4 text-pretty", note.failed ? "text-destructive" : "text-muted-foreground")).children(note.text),
               ),
               Switch(h, {
-                props: { checked: pending ?? times.on, readOnly: pending !== null || waits },
+                props: { checked: pending ?? times.on, readOnly: pending !== null || waits || gone },
                 onToggle: ({ checked }) => TimesMessage.Toggled({ on: checked }),
                 class: "data-readonly:cursor-not-allowed data-readonly:opacity-50",
               }).attr("id", "account-times-only"),

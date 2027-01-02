@@ -130,6 +130,41 @@ test.describe("what a person sees", () => {
     await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this accountConnect again");
   });
 
+  test("the section leaves with its account when its own answer comes before the list of accounts, and focus goes to the way back", async ({ page }) => {
+    await open(page);
+    await limit(page, "Messages").slider.focus();
+    await settle(page);
+    await set(page, { holding: ["account list"] });
+    await reread(page);
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await enroll(page, []);
+    await set(page, { holding: [] });
+    await release(page);
+    await expect(page.getByText("Limits", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Back to Accounts" })).toBeFocused();
+  });
+
+  test("a slider takes no change and keeps the focus while the account is gone and the list does not load, and the page says so", async ({ page }) => {
+    await open(page);
+    const { slider, row } = limit(page, "Messages");
+    await slider.focus();
+    await settle(page);
+    const shown = await row.innerText();
+    await enroll(page, []);
+    await set(page, { accountsFailing: { _tag: "StoreLocked" } });
+    await reread(page);
+    await expect(page.getByRole("alert")).toHaveCount(1);
+    await page.keyboard.press("ArrowRight");
+    await settle(page);
+    expect(await sent(page)).toEqual([]);
+    expect(await row.innerText()).toBe(shown);
+    await expect(slider).toBeFocused();
+    await set(page, { accountsFailing: null });
+    await reread(page);
+    await expect(page.getByText("Limits", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Back to Accounts" })).toBeFocused();
+  });
+
   test("limits that do not load say so in one line, the page stays, and a later read shows them", async ({ page }) => {
     await page.goto(`/accounts/${selector}`);
     await enroll(page, [alex("active")]);
