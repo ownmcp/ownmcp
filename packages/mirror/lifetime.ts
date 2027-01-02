@@ -3,10 +3,10 @@ import { SqlClient } from "effect/sql";
 import { Credentials, keyFor, type Purpose, type StoreOpening, type StoreState, storeStateOf } from "./credential.ts";
 import type { Fence } from "./fence.ts";
 import { StoreLocked } from "./gate.ts";
-import { type FenceCheck, makeMirror, type Mirror, mirrorMigrations } from "./mirror.ts";
+import { type FenceCheck, makeMirror, type Mirror, mirrorMigrations, pauseAfter } from "./mirror.ts";
 import type { Growth } from "./storage-authority.ts";
 import { diagnosed } from "./storage-limit.ts";
-import { type Migrations, mirrorStore, open, readOpened } from "./store.ts";
+import { type Migrations, mirrorStore, openWithThread, proverOf, readOpened } from "./store.ts";
 
 export const Retirement = Schema.Literals(["Disconnected", "Locked", "Shutdown"]);
 export type Retirement = typeof Retirement.Type;
@@ -87,6 +87,19 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
     const closed = new Map<string, Deferred.Deferred<void>>();
     const openings = new Map<string, { readonly key: string; readonly state: StoreOpening }>();
 
+    const rests = new Map<string, { readonly generation: string; readonly isLeft: () => boolean }>();
+
+    const hasRest = (account: string, generation: string | undefined) => {
+      const last = rests.get(account);
+      return last !== undefined && last.generation === generation && last.isLeft();
+    };
+
+    const watched = (key: HandleKey, { mirror }: Lifetime) =>
+      Effect.sync(() => {
+        const before = hasRest(key.account, key.generation);
+        rests.set(key.account, { generation: key.generation, isLeft: () => mirror.hasRest() ?? before });
+      });
+
     const remembered = (key: HandleKey) => (exit: Exit.Exit<unknown, unknown>) =>
       Effect.sync(() => {
         if (!Exit.hasInterrupts(exit)) openings.set(key.account, { key: keyText(key), state: storeStateOf(exit, true) });
@@ -97,7 +110,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
         const done = yield* Deferred.make<void>();
         closed.set(keyText(key), done);
         yield* Effect.addFinalizer(() => Deferred.succeed(done, undefined));
-        return yield* Effect.onExit(options.acquire(key), remembered(key));
+        return yield* Effect.onExit(Effect.tap(options.acquire(key), (lifetime) => watched(key, lifetime)), remembered(key));
       });
 
     const holder = yield* (options.holder ?? rcmapHolder)(tracked);
@@ -304,6 +317,8 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
       return state?._tag === "Open" && last?.key === keyText({ account, generation: state.generation, epoch: state.epoch }) ? last.state : "unknown";
     };
 
+    const keepsDeletedText = (account: string) => hasRest(account, states.get(account)?.generation);
+
     const signOut = (account: string) => Effect.sync(() => void signedOut.add(account));
     const signIn = (account: string) => Effect.sync(() => void signedOut.delete(account));
     const session = (account: string) => (signedOut.has(account) ? "signed_out" : "signed_in");
@@ -315,27 +330,37 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
       }),
     );
 
-    return { borrow, admit, retire, admitBrowser, connect, exclusive, status, opening, signOut, signIn, session };
+    return { borrow, admit, retire, admitBrowser, connect, exclusive, status, opening, keepsDeletedText, signOut, signIn, session };
   });
 
 export type Handles = Effect.Success<ReturnType<typeof makeHandles>>;
 
+export type Finishes = (opened: Pick<Lifetime, "sql" | "mirror">) => Effect.Effect<void, unknown>;
+
+const untilDone = (work: Effect.Effect<void, unknown>) =>
+  Effect.gen(function* () {
+    for (let failures = 0; Exit.isFailure(yield* Effect.exit(work)); failures += 1) yield* Effect.sleep(pauseAfter(failures));
+  });
+
 export const mirrorAcquire =
-  (pathOf: (account: string, generation: string) => string, migrations: Migrations = mirrorMigrations, growth?: Growth, fence?: FenceCheck, wake?: (account: string) => Effect.Effect<void>) =>
+  (pathOf: (account: string, generation: string) => string, migrations: Migrations = mirrorMigrations, growth?: Growth, fence?: FenceCheck, wake?: (account: string) => Effect.Effect<void>, finishes?: Finishes) =>
   (key: HandleKey) =>
     Effect.gen(function* () {
       const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained");
       const file = pathOf(key.account, key.generation);
       const store = { path: file, key: value, identity: key.account, generation: "retained", migrations } as const;
-      const sql = yield* open(store);
+      const { sql, thread, whole } = yield* openWithThread(store);
       const read = yield* readOpened(store);
       const storage = { store: mirrorStore(key.account), diagnose: (cause: unknown) => diagnosed(sql, file, cause) };
       const mirror = yield* makeMirror({
+        proven: proverOf(thread),
+        copied: whole,
         epoch: key.epoch,
         storage,
         ...(growth === undefined ? {} : { growth: { reserve: growth.reserve, pool: growth.poolOf(file) } }),
         ...(fence === undefined ? {} : { fence: { account: key.account, check: fence } }),
         ...(wake === undefined ? {} : { wake: wake(key.account) }),
       }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      if (finishes !== undefined) yield* Effect.forkScoped(untilDone(finishes({ sql, mirror })));
       return { sql, read, mirror } satisfies Lifetime;
     });

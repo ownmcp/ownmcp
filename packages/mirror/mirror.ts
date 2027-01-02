@@ -1,9 +1,13 @@
-import { Clock, Effect, Schema } from "effect";
+import { Cause, Clock, Duration, Effect, Exit, Latch, Schema } from "effect";
 import { SqlClient, SqlError } from "effect/sql";
 import { type Batch, type Committed, type Hidden, makeCommit, makeNumbers, type Shown } from "./changelog.ts";
-import type { Migrations } from "./store.ts";
-import { type AtCommitPoint, type Generation, index, makeGenerations, type RebuildGrowth, slotSchema, slots, unindexed } from "./generation.ts";
+import { type Migrations, openWithThread, proverOf, type StoreOptions } from "./store.ts";
+import type { Answer } from "./store-worker.ts";
+import { type AtCommitPoint, type Generation, makeGenerations, type RebuildGrowth, restingAfter, slotSchema, type Texts } from "./generation.ts";
+import { leavingSchema, stays } from "./leaving.ts";
 import type { StorageFull } from "./storage-authority.ts";
+import { failureOf } from "./storage-limit.ts";
+import { index, type Slot, slots } from "./slot.ts";
 import { Unicode } from "./unicode.ts";
 
 export const Author = Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) });
@@ -193,11 +197,27 @@ export const mirrorMigrations = {
     "ALTER TABLE entity ADD COLUMN source_at INTEGER",
     "UPDATE entity SET cleared_at = removed_at WHERE removed_at IS NOT NULL",
   ),
+  "0010_bridge_intake": run(
+    "CREATE TABLE intake_alias (kind TEXT NOT NULL, id TEXT NOT NULL, saved TEXT NOT NULL, PRIMARY KEY (kind, id))",
+    "CREATE INDEX intake_alias_saved ON intake_alias (kind, saved)",
+    "CREATE TABLE intake_left (occurrence TEXT PRIMARY KEY)",
+    "CREATE TABLE intake_trace (what TEXT NOT NULL CHECK (what IN ('deleted', 'missed', 'reaction')), id TEXT NOT NULL, thread TEXT NOT NULL, author TEXT NOT NULL, edited_at INTEGER, files_at INTEGER, PRIMARY KEY (what, id, thread, author))",
+    "CREATE TABLE intake_marker (kind TEXT NOT NULL, id TEXT NOT NULL, removed_at INTEGER, unsure INTEGER NOT NULL CHECK (unsure IN (0, 1)), through INTEGER, applied INTEGER, PRIMARY KEY (kind, id))",
+    "CREATE TABLE intake_history (request TEXT PRIMARY KEY, thread TEXT NOT NULL, direction TEXT NOT NULL, reached TEXT, more TEXT, done INTEGER NOT NULL)",
+    "CREATE TABLE intake_open (id INTEGER PRIMARY KEY CHECK (id = 1))",
+    "CREATE TABLE intake_file (entry INTEGER NOT NULL, attachment TEXT NOT NULL, locator TEXT NOT NULL, PRIMARY KEY (entry, attachment))",
+    leavingSchema,
+    "CREATE TRIGGER intake_file_removed AFTER UPDATE OF removed_at ON entity WHEN NEW.removed_at IS NOT NULL BEGIN DELETE FROM intake_file WHERE entry = NEW.entry; END",
+    "CREATE TRIGGER intake_file_deleted AFTER DELETE ON entity BEGIN DELETE FROM intake_file WHERE entry = OLD.entry; END",
+    "CREATE INDEX entity_scope ON entity (scope, kind) WHERE class = 'log' AND removed_at IS NULL",
+    "CREATE INDEX entity_author ON entity (attribution ->> '$.author.id') WHERE kind = 'message' AND class = 'log' AND removed_at IS NULL AND attribution ->> '$.author.id' IS NOT NULL",
+  ),
+  "0011_bridge_session": run("CREATE TABLE bridge_session (kind TEXT NOT NULL CHECK (kind IN ('format', 'site', 'key')), name TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY (kind, name), CHECK (kind = 'key' OR name = ''))"),
 } satisfies Migrations;
 
 export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";
 
-const live = "e.removed_at IS NULL AND (e.class = 'log' OR e.read_at + e.max_age_ms > ?)";
+const live = `e.removed_at IS NULL AND (e.class = 'log' OR e.read_at + e.max_age_ms > ?) AND ${stays}`;
 
 interface EntityRow extends Verdicted {
   readonly entry: number;
@@ -210,6 +230,7 @@ interface EntityRow extends Verdicted {
   readonly revision: number;
   readonly removedAt: number | null;
   readonly clearedAt: number | null;
+  readonly maxAgeMs: number | null;
   readonly conflict: number;
   readonly digest: string | null;
   readonly seq: number;
@@ -219,15 +240,28 @@ interface EntityRow extends Verdicted {
   readonly sourceAt: number | null;
 }
 
+type Outdated = Pick<EntityRow, "entry" | "kind" | "id" | "fenceEpoch">;
+
 const stale = (known: EntityRow | undefined, revision: number) => known !== undefined && (revision < known.revision || (known.removedAt !== null && revision <= known.revision));
 
-const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribution, e.body, e.revision, e.removed_at AS removedAt, e.cleared_at AS clearedAt, e.conflict, e.class AS retentionClass, e.fence_epoch AS fenceEpoch, e.digest, e.seq, e.source, e.source_epoch AS sourceEpoch, e.source_revision AS sourceRevision, e.source_at AS sourceAt";
+const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribution, e.body, e.revision, e.removed_at AS removedAt, e.cleared_at AS clearedAt, e.max_age_ms AS maxAgeMs, e.conflict, e.class AS retentionClass, e.fence_epoch AS fenceEpoch, e.digest, e.seq, e.source, e.source_epoch AS sourceEpoch, e.source_revision AS sourceRevision, e.source_at AS sourceAt";
 
 const newStamp = "random() & 9007199254740991";
 
 const reconcileBatch = 500;
 
+const mostPurged = 500;
+const mostInPairs = 300;
+const pair = 2;
+
+const retryAfter = Duration.seconds(30);
+const latestRetry = Duration.hours(1);
+
+export const pauseAfter = (failures: number) => Duration.min(Duration.times(retryAfter, 2 ** Math.min(failures, 10)), latestRetry);
+
 export interface MirrorOptions {
+  readonly proven: (slot: Slot) => Effect.Effect<Answer>;
+  readonly copied?: Effect.Effect<void>;
   readonly epoch?: number;
   readonly wake?: Effect.Effect<void>;
   readonly fence?: Fenced;
@@ -237,21 +271,41 @@ export interface MirrorOptions {
   readonly storage?: { readonly store: string; readonly diagnose: (cause: SqlError.SqlError) => Effect.Effect<StorageFull["limit"] | undefined> };
 }
 
-export const makeMirror = (options: MirrorOptions = {}) =>
+export const makeMirror = (options: MirrorOptions) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const unicode = yield* Unicode;
     const now = Clock.currentTimeMillis;
 
-    const purged = Effect.gen(function* () {
-      const expired = yield* sql.unsafe<{ readonly entry: number }>(expiredEntries, [yield* now]);
-      for (const { entry } of expired) {
-        yield* unindexed(sql, entry);
-        yield* sql`DELETE FROM entity WHERE entry = ${entry}`;
-      }
+    const dropped = (entries: ReadonlyArray<number>): Effect.Effect<void, SqlError.SqlError> =>
+      Effect.gen(function* () {
+        if (entries.length === 0) return;
+        yield* generations.indexed(new Map(entries.map((entry) => [entry, null])));
+        yield* sql`DELETE FROM entity WHERE entry IN (SELECT value FROM json_each(${JSON.stringify(entries)}))`;
+      });
+
+    const expired = (most: number) => Effect.flatMap(now, (at) => Effect.map(sql.unsafe<{ readonly entry: number }>(`${expiredEntries} LIMIT ?`, [at, most]), (rows) => rows.map(({ entry }) => entry)));
+
+    const due = Latch.makeUnsafe(true);
+    const tidy = Latch.makeUnsafe(false);
+
+    const later = Effect.sync(() => {
+      tidy.closeUnsafe();
+      due.openUnsafe();
     });
 
-    const transacted = <A, E>(change: Effect.Effect<A, E>) => sql.withTransaction(Effect.andThen(purged, change));
+    const purged = Effect.gen(function* () {
+      const entries = yield* expired(pair + 1);
+      yield* dropped(entries.slice(0, pair));
+      if (entries.length > pair) yield* sql.afterCommit(later);
+    });
+
+    const purgedBefore = Effect.gen(function* () {
+      if ((yield* expired(mostInPairs + 1)).length <= mostInPairs) return;
+      while ((yield* expired(1)).length > 0) yield* Effect.andThen(sql.withTransaction(Effect.flatMap(expired(mostPurged), dropped)), Effect.yieldNow);
+    });
+
+    const transacted = <A, E, R>(change: Effect.Effect<A, E, R>) => Effect.andThen(purgedBefore, sql.withTransaction(Effect.andThen(purged, change)));
 
     const failed = (cause: SqlError.SqlError): Effect.Effect<never, SqlError.SqlError | StorageFull> => {
       const { storage } = options;
@@ -262,17 +316,21 @@ export const makeMirror = (options: MirrorOptions = {}) =>
     const written = <A, E>(change: Effect.Effect<A, E>): Effect.Effect<A, E | SqlError.SqlError | StorageFull> =>
       Effect.catch(transacted(change), (error: E | SqlError.SqlError): Effect.Effect<never, E | SqlError.SqlError | StorageFull> => (error instanceof SqlError.SqlError ? failed(error) : Effect.fail(error)));
 
-    for (const slot of slots) {
-      const setting = yield* sql<{ readonly v: number }>`SELECT v FROM ${sql(`${index(slot)}_config`)} WHERE k = 'secure-delete'`;
-      if (setting[0]?.v === 1) continue;
-      yield* sql.unsafe(`INSERT INTO ${index(slot)} (${index(slot)}, rank) VALUES ('secure-delete', 1)`);
-      yield* sql.unsafe(`INSERT INTO ${index(slot)} (${index(slot)}) VALUES ('optimize')`);
-    }
+    const work = Latch.makeUnsafe(true);
+    const clean = Latch.makeUnsafe(false);
+    const onMarked = Effect.sync(() => {
+      clean.closeUnsafe();
+      work.openUnsafe();
+    });
+
+    const generations = makeGenerations(sql, unicode, transacted, { proven: options.proven, ...(options.copied === undefined ? {} : { copied: options.copied }), growth: options.growth, onMarked });
+    const { active, indexed, opened, checked, reindexed } = generations;
+
+    yield* sql.withTransaction(generations.configuredAtFirst);
 
     const numbers = makeNumbers(sql, options.wake);
     yield* transacted(options.epoch === undefined ? Effect.void : numbers.started(options.epoch));
 
-    const { active, indexed, opened, checked, reindexed } = makeGenerations(sql, unicode, transacted, options.growth);
     const judged = (questions: ReadonlyArray<Fenceable | Verdict>): Effect.Effect<ReadonlyArray<Verdict>> =>
       Effect.gen(function* () {
         const { fence } = options;
@@ -299,25 +357,92 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         return removed;
       });
 
+    let outdated: ReadonlyArray<Outdated> = [];
+
+    const withoutOutdated = (most: number) =>
+      Effect.gen(function* () {
+        const some = JSON.stringify(outdated.slice(0, most));
+        const held = yield* sql<{ readonly entry: number }>`SELECT e.entry FROM json_each(${some}) s CROSS JOIN entity e ON e.entry = s.value ->> 'entry' AND e.kind = s.value ->> 'kind' AND e.id = s.value ->> 'id' AND e.class = 'cache' AND e.fence_epoch IS s.value ->> 'fenceEpoch'`;
+        yield* dropped(held.map(({ entry }) => entry));
+        outdated = outdated.slice(most);
+      });
+
+    const stepped = <A, E>(change: Effect.Effect<A, E>) => Effect.andThen(options.copied ?? Effect.void, restingAfter(sql.withTransaction(change)));
+
+    const tidied = Effect.gen(function* () {
+      while (outdated.length > 0) yield* stepped(withoutOutdated(pair));
+      while ((yield* expired(1)).length > 0) yield* stepped(Effect.flatMap(expired(pair), dropped));
+    });
+
     const reconciled = Effect.gen(function* () {
       if (options.fence === undefined) return;
-      const rows = yield* sql<Verdicted & { readonly entry: number }>`SELECT entry, kind, id, class AS retentionClass, fence_epoch AS fenceEpoch FROM entity WHERE class = 'cache' AND removed_at IS NULL ORDER BY entry`;
+      const rows = yield* sql<Outdated & Verdicted>`SELECT entry, kind, id, class AS retentionClass, fence_epoch AS fenceEpoch FROM entity WHERE class = 'cache' AND removed_at IS NULL ORDER BY entry`;
       const ranges = yield* sql<Range & { readonly range: number }>`SELECT rowid AS range, scope, entity, start, end, fence_epoch AS fenceEpoch FROM coverage ORDER BY rowid`;
       const removed = yield* staleOf(rows, verdicts);
       const uncovered = yield* staleOf(ranges, rangeVerdicts);
       if (removed.length === 0 && uncovered.length === 0) return;
-      yield* sql.withTransaction(
-        Effect.andThen(
-          Effect.forEach(removed, ({ entry }) => Effect.andThen(unindexed(sql, entry), sql`DELETE FROM entity WHERE entry = ${entry}`), { discard: true }),
-          Effect.forEach(uncovered, ({ range }) => sql`DELETE FROM coverage WHERE rowid = ${range}`, { discard: true }),
-        ),
-      );
+      yield* sql.withTransaction(Effect.forEach(uncovered, ({ range }) => sql`DELETE FROM coverage WHERE rowid = ${range}`, { discard: true }));
+      outdated = removed.map(({ entry, kind, id, fenceEpoch }) => ({ entry, kind, id, fenceEpoch }));
+      if (outdated.length <= pair) return yield* sql.withTransaction(withoutOutdated(pair));
+      if (outdated.length > mostInPairs) while (outdated.length > 0) yield* sql.withTransaction(withoutOutdated(mostPurged));
     });
 
     yield* reconciled;
     const settled = yield* opened(options.atCommitPoint);
 
+    yield* Effect.forkScoped(
+      Effect.forever(
+        Effect.gen(function* () {
+          yield* due.await;
+          due.closeUnsafe();
+          if (Exit.isFailure(yield* Effect.exit(tidied))) yield* Effect.andThen(Effect.sleep(retryAfter), due.open);
+          else if (!due.isOpen()) tidy.openUnsafe();
+        }),
+      ),
+    );
+
+    let rest: boolean | undefined;
+
+    const told = (cause: Cause.Cause<unknown>) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.as(Effect.logWarning(`The store could not finish the cleaning of its search index: ${failureOf(Cause.squash(cause))}.`), "failed" as const);
+
+    yield* Effect.forkScoped(
+      Effect.gen(function* () {
+        yield* Effect.catchCause(settled, told);
+        let failures = 0;
+        for (;;) {
+          yield* work.await;
+          work.closeUnsafe();
+          const outcome = yield* Effect.catchCause(generations.cleaned(options.atCommitPoint), told);
+          if (outcome !== "waiting") rest = outcome !== "clean" && (yield* Effect.catchCause(generations.hasRest, () => Effect.succeed(true)));
+          if (outcome === "unproven") return;
+          if (outcome === "clean") {
+            failures = 0;
+            if (!work.isOpen()) clean.openUnsafe();
+          } else if (outcome === "waiting" || outcome === "stuck") yield* Effect.andThen(Effect.race(work.await, Effect.sleep(retryAfter)), work.open);
+          else {
+            yield* Effect.sleep(pauseAfter(failures));
+            failures += 1;
+            work.openUnsafe();
+          }
+        }
+      }),
+    );
+
     const existing = (kind: string, id: string) => Effect.map(sql<EntityRow>`SELECT ${sql.literal(columns)} FROM entity e WHERE e.kind = ${kind} AND e.id = ${id}`, (rows) => rows[0]);
+
+    const isOver = (row: EntityRow, at: number) =>
+      row.retentionClass === "cache" && (row.readAt + (row.maxAgeMs ?? 0) <= at || outdated.some(({ entry, kind, id, fenceEpoch }) => entry === row.entry && kind === row.kind && id === row.id && fenceEpoch === row.fenceEpoch));
+
+    const current = (kind: string, id: string) =>
+      Effect.gen(function* () {
+        const row = yield* existing(kind, id);
+        if (row === undefined || !isOver(row, yield* now)) return row;
+        yield* dropped([row.entry]);
+        return undefined;
+      });
 
     const shown = (row: Shown & { readonly retentionClass?: Retention["class"]; readonly maxAgeMs?: number | null; readonly readAt?: number; readonly fenceEpoch?: number | null }) =>
       Effect.gen(function* () {
@@ -330,18 +455,18 @@ export const makeMirror = (options: MirrorOptions = {}) =>
             fence_epoch = excluded.fence_epoch, digest = excluded.digest, text = excluded.text, seq = excluded.seq, stamp = excluded.stamp
           RETURNING entry`;
         if (stored === undefined) return yield* Effect.die(new Error("the entity insert returned no entry"));
-        yield* indexed(stored.entry, text ?? body);
+        return new Map([[stored.entry, text ?? body]]);
       });
 
     const hidden = (known: EntityRow | undefined, { kind, id, scope, removedAt, revision, seq }: Hidden) =>
       Effect.gen(function* () {
         if (known === undefined) {
           yield* sql`INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, cleared_at, seq) VALUES (${kind}, ${id}, ${scope}, 'log', NULL, ${removedAt}, ${encodeAttribution({ author: null })}, '', 0, ${revision}, ${removedAt}, ${removedAt}, ${seq})`;
-          return;
+          return new Map<number, null>();
         }
-        yield* unindexed(sql, known.entry);
         yield* sql`UPDATE entity SET class = 'log', max_age_ms = NULL, attribution = ${encodeAttribution({ author: null })}, body = '', body_bytes = 0, text = NULL, digest = NULL, revision = ${revision}, removed_at = ${removedAt}, cleared_at = ${removedAt}, conflict = 0, seq = ${seq}, source = NULL, source_epoch = NULL, source_revision = NULL, source_at = NULL WHERE entry = ${known.entry}`;
         yield* sql`UPDATE change_occurrence SET body = NULL, digest = NULL WHERE kind = ${kind} AND id = ${id} AND body IS NOT NULL`;
+        return new Map([[known.entry, null]]);
       });
 
     const contradicted = ({ entry }: EntityRow) => Effect.asVoid(sql`UPDATE entity SET conflict = 1, stamp = ${sql.literal(newStamp)} WHERE entry = ${entry}`);
@@ -350,15 +475,12 @@ export const makeMirror = (options: MirrorOptions = {}) =>
       written(
         Effect.gen(function* () {
           const { kind, id, retention, revision, body, digest = null } = observation;
-          const row = yield* existing(kind, id);
+          const row = yield* current(kind, id);
           const known = row?.retentionClass === "cache" && retention.class === "log" ? undefined : row;
           if (stale(known, revision)) return "stale";
           if (known?.retentionClass === "log" && retention.class === "cache") return "discarded";
           if (retention.class === "cache" && (retention.maxAgeMs <= 0 || observation.readAt + retention.maxAgeMs <= (yield* now))) {
-            if (known !== undefined) {
-              yield* unindexed(sql, known.entry);
-              yield* sql`DELETE FROM entity WHERE entry = ${known.entry}`;
-            }
+            if (known !== undefined) yield* dropped([known.entry]);
             return "discarded";
           }
           const same = known !== undefined && revision === known.revision;
@@ -371,10 +493,10 @@ export const makeMirror = (options: MirrorOptions = {}) =>
           const text = observation.text ?? null;
           if (same) {
             yield* sql`UPDATE entity SET read_at = ${observation.readAt}, attribution = ${encodeAttribution(observation.attribution)}, digest = ${digest}, text = ${text}, seq = ${seq}, stamp = ${sql.literal(newStamp)} WHERE entry = ${known.entry}`;
-            yield* indexed(known.entry, text ?? body);
+            yield* indexed(new Map([[known.entry, text ?? body]]));
             return "unchanged";
           }
-          yield* shown({
+          const texts = yield* shown({
             kind,
             id,
             scope: observation.scope,
@@ -390,6 +512,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
             fenceEpoch: observation.fenceEpoch ?? null,
             seq,
           });
+          yield* indexed(texts);
           return "stored";
         }),
       );
@@ -397,10 +520,10 @@ export const makeMirror = (options: MirrorOptions = {}) =>
     const remove = (kind: string, id: string, scope: string, revision: number): Effect.Effect<Written, SqlError.SqlError | StorageFull> =>
       written(
         Effect.gen(function* () {
-          const known = yield* existing(kind, id);
+          const known = yield* current(kind, id);
           if (stale(known, revision)) return "stale";
           const seq = known === undefined || known.removedAt === null ? yield* numbers.next : known.seq;
-          yield* hidden(known, { kind, id, scope, removedAt: yield* now, revision, seq });
+          yield* indexed(yield* hidden(known, { kind, id, scope, removedAt: yield* now, revision, seq }));
           return "stored";
         }),
       );
@@ -409,10 +532,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
       written(
         Effect.gen(function* () {
           const known = yield* sql<{ readonly entry: number }>`SELECT entry FROM entity WHERE kind = ${kind} AND id = ${id} AND class = 'cache' AND removed_at IS NULL`;
-          for (const { entry } of known) {
-            yield* unindexed(sql, entry);
-            yield* sql`DELETE FROM entity WHERE entry = ${entry}`;
-          }
+          yield* dropped(known.map(({ entry }) => entry));
         }),
       );
 
@@ -429,23 +549,34 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         const visible = `${live} AND e.scope IN (SELECT value FROM json_each(?))${options.kinds === undefined ? "" : " AND +e.kind IN (SELECT value FROM json_each(?))"}`;
         const kinds = options.kinds === undefined ? [] : [JSON.stringify(options.kinds)];
         const fields = "e.entry, e.kind, e.id, e.read_at AS readAt, e.read_at + e.max_age_ms AS expiresAt, e.attribution, e.body_bytes AS bytes, e.revision, e.fence_epoch AS fenceEpoch, e.class AS retentionClass, e.stamp";
-        const table = index(generation.slot);
-        const scanned = yield* ([...options.needle].length >= 3
-          ? sql.unsafe<CandidateRow>(`SELECT ${fields} FROM ${table} JOIN entity e ON e.entry = ${table}.rowid WHERE ${table} MATCH ? AND ${table}.rowid > ? AND ${visible} ORDER BY ${table}.rowid LIMIT ?`, [
+        const matched = (slot: Slot): Effect.Effect<ReadonlyArray<CandidateRow>, SqlError.SqlError> => {
+          const table = index(slot);
+          const isServed = "NOT EXISTS (SELECT 1 FROM search_generation WHERE state = 'validated' AND slot <> ?)";
+          return Effect.gen(function* () {
+            const rows = yield* sql.unsafe<CandidateRow>(`SELECT ${fields} FROM ${table} JOIN entity e ON e.entry = ${table}.rowid WHERE ${table} MATCH ? AND ${table}.rowid > ? AND ${isServed} AND ${visible} ORDER BY ${table}.rowid LIMIT ?`, [
               `"${options.needle.replaceAll('"', '""')}"`,
               options.after,
+              slot,
               at,
               JSON.stringify(options.scopes),
               ...kinds,
               options.limit,
-            ])
+            ]);
+            if (rows.length > 0) return rows;
+            const [served] = yield* sql<{ readonly slot: Slot }>`SELECT slot FROM search_generation WHERE state = 'validated' AND slot <> ${slot}`;
+            return served === undefined ? rows : yield* matched(served.slot);
+          });
+        };
+        const scanning: Effect.Effect<ReadonlyArray<CandidateRow>, SqlError.SqlError> = [...options.needle].length >= 3
+          ? matched(generation.slot)
           : sql.unsafe<CandidateRow>(`SELECT ${fields} FROM entity e WHERE e.entry > ? AND (e.text IS NULL OR e.text <> '') AND ${visible} ORDER BY e.entry LIMIT ?`, [
               options.after,
               at,
               JSON.stringify(options.scopes),
               ...kinds,
               options.limit,
-            ]));
+            ]);
+        const scanned = yield* scanning;
         const answers = yield* verdicts(scanned);
         const rows = scanned.flatMap((row, position): ReadonlyArray<Candidate> => (answers[position] === "eligible" ? [{ ...row, attribution: decodeAttribution(row.attribution) }] : []));
         return { rows, withheld: scanned.length - rows.length, after: scanned.at(-1)?.entry ?? options.after, done: scanned.length < options.limit };
@@ -453,7 +584,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
 
     const body = (candidate: Candidate, scopes: ReadonlyArray<string>) =>
       Effect.map(
-        sql<{ readonly body: string }>`SELECT COALESCE(text, body) AS body FROM entity WHERE entry = ${candidate.entry} AND kind = ${candidate.kind} AND id = ${candidate.id} AND revision = ${candidate.revision} AND read_at = ${candidate.readAt} AND body_bytes = ${candidate.bytes} AND removed_at IS NULL AND scope IN (SELECT value FROM json_each(${JSON.stringify(scopes)}))`,
+        sql<{ readonly body: string }>`SELECT COALESCE(text, body) AS body FROM entity e WHERE entry = ${candidate.entry} AND kind = ${candidate.kind} AND id = ${candidate.id} AND revision = ${candidate.revision} AND read_at = ${candidate.readAt} AND body_bytes = ${candidate.bytes} AND removed_at IS NULL AND ${sql.literal(stays)} AND scope IN (SELECT value FROM json_each(${JSON.stringify(scopes)}))`,
         (rows) => rows[0]?.body,
       );
 
@@ -462,7 +593,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         const { scope, entity, start, end, fenceEpoch, kind } = range;
         if (kind === "searchable") {
           const members = [...new Set(range.members)];
-          const [held] = yield* sql<{ readonly live: number }>`SELECT count(*) AS live FROM entity WHERE kind = ${entity} AND scope = ${scope} AND class = 'log' AND removed_at IS NULL AND id IN (SELECT value FROM json_each(${JSON.stringify(members)}))`;
+          const [held] = yield* sql<{ readonly live: number }>`SELECT count(*) AS live FROM entity e WHERE kind = ${entity} AND +scope = ${scope} AND class = 'log' AND removed_at IS NULL AND ${sql.literal(stays)} AND id IN (SELECT value FROM json_each(${JSON.stringify(members)}))`;
           if (held?.live !== members.length) return false;
           yield* options.beforeRange ?? Effect.void;
         }
@@ -472,7 +603,13 @@ export const makeMirror = (options: MirrorOptions = {}) =>
 
     const verified = (range: Verified): Effect.Effect<boolean, SqlError.SqlError | StorageFull> => written(proved(range));
 
-    const committed = makeCommit(sql, numbers, { existing, shown, hidden, contradicted, proved });
+    const committed = (batch: Batch) =>
+      Effect.suspend(() => {
+        const texts = new Map<number, string | null>();
+        const noted = Effect.map((entries: Texts) => entries.forEach((body, entry) => texts.set(entry, body)));
+        const commits = makeCommit(sql, numbers, { existing, contradicted, proved, shown: (row) => noted(shown(row)), hidden: (known, row) => noted(hidden(known, row)) });
+        return Effect.tap(commits(batch), () => indexed(texts));
+      });
 
     const commit = (batch: Batch): Effect.Effect<Committed, SqlError.SqlError | StorageFull> => written(committed(batch));
 
@@ -496,13 +633,13 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         return scopes.map((scope) => known.get(scope) ?? 0);
       });
 
-    const atomically = <A, E, R>(work: Effect.Effect<A, E, R>) => sql.withTransaction(work);
+    const atomically = <A, E, R>(change: Effect.Effect<A, E, R>) => Effect.andThen(purgedBefore, sql.withTransaction(change));
 
     const present = (candidates: ReadonlyArray<Candidate>): Effect.Effect<ReadonlyArray<boolean>, SqlError.SqlError> =>
       Effect.gen(function* () {
         if (candidates.length === 0) return [];
         const rows = yield* sql.unsafe<{ readonly entry: number; readonly stamp: number | null; readonly expiresAt: number | null }>(
-          "SELECT entry, stamp, CASE WHEN class = 'log' THEN NULL ELSE read_at + max_age_ms END AS expiresAt FROM entity WHERE removed_at IS NULL AND entry IN (SELECT value FROM json_each(?))",
+          `SELECT entry, stamp, CASE WHEN class = 'log' THEN NULL ELSE read_at + max_age_ms END AS expiresAt FROM entity e WHERE removed_at IS NULL AND ${stays} AND entry IN (SELECT value FROM json_each(?))`,
           [JSON.stringify(candidates.map((candidate) => candidate.entry))],
         );
         const at = yield* now;
@@ -513,7 +650,14 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         });
       });
 
-    return { fence: options.fence, active, settled, put, remove, invalidate, get, candidates, body, present, commit, verified, covers, versions, atomically, checked, reindexed };
+    return { fence: options.fence, active, settled, put, remove, invalidate, get, candidates, body, present, commit, verified, covers, versions, atomically, checked, reindexed, hasRest: () => rest, cleaned: Effect.andThen(tidy.await, clean.await) };
   });
 
 export type Mirror = Effect.Success<ReturnType<typeof makeMirror>>;
+
+export const openMirror = (store: StoreOptions, options: Partial<MirrorOptions> = {}) =>
+  Effect.gen(function* () {
+    const { sql, thread, whole } = yield* openWithThread(store);
+    const mirror = yield* makeMirror({ proven: proverOf(thread), copied: whole, ...options }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    return { sql, mirror };
+  });

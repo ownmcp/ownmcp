@@ -13,7 +13,7 @@ export const layerAccountTurns = Layer.effect(AccountTurns)(
     const logged = (account: string) => Effect.catchCause((cause: Cause.Cause<never>) => Effect.logError(`The store of the disconnected account ${account} is still open.`, cause));
     const ends: Ends = {
       rest: lease.rest,
-      retire: (account) => Effect.andThen(lease.retire(account), logged(account)(stores.retire(account))),
+      retire: (account) => Effect.andThen(lease.retire(account), Effect.andThen(logged(account)(stores.retire(account)), stores.endSession(account))),
       fork: (work) => Effect.forkIn(work, lifetime),
     };
     return turnsOver(yield* AccountRegistry, ends, yield* EventAuthority);

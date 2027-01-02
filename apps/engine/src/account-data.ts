@@ -4,7 +4,7 @@ import type { OwnerSummary } from "@ownmcp.dev/mirror/capture";
 import type { ClassHeld } from "@ownmcp.dev/mirror/erase";
 import type { CaptureOwner } from "@ownmcp.dev/mirror/fence";
 import type { Step } from "@ownmcp.dev/core/account";
-import { Context, Duration, Effect, Latch, Layer } from "effect";
+import { Context, Duration, Effect, Layer } from "effect";
 import type { ShownFiles } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Connects } from "./connect.ts";
@@ -34,19 +34,23 @@ export const layerAccountData = Layer.effect(AccountData)(
     const fence = yield* FenceStore;
     const connects = yield* Connects;
     const every = yield* HeldRetry;
+    const { leftover: held } = stores;
     const authority = yield* EventAuthority;
-    const held = yield* Latch.make(false);
     const pending = fence.use((register) => register.pending);
     const unfinished = Effect.map(Effect.all([fence.use((register) => register.erasures), pending, registry.known]), ([asked, open, rows]) =>
       asked.filter((account) => open.some((row) => row.account === account) || rows.some((row) => row.account === account && isDisconnected(row))),
     );
     const finishing = (account: string) => Effect.flatMap(connects.repairs(account), (repairs) => (repairs ? Effect.succeed(false) : stores.finish(account)));
     const finished = (account: string) => Effect.catchCause(saved.inSettledTurn(account, Effect.uninterruptible(finishing(account))), () => Effect.succeed(false));
+    const isLeft = (account: string) => Effect.map(registry.known, (rows) => rows.some((row) => row.account === account && isDisconnected(row)));
+    const ending = (account: string) => Effect.flatMap(isLeft(account), (isHere) => (isHere ? stores.endSession(account) : Effect.void));
+    const ended = (account: string) => Effect.exit(saved.inSettledTurn(account, Effect.uninterruptible(ending(account))));
     const retried = Effect.gen(function* () {
       yield* held.close;
       const captures = yield* stores.finishCaptures;
       const ends = yield* Effect.forEach(yield* unfinished, finished);
-      if (!captures || ends.includes(false) || (yield* pending).length > 0) yield* held.open;
+      yield* Effect.forEach(yield* stores.sessionsLeft, ended);
+      if (!captures || ends.includes(false) || (yield* pending).length > 0 || (yield* stores.sessionsLeft).length > 0) yield* held.open;
     }).pipe(Effect.onError(() => held.open));
     const round = Effect.andThen(Effect.andThen(Effect.raceFirst(held.await, stores.unfinishedCaptures), Effect.sleep(every)), Effect.exit(retried));
     const opening = Effect.raceFirst(fence.opened, Effect.forever(Effect.andThen(Effect.sleep(every), Effect.exit(stores.resume))));

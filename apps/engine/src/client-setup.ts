@@ -50,7 +50,11 @@ const openingIn = (mirror: MirrorState, account: string): StoreOpening => {
 const accounts = Effect.gen(function* () {
   const known = yield* (yield* Installed).known;
   const mirror = yield* mirrorSeen;
-  return known.map(({ account, state }) => ({ account, session: state === "signedOut" ? ("signed_out" as const) : ("unknown" as const), store: openingIn(mirror, account) }));
+  const left = known.filter(({ account }) => mirror._tag === "Started" && mirror.handles.keepsDeletedText(account)).length;
+  return {
+    accounts: known.map(({ account, state }) => ({ account, session: state === "signedOut" ? ("signed_out" as const) : ("unknown" as const), store: openingIn(mirror, account) })),
+    ...(left === 0 ? {} : { deletedTextLeft: left }),
+  };
 }).pipe(
   Effect.timeoutOption(within),
   Effect.orElseSucceed(() => Option.none()),
@@ -58,6 +62,6 @@ const accounts = Effect.gen(function* () {
 
 export const showSetup = Effect.map(Effect.all([registrations, accounts], { concurrency: "unbounded" }), ([clients, known]): Setup => ({
   clients,
-  ...Option.match(known, { onNone: () => ({}), onSome: (held) => ({ accounts: held }) }),
+  ...Option.match(known, { onNone: () => ({}), onSome: (held) => held }),
   relay: "not_configured",
 }));

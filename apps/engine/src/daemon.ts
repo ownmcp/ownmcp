@@ -30,6 +30,7 @@ import type { Reactivity } from "effect/reactivity";
 import { accountFilesOver, deletionsAt, type FilesOfAccounts, type FileStore } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
+import { finishesDeletions } from "./bridge/intake-commit.ts";
 import { Occupied } from "./busy.ts";
 import { ownTest } from "./clients/programs.ts";
 import { FeedUpdatesOnStdio, makePairs, type Paired, UpToDate, upToDate } from "./control-link.ts";
@@ -97,7 +98,7 @@ const renewed = ({ ref, identity, migrations }: StoreKind) => (file: string) =>
   Effect.flatMap(newKeyFor(ref), ({ key, stored }) => create({ path: file, key, identity, migrations, renewing: true, prepared: (sql) => Effect.andThen(markRenewed(sql), stored) }));
 
 export const stores = {
-  mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck, wake?: (account: string) => Effect.Effect<void>) => mirrorAcquire(pathOf, mirrorMigrations, growth, fence, wake),
+  mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck, wake?: (account: string) => Effect.Effect<void>) => mirrorAcquire(pathOf, mirrorMigrations, growth, fence, wake, finishesDeletions),
   journal: opened(journalKind),
   settings: opened(settingsKind),
   registrations: opened(registrationsKind),
@@ -176,11 +177,12 @@ const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Stor
     const { directoryOf, fileOf } = mirrorLayout(installation);
     const credentials = yield* Credentials;
     const removeCredential = removedWith(credentials);
-    const { finish } = (yield* deletionsAt(installation))(handles, fence, credentials, registry, captures, files);
+    const { finish, endSessions } = (yield* deletionsAt(installation))(handles, fence, yield* Effect.context<JournalServices>(), registry, captures, files);
     yield* Effect.exit(captures.recover);
     for (const account of yield* fence.erasures) yield* Effect.exit(finish(account));
     yield* recoverFiles;
     yield* Effect.exit(makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf, fileOf, growth, removeCredential: (ref) => Effect.orDie(removeCredential(ref)) }).recovered);
+    yield* Effect.exit(endSessions);
     yield* Effect.exit(storage.recovered);
     return [...new Set([...(yield* fence.pending), ...(yield* fence.rotations)].map((row) => row.account))];
   });

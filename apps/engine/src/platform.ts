@@ -20,12 +20,13 @@ import type { ClassHeld } from "@ownmcp.dev/mirror/erase";
 import { cannotOpen, creationLimitOf, diagnosed, writeLimitIn } from "@ownmcp.dev/mirror/storage-limit";
 import { mirrorStore, StoreRefused } from "@ownmcp.dev/mirror/store";
 import { UnicodeUnavailable } from "@ownmcp.dev/mirror/unicode";
-import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Result, Schema, Scope, Semaphore } from "effect";
+import { Cause, Context, Effect, Exit, Fiber, Latch, Layer, Option, Result, Schema, Scope, Semaphore } from "effect";
 import { type SqlClient, SqlError } from "effect/sql";
-import { type Deletions, deletionsAt, type ShownFiles } from "./account-erasers.ts";
+import { bridgeAccounts, type Deletions, deletionsAt, type ShownFiles } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { WriteHistory, type Written, WriteJournal, WrittenTools } from "./admission.ts";
 import { makeAnswers } from "./answers.ts";
+import { Bridges } from "./bridge/stops.ts";
 import { described, hasAccounts, isNewer, isStorageFull, isStoreMissing, type JournalServices, layerMirror, lossOf, Mirror, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror, type StoreClosed, storeLockedBy, storeMissing } from "./daemon.ts";
 import { journalFile, mirrorLayout, registryFile, settingsFile } from "./mirror-layout.ts";
 
@@ -68,6 +69,9 @@ export class DeviceStores extends Context.Service<
     readonly connect: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
     readonly remove: (row: Unnamed) => Effect.Effect<void, CatalogError>;
     readonly retire: (account: string) => Effect.Effect<void>;
+    readonly endSession: (account: string) => Effect.Effect<void, CatalogError>;
+    readonly sessionsLeft: Effect.Effect<ReadonlyArray<string>, CatalogError>;
+    readonly leftover: Latch.Latch;
     readonly erase: (account: string, classes: ReadonlyArray<string>, choice?: FilesChoice) => Effect.Effect<Omit<DataDeletion, "account">, CatalogError>;
     readonly filesOf: (account: string) => Effect.Effect<ShownFiles, CatalogError>;
     readonly finish: (account: string) => Effect.Effect<boolean, CatalogError>;
@@ -427,6 +431,8 @@ export const layerPlatform = (place: MirrorPlace) =>
       const lifetime = yield* Effect.scope;
       const registry = yield* AccountRegistry;
       const deletionsOf = yield* deletionsAt(place.installation);
+      const isOfBridge = bridgeAccounts(place.installation, registry, (yield* Bridges).ids);
+      const leftover = yield* Latch.make(false);
       const { fence, fileOf, directoryOf } = mirrorLayout(place.installation);
       const services = yield* Effect.cached(Scope.provide(Layer.build(place.journalServices), lifetime));
       let register: Mirror["Service"] | undefined;
@@ -567,7 +573,7 @@ export const layerPlatform = (place: MirrorPlace) =>
       });
       const deleting = <A>({ handles, fence: register, captures, files }: StartedMirror, use: (deletions: Deletions) => Effect.Effect<A, unknown>) =>
         Effect.catch(
-          Effect.flatMap(services, (context) => use(deletionsOf(handles, register, Context.get(context, Credentials), registry, captures, files))),
+          Effect.flatMap(services, (context) => use(deletionsOf(handles, register, context, registry, captures, files))),
           refusedAs("the account register", fence),
         );
       const inCaptures = <A>(none: A, use: (captures: Captures) => Effect.Effect<A, unknown>) =>
@@ -596,6 +602,10 @@ export const layerPlatform = (place: MirrorPlace) =>
             return Effect.catch(gone, refusedAs(mirrorStore(store), fileOf(store, generation)));
           }),
         retire: (account) => Effect.flatMap(running, Option.match({ onNone: () => Effect.void, onSome: ({ handles }) => handles.retire(account, "Disconnected") })),
+        endSession: (account) =>
+          Effect.flatMap(Effect.flatMap(mirror.current, (state) => Effect.catch(isOfBridge(state._tag === "Started" ? state.fence : undefined, account), refusedAs("the account register", fence))), (isHere) => (isHere ? Effect.tapError(Effect.flatMap(registerAlone, (state) => deleting(state, ({ endSession }) => endSession(account))), () => leftover.open) : Effect.void)),
+        sessionsLeft: Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? deleting(state, ({ sessionsLeft }) => sessionsLeft) : Effect.succeed([]))),
+        leftover,
         erase: (account, classes, choice) => Effect.flatMap(registerAlone, (state) => deleting(state, ({ erase }) => erase(account, classes, choice))),
         filesOf: (account) => Effect.flatMap(registerAlone, ({ files }) => Effect.catch(files.shown(account), refusedAs("the account register", fence))),
         finish: (account) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? deleting(state, ({ finish }) => finish(account)) : Effect.succeed(true))),

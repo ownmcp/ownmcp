@@ -3,6 +3,8 @@ import { closeSync, mkdirSync, openSync } from "node:fs";
 import path from "node:path";
 import { Effect, Schema } from "effect";
 import type { SqlClient } from "effect/sql";
+import { isEmptying } from "./generation.ts";
+import { index, slots } from "./slot.ts";
 import { applicationId, keyBytes } from "./store.ts";
 
 export class ExportIoFailed extends Schema.TaggedError<ExportIoFailed>()("ExportIoFailed", { code: Schema.String }) {}
@@ -66,7 +68,8 @@ export const digestOf = (sql: SqlClient.SqlClient, skip: ReadonlyArray<string> =
 export const searchChecked = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     const tables = yield* sql<{ readonly name: string }>`SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%USING fts5%' ORDER BY name`;
-    for (const { name } of tables) yield* sql.unsafe(`INSERT INTO "${name}" ("${name}", rank) VALUES ('integrity-check', 1)`);
+    const emptying = yield* Effect.filter(slots, (slot) => isEmptying(sql, slot));
+    for (const { name } of tables.filter((table) => !emptying.some((slot) => index(slot) === table.name))) yield* sql.unsafe(`INSERT INTO "${name}" ("${name}", rank) VALUES ('integrity-check', 1)`);
     return tables.length;
   });
 

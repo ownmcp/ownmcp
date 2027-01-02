@@ -1,9 +1,8 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
-import { SqlClient } from "effect/sql";
 import { keyFor } from "../credential.ts";
-import { makeMirror, mirrorMigrations } from "../mirror.ts";
+import { openMirror, mirrorMigrations } from "../mirror.ts";
 import { makeReclaimer, ownerAdmits } from "../storage-reclaim.ts";
 import { open } from "../store.ts";
 import { handlesAt, makeLog, observation, openFence, runLifetime, storeFile, vaultOf } from "./lifetime-support.ts";
@@ -27,8 +26,7 @@ await runLifetime(
       yield* installed(installation);
       yield* openFence(installation, "fresh");
       const key = yield* keyFor({ purpose: "mirror", account: "a", generation: "g1" }, "retained");
-      const sql = yield* open({ path: migrationCopyOf(mirror, "a", "g1"), key, identity: "a", generation: "retained", migrations: mirrorMigrations });
-      const copy = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      const { mirror: copy } = yield* openMirror({ path: migrationCopyOf(mirror, "a", "g1"), key, identity: "a", generation: "retained", migrations: mirrorMigrations });
       yield* copy.put(observation("copy-write", "a write into the open migration copy"));
       yield* say("held");
       return yield* killed;
