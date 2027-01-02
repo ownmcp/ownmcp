@@ -1,4 +1,4 @@
-import { Cause, Deferred, Duration, Effect, Exit, Option, Queue, type Scope, Stream } from "effect";
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, type Scope, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { privateDisplay } from "./display.ts";
 import { PipeEnded, SetupFailed } from "./errors.ts";
@@ -14,6 +14,7 @@ export type Launched = {
   readonly alive: Effect.Effect<boolean>;
   readonly members: Effect.Effect<number>;
   readonly kill: Effect.Effect<void>;
+  readonly lastWords: Effect.Effect<string>;
 };
 
 export type Place = "userDesktop" | "ownDesktop";
@@ -39,6 +40,31 @@ const requestPipe = (drain: (frames: Stream.Stream<Uint8Array>) => Effect.Effect
       broken: Deferred.await(broken),
       end: Effect.asVoid(Queue.end(outgoing)),
     };
+  });
+
+const lastWordsWithin = Duration.seconds(1);
+
+const linesKept = 3;
+
+const wordsIn = (line: string, environment: NodeJS.ProcessEnv) => {
+  const text = line.replace(/^\[[^\]]*\] /, "").trim();
+  if (!text.startsWith("Missing X server or $DISPLAY")) return text;
+  const display = environment["DISPLAY"] ?? "";
+  return display === "" ? "no display, DISPLAY is not set" : `no display at ${display}, which DISPLAY names`;
+};
+
+const lastWordsOf = (errors: Stream.Stream<Uint8Array, unknown>, environment: NodeJS.ProcessEnv) =>
+  Effect.gen(function* () {
+    const said: Array<string> = [];
+    const listening = yield* Effect.forkScoped(
+      Stream.runForEach(Stream.splitLines(Stream.decodeText(errors)), (line) =>
+        Effect.sync(() => {
+          const words = wordsIn(line, environment);
+          if (words !== "") said.splice(0, said.length, ...said.slice(1 - linesKept), words);
+        }),
+      ),
+    );
+    return Effect.map(Effect.timeoutOption(Fiber.await(listening), lastWordsWithin), () => said.join(", "));
   });
 
 const nothingToSignal = (error: unknown) => error instanceof Error && "code" in error && (error.code === "ESRCH" || error.code === "EPERM");
@@ -67,12 +93,13 @@ const posix = (executable: string, args: ReadonlyArray<string>, environment: Rea
       extendEnv: true,
       stdin: "ignore",
       stdout: "ignore",
-      stderr: "ignore",
+      stderr: "pipe",
       killSignal: "SIGKILL",
       additionalFds: { fd3: { type: "input" }, fd4: { type: "output" } },
     });
     const handle = yield* Effect.mapError(spawner.spawn(command), (cause) => new SetupFailed({ setup: "the Chrome process", detail: detail(cause) }));
     const requests = yield* requestPipe((frames) => Stream.run(frames, handle.getInputFd(3)));
+    const lastWords = yield* lastWordsOf(handle.stderr, { ...process.env, ...environment });
     const pid = Number(handle.pid);
     const launched: Launched = {
       pid,
@@ -83,6 +110,7 @@ const posix = (executable: string, args: ReadonlyArray<string>, environment: Rea
       alive: Effect.orElseSucceed(handle.isRunning, () => false),
       members: groupMembers(pid),
       kill: signalled(-pid, "SIGKILL"),
+      lastWords,
     };
     return launched;
   });
@@ -124,6 +152,7 @@ const native = (executable: string, args: ReadonlyArray<string>, environment: Re
       alive: Effect.sync(chrome.alive),
       members: Effect.sync(chrome.active),
       kill: Effect.sync(chrome.terminate),
+      lastWords: Effect.succeed(""),
     };
     return launched;
   });
