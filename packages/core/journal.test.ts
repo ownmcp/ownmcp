@@ -602,6 +602,26 @@ describe("an author session", () => {
     expect(seen).toEqual({ open: [true, false, false, false], ended: [false, true] });
   });
 
+  test("is over after the next start of the engine, with and without an action in it", async () => {
+    const mine = { account: "a", scope: scopeOf(owner) };
+    const seen = await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const sessions = [yield* journal.openSession(mine), yield* journal.openSession(mine)] as const;
+              yield* journal.markAction("acted", { ...mine, session: sessions[0], after: sessions[0], tool: "page_click", fingerprint: "acted" }, { origin: "https://fixture.test", capture: "capture-of-acted", invalidates: [] });
+              yield* journal.recover;
+              return yield* Effect.forEach(sessions, (session) => journal.isSessionOpen(mine, session));
+            }),
+          fresh,
+        ),
+      ),
+    );
+    expect(seen).toEqual([false, false]);
+  });
+
   test("gives back its actions whose recording has no end yet, with their owner and their attempt, also after the session ended", async () => {
     const owners = [{ account: "a", scope: scopeOf(owner) }, { account: "b", scope: "other" }];
     const seen = await scratch((file) =>

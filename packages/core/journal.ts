@@ -777,6 +777,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         if (decodeAttempt(attempt).state !== "incomplete") yield* sql`UPDATE claim SET settled_at = COALESCE(settled_at, ${now}), attempt = ${encodeAttempt({ state: "not_sent", retry: "as_is" })} WHERE id = ${id}`;
       }
       yield* sql`DELETE FROM history WHERE at <= ${now - historySpan}`;
+      yield* sql`UPDATE author_session SET ended_at = COALESCE((SELECT MAX(claim.created_at) FROM author_action JOIN claim ON claim.id = author_action.claim WHERE author_action.session = author_session.id), opened_at) WHERE ended_at IS NULL`;
       return { unknown: unknown.map(({ id }) => id).toSorted(), eligible: eligible.map(({ id }) => id) };
     }),
   );
