@@ -1,6 +1,7 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { type Bridge, type Network, NotConnected, RequestRefused, SiteAnswer } from "@ownmcp.dev/bridge-sdk";
 import { Effect, Stream } from "effect";
+import { ChatError } from "effect/chat";
 import { chatBridge } from "../../../../fixtures/chat/bridge.ts";
 
 const endOf = (error: unknown) => (error instanceof RequestRefused ? "refused" : error instanceof NotConnected ? `not connected, ${error.code}` : error instanceof Error && "code" in error ? String(error.code) : String(error));
@@ -13,14 +14,31 @@ const opens = async (network: Network, address: string) => {
   });
 };
 
-export const reachingBridge = (mark: string, address: string): Bridge => {
+type Library = { readonly send: typeof fetch; readonly Socket: typeof WebSocket; readonly Source: new (address: string) => unknown };
+
+const constructed = (make: () => unknown) => {
+  try {
+    make();
+    return "made";
+  } catch (error) {
+    return endOf(error);
+  }
+};
+
+export const reachingBridge = (mark: string, address: string, library?: Library): Bridge => {
   const socketAddress = address.replace(/^http/u, "ws");
   const tries = (kind: string, network: Network, to = address) =>
     Effect.promise(async () => {
+      if (library !== undefined) {
+        const { send, Socket, Source } = library;
+        const undeclared = address.replace("localhost", "127.0.0.1");
+        const ends = [await send(to).then(({ status }) => String(status), endOf), await send(undeclared).then(({ status }) => String(status), endOf), constructed(() => new Socket(socketAddress)), constructed(() => new Source(address))];
+        appendFileSync(mark, `library: ${ends.join(", ")}\n`);
+      }
       const request = await network.fetch(to).then(({ status }) => String(status), endOf);
       const socket = await opens(network, socketAddress).catch(endOf);
       appendFileSync(mark, `${kind}: ${request}, ${socket}\n`);
-    });
+    }).pipe(Effect.andThen(Effect.suspend(() => (existsSync(`${mark}-fails`) ? Effect.fail(new ChatError.ChatError({ platform: "reaching", op: kind, reason: new ChatError.Transport({ retry: "retry" }) })) : Effect.void))));
   return {
     ...chatBridge,
     capabilities: { ...chatBridge.capabilities, requests: ["site", address, socketAddress].map((destination) => ({ purpose: "test", method: "GET", destination }) as Bridge["capabilities"]["requests"][number]) },

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Bridge } from "@ownmcp.dev/bridge-sdk";
+import type { Bridge, Network } from "@ownmcp.dev/bridge-sdk";
 import type { Capabilities, SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import type { Connection } from "@ownmcp.dev/bridge-sdk/connect";
 import type { Binding, ProvenIdentity } from "@ownmcp.dev/bridge-sdk/identity";
@@ -10,10 +10,11 @@ import { fileFence } from "../fence-file.ts";
 import type { CheckedWasm } from "./loader.ts";
 import { folderBridge } from "./folder-bridge.ts";
 import { limits } from "./limits.ts";
-import { networkOf } from "./network.ts";
+import { networkOf, replaceGlobals } from "./network.ts";
 import { type Reach, reachOf } from "./reach.ts";
 import { resolveInside } from "./resolution.ts";
 import { makeServing } from "./serving.ts";
+import { hasSharedName } from "./shared-names.ts";
 import { makeSigning, serviceFailure, unproven } from "./signing.ts";
 import { BrokenFrame, type Folders, FromEngine, type FromWorker, makeDecoder, type WorkerFault, workerFrame } from "./wire.ts";
 
@@ -152,18 +153,24 @@ const writableOn = (route: Binding["route"], { messaging }: Capabilities, connec
 
 const send = (frame: FromWorker) => write(workerFrame(frame));
 
-const proven = (signing: Effect.Effect<ProvenIdentity, unknown, Scope.Scope>) =>
+const proven = (signing: Effect.Effect<ProvenIdentity, unknown, Scope.Scope>, isLocal: () => boolean) =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
     const end = yield* Effect.onInterrupt(Effect.exit(Scope.provide(signing, scope)), () => Scope.close(scope, Exit.void));
     const closing = yield* Effect.forkDetach(Scope.close(scope, end), { startImmediately: true });
     yield* Effect.timeoutOption(Fiber.await(closing), Duration.millis(limits.cleanEndMillis));
-    endWith(Exit.isSuccess(end) ? { _tag: "Proven", identity: end.value } : unproven(end.cause));
+    endWith(Exit.isSuccess(end) ? { _tag: "Proven", identity: end.value } : unproven(end.cause, isLocal()));
   });
 
 type Placed = { readonly site?: SiteAddress; readonly isNear?: true };
 
-const networkFor = (capabilities: Capabilities, { site, isNear }: Placed, reach = reachOf(site === undefined ? {} : { site: { address: site, isNear: isNear === true } })) => networkOf(capabilities, site, reach);
+let current: Network | undefined;
+
+const networkFor = ({ requests }: Capabilities, { site, isNear }: Placed, given: Reach | undefined, onLocal: () => void) => {
+  const reach = given ?? reachOf({ site: site === undefined ? undefined : { address: site, isNear: isNear === true }, onLocal });
+  current = networkOf({ requests }, site, reach);
+  return current;
+};
 
 type Asked = { readonly sites: Queue.Queue<Placed & { readonly site: SiteAddress }>; isBusy: boolean };
 
@@ -172,7 +179,11 @@ const checking = ({ capabilities, checkSite }: Bridge, asked: Asked, reach: Reac
     if (checkSite === undefined) return yield* new Fault({ reason: "library" });
     for (;;) {
       const asking = yield* Queue.take(asked.sites);
-      const outcome = yield* Effect.catchIf(checkSite(asking.site, networkFor(capabilities, asking, reach)), ChatError.isChatError, (error) => Effect.succeed({ _tag: "Unanswered" as const, ...serviceFailure(error) }));
+      let isLocal = false;
+      const network = networkFor(capabilities, asking, reach, () => {
+        isLocal = true;
+      });
+      const outcome = yield* Effect.catchIf(checkSite(asking.site, network), ChatError.isChatError, (error) => Effect.succeed({ _tag: "Unanswered" as const, ...serviceFailure(error, isLocal) }));
       asked.isBusy = false;
       send({ _tag: "Site", outcome });
     }
@@ -190,6 +201,7 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
         if (!isDevelopment) yield* Effect.sync(() => resolveInside(root, placements));
         const opening = yield* open({ root, folders, wasm });
         if (!isDevelopment && (opening.capabilities.library !== undefined) !== placements.length > 0) return yield* new Fault({ reason: "other library" });
+        if (hasSharedName(opening.capabilities.requests.map(({ destination }) => destination))) return yield* new Fault({ reason: "shared name" });
         return opening;
       });
 
@@ -217,9 +229,14 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
     yield* Effect.forkScoped(received(input, receive, ending));
     const working = Effect.gen(function* () {
       const { capabilities, connect, signIn } = yield* opened(folders);
-      const host = { binding, store: serving.store, ...folders, ...networkFor(capabilities, purpose, reach), ...(site === undefined ? {} : { site }) };
+      let isLocal = false;
+      const network = networkFor(capabilities, purpose, reach, () => {
+        isLocal = true;
+        if (signing === undefined) send({ _tag: "PeerRefused" });
+      });
+      const host = { binding, store: serving.store, ...folders, ...network, ...(site === undefined ? {} : { site }) };
       if (signing === undefined) yield* serving.serve(writableOn(binding.route, capabilities, yield* connect(host, [])));
-      else yield* proven(signIn(host, signing.signIn));
+      else yield* proven(signIn(host, signing.signIn), () => isLocal);
       return yield* Effect.never;
     });
     const isLocked = yield* untilEnding(lockedFor(folders.directory, Duration.millis(lockMillis)));
@@ -231,6 +248,7 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
 export const runWorker = async (bridges: WorkerBridges, reach?: Reach): Promise<void> => {
   const input = inputFrames();
   silenceOutput();
+  replaceGlobals(() => current);
   for (const event of ["uncaughtException", "unhandledRejection"] as const) process.on(event, () => endWith({ _tag: "Failed", reason: "library" }));
   await Effect.runPromise(Effect.scoped(served(bridges, input, reach).pipe(Effect.catchTags({ BrokenFrame: () => failWith("broken frame"), Fault: ({ reason }) => failWith(reason) }))));
 };

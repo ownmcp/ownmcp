@@ -2,6 +2,8 @@ import { type Network, NotConnected, RequestRefused, type WebSocketOptions } fro
 import { allowsRequest, type Capabilities, type SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { type Reach, within } from "./reach.ts";
 
+const { fetch, WebSocket } = globalThis;
+
 const redirectsFollowed = 20;
 
 const ownedByTheEngine = /^(?:host|content-length|transfer-encoding|connection|upgrade|expect|te|trailer|sec-websocket-.*)$/iu;
@@ -77,4 +79,21 @@ export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: Si
       return named(new WebSocket(href, { headers: Object.fromEntries(headersOf(headers, url.host)), ...tls, ...(protocols === undefined ? {} : { protocols: [...protocols] }) }), url);
     },
   };
+};
+
+const originOf = (address: unknown) => URL.parse(address instanceof Request ? address.url : String(address))?.origin ?? "null";
+
+class RefusedConnection {
+  constructor(address: unknown) {
+    throw new RequestRefused({ origin: originOf(address) });
+  }
+}
+
+export const replaceGlobals = (current: () => Network | undefined) => {
+  const replaced = async (input: string | URL | Request, init?: RequestInit) => {
+    const network = current();
+    if (network === undefined) throw new RequestRefused({ origin: originOf(input) });
+    return network.fetch(input, init);
+  };
+  Object.assign(globalThis, { fetch: Object.assign(replaced, { preconnect: () => undefined }), WebSocket: RefusedConnection, EventSource: RefusedConnection });
 };

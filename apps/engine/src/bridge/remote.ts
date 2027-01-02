@@ -21,6 +21,7 @@ export type RemoteOptions = {
   readonly platform: string;
   readonly keeper: SessionKeeper;
   readonly hears: (health: Health) => void;
+  readonly refused: () => void;
   readonly takes: (news: BridgeNews) => Effect.Effect<void>;
 };
 
@@ -34,7 +35,7 @@ const envelopeBytes = 1024;
 
 const isBridgeFailure = (failure: CallFailure): failure is BridgeFailure => !(failure instanceof DownloadStopped || failure instanceof FileStopped);
 
-export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, post: (parcel: Parcel) => void, sessionFailed: Effect.Effect<void>) =>
+export const makeRemote = ({ platform, keeper, hears, refused, takes }: RemoteOptions, post: (parcel: Parcel) => void, sessionFailed: Effect.Effect<void>) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const replies = yield* Queue.unbounded<Reply, Cause.Done>();
@@ -191,6 +192,9 @@ export const makeRemote = ({ platform, keeper, hears, takes }: RemoteOptions, po
             case "Event":
               if (frame.event._tag === "Health") hears(frame.event);
               else Queue.offerUnsafe(replies, frame);
+              return Effect.void;
+            case "PeerRefused":
+              refused();
               return Effect.void;
             case "Answer":
             case "Refusal":

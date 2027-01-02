@@ -32,7 +32,7 @@ export type ProcessOptions = {
 
 type AccountOptions = ProcessOptions & { readonly binding: Binding; readonly folders: Folders; readonly site?: SiteAddress; readonly isNear?: true; readonly keeper: SessionKeeper };
 
-export type WorkerOptions = AccountOptions & { readonly hears?: (health: Health) => void; readonly takes?: (news: BridgeNews) => Effect.Effect<void> };
+export type WorkerOptions = AccountOptions & { readonly hears?: (health: Health) => void; readonly refused?: () => void; readonly takes?: (news: BridgeNews) => Effect.Effect<void> };
 
 export type SignInOptions = AccountOptions & { readonly attempt: LoginAttemptId };
 
@@ -112,9 +112,9 @@ const exitOf = ({ exited, kill }: WorkerProcess): Effect.Effect<WorkerEnd> => ex
 
 type Line = { readonly post: (parcel: Parcel) => void; readonly remote: Remote; readonly told: (fact: string) => Effect.Effect<void> };
 
-type Work = Pick<WorkerOptions, "keeper" | "hears" | "takes"> & { readonly name: string; readonly purpose: Purpose; readonly settlesWithin: number };
+type Work = Pick<WorkerOptions, "keeper" | "hears" | "refused" | "takes"> & { readonly name: string; readonly purpose: Purpose; readonly settlesWithin: number };
 
-const started = <T extends Talk>(options: ProcessOptions, limits: WorkerLimits, { name, purpose, settlesWithin, keeper, hears = () => undefined, takes = () => Effect.void }: Work, talkOver: (line: Line) => T) =>
+const started = <T extends Talk>(options: ProcessOptions, limits: WorkerLimits, { name, purpose, settlesWithin, keeper, hears = () => undefined, refused = () => undefined, takes = () => Effect.void }: Work, talkOver: (line: Line) => T) =>
   Effect.gen(function* () {
     const told = (fact: string) => Effect.logInfo(`${name} ${fact}`);
     let hasStarted = false;
@@ -137,7 +137,7 @@ const started = <T extends Talk>(options: ProcessOptions, limits: WorkerLimits, 
     const post = (parcel: Parcel) => void Queue.offerUnsafe(outbox, parcel);
     let isEnding = false;
     const broken = yield* Deferred.make<WorkerEnd>();
-    const remote = yield* makeRemote({ platform: options.id, keeper, hears, takes }, post, Effect.asVoid(Deferred.succeed(broken, "session")));
+    const remote = yield* makeRemote({ platform: options.id, keeper, hears, refused, takes }, post, Effect.asVoid(Deferred.succeed(broken, "session")));
     const talk = talkOver({ post, remote, told });
     const receiving = endOf(worker, () => isEnding, talk, remote.receive);
     const tooLate = Effect.sleep(Duration.millis(settlesWithin)).pipe(Effect.andThen(Effect.suspend(() => (isEnding || talk.isSettled() ? Effect.never : Effect.succeed<WorkerEnd>("too late")))));
