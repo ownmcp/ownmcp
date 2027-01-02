@@ -59,8 +59,9 @@ const running = (pid: number) => {
 const versionsOf = () => lines().flatMap(({ pid, kind, text }) => (kind === "version" ? [{ pid, version: text }] : []));
 const successor = () => versionsOf().find(({ version, pid }) => version === next && running(pid));
 
-const endApps = async () => {
-  for (const { pid } of versionsOf()) await stopPid(pid);
+const endApps = async (target: Target) => {
+  const told = versionsOf().map(({ pid }) => pid);
+  for (const pid of await processIds(target.shell)) if (told.includes(pid)) await stopPid(tracked(pid));
 };
 
 const wanted = (press: string | null, window: { readonly minimize?: boolean; readonly hide?: boolean } = {}) => {
@@ -157,7 +158,7 @@ const removed = async (target: Target) => {
 };
 
 const again = async (target: Target) => {
-  await endApps();
+  await endApps(target);
   await removed(target);
   fs.rmSync(updateFolder(target), { recursive: true, force: true });
   const put = await target.install();
@@ -335,7 +336,7 @@ const refusals = async (target: Target, feed: ReturnType<typeof serve>) => {
   feed.turn("offered");
   await start(target);
   const waits = await reaches("A package that waits", () => states().some(({ kind }) => kind === "ready"));
-  await endApps();
+  await endApps(target);
   feed.turn("closed");
   const offline = await start(target, { press: "Restart to update" });
   await row("a start and a click without internet keep the version, and the row says so", async () => {
@@ -355,7 +356,7 @@ const waitingPackage = async (target: Target, feed: ReturnType<typeof serve>) =>
   feed.turn("offered");
   await start(target);
   if (!(await reaches("A package that waits", () => states().some(({ kind }) => kind === "ready")))) throw new Error(`No package waits: ${observed()}`);
-  await endApps();
+  await endApps(target);
   const folder = updateFolder(target);
   const saved = path.join(drill, "waiting");
   fs.rmSync(saved, { recursive: true, force: true });
@@ -474,7 +475,7 @@ const byHand = async (target: Target, newer: Target, feed: ReturnType<typeof ser
     return verdict(named && feed.downloads() === 0, `${feed.downloads()} downloads, ${observed()}`);
   });
   await row(`${next} installs over ${installed} and opens its data`, async () => {
-    await endApps();
+    await endApps(target);
     const put = await newer.install();
     await start(newer);
     const opened = await reaches("The start of the new version", () => successor() !== undefined, 2 * minute);
@@ -504,7 +505,7 @@ if (import.meta.main)
       throw new Error("Usage: bun apps/engine/test/installed-update.ts <bundles of the older version> <bundles of the newer version> <package> <trusted .sig> <foreign .sig> <signed repository>");
     const target = await read(older);
     onFinish(async () => {
-      await endApps();
+      await endApps(target);
       await removed(target);
       fs.rmSync(drill, { recursive: true, force: true });
     });
