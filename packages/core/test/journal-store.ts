@@ -1,7 +1,7 @@
 import { Carrier } from "../../mirror/carrier.ts";
 import { carrier } from "../../mirror/test/support.ts";
 import { type Migrations, open } from "../../mirror/store.ts";
-import { Effect } from "effect";
+import { Effect, Hash } from "effect";
 import { Reactivity } from "effect/reactivity";
 import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
@@ -66,11 +66,13 @@ export interface Session {
   readonly carrier?: Carrier["Service"];
 }
 
+export const sealed = (content: string) => `seal:${Hash.string(content)}`;
+
 export const withJournal = <A, E, R>(file: string, use: (journal: Journal) => Effect.Effect<A, E, R>, session: Session = {}) =>
   Effect.scoped(
     Effect.gen(function* () {
       const sql = yield* open({ path: file, key: session.key ?? journalKey, identity: "dispatch", generation: session.generation ?? "retained", migrations: session.migrations ?? journalMigrations });
-      return yield* use(makeJournal(sql, session.options));
+      return yield* use(makeJournal(sql, { sealed, ...session.options }));
     }),
   ).pipe(Effect.provideService(Carrier, session.carrier ?? carrier), Effect.provide(Reactivity.layer));
 

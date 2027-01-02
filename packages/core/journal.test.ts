@@ -8,7 +8,7 @@ import { Cause, Effect, Exit, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import type { Cooldown } from "./executor.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
-import { type Admission, type Budget, type Budgets, type Journal, type Settlement, journalMigrations, type ListedAttempt, markRenewed, type RoleReservation, type Step } from "./journal.ts";
+import { type Admission, type Budget, type Budgets, type Journal, type Settlement, journalMigrations, type ListedAttempt, markRenewed, type RoleReservation, sealedSpan, type Step } from "./journal.ts";
 import { advance, budgetOf, carrier, day, hour, journalKey, migrationsBefore, readOf, runAt, start, withJournal, withOlderJournal, withSql, writeOf } from "./test/journal-store.ts";
 import { dataVersion, offsetAt, offsetChanges, type TimeZone } from "./time.ts";
 import { periodWindow, zonedBudget } from "./windows.ts";
@@ -672,6 +672,44 @@ describe("the record of a deleted account", () => {
     });
   });
 
+  test("still names the account for the intent of a message that arrived or may have, to the caller that sent it alone, until 30 days after the deletion", async () => {
+    await scratch(async (file) => {
+      const named = (journal: Journal) =>
+        Effect.all({
+          arrived: journal.accountsOf("profile-1", "arrived"),
+          unclear: journal.accountsOf("profile-1", "unclear"),
+          late: journal.accountsOf("profile-1", "late"),
+          refused: journal.accountsOf("profile-1", "refused"),
+          stranger: journal.accountsOf("profile-2", "arrived"),
+        });
+      const seen = await runAt(
+        Effect.gen(function* () {
+          const before = yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* arrived(journal, write("arrived", { intent: "arrived" }));
+              yield* arrived(journal, write("unclear", { intent: "unclear" }), undefined, { outcome: "maybe_committed" });
+              yield* arrived(journal, write("refused", { intent: "refused" }), undefined, { outcome: "rejected" });
+              const { claim } = yield* journal.admit(budgetOf(), write("late", { intent: "late" }));
+              yield* journal.handoff(claim.id, Effect.void);
+              yield* journal.forget(["account-a"]);
+              yield* journal.settle(claim.id, answered, "succeeded");
+              yield* arrived(journal, write("other", { account: "account-b", intent: "arrived" }));
+              return yield* named(journal);
+            }), fresh);
+          yield* advance(sealedSpan - 1);
+          const last = yield* withJournal(file, (journal) => Effect.andThen(journal.forget(["account-a"]), named(journal)));
+          yield* advance(1);
+          const after = yield* withJournal(file, named);
+          yield* withJournal(file, (journal) => journal.forget([]));
+          const rows = yield* withSql(file, journalMigrations, (sql) => sql`SELECT * FROM deleted_intent`);
+          return { before, last, after, rows };
+        }),
+      );
+      const held = { arrived: ["account-a", "account-b"], unclear: ["account-a"], late: ["account-a"], refused: [], stranger: [] };
+      expect(seen).toEqual({ before: held, last: held, after: { arrived: ["account-b"], unclear: [], late: [], refused: [], stranger: [] }, rows: [] });
+    });
+  });
+
   test("leaves no trace in the pages and in the log of the file, and the record of another account stays", async () => {
     await scratch(async (file) => {
       const seen = await runAt(
@@ -828,7 +866,7 @@ describe("the migration to the author chain", () => {
         Effect.gen(function* () {
           yield* seeded(file);
           const old = yield* rowsIn(file, migrationsBefore("13_executor"));
-          const migrated = yield* rowsIn(file, journalMigrations);
+          const migrated = yield* rowsIn(file, migrationsBefore("14_deleted_intent"));
           expect(old.get("claim")?.length).toBeGreaterThan(0);
           expect(migrated).toEqual(new Map([...old].map(([name, rows]) => [name, name === "claim" ? rows.map((row) => ({ ...row, executor: null })) : rows])));
           const observed = yield* withJournal(file, (journal) =>
