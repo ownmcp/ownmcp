@@ -30,6 +30,10 @@ export const SessionUnavailableReason = Schema.Literal("chromeSilent");
 
 export type SessionUnavailableReason = typeof SessionUnavailableReason.Type;
 
+export const HeldReason = Schema.Literals(["underway", "sent"]);
+
+export type HeldReason = typeof HeldReason.Type;
+
 const ReadCurrent = { read: SettingsRead };
 
 export const StoreName = Schema.Literals(["journal", "settings", "accounts", "account_list", "registrations"]);
@@ -77,13 +81,16 @@ export const CatalogError = Schema.Union([
     AnswerUnreadable: {},
     EngineStopped: {},
     AttemptRejected: {},
-    AttemptOpen: { attempt: Schema.String },
+    AttemptOpen: { attempt: Schema.String, until: Schema.optionalKey(Instant), look: Schema.optionalKey(Schema.Struct({ tool: Schema.optionalKey(Schema.String) })) },
+    AttemptHeld: { attempt: Schema.String, reason: HeldReason, at: Schema.optionalKey(Instant), until: Schema.optionalKey(Instant), another: Schema.optionalKey(Schema.Literal(true)) },
+    RecipientMismatch: {},
     Redirected: {},
     GrantDenied: {},
     RecipeRemoved: {},
     IntegrationUnavailable: { reason: Schema.Literals(["not_loaded", "app_outdated", "not_saved"]) },
     ResultTooLarge: {},
     RequestTooLarge: {},
+    LanguageUnsupported: { language: Schema.String.check(Schema.isPattern(/^[a-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$/u)) },
     DesktopAppNotRunning: {},
     InstallationUnavailable: {},
     AssistantDisconnected: {},
@@ -150,6 +157,12 @@ const readCurrentSettings = ({ read }: { readonly read: SettingsRead }): NextAct
 
 const engineText = (text: string): ReadonlyArray<Detail> => [{ origin: "core", text }];
 
+export const languageName = (tag: string) => {
+  const [base = tag, ...region] = tag.split("-");
+  const name = new Intl.DisplayNames(["en"], { type: "language" }).of(base) ?? base;
+  return region.length === 0 ? name : `${name} (${tag})`;
+};
+
 export const accountLink = (selector: string) => `ownmcp://accounts/${encodeURIComponent(selector)}`;
 
 const onlyAtTheDevice = ({ account }: { readonly account?: string }) => [
@@ -207,6 +220,13 @@ const integrationReasons: { readonly [R in Member<"IntegrationUnavailable">["rea
   not_saved: "OwnMCP could not save it. The user can check that the disk has free space.",
 };
 
+const heldText = ({ attempt, reason, at, another }: Member<"AttemptHeld">) => {
+  const owner = another === true ? " of another assistant" : "";
+  const time = at === undefined ? "" : ` at ${DateTime.formatIso(at)}`;
+  if (reason === "underway") return `Attempt ${attempt}${owner} went out less than a minute ago, and its result is still open.`;
+  return `Attempt ${attempt}${owner} sent the same content${time}. Ask the person whether it goes out once more; after a yes, call again with repeatOf ${attempt}.`;
+};
+
 type Entries = { readonly [C in ErrorClass]: Entry<C> };
 
 export const catalog = {
@@ -253,8 +273,22 @@ export const catalog = {
   AttemptOpen: {
     code: "attempt_open",
     summary: "An earlier attempt at this write is still open.",
-    details: ({ attempt }) => engineText(`Attempt ${attempt} may have reached the site. Nothing was sent now. Ask the person before you send it again; after a yes, call again with a new intentId and without repeatOf.`),
-    next: () => ({ kind: "ask_before_new_attempt" }),
+    details: ({ attempt, look, until }) =>
+      engineText(
+        `Attempt ${attempt} may have reached the site. Nothing was sent now. ${look === undefined ? "" : `${look.tool === undefined ? "Look on the site" : `Look for it with ${look.tool}`} and tell the person whether it is there. `}Ask the person before you send it again; after a yes${until === undefined ? "" : ` and not before ${DateTime.formatIso(until)}`}, call again with a new intentId and without repeatOf.`,
+      ),
+    next: ({ until }) => ({ kind: "ask_before_new_attempt", ...(until === undefined ? {} : { after: until }) }),
+  },
+  AttemptHeld: {
+    code: "attempt_held",
+    summary: "An earlier attempt has the same content, so nothing was sent now.",
+    details: (error) => engineText(heldText(error)),
+    next: ({ reason, until }) => (reason === "underway" && until !== undefined ? waitUntil({ until, untilOrigin: "core" }) : askTheUser()),
+  },
+  RecipientMismatch: {
+    code: "recipient_mismatch",
+    summary: "The name or title does not belong to this id on the site, so nothing was sent or changed. Read it again and take both from the same result.",
+    next: correctInput,
   },
   Redirected: { code: "redirected", summary: "The site redirected the request.", next: repairIntegration },
   GrantDenied: { code: "grant_denied", summary: "OwnMCP refused this call: the account or tool does not exist on this device, or the user has not allowed it for you. In the OwnMCP app, the Integrations page adds an account, and the page of this assistant under Assistants allows it.", next: askTheUser },
@@ -267,6 +301,12 @@ export const catalog = {
   },
   ResultTooLarge: { code: "result_too_large", summary: "The result is larger than the ceiling.", next: correctInput },
   RequestTooLarge: { code: "request_too_large", summary: "The request is larger than OwnMCP can send to the site. This request was not sent. A write with corrected input needs a new intentId.", next: correctInput },
+  LanguageUnsupported: {
+    code: "language_unsupported",
+    summary: "The site shows its pages to this account in a language that this tool does not work in. Nothing was changed.",
+    details: ({ language }) => engineText(`The tool needs the language ${languageName(language)}. The user can set it in the account's settings on the site.`),
+    next: askTheUser,
+  },
   DesktopAppNotRunning: { code: "desktop_app_not_running", summary: "OwnMCP does not answer. Open the app. If it is open, choose Restart engine in its settings.", next: askTheUser },
   InstallationUnavailable: {
     code: "installation_unavailable",

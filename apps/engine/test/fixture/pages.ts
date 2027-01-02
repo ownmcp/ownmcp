@@ -1,19 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { Effect, Layer, Logger, ManagedRuntime, Schema } from "effect";
-import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
-import { chromeBrowser, connectEngineAt } from "../connect-engine.ts";
+import { describe, expect, test } from "bun:test";
+import { Effect } from "effect";
+import { fixedPorts } from "../../../../fixtures/site/site.ts";
 import { siteRecipeWith } from "../edited-recipe.ts";
-import { scratch } from "../harness.ts";
-import { actionOver, callAction, integration, type Watched, watching } from "../platform-engine.ts";
-import { answerOf, closeAll } from "../registered-accounts.ts";
-import { closeByPerson, evaluateIn, settles, signedInAs } from "./person.ts";
-
-const closers: Array<() => Promise<unknown>> = [];
-
-afterEach(async () => {
-  await closeAll();
-  for (const close of closers.splice(0).reverse()) await close();
-});
+import { callAction } from "../platform-engine.ts";
+import type { answerOf } from "../registered-accounts.ts";
+import { signedInSites } from "../signed-in-site.ts";
+import { evaluateIn } from "./person.ts";
 
 const origin = `http://127.0.0.1:${fixedPorts.origin}`;
 
@@ -41,65 +33,21 @@ const recipe = siteRecipeWith({
   "auth.checkpoint": [{ location: "/checkpoint/challenge" }],
 });
 
-const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String, url: Schema.String, subtype: Schema.optionalKey(Schema.String) })) });
+const signedInTo = signedInSites(recipe);
 
-const readingOf = async ({ chrome, made }: Watched) =>
-  Schema.decodeUnknownSync(Targets)(await Effect.runPromise(chrome.call("Target.getTargets", { filter: [{}] }))).targetInfos.filter(({ targetId, type, subtype }) => subtype === undefined && (type === "page" || made.includes(targetId)));
-
-const worldOf = async (label: string) => {
-  const runtime = ManagedRuntime.make(Layer.merge(layerWith({ ports: fixedPorts }), Logger.layer([])));
-  closers.push(() => runtime.dispose());
-  const site = await runtime.runPromise(FixtureSite);
-  const root = scratch(`pages-${label}`);
-  const watch = watching();
-  const engine = await connectEngineAt(root, chromeBrowser(root, watch.instrument), { chromes: "installed", recipes: new Map([[integration, recipe]]) });
-  closers.push(engine.stop);
-
-  const windowOf = async (attempt: string) => {
-    await engine.waits(attempt);
-    const generation = watch.watched().at(-1);
-    const page = generation?.made.at(-1);
-    if (generation === undefined || page === undefined) throw new Error(`No sign-in window opened.\n${engine.logs.join("\n")}`);
-    await settles(async () => (await evaluateIn({ generation, page }, "location.origin")) === site.origin, "The page of the sign-in window");
-    return { generation, page };
+const worldOf = async (label: string, profiles?: ReadonlyArray<string>) => {
+  const world = await signedInTo(`pages-${label}`, profiles);
+  const assistant = async (profile: string) => {
+    const call = await world.assistant(profile, "read");
+    return async (input: { readonly [key: string]: string }) => JSON.stringify((await call("read_person", input)).result ?? {});
   };
-
-  const signsIn = async (attempt: string) => {
-    const at = await windowOf(attempt);
-    await evaluateIn(at, signedInAs("a"));
-    await closeByPerson(at.generation, at.page);
-    const end = await engine.ends(attempt, 60_000);
-    if (!("account" in end) || end.account === undefined) throw new Error(`The account did not connect: ${JSON.stringify(end)}.`);
-    return end.account;
+  return {
+    ...world,
+    reads: (input = {}) => world.call("read_person", { person: "tamsin-vale", ...input }),
+    openPage: () => world.openPage("/reading/"),
+    documents: async () => (await Effect.runPromise(world.site.arrivals)).flatMap(({ path, destination, time }) => (destination === "document" && path.startsWith("/reading/") ? [time] : [])),
+    assistant,
   };
-
-  const account = await signsIn(await engine.start({ integration }));
-  const call = (tool: string, input = {}) => answerOf(actionOver(engine.target, "tool call", { tool, account, input }));
-  const reads = (input = {}) => call("read_person", { person: "tamsin-vale", ...input });
-
-  const reading = () => {
-    const generation = watch.watched().findLast(({ stopped }) => !stopped);
-    if (generation === undefined) throw new Error("No Chrome reads for the account.");
-    return generation;
-  };
-  const firstTab = async () => {
-    const generation = reading();
-    const [tab] = (await readingOf(generation)).filter(({ url }) => url === `${site.origin}/`);
-    if (tab === undefined) throw new Error("The first tab is gone.");
-    return { pid: generation.pid, tab: tab.targetId, document: await evaluateIn({ generation, page: tab.targetId }, "performance.timeOrigin") };
-  };
-  const signedOut = async () => evaluateIn({ generation: reading(), page: (await firstTab()).tab }, `fetch("/session", { method: "DELETE" }).then(({ status }) => status)`);
-  const openPage = async () => {
-    const generation = reading();
-    let page: string | undefined;
-    await settles(async () => (page = (await readingOf(reading())).find(({ url }) => url.includes("/reading/"))?.targetId) !== undefined, "The page of the read");
-    return { generation, page: page ?? "" };
-  };
-  const left = async () => (await readingOf(reading())).flatMap(({ url }) => ([site.origin, site.transportOrigin].some((own) => url === `${own}/`) ? [] : [url]));
-  const stateNow = async () => (await engine.list()).accounts.find(({ selector }) => selector === account)?.state;
-  const arrived = async (path: string) => (await Effect.runPromise(site.arrivals)).filter((arrival) => arrival.path === path).map(({ at }) => at);
-
-  return { site, engine, watch, account, call, reads, windowOf, firstTab, signedOut, openPage, left, stateNow, arrived };
 };
 
 const textIn = (answer: Awaited<ReturnType<typeof answerOf>>) => (typeof answer === "object" && answer !== null && "result" in answer ? String(Reflect.get(Object(answer.result), "text")) : answer);
@@ -173,6 +121,16 @@ describe("a tool that reads a page of a signed-in account", () => {
     await openPage();
     const { value, within } = await timed(Promise.all([answers, callAction(engine.target, "account pause", { account })]));
     expect({ answers: value[0], ended: within(5_000) }).toEqual({ answers: ["AccountPaused", "AccountPaused"], ended: true });
+  }, 120_000);
+
+  test("loads one page at a time for three calls of two assistants", async () => {
+    const { call, assistant, documents } = await worldOf("turns", ["default", "second"]);
+    await call("whoami");
+    const [first, second] = [await assistant("default"), await assistant("second")];
+    const delay = "3000";
+    const answers = await Promise.all([first({ person: "tamsin-vale", delay }), first({ person: "bram-tollund", delay }), second({ person: "tamsin-vale", delay })]);
+    const times = await documents();
+    expect({ read: answers.map((answer) => answer.includes("Experience")), pauses: times.slice(1).map((time, index) => time - (times[index] ?? time) >= 3_000) }).toEqual({ read: [true, true, true], pauses: [true, true] });
   }, 120_000);
 
   test("ends when somebody closes its tab, and the next one works in the same Chrome", async () => {

@@ -49,6 +49,7 @@ import { productToolbox } from "../src/product.ts";
 import { connect, Transport } from "../src/transport.ts";
 import { recipeSource } from "../../../fixtures/site/ports.ts";
 import { type AccountId, makeState, pageSizes } from "../../../fixtures/site/state.ts";
+import { sealed } from "../../../packages/core/test/journal-store.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";
 import { fileCredentials, keyFile, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
 import { ownPipe, ownRuntime, withOwnEndpoint } from "./own-endpoint.ts";
@@ -217,7 +218,7 @@ export const withJournal = <A, E>(root: string, generation: "fresh" | "retained"
     Effect.scoped(
       Effect.gen(function* () {
         mkdirSync(path.dirname(journalFile(root)), { recursive: true });
-        return yield* use(makeJournal(yield* stores.journal(journalFile(root), existsSync(journalFile(root)) ? "retained" : generation)));
+        return yield* use(makeJournal(yield* stores.journal(journalFile(root), existsSync(journalFile(root)) ? "retained" : generation), { sealed }));
       }),
     ).pipe(Effect.provide(servicesAt(root))),
   );

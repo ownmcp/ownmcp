@@ -21,9 +21,9 @@ const keyOf = (scope: Pick<Scope, "principal" | "account" | "intentId">) => JSON
 
 const foundOf = (scope: Scope, record: AttemptRecord) => ({ tool: scope.unrecorded === true ? null : scope.tool, record, settledAt: timeOf(scope, record) });
 
-export type Lookups = { readonly failure?: LookupFailure; readonly during?: Effect.Effect<void>; readonly renewedAt?: number };
+export type Lookups = { readonly failure?: LookupFailure; readonly during?: Effect.Effect<void>; readonly renewedAt?: number; readonly emptiedAt?: number };
 
-export const journalOf = (records: ReadonlyArray<readonly [Scope, AttemptRecord]>, { failure, during = Effect.void, renewedAt }: Lookups = {}) => {
+export const journalOf = (records: ReadonlyArray<readonly [Scope, AttemptRecord]>, { failure, during = Effect.void, renewedAt, emptiedAt }: Lookups = {}) => {
   const held = new Map(records.map(([scope, record]) => [keyOf(scope), [scope, record] as const]));
   let lookups = 0;
   const looked = <A>(answer: () => Option.Option<A>) =>
@@ -45,6 +45,7 @@ export const journalOf = (records: ReadonlyArray<readonly [Scope, AttemptRecord]
       ),
     list: () => Effect.succeed([]),
     renewedAt: Effect.succeed(renewedAt),
+    emptiedAt: () => Effect.succeed(emptiedAt),
   };
   return { journal, settle: (scope: Scope, record: AttemptRecord) => held.set(keyOf(scope), [scope, record]), lookups: () => lookups };
 };

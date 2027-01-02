@@ -15,7 +15,7 @@ export interface Part {
 }
 
 // @public (undocumented)
-export const partNames: readonly ["page", "sections", "write", "press", "exclusive_session", "unique", "refused", "empty", "repeatable", "furtherClasses", "apartSeconds", "notFound"];
+export const partNames: readonly ["page", "sections", "write", "press", "form", "exclusive_session", "unique", "refused", "empty", "repeatable", "furtherClasses", "apartSeconds", "notFound"];
 
 // @public (undocumented)
 export const partsOf: (input: RecipeDocument) => ReadonlyArray<Part>;

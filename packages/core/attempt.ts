@@ -18,6 +18,7 @@ export type Journal = {
   readonly resolve: (scope: Scope, attemptId: string) => Effect.Effect<Option.Option<Resolved>, LookupFailure>;
   readonly list: (authority: Authority<"write">, limit: number) => Effect.Effect<ReadonlyArray<ListedAttempt>, LookupFailure>;
   readonly renewedAt: Effect.Effect<number | undefined, LookupFailure>;
+  readonly emptiedAt: (authority: Authority<"write">) => Effect.Effect<number | undefined, LookupFailure>;
 };
 
 const outcomeUnknown: LookupFailure = { _tag: "OutcomeUnknown" };
@@ -69,9 +70,14 @@ const writeAuthority = (current: Authorities, call: Call): Result.Result<Authori
 const writesSomewhere = (current: Authorities) =>
   current.accounts.some((resource) => current.tools.some(({ name }) => Result.isSuccess(writeAuthority(current, { tool: name, account: idOf(resource) }))));
 
-export const startOf = ({ renewedAt }: Journal) => Effect.map(renewedAt, (at): JournalStart => (at === undefined ? {} : { journalSince: DateTime.makeUnsafe(at) }));
+const startAt = (at: number | undefined): JournalStart => (at === undefined ? {} : { journalSince: DateTime.makeUnsafe(at) });
+
+export const startOf = ({ renewedAt }: Journal) => Effect.map(renewedAt, startAt);
 
 const absentIn = (journal: Journal) => Effect.map(startOf(journal), (start): AttemptState => ({ state: "absent", ...start }));
+
+const absentFor = (authority: Authority<"write">, { renewedAt, emptiedAt }: Journal) =>
+  Effect.map(Effect.all([renewedAt, emptiedAt(authority)]), ([renewed, emptied]): AttemptState => ({ state: "absent", ...startAt(renewed === undefined || emptied === undefined ? (renewed ?? emptied) : Math.max(renewed, emptied)) }));
 
 const checked = <A, E>(fenced: Fenced, work: (current: Authorities) => Effect.Effect<A, E>): Effect.Effect<A, E | GrantDenied | LookupFailure> =>
   fenced(work).pipe(Effect.catchTag("Expired", () => Effect.fail(storeLocked)));
@@ -93,7 +99,7 @@ const intended = (fenced: Fenced, request: Call & { readonly intentId: string },
   Effect.gen(function* () {
     const authority = yield* checked(fenced, (current) => Effect.fromResult(writeAuthority(current, request)));
     const found = yield* journal.find(authority, request.intentId);
-    const absent = yield* absentIn(journal);
+    const absent = yield* absentFor(authority, journal);
     return yield* checked(fenced, (current) =>
       Option.isNone(found) ? Effect.as(Effect.fromResult(writeAuthority(current, request)), absent) : recorded(current, scopeOf(authority.principal), found.value, request.account),
     );

@@ -1,0 +1,259 @@
+import { type Element, type Press, type PressRead, takesLanguage } from "@ownmcp.dev/format/change";
+import { landsOn, type Page } from "@ownmcp.dev/format/page";
+import { OriginDenied, ReplyLost, SessionUnavailable, type Unwanted } from "@ownmcp.dev/core/executor";
+import { Clock, Data, Duration, Effect, Exit, Schema, type Scope } from "effect";
+import type { Generation } from "../supervisor.ts";
+import type { Refusal } from "./activity.ts";
+import { type Course, judging, listening, looking, releasing, type RowAt, type Standing, type Wanted } from "./aim.ts";
+import { asked, drawn, mouse, navigated, openedTab, type OpenTab, type PageFailure, type PageTab, type Point } from "./tab.ts";
+
+export type PressVisit<Refused = never> = {
+  readonly operation: string;
+  readonly url: string;
+  readonly press: Press & Pick<Page, "landing">;
+  readonly notAfter: number;
+  readonly unpaused: Effect.Effect<void, Refused>;
+  readonly wanted: Effect.Effect<void, Unwanted>;
+  readonly row?: RowAt;
+  readonly compare?: ReadonlyArray<{ readonly select: string; readonly value: string }>;
+  readonly proof?: { readonly url: string; readonly shows: Element | { readonly row: RowAt } };
+};
+
+export type Unpressed = { readonly kind: "absent" | "changed" | "differs" | "elsewhere" | "language" | "late" | "unread"; readonly landing: string } | ({ readonly kind: "status" } & Refusal);
+
+export type Pressed = { readonly kind: "did"; readonly did: PressRead } | Unpressed;
+
+export class NotPressed extends Data.TaggedError("NotPressed")<{ readonly operation: string; readonly reason: Pressed | Exclude<PageFailure, ReplyLost> | Unwanted }> {}
+
+export type HandOver<Refused = never> = (submit: (notAfter: number) => Effect.Effect<void, NotPressed | ReplyLost>) => Effect.Effect<void, NotPressed | ReplyLost | Refused>;
+
+export type PagePresser = {
+  readonly targetId: string;
+  readonly press: <Refused = never>(visit: PressVisit<Refused>, handOver: HandOver<Refused>) => Effect.Effect<Pressed, PageFailure | Unwanted | Refused>;
+};
+
+class Ended extends Data.TaggedError("Ended")<{ readonly pressed: Pressed }> {}
+
+const quietFor = 1_000;
+
+const quietWithin = 15_000;
+
+const answeredWithin = 15_000;
+
+const shownWithin = 10_000;
+
+const releasedWithin = Duration.seconds(1);
+
+const between = Duration.millis(200);
+
+const looksBeforePress = 3;
+
+const Looked = Schema.Struct({
+  loaded: Schema.Boolean,
+  standing: Schema.Struct({
+    landing: Schema.String,
+    language: Schema.String,
+    asks: Schema.Boolean,
+    rows: Schema.Number,
+    compared: Schema.Array(Schema.Struct({ seen: Schema.Number, text: Schema.String })),
+    ends: Schema.Array(Schema.Number),
+  }),
+  submits: Schema.Number,
+  spot: Schema.Union([Schema.Struct({ kind: Schema.Literal("at"), x: Schema.Number, y: Schema.Number }), Schema.Struct({ kind: Schema.Literals(["none", "several", "covered", "disabled", "submit"]) })]),
+});
+type Looked = typeof Looked.Type;
+
+const Verdict = Schema.Literals(["none", "begun", "clicked", "stopped", "cut"]);
+
+const folded = (text: string) => text.normalize("NFKC").trim().replaceAll(/\s+/gu, " ").toLowerCase();
+
+const same = (left: string, right: string) => folded(left) !== "" && folded(left) === folded(right);
+
+const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpaused, wanted: stillWanted, row, compare = [], proof }: PressVisit<Refused>, handOver: HandOver<Refused>) => {
+  const { activity } = tab;
+  const lost = new ReplyLost({ operation });
+  const ends = press.ends ?? [];
+  const course: Course = { ...(row === undefined ? {} : { row }), compare: compare.map(({ select }) => select), ends, submits: press.submit === undefined ? [] : [press.submit] };
+  let landing = url;
+  let isAccepted = false;
+  let isTried = false;
+  let isSent = false;
+
+  const ended = (pressed: Pressed) => Effect.fail(new Ended({ pressed }));
+  const refused = (kind: Exclude<Unpressed["kind"], "status">) => ended({ kind, landing });
+  const unread = Effect.suspend(() => refused("unread"));
+  const inTime = (until: number) => Effect.flatMap(Clock.currentTimeMillis, (now) => (now >= until ? refused("late") : Effect.void));
+
+  const onCourse = (loaderId: string, { asks, language, rows, compared, ends: shown }: Standing) => {
+    const refusal = activity.refusal(loaderId);
+    const { pathname } = new URL(landing);
+    if (refusal !== undefined) return ended({ kind: "status", ...refusal });
+    if (!landsOn({}, url, pathname) && !landsOn(press, url, pathname)) return refused("elsewhere");
+    if (!takesLanguage(press, language)) return refused("language");
+    if (asks) return refused("changed");
+    const counts = [...(row === undefined ? [] : [rows]), ...compared.map(({ seen }) => seen)];
+    if (counts.some((count) => count !== 1)) return refused(isAccepted || counts.some((count) => count > 1) ? "changed" : "absent");
+    if (!compared.every(({ text }, index) => same(text, compare[index]?.value ?? ""))) return refused(isAccepted ? "changed" : "differs");
+    if (shown.some((count) => count > 1)) return refused("changed");
+    const end = ends.find((_, index) => shown[index] === 1);
+    return end === undefined ? Effect.void : ended({ kind: "did", did: { state: end.state } });
+  };
+
+  const look = (wanted: Wanted, arms = false) =>
+    Effect.tap(asked(tab, looking(course, wanted, arms), Looked), (seen) =>
+      Effect.sync(() => {
+        landing = seen?.answer.standing.landing ?? landing;
+      }),
+    );
+
+  const sighted = Effect.fnUntraced(function* (wanted: Wanted, arms: boolean) {
+    const seen = (yield* look(wanted, arms)) ?? (yield* Effect.delay(look(wanted, arms), between));
+    if (seen === undefined) return yield* unread;
+    yield* onCourse(seen.loaderId, seen.answer.standing);
+    return seen.answer.spot;
+  });
+
+  const settled = Effect.fnUntraced(function* (wanted: Wanted, isReady: (seen: Looked) => boolean) {
+    const started = yield* Clock.currentTimeMillis;
+    let since = started;
+    let before: string | undefined;
+    for (;;) {
+      const seen = yield* look(wanted);
+      const now = yield* Clock.currentTimeMillis;
+      const shape = JSON.stringify(seen);
+      if (seen === undefined || !seen.answer.loaded || activity.asking(seen.loaderId, undefined, now) || shape !== before || !isReady(seen.answer)) since = now;
+      before = shape;
+      if (seen !== undefined && isAccepted) yield* onCourse(seen.loaderId, seen.answer.standing);
+      yield* inTime(notAfter);
+      const isQuiet = now - since >= quietFor;
+      if (isQuiet || now - started >= quietWithin) {
+        if (seen === undefined) return yield* unread;
+        yield* onCourse(seen.loaderId, seen.answer.standing);
+        return yield* isQuiet ? Effect.succeed(seen.answer) : refused(isReady(seen.answer) ? "unread" : "changed");
+      }
+      yield* Effect.sleep(between);
+    }
+  });
+
+  const reached = Effect.fnUntraced(function* (wanted: Wanted) {
+    let spot = yield* sighted(wanted, false);
+    for (let round = 0; round < looksBeforePress && spot.kind === "at"; round += 1) {
+      yield* Effect.catch(mouse(tab, "mouseMoved", spot), () => unread);
+      const again = yield* sighted(wanted, true);
+      if (again.kind === "at" && again.x === spot.x && again.y === spot.y) return again;
+      spot = again;
+    }
+    return yield* refused("changed");
+  });
+
+  const clicked = (point: Point) => Effect.uninterruptible(Effect.ensuring(Effect.ignore(mouse(tab, "mousePressed", point)), Effect.ignore(mouse(tab, "mouseReleased", point))));
+
+  const verdict = Effect.map(asked(tab, judging, Verdict), (seen) => seen?.answer);
+
+  const opened = Effect.fnUntraced(function* (wanted: Wanted) {
+    yield* unpaused;
+    const spot = yield* reached(wanted);
+    yield* inTime(notAfter);
+    yield* clicked(spot);
+    const seen = yield* verdict;
+    if (seen === "clicked") return;
+    yield* sighted(wanted, false);
+    return yield* refused("changed");
+  });
+
+  const whileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.raceFirst(work, Effect.raceFirst(tab.denied(operation), tab.over));
+
+  const prepared = Effect.gen(function* () {
+    yield* Effect.catchTag(navigated(tab, { operation, url }, Duration.millis(quietWithin)), "ReplyLost", () => unread);
+    const [first, ...further] = press.open.map((element, index): Wanted => ({ ...element, role: "opens", ...(index === 0 && row !== undefined ? { inRow: true } : {}) }));
+    if (first === undefined || press.submit === undefined) return yield* Effect.die("a press opens something and submits one element");
+    const submit: Wanted = { ...press.submit, role: "submits" };
+    const { submits, spot } = yield* settled(first, () => true);
+    if (submits > 0) return yield* refused("changed");
+    if (spot.kind === "none") return yield* refused("absent");
+    isAccepted = true;
+    yield* Effect.catchTag(drawn(tab, operation, notAfter), "ReplyLost", () => unread);
+    yield* opened(first);
+    for (const next of further) {
+      yield* settled(next, ({ spot }) => spot.kind === "at" || spot.kind === "several");
+      yield* opened(next);
+    }
+    yield* settled(submit, ({ spot }) => spot.kind === "at" || spot.kind === "several");
+    yield* reached(submit);
+    return submit;
+  });
+
+  const submitted = (wanted: Wanted) => (until: number) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        if (isTried) return yield* isSent ? lost : new NotPressed({ operation, reason: { kind: "unread", landing } });
+        isTried = true;
+        const checked = Effect.tap(reached(wanted), () => Effect.andThen(inTime(Math.min(until, notAfter)), stillWanted));
+        const spot = yield* Effect.mapError(restore(whileOpen(checked)), (failure) => new NotPressed({ operation, reason: failure._tag === "Ended" ? failure.pressed : failure }));
+        isSent = true;
+        yield* clicked(spot);
+        const seen = yield* Effect.exit(restore(Effect.raceFirst(verdict, tab.over)));
+        if (Exit.isSuccess(seen) && seen.value === "clicked") return;
+        if (!Exit.isSuccess(seen) || seen.value !== "stopped") return yield* lost;
+        isSent = false;
+        return yield* new NotPressed({ operation, reason: { kind: "changed", landing } });
+      }),
+    );
+
+  const proven = Effect.gen(function* () {
+    if (proof === undefined) return yield* lost;
+    const { shows } = proof;
+    const wanted = new URL(proof.url);
+    const shown: Course = { ...("row" in shows ? { row: shows.row, ends: [] } : { ends: [shows] }), compare: [], submits: [] };
+    const started = yield* Clock.currentTimeMillis;
+    for (let [now, since] = [started, started]; now - since < quietFor && now - started < answeredWithin && now < notAfter; now = yield* Clock.currentTimeMillis) {
+      if (activity.unanswered()) since = now;
+      yield* Effect.sleep(between);
+    }
+    if ((yield* navigated(tab, { operation, url: proof.url }, Duration.millis(quietWithin))) !== undefined) return yield* lost;
+    const loaded = yield* Clock.currentTimeMillis;
+    for (let now = loaded; now - loaded < shownWithin && now < notAfter; now = yield* Clock.currentTimeMillis) {
+      const seen = (yield* asked(tab, looking(shown), Looked))?.answer.standing;
+      const at = seen === undefined ? undefined : new URL(seen.landing);
+      const isThere = at !== undefined && landsOn({}, proof.url, at.pathname) && [...wanted.searchParams].every(([name, value]) => at.searchParams.getAll(name).includes(value));
+      if (isThere && ("row" in shows ? seen?.rows : seen?.ends[0]) === 1) return;
+      yield* Effect.sleep(between);
+    }
+    return yield* lost;
+  });
+
+  const pressed = Effect.gen(function* () {
+    const wanted = yield* whileOpen(prepared);
+    yield* Effect.matchEffect(handOver(submitted(wanted)), {
+      onSuccess: () => Effect.void,
+      onFailure: (failure): Effect.Effect<never, Ended | PageFailure | Unwanted | Refused> => {
+        if (!(failure instanceof NotPressed)) return Effect.fail(failure);
+        return "_tag" in failure.reason ? Effect.fail(failure.reason) : ended(failure.reason);
+      },
+    });
+    if (!isSent) return yield* unread;
+    yield* Effect.mapError(Effect.raceFirst(proven, tab.over), () => lost);
+    return { kind: "did", did: { state: "done" } } satisfies Pressed;
+  });
+
+  return Effect.matchEffect(pressed, {
+    onSuccess: (done): Effect.Effect<Pressed> => Effect.succeed(done),
+    onFailure: (failure): Effect.Effect<Pressed, PageFailure | Unwanted | Refused> => (failure instanceof Ended ? Effect.succeed(failure.pressed) : Effect.fail(failure)),
+  });
+};
+
+export const pagePresser = (generation: Generation, place: PageTab): Effect.Effect<PagePresser, SessionUnavailable, Scope.Scope> =>
+  Effect.gen(function* () {
+    const tab = yield* openedTab(generation, place);
+    const guarded = <A, E>(until: number, work: Effect.Effect<A, E>) =>
+      Effect.acquireUseRelease(
+        Effect.mapError(tab.session.send("Page.addScriptToEvaluateOnNewDocument", { source: listening(until), worldName: tab.worldName }), () => new SessionUnavailable({ account: place.account })),
+        () => work,
+        ({ identifier }) => Effect.andThen(Effect.ignore(tab.session.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }, releasedWithin)), asked(tab, releasing, Schema.Boolean, releasedWithin)),
+      );
+    return {
+      targetId: tab.targetId,
+      press: (visit, handOver) =>
+        [visit.url, ...(visit.proof === undefined ? [] : [visit.proof.url])].some((url) => URL.parse(url)?.origin !== place.origin) ? Effect.fail(new OriginDenied({ operation: visit.operation })) : guarded(visit.notAfter, coursed(tab, visit, handOver)),
+    } satisfies PagePresser;
+  });

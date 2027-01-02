@@ -24,10 +24,12 @@ export type SummaryFailure =
   | { readonly _tag: "ToolMissing"; readonly tool: string }
   | { readonly _tag: "PolicyInvalid"; readonly issues: ReadonlyArray<string> }
   | { readonly _tag: "MutationRetried"; readonly tool: string; readonly role: RoleName }
-  | { readonly _tag: "CountOverflow"; readonly tool: string; readonly role: RoleName | undefined };
+  | { readonly _tag: "CountOverflow"; readonly tool: string; readonly role: RoleKey | undefined };
+
+export type RoleKey = RoleName | `page:${string}`;
 
 export interface RoleSummary {
-  readonly role: RoleName;
+  readonly role: RoleKey;
   readonly operation: string;
   readonly origin: string;
   readonly method: string;
@@ -72,13 +74,15 @@ export interface ToolSummary {
 }
 
 class Overflow {
-  constructor(readonly role: RoleName | undefined) {}
+  constructor(readonly role: RoleKey | undefined) {}
 }
 
-const exact = (value: number, role?: RoleName) => {
+const exact = (value: number, role?: RoleKey) => {
   if (!Number.isSafeInteger(value)) throw new Overflow(role);
   return value;
 };
+export const pageRoleOf = (page: string) => `page:${page}` as const;
+
 const distinct = <A>(values: ReadonlyArray<A>): ReadonlyArray<A> => [...new Set(values)];
 const sum = (values: ReadonlyArray<number>) => values.reduce((total, value) => exact(total + value), 0);
 const entityKindsOf = (recipe: CompiledRecipe, operations: ReadonlyArray<CompiledOperation>, task: Task): ReadonlyArray<EntityKind> =>
@@ -155,7 +159,7 @@ export const summarizeTask = (recipe: CompiledRecipe, tool: string, declared: Pi
       };
     });
     const visited = [
-      ...pagesOfTask(task).map((id) => ["page", id, recipe.pages.get(id)] as const),
+      ...pagesOfTask(task).map((id) => [task.kind === "sections" ? pageRoleOf(id) : ("page" as const), id, recipe.pages.get(id)] as const),
       ...(task.kind === "press" ? [["press", task.press, recipe.presses.get(task.press)] as const] : []),
     ].flatMap(([role, id, visit]): ReadonlyArray<RoleSummary> => {
       if (visit === undefined) return [];
@@ -213,11 +217,17 @@ export const summarizeTask = (recipe: CompiledRecipe, tool: string, declared: Pi
 export const summarize = (recipe: CompiledRecipe, policy: unknown = {}): Result.Result<ReadonlyArray<ToolSummary>, SummaryFailure> =>
   Result.all(Object.keys(recipe.document.tools).map((tool) => summarizeTool(recipe, tool, policy)));
 
-export const spentClasses = (summary: ToolSummary, performed: ReadonlyMap<RoleName, number>): Readonly<Record<string, number>> => {
+export const partOf = (summary: ToolSummary, pages: ReadonlyArray<string>): ToolSummary => ({
+  ...summary,
+  roles: summary.roles.filter(({ role, operation }) => (role === "page" || role.startsWith(pageRoleOf("")) ? pages.includes(operation) : pages.length === 0)),
+});
+
+export const spentClasses = (summary: ToolSummary, performed: ReadonlyMap<string, number>): Readonly<Record<string, number>> => {
   const classes = new Map<string, number>();
   for (const role of summary.roles) {
     const operations = Math.min(Math.max(performed.get(role.role) ?? 0, 0), role.multiplicity);
-    classes.set(role.class, exact((classes.get(role.class) ?? 0) + exact(role.weight * operations, role.role), role.role));
+    const units = exact(role.weight * operations, role.role);
+    for (const name of [role.class, ...(role.furtherClasses ?? [])]) classes.set(name, exact((classes.get(name) ?? 0) + units, role.role));
   }
   return Object.fromEntries(classes);
 };
