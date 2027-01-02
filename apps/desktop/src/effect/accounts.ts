@@ -2,6 +2,7 @@ import type { AccountConnectRequest, AccountConnectState, ConnectPhase } from "@
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { Clock, Effect, Option, Result, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Command } from "effect/ui";
 import { rereads, waitingText } from "$lib/current.ts";
 import { allowEngineFront, engine, enginePhases, openedEngine } from "$lib/shell.ts";
 import { listAccountsAndSignIns } from "./access/contract.ts";
@@ -43,11 +44,15 @@ export const readAccounts = takingTurn(readInTurn);
 
 export const readAgain = Effect.suspend(() => (now().accounts === null || now().unread !== null ? Effect.void : Effect.ignore(readAccounts)));
 
+const readOrTell = Effect.catch(Effect.asVoid(readAccounts), (error) => change((held) => unread(held, error)));
+
+export const LookForAccount = Command.make("ownmcp/LookForAccount", {}, () => readOrTell);
+
 export const note = (account: string, state: AccountState) => change((held) => noted(held, account, state));
 
 export const reading = Stream.mapEffect(rereads, (phase) => {
   if (waitingText(phase) !== null) return change((held) => unread(held, null));
-  return phase === "stopped" ? change((held) => unread(held, "stopped")) : Effect.catch(Effect.asVoid(readAccounts), (error) => change((held) => unread(held, error)));
+  return phase === "stopped" ? change((held) => unread(held, "stopped")) : readOrTell;
 });
 
 export const check = Effect.gen(function* () {
