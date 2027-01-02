@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { FixtureSite, type Hold } from "@ownmcp.dev/fixture-site";
-import { Duration, Effect } from "effect";
+import { Duration, Effect, Schema } from "effect";
 import { data, opened, printSamplesAtTheEnd, runWith, signIn, started, waitFor } from "./chrome.ts";
 
 printSamplesAtTheEnd();
@@ -15,6 +15,8 @@ const at = (path: string, isSignedIn = false) =>
     yield* page.until(`location.pathname === ${JSON.stringify(path)} && document.readyState === "complete"`);
     return { site, browser, page };
   });
+
+const Targets = Schema.decodeUnknownEffect(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String, url: Schema.String })) }));
 
 const reached = (hold: Hold) => Effect.orDie(Effect.timeout(hold.reached, Duration.seconds(15)));
 
@@ -105,6 +107,20 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("an unstead
       }),
     );
     expect(seen).toEqual({ asked: "Step 2,Sign in", after: "Step 2,Next step", session: 200 });
+  });
+
+  test("opens the next page in a new tab and stays where it was", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* at("/unsteady/new-tab");
+        const others = Effect.map(Effect.flatMap(browser.call("Target.getTargets"), Targets), ({ targetInfos }) => targetInfos.filter(({ targetId, type, url }) => type === "page" && targetId !== page.targetId && url.startsWith(site.origin)).map(({ url }) => url.replace(site.origin, "")));
+        const before = yield* others;
+        yield* browser.call("Runtime.evaluate", { expression: `document.querySelector("#open").click()`, userGesture: true }, page.sessionId);
+        const opens = yield* waitFor("the new tab", others, (paths) => paths.length > 0);
+        return { before, opens, stays: yield* page.evaluate("location.pathname") };
+      }),
+    );
+    expect(seen).toEqual({ before: [], opens: ["/next"], stays: "/unsteady/new-tab" });
   });
 
   test("adds posts to a list once its rate limit has passed, and nothing before", async () => {
