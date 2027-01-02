@@ -114,7 +114,7 @@ test.describe("the way into the dialog and out of it", () => {
     await expect(listed).toHaveCount(1);
     await expect(page.locator("header").getByRole("button", { name: "Connect assistant" })).toBeVisible();
     await expect(opener).toHaveCount(1);
-    await page.getByRole("link", { name: "Accounts", exact: true }).click();
+    await page.getByRole("link", { name: "Integrations", exact: true }).click();
     await expect(opener).toHaveCount(0);
   });
 
@@ -251,7 +251,7 @@ test.describe("a connect", () => {
 
   for (const [name, options, after] of [
     ["the accounts", {}, { role: "img", name: "LinkedIn" }],
-    ["that there is no account", { accounts: [] }, { role: "link", name: "Add account" }],
+    ["that there is no account", { accounts: [] }, { role: "link", name: "Add integration" }],
   ] as const) {
     test(`closes with a press on Done that is held until the box knows ${name}`, async ({ page }) => {
       const { dialog, connect, press } = await openDialog(page, { connects: added, profiles: [assistant("claude-code")], ...options });
@@ -326,7 +326,7 @@ test.describe("a connect", () => {
   });
 
   for (const [name, options, text, link, place] of [
-    ["no account", { accounts: [] }, "Add an account first, then Claude Code can use it.", "Add account", "/accounts"],
+    ["no account", { accounts: [] }, "Add an integration first, then Claude Code can use it.", "Add integration", "/accounts"],
     ["no account that it may use", { grants: { "claude-code": { ...allowed("claude-code")["claude-code"], selection: { kind: "namedAccounts" } } } as MockedShell["grants"] }, "Claude Code cannot use any account yet.", "Choose accounts", "/assistant/claude-code"],
   ] as const) {
     test(`with ${name} leads to the page that changes it`, async ({ page }) => {

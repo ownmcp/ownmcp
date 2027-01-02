@@ -17,6 +17,7 @@ import { questionIn, type Row, rowsIn, type Screen, screenOf, Seen } from "./ass
 import { allOf, anyOf, card, copyLine, CopyTextButton, FoldBox, header, link, linkBox, statusLine, TextBox, textOf, untilArmed } from "./assistant-dialog.ts";
 import { elsewhereProgram, elsewhereStep, elsewhereText } from "./assistant-elsewhere.ts";
 import { signInsFromNow } from "./assistant-elsewhere-run.ts";
+import { connectCopy } from "./connect-copy.ts";
 import { CopyText } from "./copy.ts";
 import { Halted, halted } from "./halts.ts";
 import { ProgramLogo } from "./logo.ts";
@@ -81,8 +82,8 @@ const copy = {
   change: "Change",
   checking: "Checking the accounts",
   unread: "OwnMCP cannot check the accounts right now.",
-  noAccount: (name: string) => `Add an account first, then ${name} can use it.`,
-  addAccount: "Add account",
+  noAccount: (name: string) => `Add an integration first, then ${name} can use it.`,
+  addAccount: connectCopy.add,
   noAccess: (name: string) => `${name} cannot use any account yet.`,
   chooseAccounts: "Choose accounts",
   unreadable: (file: string) => `OwnMCP cannot read ${file} any more. Repair it in an editor, then select "Connect" again.`,

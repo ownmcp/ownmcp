@@ -393,7 +393,7 @@ describe("the view of a recipe in a host in Chrome", () => {
       }),
     );
     expect(shown).toEqual({
-      refused: { content: "GrantDenied (grant_denied): OwnMCP refused this call: the account or tool does not exist on this device, or the user has not allowed it for you. In the OwnMCP app, the Accounts page adds an account, and the page of this assistant under Assistants allows it.\nEngine advice: Ask the user to act at the device, then call again.", text: 'OwnMCP refused this. Either this assistant is not allowed to do it, or the account is no longer on this device. Check the pages "Assistants" and "Accounts" in OwnMCP.', bindings: [] },
+      refused: { content: "GrantDenied (grant_denied): OwnMCP refused this call: the account or tool does not exist on this device, or the user has not allowed it for you. In the OwnMCP app, the Integrations page adds an account, and the page of this assistant under Assistants allows it.\nEngine advice: Ask the user to act at the device, then call again.", text: 'OwnMCP refused this. Either this assistant is not allowed to do it, or the account is no longer on this device. Check the pages "Assistants" and "Integrations" in OwnMCP.', bindings: [] },
       again: { text: "Lee and Ada", bindings: heading("Lee and Ada") },
     });
   }, 120_000);

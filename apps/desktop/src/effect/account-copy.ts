@@ -10,7 +10,7 @@ export const accountCopy = {
   device: "This device",
   hint: (site: string) => `In OwnMCP, only use ${site} on weekdays from 9 to 5`,
   gone: "This account is no longer on this device",
-  back: "Back to Accounts",
+  back: "Back to Integrations",
   deleted: "Account deleted from this device",
   more: "More",
   moreFor: (label: string) => `More for ${label}`,

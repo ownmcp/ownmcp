@@ -4,7 +4,7 @@ This guide is for an account that is "Signed out" or "Check needed" in OwnMCP. Y
 
 ## 1. Find the account
 
-Open OwnMCP and select "Accounts". The number beside "Accounts" says how many accounts need you. Each of them has a red dot and the words "Signed out" or "Check needed".
+Open OwnMCP and select "Integrations". The number beside "Integrations" says how many accounts need you. Each of them has a red dot and the words "Signed out" or "Check needed".
 
 If an assistant told you about it, its answer can have a link that starts with ownmcp://accounts. The link opens the account in OwnMCP.
 
@@ -17,7 +17,7 @@ If an assistant told you about it, its answer can have a link that starts with o
 
 ## 3. Check that it worked
 
-After up to a minute, the account is "Connected" again. The number beside "Accounts" goes down by one, and it is gone once no account needs you.
+After up to a minute, the account is "Connected" again. The number beside "Integrations" goes down by one, and it is gone once no account needs you.
 
 You do not need to connect your assistants again. Your limits and active times stay as they were.
 

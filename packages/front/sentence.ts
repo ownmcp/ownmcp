@@ -19,7 +19,7 @@ const assistantKnows = () => "OwnMCP has no result to show here. Your assistant 
 
 const viewSentences: Sentences = {
   ...sentences,
-  GrantDenied: () => 'OwnMCP refused this. Either this assistant is not allowed to do it, or the account is no longer on this device. Check the pages "Assistants" and "Accounts" in OwnMCP.',
+  GrantDenied: () => 'OwnMCP refused this. Either this assistant is not allowed to do it, or the account is no longer on this device. Check the pages "Assistants" and "Integrations" in OwnMCP.',
   SignedOut: () => "Your account is signed out in OwnMCP. Sign in again in OwnMCP, because a sign-in in your own browser does not help.",
   AccountPaused: () => "Your account is paused in OwnMCP. This works again after you resume it there.",
   AccountDisconnected: () => "Your account is disconnected in OwnMCP. Connect it again there.",

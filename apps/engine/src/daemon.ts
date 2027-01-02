@@ -310,7 +310,7 @@ const terminated = Effect.callback<string>((resume) => {
 });
 
 const instructions =
-  "OwnMCP gives you the user's own accounts on this device. The user decides in the OwnMCP app what you can use: the Accounts page adds an account, and your page under Assistants allows accounts for you and lets you change OwnMCP settings, such as limits. If you may change OwnMCP settings, you can also pause, resume and disconnect the accounts you see, and start the sign-in for a new or a signed-out account. OwnMCP does not ask the user before such a change, so make it only when the user asks for it. When something else is missing or refused, tell the user which page to open.";
+  "OwnMCP gives you the user's own accounts on this device. The user decides in the OwnMCP app what you can use: the Integrations page adds an account, and your page under Assistants allows accounts for you and lets you change OwnMCP settings, such as limits. If you may change OwnMCP settings, you can also pause, resume and disconnect the accounts you see, and start the sign-in for a new or a signed-out account. OwnMCP does not ask the user before such a change, so make it only when the user asks for it. When something else is missing or refused, tell the user which page to open.";
 
 type Serve = (duplex: Duplex) => Effect.Effect<void>;
 

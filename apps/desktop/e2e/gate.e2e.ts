@@ -391,7 +391,7 @@ for (const state of ["signedOut", "active"] as const)
 
 test("a link to an account this device does not have opens the list in place of its page", async ({ page }) => {
   await follows(page, [held("alex", "alex-morgan", "linkedin", "active")], "ownmcp://accounts/nobody", "/accounts");
-  await expect(page.locator("h1")).toHaveText("Accounts");
+  await expect(page.locator("h1")).toHaveText("Integrations");
   await page.goBack();
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings");
 });
@@ -657,9 +657,9 @@ test("the tray's default place keeps the inputs of an open tool", async ({ page 
 });
 
 for (const { opens, title, saved } of [
-  { opens: "/accounts", title: "Accounts", saved: null },
+  { opens: "/accounts", title: "Integrations", saved: null },
   { opens: "/activity", title: "Activity", saved: "/activity" },
-  { opens: "/accounts", title: "Accounts", saved: "/nowhere" },
+  { opens: "/accounts", title: "Integrations", saved: "/nowhere" },
 ])
   test(`the tray's default place opens ${opens} at launch after ${saved ?? "no page"}`, async ({ page }) => {
     await listenForLinks(page);
