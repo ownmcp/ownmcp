@@ -46,7 +46,7 @@ export type Connects = {
   readonly givingUp: (account: string) => <A, E, R>(change: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   readonly ended: (account: string) => Effect.Effect<void>;
   readonly repairs: (account: string) => Effect.Effect<boolean>;
-  readonly between: <A, E, R>(integration: string, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  readonly between: <A, E, R>(integration: string, work: Effect.Effect<A, E, R>, whileOpen?: Effect.Effect<never, E>) => Effect.Effect<A, E, R>;
   readonly removed: Effect.Effect<void>;
 };
 
@@ -827,12 +827,12 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const between: Connects["between"] = (integration, work) =>
+  const between: Connects["between"] = <A, E, R>(integration: string, work: Effect.Effect<A, E, R>, whileOpen?: Effect.Effect<never, E>) =>
     Effect.uninterruptibleMask((restore) => {
-      const entered: Effect.Effect<Latch.Latch> = Effect.suspend(() => {
+      const entered: Effect.Effect<Latch.Latch, E> = Effect.suspend(() => {
         const running = among((target) => target.integration === integration).filter(({ finished }) => !finished.isOpen());
         if (changing.has(integration)) return Effect.andThen(unchanging(integration), entered);
-        if (running.length > 0) return Effect.andThen(closed(running), entered);
+        if (running.length > 0) return whileOpen ?? Effect.andThen(closed(running), entered);
         const over = Latch.makeUnsafe();
         changing.set(integration, over);
         return Effect.succeed(over);

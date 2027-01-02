@@ -24,9 +24,17 @@ const PrivateRecipe = Schema.Struct({
   rests: Schema.optionalKey(Schema.Literal(true)),
 });
 
-const SwitchedOff = Schema.Record(Schema.String, Schema.Array(Schema.String));
+const SwitchedOff = Schema.Struct({ tool: Schema.String, requests: Schema.Array(Schema.Tuple([Schema.String, Schema.String, Schema.String])) });
 
-const PrivateFile = Schema.Struct({ format: Schema.Literal(1), recipes: Schema.Array(PrivateRecipe), off: SwitchedOff });
+const PublicRead = Schema.Struct({ line: Schema.Int, entry: RegistryEntry });
+
+const PrivateFile = Schema.Struct({
+  format: Schema.Literal(1),
+  recipes: Schema.Array(PrivateRecipe),
+  off: Schema.Record(Schema.String, Schema.Array(SwitchedOff)),
+  published: Schema.Array(PublicRead),
+  lost: Schema.optionalKey(Schema.Literal(true)),
+});
 
 export type PrivateVersion = typeof PrivateVersion.Type;
 
@@ -34,7 +42,11 @@ export type KeptVersion = typeof KeptVersion.Type;
 
 export type PrivateRecipe = typeof PrivateRecipe.Type;
 
-export type PrivateKept = { readonly recipes: ReadonlyArray<PrivateRecipe>; readonly off: typeof SwitchedOff.Type };
+export type SwitchedOff = typeof SwitchedOff.Type;
+
+export type PublicRead = typeof PublicRead.Type;
+
+export type PrivateKept = Omit<typeof PrivateFile.Type, "format">;
 
 export type PrivateRead = PrivateKept & { readonly state: "whole" | "damaged" | "unreadable" };
 
@@ -50,14 +62,14 @@ export const readPrivate = (installation: string): Effect.Effect<PrivateRead> =>
   const file = privateFileIn(installation);
   return Effect.tryPromise({ try: () => fs.readFile(file, "utf8"), catch: (cause) => new FileUnread({ cause }) }).pipe(
     Effect.flatMap(decode),
-    Effect.map(({ recipes, off }): PrivateRead => ({ recipes, off, state: "whole" })),
+    Effect.map(({ format: _, ...kept }): PrivateRead => ({ ...kept, state: "whole" })),
     Effect.catch((error) => {
-      if (error._tag === "FileUnread" && isAbsent(error.cause)) return Effect.succeed<PrivateRead>({ recipes: [], off: {}, state: "whole" });
+      if (error._tag === "FileUnread" && isAbsent(error.cause)) return Effect.succeed<PrivateRead>({ recipes: [], off: {}, published: [], state: "whole" });
       return Effect.gen(function* () {
         const copied = error._tag === "FileUnread" ? undefined : yield* Effect.exit(keepCopy(file));
         const state = copied !== undefined && Exit.isSuccess(copied) ? "damaged" : "unreadable";
         yield* Effect.logWarning(`The private recipes in ${file} cannot be read, so their tools are missing${state === "damaged" ? ". A copy of the file stays beside it" : ""}: ${traceOf(error)}.`);
-        return { recipes: [], off: {}, state } satisfies PrivateRead;
+        return { recipes: [], off: {}, published: [], lost: true, state } satisfies PrivateRead;
       });
     }),
   );
