@@ -55,7 +55,7 @@ export const attribute = (hops: ReadonlyArray<Hop>, batches: ReadonlyMap<number,
   const expected = navigation === undefined ? undefined : compared(navigation.address);
   const starts = hops.filter((hop) => inWindow(hop) && onNavigation(hop) && hop.type === "Document" && !hop.redirect);
   const [start] = starts;
-  const isStart = starts.length === 1 && start !== undefined && start.method === "GET" && start.sent.state === "absent" && !start.failed && start.status !== null && expected !== undefined && compared(start.address) === expected;
+  const isStart = starts.length === 1 && start !== undefined && start.method === "GET" && start.sent.state === "absent" && start.failure === undefined && start.status !== null && expected !== undefined && compared(start.address) === expected;
 
   const evidenceOf = (hop: Hop): Evidence => {
     if (batches.has(hop.reference)) return "batch";
