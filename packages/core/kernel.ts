@@ -34,6 +34,7 @@ import {
   type TargetMismatch,
   Throttled,
   type UpstreamChanged,
+  Unwanted,
 } from "./executor.ts";
 import { type Authorities, authorize, type Effect as Access, Expired, type Fenced, grantDenied, type GrantDenied, isWrite as grantsWrite, type Scope, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
@@ -163,11 +164,9 @@ class Withdrawn extends Schema.TaggedError<Withdrawn>()("Withdrawn", {}) {}
 
 class Stalled extends Schema.TaggedError<Stalled>()("Stalled", {}) {}
 
-class Unwanted extends Schema.TaggedError<Unwanted>()("Unwanted", {}) {}
-
 class Unsent extends Schema.TaggedError<Unsent>()("Unsent", {}) {}
 
-type Failure = JournalRefusal | LimitsGone | ExecutorFailure | UpstreamChanged | Rejected | CommittedUnreadable | TargetMismatch | NotDispatchable | OutsideSchedule | SettingsUnavailable | Withdrawn | Stalled | Unwanted | CallRefused;
+type Failure = JournalRefusal | LimitsGone | ExecutorFailure | UpstreamChanged | Rejected | CommittedUnreadable | TargetMismatch | NotDispatchable | OutsideSchedule | SettingsUnavailable | Withdrawn | Stalled | CallRefused;
 
 const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "LimitReached",
@@ -225,7 +224,6 @@ const toolErrorOf = (failure: Failure, lost: ToolResultError = outcomeUnknown): 
   if (failure._tag === "Withdrawn") return grantDenied;
   if (failure._tag === "SettingsUnavailable") return failure.told !== undefined && isToolResultError(failure.told) ? failure.told : storeLocked;
   if (failure._tag === "Stalled") return storeLocked;
-  if (failure._tag === "Unwanted") return networkUnavailable;
   if (failure._tag === "NotDispatchable" || failure._tag === "LimitsGone" || failure._tag === "CommittedUnreadable") return outcomeUnknown;
   if (failure._tag === "OutsideSchedule") return failure;
   if (failure._tag === "CallRefused") return attemptRejected;
@@ -302,7 +300,7 @@ type Charge = { readonly role: string; readonly unit: Unit; readonly units: numb
 
 type Charging = { readonly chargeOf: (operation: string) => Charge; readonly spend: (charge: Charge) => Effect.Effect<void>; readonly performed: Map<string, number> };
 
-type Hold = { readonly account: string; readonly over: Effect.Effect<void, AccountMarked | RecipeWithdrawn | CoolingDown>; readonly unpaused: LeaseCheck["unpaused"]; readonly heard: (reply: SessionReply) => Effect.Effect<void>; readonly cooledDown: (failure: Failure) => Effect.Effect<void> };
+type Hold = { readonly account: string; readonly over: Effect.Effect<void, AccountMarked | RecipeWithdrawn | CoolingDown>; readonly unpaused: LeaseCheck["unpaused"]; readonly wanted: Effect.Effect<void, Unwanted>; readonly heard: (reply: SessionReply) => Effect.Effect<void>; readonly cooledDown: (failure: Failure) => Effect.Effect<void> };
 
 type Sending = {
   phase: "waiting" | "open" | "closed" | "ended";
@@ -315,9 +313,11 @@ type Sending = {
   value?: Exit.Exit<Json, SendFailure>;
 };
 
+type Unpaused = NonNullable<SessionRequest["unpaused"]>;
+
 type Gate = { readonly running: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, SessionExecutor>>; readonly inside: GatedExecutor; readonly sending: Sending; readonly name: HostedExecutor["name"] };
 
-const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileOpen: WhileOpen, { account, over, unpaused: state, heard, cooledDown }: Hold): Gate => {
+const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileOpen: WhileOpen, { account, over, unpaused: state, wanted, heard, cooledDown }: Hold): Gate => {
   const sending: Sending = { phase: "waiting", notAfter: 0, left: undefined, refused: false, expired: false };
   const spent = new Map<string, number>();
   const totals = { request: 0, call: 0 };
@@ -330,7 +330,7 @@ const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileO
     if (mutation && sending.left === undefined) sending.refusal ??= failure;
   };
   const passing =
-    <C extends { readonly operation: string }, A, E extends ExecutorFailure | HostWriteFailure, R>(unit: Unit, mutation: boolean, send: (call: C, unpaused: typeof state) => Effect.Effect<A, E, R>) =>
+    <C extends { readonly operation: string }, A, E extends ExecutorFailure | HostWriteFailure, R>(unit: Unit, mutation: boolean, send: (call: C, unpaused: Unpaused) => Effect.Effect<A, E, R>) =>
     (within: boolean) =>
     (call: C) =>
       Effect.suspend((): Effect.Effect<A, E | CeilingReached | CallRefused, R> => {
@@ -354,7 +354,7 @@ const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileO
           perform(1);
         }
         let begun = false;
-        const unpaused = Effect.tap(state, () => Effect.sync(() => (begun = true)));
+        const unpaused = Effect.tap(mutation ? Effect.andThen(state, wanted) : state, () => Effect.sync(() => (begun = true)));
         const uncounted = Effect.suspend(() => {
           if (first) perform(-1);
           return charging.spend({ ...charge, units: -charge.units });
@@ -365,7 +365,7 @@ const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileO
       });
   const requested =
     <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>, mutation: boolean) =>
-    (request: SessionRequest, unpaused: typeof state) =>
+    (request: SessionRequest, unpaused: Unpaused) =>
       Effect.flatMap(timed(request, Effect.suspend(() => send({ ...request, unpaused, heard, ...(mutation ? { notAfter: sending.notAfter } : {}) }))), (reply) => screened(request, reply, mutation));
   const asked = <E extends ExecutorFailure | HostWriteFailure, R>(call: HostCall, answering: Effect.Effect<Json, E, R>) => Effect.flatMap(Effect.tapError(timed(call, answering), cooledDown), (value) => withinBody(call, JSON.stringify(value), value));
   const read = passing("request", false, requested(inner.read, false));
@@ -390,7 +390,7 @@ const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileO
       ...(hosted === undefined ? {} : {
         host: {
           read: (call) => opened(hosted.read(within)(call)),
-          write: (call): Effect.Effect<Json, HostWriteFailure | GateRefusal, Admitted> => Effect.andThen(noting(true)(state), hosted.write(within)(call)),
+          write: (call): Effect.Effect<Json, HostWriteFailure | GateRefusal, Admitted> => Effect.andThen(noting(true)(Effect.andThen(state, wanted)), hosted.write(within)(call)),
         },
       }),
     };
@@ -453,7 +453,7 @@ const receiptOf = (claim: Claim): Effect.Effect<Dispatched, ToolResultError> => 
   return Effect.fail(claim.outcome === "rejected" || claim.outcome === "not_sent" ? attemptRejected : outcomeUnknown);
 };
 
-const stoppedBeforeTheSite = ({ _tag }: Failure) => _tag === "AccountPaused" || _tag === "ConnectionReplaced" || _tag === "AccountMarked" || _tag === "RecipeWithdrawn" || _tag === "CoolingDown" || _tag === "ProofFailed" || _tag === "OriginDenied" || _tag === "RequestTooLarge" || _tag === "SessionUnavailable";
+const stoppedBeforeTheSite = ({ _tag }: Failure) => _tag === "AccountPaused" || _tag === "ConnectionReplaced" || _tag === "AccountMarked" || _tag === "RecipeWithdrawn" || _tag === "CoolingDown" || _tag === "Unwanted" || _tag === "ProofFailed" || _tag === "OriginDenied" || _tag === "RequestTooLarge" || _tag === "SessionUnavailable";
 
 const provedUnchanged = (claim: Claim | undefined) => claim !== undefined && (claim.state === "claimed" || claim.outcome === "not_sent" || claim.outcome === "rejected");
 
@@ -569,6 +569,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         account: session.account,
         over,
         unpaused: Effect.andThen(whileOpen(Effect.void), over),
+        wanted,
         heard: (reply) => (asksToWait(reply) ? Effect.flatMap(cooldownUntil(reply), (cooldown) => coolDown(binding, cooldown)) : Effect.void),
         cooledDown: (failure) => cooledDown(binding, failure),
       };

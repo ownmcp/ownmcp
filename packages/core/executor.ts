@@ -23,7 +23,7 @@ export interface SessionRequest {
   readonly cookieHeaders?: Readonly<Record<string, CookieHeader>>;
   readonly subject?: SubjectCheck;
   readonly notAfter?: number;
-  readonly unpaused?: Effect.Effect<void, AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown>;
+  readonly unpaused?: Effect.Effect<void, AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | Unwanted>;
   readonly heard?: (reply: SessionReply) => Effect.Effect<void>;
 }
 
@@ -66,7 +66,9 @@ export class AccountMarked extends Schema.TaggedError<AccountMarked>()("AccountM
 
 export class RecipeWithdrawn extends Schema.TaggedError<RecipeWithdrawn>()("RecipeWithdrawn", { account: Schema.String }) {}
 
-export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | ReplyLost | Throttled | CeilingReached | OriginDenied | RequestTooLarge | Redirected | UpstreamChanged | ProofFailed;
+export class Unwanted extends Schema.TaggedError<Unwanted>()("Unwanted", {}) {}
+
+export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | Unwanted | ReplyLost | Throttled | CeilingReached | OriginDenied | RequestTooLarge | Redirected | UpstreamChanged | ProofFailed;
 
 export class CallRefused extends Schema.TaggedError<CallRefused>()("CallRefused", { operation: Schema.String }) {}
 
@@ -89,7 +91,7 @@ export interface Host {
   readonly write: (call: HostCall & Required<Pick<SessionRequest, "account" | "notAfter">>) => Effect.Effect<Schema.Json, HostWriteFailure, Admitted>;
 }
 
-export type GateRefusal = AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | CeilingReached | CallRefused;
+export type GateRefusal = AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | Unwanted | CeilingReached | CallRefused;
 
 export interface GatedHost {
   readonly read: (call: HostCall) => Effect.Effect<Schema.Json, ExecutorFailure | CallRefused>;
@@ -108,7 +110,7 @@ export class SessionExecutor extends Context.Service<SessionExecutor, GatedExecu
 
 export type LeaseFailure = SessionChanged | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | ReplyLost | OriginDenied;
 
-export type LeaseCheck = Required<Pick<SessionRequest, "unpaused">>;
+export type LeaseCheck = { readonly unpaused: Effect.Effect<void, Exclude<Effect.Error<NonNullable<SessionRequest["unpaused"]>>, Unwanted>> };
 
 export class ExecutorLease extends Context.Service<ExecutorLease, { readonly acquire: (origin: string, check: LeaseCheck) => Effect.Effect<HostedExecutor, LeaseFailure, Scope.Scope> }>()("ownmcp/core/ExecutorLease") {}
 
