@@ -410,6 +410,9 @@ export const probePartsOf: (input: CompiledRecipe, origin: string) => {
 } | undefined;
 
 // @public (undocumented)
+export const publicOrigin: (address: string, named?: ReadonlySet<string>) => string | undefined;
+
+// @public (undocumented)
 export const RecipeDocument: Schema.Struct<{
     readonly format: Schema.Literal<"ownmcp.recipe">;
     readonly version: Schema.Literal<1>;

@@ -17,7 +17,7 @@ import { toolSchemasOf } from "./tool-schema.ts";
 import { Count, InputOperand, InputSlot, Name, Positive, QueryEntry, ToolName } from "./values.ts";
 import { checkStyleSheet, compileTemplate, ViewRejected } from "./view.ts";
 
-export { normalizeOrigin } from "./address-check.ts";
+export { normalizeOrigin, publicOrigin } from "./address-check.ts";
 
 export const formatName = "ownmcp.recipe";
 export const formatVersion = 1;

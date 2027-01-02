@@ -17,6 +17,17 @@ export const normalizeOrigin = (origin: string): string | undefined => {
   return scheme && url.username === "" && url.password === "" && url.pathname === "/" && !/[?#]/u.test(origin) ? url.origin : undefined;
 };
 
+const ownNetwork = /(?:^|\.)(?:localhost|local|internal|home\.arpa)$/u;
+
+export const publicOrigin = (address: string, named: ReadonlySet<string> = new Set()): string | undefined => {
+  const url = URL.parse(address);
+  if (url === null || url.username !== "" || url.password !== "") return undefined;
+  if (named.has(url.origin)) return url.origin;
+  const host = url.hostname.replace(/\.$/u, "");
+  const isName = host.includes(".") && !/\.\d+$/u.test(host);
+  return url.protocol === "https:" && isName && !ownNetwork.test(host) ? url.origin : undefined;
+};
+
 export const originReason = "the origin is an https origin, or an http origin on a loopback host, with no path, query or credentials";
 
 export const pathIssueOf = (origin: string | undefined, template: string): string | undefined => {
