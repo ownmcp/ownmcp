@@ -893,6 +893,12 @@ describe("a request in a recording that missed something", () => {
     expect(Object.keys(JSON.parse(textOf(requests[0]?.received) ?? ""))).toEqual(["[redacted:shape]", "[redacted:shape]:1"]);
   });
 
+  test("has one mark for a text that is sent as a form, and a mark for each value of a form", async () => {
+    const form = { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" } };
+    const { requests } = await lost([{ id: "a", ...form, sent: "Dear shop, one & two = three" }, { id: "b", ...form, sent: "one=first&two=second" }]);
+    expect(requests.map(({ sent }) => textOf(sent)?.replace(/\[value:[a-z]+(?::\d+)?\]/gu, "[#]"))).toEqual(["[#]", "one=[#]&two=[#]"]);
+  });
+
   test("has a mark for the name of a cookie from 65 letters on, and a whole recording has the name", async () => {
     const [long, next] = ["app.".padEnd(65, "plain."), "app.".padEnd(64, "plain.")];
     const jar = [[long, "1"], [next, "1"]] as const;
@@ -1014,9 +1020,9 @@ describe("a request in a recording that missed something", () => {
   });
 
   test.each([[true, lost], [false, async (exchanges: ReadonlyArray<Exchange | Event>) => await recorded({}, exchanges)]] as const)("names no request for a cookie of a chain whose first request went out before, and the recording is lost: %p", async (isLost, taking) => {
-    const went = { method: "Network.requestWillBeSent", params: { requestId: "a", loaderId: tab.loader, documentURL: site, type: "Fetch", timestamp: 1, wallTime: 1, request: { url: `${site}/next`, method: "GET", headers: {} }, redirectResponse: { status: 302, headers: {} }, redirectHasExtraInfo: true }, sessionId: tab.session };
+    const went = { method: "Network.requestWillBeSent", params: { requestId: "a", frameId: tab.frame, loaderId: tab.loader, documentURL: site, type: "Fetch", timestamp: 1, wallTime: 1, request: { url: `${site}/next`, method: "GET", headers: {} }, redirectResponse: { status: 302, headers: {} }, redirectHasExtraInfo: true }, sessionId: tab.session };
     const taken = await taking([withCookies("a", { sets: ["li_at=1; Path=/"] }), went, withCookies("a", { sends: [["li_at", "1"]] })]);
-    expect([taken.receipt.closed === "lost", taken.cookies.map(({ request, change, name }): unknown => [request, change, String(name)]), taken.requests.map(({ cookies }) => cookies)]).toEqual([isLost, [[undefined, "set", "li_at"]], [undefined]]);
+    expect([taken.receipt.closed === "lost", taken.cookies.map(({ request, change, name }): unknown => [request, change, String(name)]), taken.requests.map(({ cookies = "unnamed" }) => cookies)]).toEqual([isLost, [[undefined, "set", "li_at"]], ["unnamed"]]);
   });
 
   test("is bare when a place for known secrets does not answer", async () => {
