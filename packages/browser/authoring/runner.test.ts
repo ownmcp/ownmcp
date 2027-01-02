@@ -1038,18 +1038,21 @@ describe("the status of the page", () => {
           const before = yield* act(snapshot);
           yield* browser.publish([page("l3", 404)]);
           browser.page.loader = "l3";
-          yield* browser.publish([navigated("l3"), answeredWith(500, {})]);
+          yield* browser.publish([navigated("l3"), event("Network.responseReceived", { requestId: "r", loaderId: "l3", response: { status: 500, headers: {}, url: `${fixture}/api` } })]);
           const looked = yield* act(snapshot);
           const clicked = yield* act(changing.click(own));
           browser.page.matches = 0;
           const missed = yield* told(act(changing.click(clicked.id)));
           browser.page.loader = "l4";
           yield* browser.publish([navigated("l4")]);
-          return [before, looked, clicked, missed, yield* act(snapshot)].map((answer) => answer.status);
+          const unknown = yield* act(snapshot);
+          browser.during.before = (method) => (method === "Network.enable" && browser.page.loader === "l4" ? Effect.andThen(Effect.sync(() => void (browser.page.loader = "l5")), browser.publish([page("l5", 410), navigated("l5")])) : Effect.void);
+          const replaced = yield* told(act(changing.click(clicked.id)));
+          return [before, looked, clicked, missed, unknown, replaced].map((answer) => answer.status);
         }),
       ),
     );
-    expect(seen).toEqual([undefined, 404, 404, 404, undefined]);
+    expect(seen).toEqual([undefined, 404, 404, 404, undefined, 410]);
   });
 });
 
@@ -1140,7 +1143,7 @@ describe("the binding of an action", () => {
     const next = (kind: string) => expect.objectContaining({ kind });
     expect(seen.answers).toEqual([
       ["notSent", "not-started", "complete", "TargetCovered", next("correct_input"), ["scrollInPage"]],
-      ["notSent", "not-started", "complete", "OriginDenied", next("look_first"), ["scrollInPage"]],
+      ["notSent", "not-started", "complete", "OriginDenied", next("correct_input"), ["scrollInPage"]],
       ["delivered", "sent", "complete", next("continue"), ["Input.dispatchMouseEvent", "Input.dispatchMouseEvent"]],
     ]);
   });
@@ -1180,7 +1183,7 @@ describe("the binding of an action", () => {
         }),
       ),
     );
-    const refused = { refused: { _tag: "PasswordField" }, dispatch: "not-started", next: { kind: "ask_the_user" } } as const;
+    const refused = { refused: { _tag: "PasswordField" }, dispatch: "not-started", standing: "signedIn", next: { kind: "ask_the_user" } } as const;
     expect(seen).toEqual({ refused: [refused, refused], before: 0, works: [["delivered", "sent", "complete"], ["delivered", "sent", "complete"]] });
   });
 
@@ -1355,6 +1358,7 @@ describe("the binding of an action", () => {
           browser.page.matches = 0;
           const blind = yield* runner({ allows: (action) => Effect.succeed(action !== "snapshot") });
           const notAllowed = yield* told(blind(changing.click(own)));
+          const reads = browser.calls.filter((method) => method === "readInPage").length;
           let isAllowed = true;
           const losing = yield* runner({ allows: (action) => Effect.sync(() => action !== "snapshot" || isAllowed) });
           browser.during.before = (method) => Effect.sync(() => void (method === "readInPage" ? (isAllowed = false) : undefined));
@@ -1364,11 +1368,11 @@ describe("the binding of an action", () => {
           live.standing = "signedIn";
           browser.during.before = (method) => (method === "readInPage" ? Effect.never : Effect.void);
           const silent = yield* told(act(changing.click(own)));
-          return { answers: [notAllowed, withdrawn, another, silent].map((answer) => [...brief(answer), answer.next.kind, answer.structure]), wasAllowed: isAllowed, sent: browser.sent() };
+          return { answers: [notAllowed, withdrawn, another, silent].map((answer) => [...brief(answer), answer.next.kind, answer.structure]), reads, wasAllowed: isAllowed, sent: browser.sent() };
         }),
       ),
     );
-    expect(seen).toEqual({ answers: Array.from({ length: 4 }, () => ["TargetMissing", "not-started", "correct_input", undefined]), wasAllowed: false, sent: 0 });
+    expect(seen).toEqual({ answers: Array.from({ length: 4 }, () => ["TargetMissing", "not-started", "correct_input", undefined]), reads: 0, wasAllowed: false, sent: 0 });
   });
 
   test("names how many elements fit a target, and sends nothing for none, for two, for one that is hidden and for a field that takes no text", async () => {
