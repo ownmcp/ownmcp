@@ -352,7 +352,7 @@ export const ToolNoDeps = Html.component({
         ),
         h.div.key("run").class("flex flex-col items-start gap-2").children(
           (asked ? h.div.onMount(FocusAccount()) : h.div).children(
-            Button(h, { props: { type: "submit", disabled: model.running || !model.read || account === null, focusableWhenDisabled: asked } })
+            Button(h, { props: { type: "submit", disabled: model.running || !model.read || account === null, focusableWhenDisabled: asked || model.running } })
               .attr("aria-describedby", asked ? "run-reason" : undefined)
               .children(Icon(h, PlayIcon), "Run"),
           ),

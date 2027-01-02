@@ -688,6 +688,20 @@ test("an edit of a field, a pick of another account and an edit during the run e
   expect((await writes(page)).map(({ account }) => account)).toEqual(["alex-morgan", "alex-morgan", "alex-morgan-consulting"]);
 });
 
+test("Run keeps the focus and takes no second press while the tool runs", async ({ page }) => {
+  await openSend(page);
+  await hold(page);
+  await run(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(run(page)).toBeDisabled();
+  await page.keyboard.press("Enter");
+  await expect(run(page)).toBeFocused();
+  await release(page);
+  await expect(run(page)).toBeEnabled();
+  await expect(run(page)).toBeFocused();
+  expect(await writes(page)).toHaveLength(1);
+});
+
 test("a result with the fields of a receipt is shown as a result, for a first write and for a read", async ({ page }) => {
   const shaped = { duplicateOf: "c-0", outcome: "committed" };
   await openSend(page);
