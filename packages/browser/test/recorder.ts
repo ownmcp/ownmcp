@@ -55,6 +55,51 @@ const candidatesOf = ({ candidates }: Receipt) => candidates.filter(({ path }) =
 const firstTo = (requests: ReadonlyArray<Observation>, address: string) => requests.find((request) => request.address === address)?.reference;
 
 describe("a recording in Chrome", () => {
+  test("keeps JSON with a version in its type and bytes that are text, and leaves other bytes out with their size", async () => {
+    const reply = "application/vnd.shop.normalized+json+2.1";
+    const bytes = "application/octet-stream";
+    const text = `1:{"title":"Grüße","session_token":"${mixed}"}\n`;
+    const binary = Uint8Array.from({ length: 256 }, (_, byte) => byte);
+    const bodies: Readonly<Record<string, readonly [string, string | Uint8Array<ArrayBuffer>]>> = { "/reply": [reply, `{"title":"Chair","session_token":"${mixed}"}`], "/parts": [bytes, text], "/binary": [bytes, binary], "/named": [`${bytes}; charset=utf-8`, binary] };
+    const { requests, origin } = await run(
+      Effect.gen(function* () {
+        const server = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            Bun.serve({
+              port: 0,
+              hostname: "127.0.0.1",
+              fetch: async (request) => {
+                await request.arrayBuffer();
+                const [type, body] = bodies[new URL(request.url).pathname] ?? ["text/html", "<h1>Shop</h1>"];
+                return new Response(body, { headers: { "content-type": type } });
+              },
+            }),
+          ),
+          (running) => Effect.promise(() => running.stop(true)),
+        );
+        const browser = yield* started(yield* data);
+        const page = yield* opened(browser, server.url.origin);
+        const sends = (body: string) => `fetch("/", { method: "POST", headers: { "content-type": "${bytes}" }, body: ${body} }).then((response) => response.text())`;
+        const { requests: seen } = yield* recording(
+          browser,
+          page,
+          {},
+          page.evaluate(`(async () => { for (const path of ${JSON.stringify(Object.keys(bodies))}) await (await fetch(path)).arrayBuffer(); await ${sends(JSON.stringify(text))}; await ${sends("Uint8Array.from({ length: 256 }, (_, byte) => byte)")}; })()`),
+        );
+        return { requests: withoutIcon(seen, server.url.origin), origin: server.url.origin };
+      }),
+    );
+    const kept = `1:{"title":"Grüße","session_token":"[redacted:known:s:1]"}\n`;
+    expect(requests.map(({ address, sent, received, size }): unknown => [address?.replace(origin, ""), "text" in sent ? sent.text : sent.state, "text" in received ? received.text : received.state, size])).toEqual([
+      ["/reply", "absent", `{"title":"Chair","session_token":"[redacted:known:s:1]"}`, undefined],
+      ["/parts", "absent", kept, undefined],
+      ["/binary", "absent", "unsupported", 256],
+      ["/named", "absent", "unsupported", 256],
+      ["/", kept, "<h1>Shop</h1>", undefined],
+      ["/", "unsupported", "<h1>Shop</h1>", undefined],
+    ]);
+  });
+
   test("holds nothing of the typed text of a field that asks after each key", async () => {
     const typed = "hello wor";
     const { stored, paths, states } = await run(

@@ -492,7 +492,7 @@ test("a capture gives back what a recording observed, and each state of a body",
     Effect.gen(function* () {
       const recording = yield* captures.open(account);
       yield* recording.request(request({ reference: 7, evidence: "batch", positions: 2, sent: { state: "cut", text: redacted("half") }, address: null, headers: null }));
-      yield* Effect.forEach(withheld, (state) => recording.request(request({ received: { state } })));
+      yield* Effect.forEach(withheld, (state) => recording.request(request({ received: { state }, ...(state === "unsupported" ? { size: 7 } : {}) })));
       yield* recording.observed({ sockets: { sent: 3, received: 1 }, excluded: 2, closed: "left" });
       yield* recording.end;
       return (yield* captures.read(account, recording.id)) ?? [];
@@ -500,6 +500,7 @@ test("a capture gives back what a recording observed, and each state of a body",
   );
   expect(seen[0]).toMatchObject({ detail: { reference: 7, evidence: "batch", positions: 2, address: null, headers: null }, sent: { state: "cut", text: "half" } });
   expect(seen.slice(1, -1).map(({ received }) => received)).toEqual(withheld.map((state) => ({ state })));
+  expect(seen.slice(1, -1).map(({ detail }) => Reflect.get(Object(detail), "size"))).toEqual(withheld.map((state) => (state === "unsupported" ? 7 : undefined)));
   expect(seen.at(-1)).toMatchObject({ kind: "observed", detail: { sockets: { sent: 3, received: 1 }, excluded: 2, closed: "left" } });
 });
 
