@@ -71,6 +71,7 @@ interface Given {
   readonly started: ReadonlyArray<Generation>;
   readonly begin: (place: { readonly account?: string; readonly address: string; readonly scope?: string }) => Effect.Effect<Started, unknown>;
   readonly captured: Effect.Effect<ReadonlyArray<string>, unknown>;
+  readonly journalReopened: Effect.Effect<unknown, unknown>;
 }
 
 const inEngine = <A, E>(use: (given: Given) => Effect.Effect<A, E>, more: More = {}) =>
@@ -92,7 +93,7 @@ const inEngine = <A, E>(use: (given: Given) => Effect.Effect<A, E>, more: More =
                 },
                 store: { openIn: (held, _, opening) => Effect.tap(captures.open(held.account === account ? owner : { _tag: "Site", site: new URL(held.account.slice("website:".length)).hostname }, opening), ({ id }) => Effect.sync(() => opened.push(id))), mask: () => Effect.void, step: () => Effect.void },
                 lease,
-                accounts: Effect.succeed(more.origins === undefined ? [] : [{ account, origins: new Set(more.origins(site)) }]),
+                accounts: Effect.sync(() => (more.origins === undefined ? [] : [{ account, origins: new Set(more.origins(site)) }])),
                 websiteAccount: (origin) => Effect.succeed(siteAccount(origin)),
                 named: Effect.succeed(new Set([site.origin, site.secondOrigin])),
                 recognized: (_, reports) =>
@@ -124,6 +125,7 @@ const inEngine = <A, E>(use: (given: Given) => Effect.Effect<A, E>, more: More =
                 root,
                 started,
                 begin,
+                journalReopened: journal.recover,
                 captured: Effect.map(Effect.forEach(opened, (capture) => captures.read(owner, capture)), (kept) => kept.flatMap((entries) => (entries ?? []).map(({ detail }) => JSON.stringify(detail)))),
               });
             }).pipe(Effect.provideService(Credentials, makeKeys().service), Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer)),
@@ -201,6 +203,23 @@ describe("a recording of an account", () => {
       isReplayed: true,
       starts: 2,
     });
+  }, 120_000);
+
+  test("says that it is over once the journal opened again, and the next one of its account starts", async () => {
+    const seen = await authored(({ site, id, act, begin, journalReopened }) =>
+      Effect.gen(function* () {
+        const first = yield* act({ action: "navigate", after: id, address: `${site.origin}/home` });
+        yield* journalReopened;
+        const before = (yield* site.count("page")).requests;
+        const over = yield* act({ action: "click", after: idOf(first), target: { role: "link", name: "Next" } });
+        const pages = (yield* site.count("page")).requests - before;
+        const again = yield* begin({ account, address: `${site.origin}/` });
+        const next = yield* again.act({ action: "navigate", after: again.id, address: `${site.origin}/next` });
+        yield* again.end;
+        return { over: over["cause"], next: over["next"], pages, again: next["outcome"] };
+      }),
+    );
+    expect(seen).toEqual({ over: { _tag: "SessionEnded" }, next: { kind: "open_session" }, pages: 0, again: "navigated" });
   }, 120_000);
 
   for (const person of ["a", "b"] as const)
@@ -284,6 +303,23 @@ describe("a recording of a website without an account", () => {
       profiles: 1,
     });
   }, 180_000);
+
+  test("closes a website as soon as the person has an account there, also in the middle of a recording", async () => {
+    let isConnected = false;
+    const seen = await inEngine(
+      ({ site, begin }) =>
+        Effect.gen(function* () {
+          const { id, act, end } = yield* begin({ address: `${site.origin}/home` });
+          const before = yield* act({ action: "navigate", after: id, address: `${site.secondOrigin}/landing` });
+          isConnected = true;
+          const after = yield* act({ action: "navigate", after: idOf(before), address: `${site.secondOrigin}/landing` });
+          yield* end;
+          return [before["outcome"], after["cause"]];
+        }),
+      { origins: ({ secondOrigin }) => (isConnected ? [secondOrigin] : []) },
+    );
+    expect(seen).toEqual(["navigated", { _tag: "OriginDenied" }]);
+  }, 120_000);
 
   test("names the account of the person at its website, and keeps that website closed after a redirect", async () => {
     const seen = await inEngine(

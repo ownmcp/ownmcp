@@ -220,6 +220,18 @@ describe("who may record", () => {
     });
   });
 
+  test("a step that finds its record closed ends the recording after its own answer, and the account is free again", async () => {
+    const seen = await played(
+      Effect.gen(function* () {
+        const { recordings, start, endOf, closed } = yield* setUp;
+        const id = yield* start("a");
+        const answer = yield* recordings.within("claude", id, (_, notes) => Effect.sync(() => (notes.closed(), "its own answer")));
+        return { answer, ended: endOf(id), closed: [...closed], again: tagOf(yield* Effect.result(start("a"))) };
+      }),
+    );
+    expect(seen).toMatchObject({ answer: "its own answer", ended: { state: "interrupted", reason: "OwnMCP closed its record of this recording." }, closed: ["a"], again: "answered" });
+  });
+
   test("another assistant and a wrong id reach no recording, neither while it is open nor after its end", async () => {
     const seen = await played(
       Effect.gen(function* () {

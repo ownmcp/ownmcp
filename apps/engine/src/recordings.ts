@@ -23,6 +23,7 @@ export class RecordingsFull extends Schema.TaggedError<RecordingsFull>()("Record
 const sentences = {
   done: "Task done.",
   quiet: "The assistant took no step for 5 minutes.",
+  closed: "OwnMCP closed its record of this recording.",
   switchedOff: "Recording was turned off for this assistant.",
   accessLowered: "The access of this assistant to the account was lowered.",
   accountPaused: "The account was paused.",
@@ -71,6 +72,7 @@ interface Recording<Held> {
 export interface Notes {
   readonly step: (step: Step) => void;
   readonly typed: () => void;
+  readonly closed: () => void;
 }
 
 export const makeRecordings = <Held, E>(rows: RecordingRows<E>) =>
@@ -162,13 +164,15 @@ export const makeRecordings = <Held, E>(rows: RecordingRows<E>) =>
 
     const within = <A, F, R>(scope: string, id: string, work: (held: Held, notes: Notes) => Effect.Effect<A, F, R>) =>
       Effect.flatMap(found(scope, id), (one) => {
-        const notes: Notes = { step: (step) => void (one.last = step), typed: () => void (one.hasTyped = true) };
+        let isClosed = false;
+        const notes: Notes = { step: (step) => void (one.last = step), typed: () => void (one.hasTyped = true), closed: () => void (isClosed = true) };
         const ended = Effect.flatMap(Deferred.await(one.over), (told) => Effect.fail(new RecordingOver({ ended: told })));
         const turn = one.turn.withPermit(Effect.suspend(() => (one.isEnding ? Effect.succeedNone : Effect.raceFirst(Effect.asSome(work(one.held, notes)), Effect.as(Deferred.await(one.cut), Option.none())))));
-        return holding(
+        const answered = holding(
           one,
           Effect.flatMap(turn, (answer) => Option.match(answer, { onNone: () => ended, onSome: Effect.succeed })),
         );
+        return Effect.ensuring(answered, Effect.suspend(() => (isClosed ? finish(one, { state: "interrupted", reason: sentences.closed }) : Effect.void)));
       });
 
     return {

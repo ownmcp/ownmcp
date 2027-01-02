@@ -301,6 +301,7 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
           const [step, answer] = [yield* text(named(input)), yield* text(said)];
           const wasSent = Exit.isSuccess(answered) ? answered.value.dispatch !== "not-started" : failure?._tag !== "Some" || failure.value.dispatch !== "not-started";
           if (input.action === "type" && wasSent) notes.typed();
+          if (said === "SessionEnded") notes.closed();
           notes.step({ id: Exit.isSuccess(answered) ? answered.value.id : id, action: step, at, answer });
           yield* store.step({ account: held.account, scope }, id, { step, answer });
           return yield* answered;
