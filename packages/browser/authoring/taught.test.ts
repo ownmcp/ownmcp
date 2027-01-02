@@ -147,6 +147,18 @@ describe("a value that a reply teaches", () => {
     expect([late.map(({ value }) => value).toSorted(), taught.late(), taught.learnt()?.credentials.length]).toEqual([[random, words].toSorted(), [], 2]);
   });
 
+  test("is forgotten when its recording ends, and nothing is learned or shown from then on", async () => {
+    const taught = makeTaught();
+    taught.types("harbor lights");
+    await recorded({ taught }, [...typing(code), teaches("teaches")]);
+    const held = () => [taught.entered.credentials().length > 0, taught.known().credentials.length > 0, taught.known().isNamed(words), taught.late().length > 0, taught.typed().length > 0, taught.rows([...code]).size > 0];
+    const before = [...held(), (await listed(taught, [words])) === undefined];
+    taught.clear();
+    const cleared = [...held(), (await listed(taught, [words])) === undefined];
+    await recorded({ taught }, [...typing(code), teaches("again")]);
+    expect([before, cleared, held()]).toEqual([[true, true, true, true, true, true, false], [false, false, false, false, false, false, true], [false, false, false, false, false, false]]);
+  });
+
   test("is read once, in short steps, also among thousands of others", async () => {
     const taught = makeTaught();
     const all = Array.from({ length: 5_000 }, (_, index) => `${words}-${index}`);

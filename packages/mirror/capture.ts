@@ -9,8 +9,9 @@ import { SqlClient, type SqlError } from "effect/sql";
 import type { Carrier } from "./carrier.ts";
 import { type CredentialRef, Credentials, isMalformed, keyFor, removedWith } from "./credential.ts";
 import { ClassHeld, heldBy, removedFiles } from "./erase.ts";
-import type { CaptureOwner, CaptureRow, Fence } from "./fence.ts";
+import type { CaptureOwner, CaptureRow, CaptureSelection, Fence } from "./fence.ts";
 import { StoreLocked } from "./gate.ts";
+import { begun, capturesIn, deleted, draftsIn, dropped, emptied, ended as endedRecording, heaviest, interrupted, isLast, type MarkKey, markKey, type OldCapture, oldest, type PageAsked, pageAsked, type RecordingEnding, recordingTables, type RecordingStart, type RecordingStep, type RecordingSummary, reworded, stateOf, stepped, summaries, torn, wholeBefore, withoutWords, wordsOf } from "./recordings.ts";
 import type { Growth, Purpose } from "./storage-authority.ts";
 import { creationLimitOf, diagnosed } from "./storage-limit.ts";
 import { create, type Migrations, open as openStore, storeBytes, StoreRefused, syncedDirectory } from "./store.ts";
@@ -36,12 +37,15 @@ export const captureMigrations = {
     yield* sql`CREATE TABLE entry (number INTEGER PRIMARY KEY, capture INTEGER NOT NULL REFERENCES capture (number), at INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, sent_state TEXT, sent TEXT, received_state TEXT, received TEXT)`;
     yield* sql`CREATE INDEX entry_capture ON entry (capture)`;
   }),
+  "0002_recordings": Effect.flatMap(SqlClient.SqlClient, recordingTables),
 } satisfies Migrations;
 
 export const CaptureCause = Schema.Literals(["locked", "keyMissing", "unreadable", "storeFull", "diskFull"]);
 export type CaptureCause = typeof CaptureCause.Type;
 
-export class CaptureRefused extends Schema.TaggedError<CaptureRefused>()("CaptureRefused", { cause: CaptureCause }) {}
+export class CaptureRefused extends Schema.TaggedError<CaptureRefused>()("CaptureRefused", { cause: CaptureCause, task: Schema.optionalKey(Schema.String) }) {}
+
+export class RecordingGone extends Schema.TaggedError<RecordingGone>()("RecordingGone", { state: Schema.Literals(["unknown", "done", "notDone", "interrupted"]) }) {}
 
 export class CaptureLost extends Schema.TaggedError<CaptureLost>()("CaptureLost", { cause: Schema.Literals(["closed", "unreadable", "diskFull"]) }) {}
 
@@ -132,7 +136,20 @@ export interface CaptureSummary {
   readonly ended: number | null;
   readonly bytes: number;
   readonly uncounted: number;
+  readonly form: "whole" | "names";
+  readonly recording: string | null;
 }
+
+export interface StoredEntry {
+  readonly kind: string;
+  readonly detail: unknown;
+  readonly sent?: RecordedBody;
+  readonly received?: RecordedBody;
+}
+
+export type Rewriting = (entry: StoredEntry) => Effect.Effect<StoredEntry, unknown>;
+
+export type Aging = (kept: { readonly owner: CaptureOwner; readonly key: MarkKey; readonly drafts: ReadonlyArray<string> }) => Rewriting;
 
 export interface SettledCapture {
   readonly ended: boolean;
@@ -167,11 +184,12 @@ export interface CaptureOptions {
 
 interface Live {
   readonly name: string;
+  readonly owner: string;
   readonly file: string;
   readonly sql: SqlClient.SqlClient;
   readonly scope: Scope.Closeable;
   readonly turn: Semaphore.Semaphore;
-  readonly recordings: Set<Scope.Closeable>;
+  readonly recordings: Map<Scope.Closeable, string | undefined>;
   users: number;
   closed: boolean;
 }
@@ -188,7 +206,9 @@ const accountOf = ({ kind, id }: CaptureRow) => `${kind}/${id}`;
 const refOf = (row: CaptureRow): CredentialRef => ({ purpose: "capture", account: accountOf(row), generation: row.generation });
 const nameOf = (row: CaptureRow) => `${accountOf(row)}/${row.generation}`;
 
-const ownerOf = ({ id, site }: CaptureRow): CaptureOwner => (site === null ? { _tag: "Account", account: id } : { _tag: "Site", site });
+const ownerOf = ({ id, site, profile }: CaptureRow): CaptureOwner => (site === null ? { _tag: "Account", account: id } : { _tag: "Site", site, profile });
+
+const keyOf = (owner: CaptureOwner) => JSON.stringify(owner._tag === "Account" ? [owner.account] : [owner.site, owner.profile]);
 
 const actionDetail = (action: RecordedAction) => {
   if (action.kind === "navigate") return JSON.stringify({ address: action.address });
@@ -202,6 +222,8 @@ const bodySize = (body: RecordedBody) => ("text" in body ? sizeOf(body.text) : 0
 type Written = { readonly state: KeptBody["state"]; readonly text: string | null };
 
 const whole = (body: RecordedBody): Written => ({ state: body.state, text: "text" in body ? body.text : null });
+
+const isGone = <E>(error: E): error is Extract<E, RecordingGone> => error instanceof RecordingGone;
 
 const refusedBy = (error: unknown): CaptureCause | undefined => {
   if (error instanceof CaptureLost) return error.cause === "diskFull" ? "diskFull" : "unreadable";
@@ -276,10 +298,22 @@ const decodeEntry = Schema.decodeUnknownSync(EntryRow);
 
 const kept = (state: KeptBody["state"], text: string | null): KeptBody => (state === "complete" || state === "cut" || state === "outline" ? { state, text: text ?? "" } : { state });
 
+const bodyOf = (body: KeptBody): RecordedBody => ("text" in body ? { state: body.state, text: body.text as RedactedText } : body);
+
+const storedOf = ({ kind, detail, sent, received }: CaptureEntry): StoredEntry => ({ kind, detail, ...(sent === undefined ? {} : { sent: bodyOf(sent) }), ...(received === undefined ? {} : { received: bodyOf(received) }) });
+
+const columnsOf = (body: RecordedBody | undefined) => ({ state: body?.state ?? null, text: body !== undefined && "text" in body ? body.text : null });
+
+const writtenOf = ({ detail, sent, received }: StoredEntry) => ({ detail: JSON.stringify(detail), sent: columnsOf(sent), received: columnsOf(received) });
+
+const costOf = ({ detail, sent, received }: ReturnType<typeof writtenOf>) => sizeOf(detail) + sizeOf(sent.text ?? "") + sizeOf(received.text ?? "");
+
 const entryOf = (row: object): CaptureEntry => {
   const { at, kind, detail, sentState, sent, receivedState, received } = decodeEntry(row);
   return { at, kind, detail: details[kind]?.(detail) ?? detail, ...(sentState === null ? {} : { sent: kept(sentState, sent) }), ...(receivedState === null ? {} : { received: kept(receivedState, received) }) };
 };
+
+export { type MarkKey, type PageAsked, type EndCause, type RecordingEnding, type RecordingStart, type RecordingStep, type RecordingSummary, stoppedReason } from "./recordings.ts";
 
 export const makeCaptures = (options: CaptureOptions) =>
   Effect.gen(function* () {
@@ -292,6 +326,8 @@ export const makeCaptures = (options: CaptureOptions) =>
     const known = new Map<string, number>();
     const rooms = new Set<Room>();
     const running = new Set<string>();
+    const begunHere = new Set<string>();
+    const unmasked = new Map<string, Set<string>>();
 
     const alone = <A, E, R>(work: Effect.Effect<A, E, R>) => one.withPermits(1)(Effect.uninterruptible(work));
     const directoryOf = (row: CaptureRow) => path.join(directory, row.kind, row.id, row.generation);
@@ -304,7 +340,8 @@ export const makeCaptures = (options: CaptureOptions) =>
         const cause = refusedBy(error) ?? ((yield* creationLimitOf(directory, error)) === undefined ? "unreadable" : "diskFull");
         return new CaptureRefused({ cause });
       });
-    const refusing = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.catch(work, (error) => Effect.flatMap(refused(error), (refusal) => Effect.fail(refusal)));
+    const refusing = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+      Effect.catch(work, (error): Effect.Effect<never, CaptureRefused | Extract<E, RecordingGone>> => (isGone(error) ? Effect.fail(error) : Effect.flatMap(refused(error), (refusal) => Effect.fail(refusal))));
 
     const connected = (row: CaptureRow) =>
       Effect.gen(function* () {
@@ -314,8 +351,9 @@ export const makeCaptures = (options: CaptureOptions) =>
         const opening = Effect.gen(function* () {
           const sql = yield* openStore({ ...storeOf(row), key: yield* keyFor(refOf(row), "retained"), generation: "retained" });
           const [sum] = yield* sql<{ readonly bytes: number }>`SELECT bytes FROM held`;
+          yield* interrupted(sql, (id) => begunHere.has(id));
           known.set(nameOf(row), sum?.bytes ?? 0);
-          return { name: nameOf(row), file: fileOf(row), sql, scope, turn: yield* Semaphore.make(1), recordings: new Set(), users: 0, closed: false } satisfies Live as Live;
+          return { name: nameOf(row), owner: keyOf(ownerOf(row)), file: fileOf(row), sql, scope, turn: yield* Semaphore.make(1), recordings: new Map(), users: 0, closed: false } satisfies Live as Live;
         });
         const live = yield* opening.pipe(
           Effect.provideService(Scope.Scope, scope),
@@ -348,7 +386,7 @@ export const makeCaptures = (options: CaptureOptions) =>
             live.closed = true;
             lives.delete(nameOf(row));
             yield* Scope.close(live.scope, Exit.void);
-            yield* Effect.forEach([...live.recordings], (recording) => Scope.close(recording, Exit.void), { discard: true });
+            yield* Effect.forEach([...live.recordings.keys()], (recording) => Scope.close(recording, Exit.void), { discard: true });
           }),
         );
       });
@@ -360,12 +398,39 @@ export const makeCaptures = (options: CaptureOptions) =>
         return () => (row.state === "open" ? known.get(name) : undefined) ?? storeBytes(fileOf(row));
       });
 
+    const shrunk = ({ name }: Live, bytes: number) => Effect.sync(() => void known.set(name, (known.get(name) ?? 0) - bytes));
+
+    const tornIn = ({ owner, sql }: Live) =>
+      Effect.forEach(unmasked.get(owner) ?? [], (id) => Effect.tap(torn(sql, id), () => Effect.sync(() => void unmasked.get(owner)?.delete(id))), { discard: true });
+
+    const openStores = (rows: ReadonlyArray<CaptureRow>) =>
+      Effect.map(Effect.forEach(rows.filter(({ state }) => state === "open"), (row) => Effect.option(using(row))), (lives) => lives.flatMap(Option.toArray));
+
+    const madeRoom = (rows: ReadonlyArray<CaptureRow>, isFull: () => boolean) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const stores = yield* openStores(rows);
+          const old = yield* Effect.forEach(stores, (live) => Effect.map(oldest(live.sql), (captures) => captures.map((capture) => ({ live, capture }))));
+          const touched = new Set<Live>();
+          for (const { live, capture } of old.flat().toSorted((left, right) => left.capture.opened - right.capture.opened)) {
+            if (!isFull()) break;
+            yield* live.turn.withPermits(1)(Effect.flatMap(dropped(live.sql, capture), (bytes) => shrunk(live, bytes)));
+            touched.add(live);
+          }
+          yield* Effect.forEach(touched, (live) => live.turn.withPermits(1)(emptied(live.sql)), { discard: true });
+          const held = (yield* Effect.forEach(stores, ({ sql }) => heaviest(sql))).flat();
+          return held.toSorted((left, right) => right.bytes - left.bytes)[0]?.task;
+        }),
+      );
+
     const roomFor = Effect.gen(function* () {
-      const sizes = yield* Effect.forEach(yield* fence.captures, measured);
+      const rows = yield* fence.captures;
+      const sizes = yield* Effect.forEach(rows, measured);
+      const isFull = () => sizes.reduce((total, size) => total + size(), 0) + [...rooms].reduce((total, { left }) => total + left, 0) + captureLimits.capture > ceiling;
+      const task = isFull() ? yield* madeRoom(rows, isFull) : undefined;
       return yield* Effect.acquireRelease(
         Effect.suspend(() => {
-          const held = sizes.reduce((total, size) => total + size(), 0) + [...rooms].reduce((total, { left }) => total + left, 0);
-          if (held + captureLimits.capture > ceiling) return Effect.fail(new CaptureRefused({ cause: "storeFull" }));
+          if (isFull()) return Effect.fail(new CaptureRefused({ cause: "storeFull", ...(task === undefined ? {} : { task }) }));
           const room: Room = { left: captureLimits.capture };
           rooms.add(room);
           return Effect.succeed(room);
@@ -392,7 +457,7 @@ export const makeCaptures = (options: CaptureOptions) =>
         Effect.sync(() => void known.set(name, (known.get(name) ?? 0) + cost)),
       );
 
-    const recording = (live: Live, room: Room, own: Scope.Closeable, grew: (bytes: number) => Effect.Effect<void>, source: RecordedSource | undefined) =>
+    const recording = (live: Live, room: Room, own: Scope.Closeable, grew: (bytes: number) => Effect.Effect<void>, source: RecordedSource | undefined, of: string | undefined) =>
       Effect.gen(function* () {
         const { sql, file } = live;
         const id = freshId();
@@ -413,7 +478,7 @@ export const makeCaptures = (options: CaptureOptions) =>
         const inTurn = (work: Effect.Effect<void, SqlError.SqlError>) =>
           live.turn.withPermits(1)(
             Effect.uninterruptible(
-              Effect.suspend(() => (live.closed || ended ? Effect.fail(new CaptureLost({ cause: "closed" })) : Effect.catch(work, (error) => Effect.flatMap(lost(error), (loss) => Effect.fail(loss))))),
+              Effect.suspend(() => (live.closed || ended ? Effect.fail(new CaptureLost({ cause: "closed" })) : Effect.catch(Effect.andThen(tornIn(live), work), (error) => Effect.flatMap(lost(error), (loss) => Effect.fail(loss))))),
             ),
           );
 
@@ -434,12 +499,21 @@ export const makeCaptures = (options: CaptureOptions) =>
           });
 
         const stopped = yield* Latch.make(false);
-        yield* Scope.addFinalizer(own, Effect.andThen(Effect.sync(() => running.delete(id)), stopped.open));
+        yield* Scope.addFinalizer(
+          own,
+          Effect.andThen(
+            Effect.sync(() => {
+              ended = true;
+              running.delete(id);
+            }),
+            stopped.open,
+          ),
+        );
         running.add(id);
         const opened = yield* Clock.currentTimeMillis;
         const named = source === undefined ? undefined : JSON.stringify({ browser: source });
         const cost = captureLimits.row + (named === undefined ? 0 : captureLimits.row + sizeOf(named));
-        const begun = sql`INSERT INTO capture (id, opened, bytes) VALUES (${id}, ${opened}, ${cost})`;
+        const begun = sql`INSERT INTO capture (id, opened, bytes, recording) VALUES (${id}, ${opened}, ${cost}, (SELECT number FROM recording WHERE id = ${of ?? null}))`;
         yield* inTurn(written(cost, named === undefined ? begun : Effect.andThen(begun, sql`INSERT INTO entry (capture, at, kind, detail) SELECT number, ${opened}, 'source', ${named} FROM capture WHERE id = ${id}`)));
 
         return {
@@ -470,7 +544,7 @@ export const makeCaptures = (options: CaptureOptions) =>
         } satisfies Recording as Recording;
       });
 
-    const open = (owner: CaptureOwner, { purpose, source }: Opening = { purpose: "observation" }): Effect.Effect<Recording, CaptureRefused, Scope.Scope> =>
+    const opened = <E = never>(owner: CaptureOwner, { purpose, source }: Opening, of?: string, isOpen: (live: Live) => Effect.Effect<void, SqlError.SqlError | E> = () => Effect.void) =>
       Effect.flatMap(Effect.scope, (outer) =>
         refusing(
           alone(
@@ -481,9 +555,9 @@ export const makeCaptures = (options: CaptureOptions) =>
                 const room = yield* roomFor;
                 const reservation = yield* growth.reserve({ operation: "recording", purpose, peak: [{ pool, bytes: captureLimits.disk }] });
                 const live = yield* using(yield* kept(owner));
-                live.recordings.add(own);
+                yield* live.turn.withPermits(1)(Effect.andThen(isOpen(live), Effect.sync(() => void live.recordings.set(own, of))));
                 yield* Scope.addFinalizer(own, Effect.sync(() => void live.recordings.delete(own)));
-                return yield* recording(live, room, own, (bytes) => Effect.ignore(reservation.grew(pool, bytes)), source);
+                return yield* recording(live, room, own, (bytes) => Effect.ignore(reservation.grew(pool, bytes)), source, of);
               });
               return yield* opening.pipe(Effect.provideService(Scope.Scope, own), Effect.onError(() => Scope.close(own, Exit.void)));
             }),
@@ -491,25 +565,34 @@ export const makeCaptures = (options: CaptureOptions) =>
         ),
       );
 
-    const reading = <A>(owner: CaptureOwner, none: A, read: (live: Live, since: number) => Effect.Effect<A, SqlError.SqlError | CaptureRefused>) =>
+    const open = (owner: CaptureOwner, opening: Opening = { purpose: "observation" }): Effect.Effect<Recording, CaptureRefused, Scope.Scope> => opened(owner, opening);
+
+    const gone = (state: RecordingGone["state"]) => Effect.fail(new RecordingGone({ state }));
+
+    const isOpenIn = ({ sql }: Live, id: string) =>
+      Effect.flatMap(stateOf(sql, id), (state) => (state === "open" ? Effect.void : gone(state ?? "unknown")));
+
+    const openIn = (owner: CaptureOwner, id: string, opening: Opening): Effect.Effect<Recording, CaptureRefused | RecordingGone, Scope.Scope> => opened(owner, opening, id, (live) => isOpenIn(live, id));
+
+    const reading = <A, E = never>(owner: CaptureOwner, none: A, read: (live: Live, since: number) => Effect.Effect<A, SqlError.SqlError | CaptureRefused | E>) =>
       refusing(
         Effect.scoped(
           Effect.gen(function* () {
             const live = yield* alone(Effect.flatMap(fence.capturesOf(owner), (rows) => Effect.forEach(rows.filter(({ state }) => state === "open"), using)));
             const since = (yield* Clock.currentTimeMillis) - captureLimits.shownFor;
             const [first] = live;
-            return first === undefined ? none : yield* first.turn.withPermits(1)(Effect.suspend(() => (first.closed ? Effect.succeed(none) : read(first, since))));
+            return first === undefined ? none : yield* first.turn.withPermits(1)(Effect.suspend(() => (first.closed ? Effect.succeed(none) : Effect.andThen(Effect.uninterruptible(tornIn(first)), read(first, since)))));
           }),
         ),
       );
 
     const list = (owner: CaptureOwner) =>
-      reading<ReadonlyArray<CaptureSummary>>(owner, [], ({ sql }, since) => sql<CaptureSummary>`SELECT id, opened, ended, bytes, uncounted FROM capture WHERE opened > ${since} ORDER BY number`);
+      reading<ReadonlyArray<CaptureSummary>>(owner, [], ({ sql }, since) => sql<CaptureSummary>`SELECT capture.id, capture.opened, capture.ended, bytes, uncounted, form, recording.id AS recording FROM capture LEFT JOIN recording ON recording.number = capture.recording WHERE form = 'names' OR (form = 'whole' AND capture.opened > ${since}) ORDER BY capture.number`);
 
     const read = (owner: CaptureOwner, id: string) =>
       reading<ReadonlyArray<CaptureEntry> | undefined>(owner, undefined, ({ sql }, since) =>
         Effect.gen(function* () {
-          const [found] = yield* sql<{ readonly number: number }>`SELECT number FROM capture WHERE id = ${id} AND opened > ${since}`;
+          const [found] = yield* sql<{ readonly number: number }>`SELECT number FROM capture WHERE id = ${id} AND (form = 'names' OR (form = 'whole' AND opened > ${since}))`;
           if (found === undefined) return undefined;
           const rows = yield* sql<object>`SELECT at, kind, detail, sent_state AS sentState, sent, received_state AS receivedState, received FROM entry WHERE capture = ${found.number} ORDER BY number`;
           return yield* Effect.try({ try: () => rows.map(entryOf), catch: () => new CaptureRefused({ cause: "unreadable" }) });
@@ -539,6 +622,110 @@ export const makeCaptures = (options: CaptureOptions) =>
         }),
       );
 
+    const begin = (owner: CaptureOwner, start: RecordingStart): Effect.Effect<void, CaptureRefused> =>
+      refusing(
+        alone(
+          Effect.scoped(
+            Effect.gen(function* () {
+              yield* roomFor;
+              yield* growth.reserve({ operation: "recording", purpose: "observation", peak: [{ pool: growth.poolOf(directory), bytes: captureLimits.disk }] });
+              const live = yield* using(yield* kept(owner));
+              yield* live.turn.withPermits(1)(Effect.flatMap(Clock.currentTimeMillis, (at) => begun(live.sql, start, at)));
+              begunHere.add(start.id);
+            }),
+          ),
+        ),
+      );
+
+    const during = (owner: CaptureOwner, id: string, work: (live: Live, at: number) => Effect.Effect<void, SqlError.SqlError>) =>
+      Effect.flatMap(
+        reading<boolean, RecordingGone>(owner, false, (live) => Effect.as(Effect.andThen(isOpenIn(live, id), Effect.flatMap(Clock.currentTimeMillis, (at) => Effect.uninterruptible(work(live, at)))), true)),
+        (isHeld) => (isHeld ? Effect.void : gone("unknown")),
+      );
+
+    const step = (owner: CaptureOwner, id: string, seen: RecordingStep) => during(owner, id, ({ sql }, at) => stepped(sql, id, seen, at));
+
+    const asked = (owner: CaptureOwner, id: string, page: PageAsked) => during(owner, id, ({ sql }) => pageAsked(sql, id, page));
+
+    const end = (owner: CaptureOwner, id: string, ending: RecordingEnding) =>
+      during(owner, id, ({ sql }, at) => Effect.andThen(endedRecording(sql, id, ending, at), Effect.sync(() => void begunHere.delete(id))));
+
+    const recordings = (owner: CaptureOwner) => reading<ReadonlyArray<RecordingSummary>>(owner, [], ({ sql }) => summaries(sql));
+
+    const marksOf = (owner: CaptureOwner) => reading<MarkKey | undefined>(owner, undefined, ({ sql }) => Effect.uninterruptible(markKey(sql)));
+
+    const rewritten = (sql: Live["sql"], { number }: OldCapture, rewriting: Rewriting, form: CaptureSummary["form"]) =>
+      Effect.gen(function* () {
+        const rows = yield* sql<{ readonly number: number }>`SELECT number, at, kind, detail, sent_state AS sentState, sent, received_state AS receivedState, received FROM entry WHERE capture = ${number} ORDER BY number`;
+        let [freed, size] = [0, 0];
+        for (const row of rows) {
+          const before = storedOf(entryOf(row));
+          const after = yield* again(rewriting, before);
+          const { detail, sent, received } = writtenOf(after);
+          size += costOf({ detail, sent, received });
+          if (size > captureLimits.capture) return yield* new CaptureRefused({ cause: "unreadable" });
+          if (after === before) continue;
+          freed += costOf(writtenOf(before)) - costOf({ detail, sent, received });
+          yield* sql`UPDATE entry SET detail = ${detail}, sent_state = ${sent.state}, sent = ${sent.text}, received_state = ${received.state}, received = ${received.text} WHERE number = ${row.number}`;
+        }
+        yield* sql`UPDATE capture SET form = ${form}, bytes = bytes - ${freed} WHERE number = ${number}`;
+        yield* sql`UPDATE held SET bytes = bytes - ${freed}`;
+        return freed;
+      }).pipe(Effect.catchDefect(() => Effect.fail(new CaptureRefused({ cause: "unreadable" }))));
+
+    const again = (rewriting: Rewriting, entry: Parameters<Rewriting>[0]) => Effect.mapError(rewriting(entry), () => new CaptureRefused({ cause: "unreadable" }));
+
+    const Words = Schema.decodeUnknownOption(Schema.Struct({ target: Schema.NullOr(Schema.String), step: Schema.String, answer: Schema.NullOr(Schema.String) }));
+
+    const mask = (owner: CaptureOwner, id: string, masking: Rewriting) =>
+      reading<void>(owner, undefined, (live) =>
+        Effect.uninterruptible(
+          Effect.gen(function* () {
+            const { sql } = live;
+            const masked = Effect.gen(function* () {
+              let freed = 0;
+              for (const capture of yield* capturesIn(sql, id)) freed += yield* rewritten(sql, capture, masking, "whole");
+              for (const words of yield* wordsOf(sql, id)) yield* reworded(sql, id, Option.getOrElse(Words((yield* again(masking, { kind: "step", detail: words })).detail), () => ({ target: null, step: null, answer: null })));
+              return freed;
+            });
+            yield* shrunk(live, yield* sql.withTransaction(masked));
+            yield* emptied(sql);
+          }),
+        ),
+      ).pipe(
+        Effect.onError(() =>
+          Effect.suspend(() => {
+            unmasked.set(keyOf(owner), (unmasked.get(keyOf(owner)) ?? new Set()).add(id));
+            return Effect.ignore(reading(owner, undefined, () => Effect.void));
+          }),
+        ),
+      );
+
+    const named = (live: Live, capture: OldCapture, rewriting: Rewriting) =>
+      live.sql.withTransaction(rewritten(live.sql, capture, rewriting, "names")).pipe(
+        Effect.catchTag("CaptureRefused", () => dropped(live.sql, capture)),
+        Effect.flatMap((freed) => shrunk(live, freed)),
+      );
+
+    const agedIn = (live: Live, owner: CaptureOwner, aging: Aging, until: number) =>
+      Effect.gen(function* () {
+        const { sql } = live;
+        const inTurn = <A, E>(work: Effect.Effect<A, E>) => live.turn.withPermits(1)(Effect.uninterruptible(work));
+        const old = (yield* inTurn(Effect.tap(wholeBefore(sql, until), () => withoutWords(sql, until)))).filter(({ id }) => !running.has(id));
+        const rewriting = old.length === 0 ? undefined : aging({ owner, key: yield* inTurn(markKey(sql)), drafts: yield* inTurn(draftsIn(sql)) });
+        const ends = rewriting === undefined ? [] : yield* Effect.forEach(old, (capture) => Effect.exit(inTurn(Effect.suspend(() => (live.closed ? Effect.void : named(live, capture, rewriting))))));
+        yield* inTurn(emptied(sql));
+        yield* Exit.asVoidAll(ends);
+      });
+
+    const age = (aging: Aging) =>
+      Effect.gen(function* () {
+        const until = (yield* Clock.currentTimeMillis) - captureLimits.shownFor;
+        const rows = (yield* alone(fence.captures)).filter(({ state }) => state === "open");
+        const ends = yield* Effect.forEach(rows, (row) => Effect.exit(Effect.scoped(Effect.flatMap(alone(using(row)), (live) => agedIn(live, ownerOf(row), aging, until)))));
+        return ends.every(Exit.isSuccess);
+      });
+
     const removedOf = (file: string) => (existsSync(file) ? removedFiles(() => [file]) : Effect.succeed(0));
 
     const removedRow = (row: CaptureRow) =>
@@ -566,17 +753,42 @@ export const makeCaptures = (options: CaptureOptions) =>
         (results) => Effect.fromResult(Result.map(Result.all(results), (counts) => counts.reduce((total, count) => total + count, 0))),
       );
 
-    const erase = (owner: CaptureOwner) =>
+    const erased = (owner: CaptureSelection) =>
+      Effect.gen(function* () {
+        const rows = yield* fence.capturesOf(owner);
+        if (rows.length === 0) return 0;
+        const saved = yield* Effect.result(fence.capturesDeleting(owner));
+        yield* Effect.forEach(rows, closed, { discard: true });
+        if (Result.isSuccess(saved)) return yield* removedRows(rows);
+        const mains = yield* Effect.forEach(rows, (row) => Effect.orElseSucceed(removedOf(fileOf(row)), () => 0));
+        yield* fence.capturesDeleting(owner);
+        return (yield* removedRows(rows)) + mains.reduce((total, count) => total + count, 0);
+      });
+
+    const erase = (owner: CaptureSelection) => alone(erased(owner));
+
+    const removedIn = (live: Live, id: string) =>
+      Effect.gen(function* () {
+        const { sql } = live;
+        const state = yield* stateOf(sql, id);
+        if (state === undefined) return "unknown";
+        if (state === "open") return "running";
+        if (yield* isLast(sql, id)) return "last";
+        yield* Effect.forEach([...live.recordings].filter(([, of]) => of === id), ([recording]) => Scope.close(recording, Exit.void), { discard: true });
+        yield* shrunk(live, yield* deleted(sql, id));
+        yield* emptied(sql);
+        return "deleted";
+      });
+
+    const remove = (owner: CaptureOwner, id: string) =>
       alone(
         Effect.gen(function* () {
-          const rows = yield* fence.capturesOf(owner);
-          if (rows.length === 0) return 0;
-          const saved = yield* Effect.result(fence.capturesDeleting(owner));
-          yield* Effect.forEach(rows, closed, { discard: true });
-          if (Result.isSuccess(saved)) return yield* removedRows(rows);
-          const mains = yield* Effect.forEach(rows, (row) => Effect.orElseSucceed(removedOf(fileOf(row)), () => 0));
-          yield* fence.capturesDeleting(owner);
-          return (yield* removedRows(rows)) + mains.reduce((total, count) => total + count, 0);
+          const row = (yield* fence.capturesOf(owner)).find(({ state }) => state === "open");
+          if (row === undefined) return "unknown";
+          const found = yield* refusing(Effect.scoped(Effect.flatMap(using(row), (live) => live.turn.withPermits(1)(removedIn(live, id)))));
+          if (found !== "last") return found;
+          yield* Effect.onError(erased(owner), () => left.open);
+          return "deleted";
         }),
       );
 
@@ -598,7 +810,7 @@ export const makeCaptures = (options: CaptureOptions) =>
       }),
     );
 
-    return { open, isOpen: (id: string) => running.has(id), list, read, settled, erase, finish, recover, owners, unfinished: left.await };
+    return { begin, step, asked, end, recordings, marksOf, mask, remove, age, open, openIn, isOpen: (id: string) => running.has(id), list, read, settled, erase, finish, recover, owners, unfinished: left.await };
   });
 
 export type Captures = Effect.Success<ReturnType<typeof makeCaptures>>;

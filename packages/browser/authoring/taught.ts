@@ -34,6 +34,7 @@ export interface Taught {
   readonly typed: () => ReadonlyArray<string>;
   readonly comparison: (required: ReadonlyArray<string>, custodians: Effect.Effect<ReadonlyArray<Custodian>>) => Effect.Effect<Comparison>;
   readonly rows: (texts: ReadonlyArray<string>) => ReadonlyMap<number, string>;
+  readonly clear: () => void;
 }
 
 const own = "taught";
@@ -49,10 +50,11 @@ export const makeTaught = (size: number = bodyLimits.compared): Taught => {
   const [known, named, open, room] = [new Map<string, Credential>(), new Set<string>(), new Map<string, Credential>(), makeRoom(size)];
   const typed: Array<string> = [];
   const entered = makeEntered();
-  const [memory, rows, waiting] = [makeMemory(own), makeCarrying(), new Array<Credential>()];
-  let [isWhole, isRead] = [true, true];
+  const waiting: Array<Credential> = [];
+  let [memory, rows] = [makeMemory(own), makeCarrying()];
+  let [isWhole, isRead, isOpen] = [true, true, true];
   const add = ({ credentials, isNamed }: Learnt) => {
-    for (const found of credentials) {
+    for (const found of isOpen ? credentials : []) {
       const { value } = found;
       if (isNamed(value)) named.add(value);
       const before = known.get(value);
@@ -103,6 +105,14 @@ export const makeTaught = (size: number = bodyLimits.compared): Taught => {
     },
     settles: (late) => {
       for (const { value } of late) open.delete(value);
+    },
+    clear: () => {
+      [isWhole, isOpen] = [false, false];
+      entered.clear();
+      for (const held of [known, named, open]) held.clear();
+      [waiting.length, typed.length] = [0, 0];
+      room.clear();
+      [memory, rows] = [makeMemory(own), makeCarrying()];
     },
   };
 };

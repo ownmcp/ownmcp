@@ -88,7 +88,7 @@ const stored = Effect.map(
   (entries) => Object.fromEntries(entries),
 );
 
-const owners: ReadonlyArray<CaptureOwner> = [...accounts.map((account) => ({ _tag: "Account", account }) as const), { _tag: "Site", site: recordedSite }];
+const owners: ReadonlyArray<CaptureOwner> = [...accounts.map((account) => ({ _tag: "Account", account }) as const), { _tag: "Site", site: recordedSite, profile: "desk" }];
 
 const captureKeys = Effect.map(Effect.flatMap(openFence(root, "retained"), (fence) => fence.captures), (rows) => rows.map(({ kind, id, generation }) => ({ purpose: "capture", account: `${kind}/${id}`, generation }) as const));
 

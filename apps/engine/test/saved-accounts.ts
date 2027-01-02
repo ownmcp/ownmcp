@@ -18,9 +18,10 @@ import { Connects } from "../src/connect.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { DeviceJournal, DeviceStores, FenceStore } from "../src/platform.ts";
+import { AgingTimes, layerRecordingAge } from "../src/recording-age.ts";
 import { layerSavedAccounts, type Prepared, SavedAccounts } from "../src/saved-accounts.ts";
 import { fileCredentials, keyFile, loaded, marker, markerBody, markerId, nativeCarrier } from "./mirror-start.ts";
-import { type FixtureOptions, integration, platformAt, scriptedLease } from "./platform-engine.ts";
+import { type FixtureOptions, fixtureRecipes, integration, platformAt, recipesFrom, scriptedLease } from "./platform-engine.ts";
 
 export type Seams = {
   readonly fixture?: FixtureOptions;
@@ -28,6 +29,7 @@ export type Seams = {
   readonly stores?: (stores: DeviceStores["Service"]) => DeviceStores["Service"];
   readonly table?: ProcessTable;
   readonly retry?: Duration.Duration;
+  readonly aging?: Context.Service.Shape<typeof AgingTimes>;
   readonly lease?: Layer.Layer<AccountLease, never, AccountSource | FenceStore>;
   readonly repairs?: Connects["repairs"];
 };
@@ -44,15 +46,17 @@ export const engineAt = async (root: string, seams: Seams = {}) => {
   const stores = Layer.effect(DeviceStores)(Effect.map(DeviceStores, seams.stores ?? ((held) => held)));
   const { lease } = scriptedLease(() => Effect.die(new Error("No account of this test calls its site.")));
   const connects = Connects.defaultValue();
-  const layer = layerAccountData.pipe(
+  const layer = Layer.merge(layerAccountData, layerRecordingAge).pipe(
     Layer.provideMerge(layerSavedAccounts(root, seams.table ?? noProcesses)),
     Layer.provideMerge(layerAccountTurns),
     Layer.provideMerge(Layer.merge(stores, seams.lease ?? Layer.succeed(AccountLease)(lease))),
     Layer.provideMerge(layerRegistered),
+    Layer.provide(recipesFrom(fixtureRecipes)),
     Layer.provideMerge(platformAt(root, seams.fixture).platform),
     Layer.provideMerge(registry),
     Layer.provideMerge(Layer.succeed(EraserTable)(seams.table ?? noProcesses)),
     Layer.provideMerge(Layer.succeed(Connects)({ ...connects, repairs: seams.repairs ?? connects.repairs })),
+    Layer.provideMerge(Layer.succeed(AgingTimes)(seams.aging ?? AgingTimes.defaultValue())),
     Layer.provideMerge(Layer.succeed(HeldRetry)(seams.retry ?? Duration.seconds(30))),
     Layer.provideMerge(Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))])),
   );
@@ -103,6 +107,7 @@ export const engineAt = async (root: string, seams: Seams = {}) => {
     run,
     saved,
     erase: (account: string, classes: ReadonlyArray<DataClass>) => run(Context.get(context, AccountData).erase(account, classes)),
+    captures,
     record,
     recorded,
     eraseCaptures: (owner: CaptureOwner) => run(Context.get(context, AccountData).eraseCaptures(owner)),

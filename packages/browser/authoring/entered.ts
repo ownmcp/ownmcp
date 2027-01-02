@@ -192,6 +192,7 @@ export interface Entered {
   readonly isLost: () => boolean;
   readonly credentials: () => ReadonlyArray<Credential>;
   readonly hides: (typed: Typed, marker: Marker) => Typed;
+  readonly clear: () => void;
 }
 
 interface Entry {
@@ -209,7 +210,7 @@ export const makeEntered = (): Entered => {
   const entries: Array<Entry> = [];
   const values = () => [...new Set(entries.map(({ value }) => value))];
   const doubts = new Set<object>();
-  let isLost = false;
+  let [isLost, isOpen] = [false, true];
   const misses = () => {
     const one = {};
     doubts.add(one);
@@ -221,9 +222,13 @@ export const makeEntered = (): Entered => {
     misses,
     isWhole: () => !isLost && doubts.size === 0,
     isLost: () => isLost,
+    clear: () => {
+      [isLost, isOpen] = [true, false];
+      entries.length = 0;
+    },
     see: (event) => {
       const { payload, executionContextId: context = 0 } = (event.method === "Runtime.bindingCalled" ? Option.getOrUndefined(Told(event.params)) : undefined) ?? {};
-      if (payload === undefined) return undefined;
+      if (payload === undefined || !isOpen) return undefined;
       if (payload.startsWith(closedField)) return { session: event.sessionId, context, number: Number(payload.slice(closedField.length)), settles: misses() };
       const entry = entryIn(event, payload);
       if (entry === undefined) isLost = true;
