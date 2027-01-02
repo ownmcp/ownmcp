@@ -34,7 +34,7 @@ export const RegistryEntry = Schema.Struct({
   name: Schema.NonEmptyString,
   logo: Schema.String,
   recipe: Schema.String,
-  source: Schema.optionalKey(Schema.Struct({ repository: Schema.String, commit: Schema.String })),
+  source: Schema.optionalKey(Schema.Struct({ repository: Schema.String, repositoryId: Schema.Int, commit: Schema.String })),
   readme: Schema.optionalKey(Schema.String),
   files: Schema.optionalKey(Schema.Array(ReleasedFile)),
 });
@@ -43,13 +43,13 @@ export type RegistryEntry = typeof RegistryEntry.Type;
 export const WithdrawnRange = Schema.Struct({ id: RecipeId, from: RecipeVersion, through: RecipeVersion });
 export type WithdrawnRange = typeof WithdrawnRange.Type;
 
-const Withdrawal = Schema.Struct({ ...WithdrawnRange.fields, reason: Schema.NonEmptyString });
+export const Withdrawal = Schema.Struct({ ...WithdrawnRange.fields, reason: Schema.NonEmptyString });
 export type Withdrawal = typeof Withdrawal.Type;
 
 export const Registry = Schema.Struct({
   format: Schema.Literal(registryFormat).annotate({ message: `this version of OwnMCP reads the registry format ${registryFormat} alone` }),
   recipes: Schema.Array(RegistryEntry),
-  withdrawn: Schema.Array(Withdrawal),
+  withdrawn: Schema.Array(Schema.Struct({ ...Withdrawal.fields, successor: Schema.optionalKey(RecipeId) })),
 }).annotate({ identifier: "Registry" });
 export type Registry = typeof Registry.Type;
 

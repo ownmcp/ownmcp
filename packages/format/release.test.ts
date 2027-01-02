@@ -21,7 +21,7 @@ const entry: RegistryEntry = {
   logo,
   recipe,
   readme,
-  source: { repository: "ownmcp-integrations/fixture", commit: "a".repeat(40) },
+  source: { repository: "ownmcp-integrations/fixture", repositoryId: 7, commit: "a".repeat(40) },
   files: [listed("README.md", readme), listed("cases.json", cases), listed("icon.svg", logo), listed("recipe.json", recipe)],
 };
 const schemasOf = (made: ReturnType<typeof toolSchemasOf>) => {

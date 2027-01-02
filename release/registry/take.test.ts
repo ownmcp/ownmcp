@@ -107,18 +107,18 @@ describe("taking a recipe", () => {
     expect(JSON.parse(await readFile(path.join(registry, "registry.json"), "utf8"))).toMatchObject({ publishers });
   });
 
-  test("writes nothing for an id of another repository without a reason, and keeps the number that it leaves until the next version", async () => {
+  test("writes nothing for an id of another repository without a reason, and keeps each number that it leaves", async () => {
     const first = { ...entryOf("1.0.0"), source: { repository: "ownmcp-integrations/first", repositoryId: 5, commit: source.commit } };
     const registry = await registryWith([first]);
     await expect(take(hostOf(), registry, source, "1.1.0")).rejects.toThrow("comes from ownmcp-integrations/first (5)");
     expect({ names: await namesIn(registry), entries: await entriesIn(registry) }).toEqual({ names: ["registry.json"], entries: [first] });
-    const moved = { ...entryOf("1.1.0"), movedFrom: { repositoryId: 5, reason: "Synthetic." } };
+    const moved = { ...entryOf("1.1.0"), movedFrom: [{ repositoryId: 5, reason: "Synthetic." }] };
     await take(hostOf(), registry, source, "1.1.0", "Synthetic.");
     expect(await entriesIn(registry)).toEqual([moved]);
     await take(hostOf(), registry, source, "1.1.0");
     expect(await entriesIn(registry)).toEqual([moved]);
     await take(hostOf(), registry, source, "1.1.1");
-    expect(await entriesIn(registry)).toEqual([entryOf("1.1.1")]);
+    expect(await entriesIn(registry)).toEqual([{ ...moved, version: "1.1.1" }]);
     await expect(take(hostOf(), registry, source, "1.1.2", "Synthetic.")).rejects.toThrow("has not moved");
   });
 
@@ -167,6 +167,17 @@ describe("checking a registry against the commits that it names", () => {
     const registry = await registryWith([]);
     await take(hostOf(), registry, source, "1.0.0");
     expect(await differences(hostOf({ repository: { id: 8, full_name: source.repository } }), registry)).toEqual([`${id}: ${source.repository} has the number 8, and registry.json names 7`]);
+  });
+
+  test("names an entry whose repository has another name with its way out, and goes on with the others", async () => {
+    const registry = await registryWith([other]);
+    await take(hostOf(), registry, source, "1.0.0");
+    await writeFile(path.join(registry, "recipes", id, "README.md"), "Another text.\n");
+    const renamed = "ownmcp-integrations/old-name";
+    const document = JSON.parse(await readFile(path.join(registry, "registry.json"), "utf8")) as { readonly recipes: ReadonlyArray<object> };
+    await writeFile(path.join(registry, "registry.json"), JSON.stringify({ ...document, recipes: document.recipes.map((entry, index) => (index === 0 ? { ...entry, source: { ...numbered, repository: renamed } } : entry)) }));
+    const ask: Ask = (address) => hostOf()(address.replace(renamed, source.repository));
+    expect(await differences(ask, registry)).toEqual([`another-site: ${renamed} is called ${source.repository} now. Take a new version of its recipe under that name.`, `${path.join("recipes", id, "README.md")} differs from ${source.repository}@${source.commit}`]);
   });
 
   test("names an entry whose commit holds another recipe", async () => {

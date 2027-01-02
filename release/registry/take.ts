@@ -73,7 +73,7 @@ export const filesAt = async (ask: Ask, { repository, commit }: Origin): Promise
 
 const numberOf = async (ask: Ask, repository: string): Promise<number> => {
   const { id, full_name: name } = Schema.decodeUnknownSync(Repository)(await ask(`repos/${repository}`));
-  return name === repository ? id : refuse(`${repository} is called ${name} now.`);
+  return name === repository ? id : refuse(`${repository} is called ${name} now. Take a new version of its recipe under that name.`);
 };
 
 export const sourceIn = async (registry: string): Promise<RegistrySource> => {
@@ -87,10 +87,10 @@ export const withEntry = (before: RegistrySource, { id, version, source }: Pick<
   const isMoved = held !== undefined && held.source.repositoryId !== source.repositoryId;
   if (isMoved && reason === undefined) refuse(`${id} comes from ${held.source.repository} (${held.source.repositoryId}), and ${source.repository} (${source.repositoryId}) is another repository. Name the reason as the last argument if the recipe has moved.`);
   if (!isMoved && reason !== undefined) refuse(`${id} has not moved to another repository.`);
-  const movedFrom = isMoved && reason !== undefined ? { repositoryId: held.source.repositoryId, reason } : held?.version === version ? held.movedFrom : undefined;
+  const movedFrom = [...(held?.movedFrom ?? []), ...(isMoved && reason !== undefined ? [{ repositoryId: held.source.repositoryId, reason }] : [])];
   const publishers = before.publishers ?? [];
   const publisher = held?.publisher ?? ownPublisher.id;
-  const entry: SourceEntry = { id, version, publisher, source, sameId: held?.sameId ?? [], ...(movedFrom === undefined ? {} : { movedFrom }) };
+  const entry: SourceEntry = { id, version, publisher, source, sameId: held?.sameId ?? [], ...(movedFrom.length === 0 ? {} : { movedFrom }) };
   return { ...before, publishers: publishers.some((known) => known.id === publisher) ? publishers : [...publishers, ownPublisher], recipes: held === undefined ? [...before.recipes, entry] : before.recipes.map((other) => (other === held ? entry : other)) };
 };
 
@@ -105,17 +105,17 @@ export const take = async (ask: Ask, registry: string, source: Origin, version: 
   return id;
 };
 
+const differencesOf = async (ask: Ask, registry: string, { id, source }: SourceEntry): Promise<ReadonlyArray<string>> => {
+  const [{ id: taken, files }, number] = await Promise.all([filesAt(ask, source), numberOf(ask, source.repository)]);
+  if (number !== source.repositoryId) return [`${id}: ${source.repository} has the number ${number}, and ${sourceFile} names ${source.repositoryId}`];
+  if (taken !== id) return [`${id}: the recipe of its commit has the id ${taken}`];
+  const places = await Promise.all(placesOf(folderOf(registry, id), files).map(async ({ place, bytes }) => ({ place, same: Bun.deepEquals(await optional(place), bytes) })));
+  return places.filter(({ same }) => !same).map(({ place }) => `${path.relative(registry, place)} differs from ${source.repository}@${source.commit}`);
+};
+
 export const differences = async (ask: Ask, registry: string): Promise<ReadonlyArray<string>> => {
   const { recipes } = await sourceIn(registry);
-  const found = await Promise.all(
-    recipes.map(async ({ id, source }) => {
-      const [{ id: taken, files }, number] = await Promise.all([filesAt(ask, source), numberOf(ask, source.repository)]);
-      if (number !== source.repositoryId) return [`${id}: ${source.repository} has the number ${number}, and ${sourceFile} names ${source.repositoryId}`];
-      if (taken !== id) return [`${id}: the recipe of its commit has the id ${taken}`];
-      const places = await Promise.all(placesOf(folderOf(registry, id), files).map(async ({ place, bytes }) => ({ place, same: Bun.deepEquals(await optional(place), bytes) })));
-      return places.filter(({ same }) => !same).map(({ place }) => `${path.relative(registry, place)} differs from ${source.repository}@${source.commit}`);
-    }),
-  );
+  const found = await Promise.all(recipes.map((entry) => differencesOf(ask, registry, entry).catch((error: unknown) => [`${entry.id}: ${error instanceof Error ? error.message : String(error)}`])));
   return found.flat();
 };
 
