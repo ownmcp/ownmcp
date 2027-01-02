@@ -195,9 +195,10 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("an unstead
         yield* Effect.scoped(
           Effect.gen(function* () {
             yield* withoutNetwork(browser, page.targetId);
-            yield* Effect.andThen(site.stop, site.start);
-            yield* site.slowDown(0);
+            yield* site.stop;
             yield* page.until(`document.querySelector("#notice").textContent.startsWith("You are offline.")`);
+            yield* site.slowDown(0);
+            yield* site.start;
           }),
         );
         yield* page.until(`document.querySelectorAll("#posts li").length === 6`);
