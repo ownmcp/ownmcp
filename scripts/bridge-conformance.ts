@@ -26,7 +26,7 @@ import { connectProbes } from "./bridge-conformance-connect.ts";
 import { endProbes } from "./bridge-conformance-end.ts";
 import { lookupProbes } from "./bridge-conformance-lookup.ts";
 import { sessionProbes } from "./bridge-conformance-session.ts";
-import { turnsOf, withinTurns } from "./bridge-conformance-time.ts";
+import { turnsOf, withinTurns } from "../fixtures/chat/time.ts";
 
 const root = path.resolve(import.meta.dir, "..");
 

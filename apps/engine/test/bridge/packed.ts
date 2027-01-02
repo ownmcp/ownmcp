@@ -6,7 +6,7 @@ import { Rows } from "./journey.ts";
 
 const root = path.resolve(import.meta.dir, "..", "..", "..", "..");
 
-const own = ["fixtures/chat/bridge.ts", "fixtures/chat/capabilities.json", "fixtures/chat/happening.ts", "fixtures/chat/service.ts", "apps/engine/test/bridge/harness.ts", "apps/engine/test/bridge/journey.ts"];
+const own = ["fixtures/chat/bridge.ts", "fixtures/chat/capabilities.json", "fixtures/chat/happening.ts", "fixtures/chat/service.ts", "fixtures/chat/time.ts", "apps/engine/test/bridge/harness.ts", "apps/engine/test/bridge/journey.ts"];
 
 const decodeSeen = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ sdk: Schema.String, rows: Rows })));
 
