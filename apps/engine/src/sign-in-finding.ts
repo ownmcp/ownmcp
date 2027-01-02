@@ -35,6 +35,13 @@ const personIn = (recipe: CompiledRecipe, sameId: ReadonlyArray<string>, reports
   bindings: [...reports].flatMap(([origin, report]) => (report._tag === "Subject" ? [{ origin, subject: report.subject }] : [])),
 });
 
+export const needsNoSignIn = ({ document }: CompiledRecipe) => document.auth.kind === "anonymous";
+
+export const withoutSignIn = (recipe: CompiledRecipe, sameId: ReadonlyArray<string>): SignInFinding => ({
+  _tag: "Expected",
+  person: { scope: { recipe: recipe.document.id, origin: "", selector: "", probe: signInDigest(recipe) }, sameId, subject: "", bindings: [] },
+});
+
 export const refusedWith = (refusal: SignInRefusal): CatalogError => (refusal._tag === "Denied" ? { _tag: "RequestDenied" } : { _tag: "Cooldown", until: DateTime.makeUnsafe(refusal.until), untilOrigin: refusal.untilOrigin });
 
 export const foundIn = (recipe: CompiledRecipe, sameId: ReadonlyArray<string>, reports: Reports): SignInFinding => {

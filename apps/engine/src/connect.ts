@@ -21,7 +21,7 @@ import { isConnected } from "./publication-rule.ts";
 import { RecipeRegistry } from "./registry.ts";
 import { type Confirmed, forgottenOn, pauseNameOf, type Prepared, type Published, SavedAccounts } from "./saved-accounts.ts";
 import { unknownAccount } from "./settings-actions.ts";
-import { besideSaved, foundIn, refusedWith, type Reports, type SignInEvidence, type SignInFinding, signInOrigin, strangerRemoved } from "./sign-in-finding.ts";
+import { besideSaved, foundIn, needsNoSignIn, refusedWith, type Reports, type SignInEvidence, type SignInFinding, signInOrigin, strangerRemoved, withoutSignIn } from "./sign-in-finding.ts";
 
 export type ConnectTarget = { readonly integration: string; readonly label?: string | undefined } | { readonly account: string };
 
@@ -92,10 +92,12 @@ const remaining = ({ account, held }: Registered): Result.Result<void, CatalogEr
   return held?._tag === "Erased" ? Result.fail(unknownAccount(account)) : Result.void;
 };
 
+const disconnectedByUser = (path: string) => refusedAt(path, "This account is disconnected. Ask the user to connect it in the OwnMCP app.");
+
 const repairNeeded = ({ account, held }: Registered): Result.Result<void, CatalogError> => {
   switch (held?._tag) {
     case "Disconnected":
-      return Result.fail(refusedAt("/account", "This account is disconnected. Ask the user to connect it in the OwnMCP app."));
+      return Result.fail(disconnectedByUser("/account"));
     case "Paused":
       return Result.fail({ _tag: "AccountPaused" });
     case "Active":
@@ -297,7 +299,7 @@ const make = Effect.gen(function* () {
             prepared = made;
             yield* Effect.addFinalizer(() => Effect.andThen(Effect.andThen(untilStopped(leases.retire(key)), chromesEnded), logged("The end of a sign-in could not be stored", saved.abandon(made.attempt))));
             yield* candidates.hold({ ...made, account: key });
-            return { look: false };
+            return { look: needsNoSignIn(recipe) };
           }),
         ),
       ),
@@ -328,7 +330,7 @@ const make = Effect.gen(function* () {
         if (identity === undefined) return yield* Effect.fail<CatalogError>({ _tag: "AccountIdentityUnverified" });
         yield* Effect.addFinalizer(() => resting);
         yield* candidates.hold({ account, integration, bindings: identity.bindings, folder: identity.folder });
-        return { look: markOf((yield* rowOf)?.held) !== "AccountCheckpoint" };
+        return { look: needsNoSignIn(recipe) || markOf((yield* rowOf)?.held) !== "AccountCheckpoint" };
       }),
       found: (reports) => {
         const finding = foundIn(recipe, recipes.sameIdOf(recipe), reports);
@@ -393,7 +395,7 @@ const make = Effect.gen(function* () {
       case "Preparing":
         return Effect.map(restore(way.prepare), ({ look }) => ({ _tag: "Prepared", look }));
       case "Looking":
-        return restore(found(way, pause, beforeWindow));
+        return needsNoSignIn(target.recipe) ? Effect.succeed<Event>({ _tag: "Found", finding: withoutSignIn(target.recipe, recipes.sameIdOf(target.recipe)) }) : restore(found(way, pause, beforeWindow));
       case "Clearing":
         return Effect.as(Effect.mapError(strangerRemoved(leases, state.other), () => sessionUnavailable), { _tag: "Cleared" });
       case "Opening":
@@ -483,11 +485,8 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const signedInWith = (integration: string, path: string, missing: CatalogError): Result.Result<CompiledRecipe, CatalogError> => {
-    const recipe = recipes.of(integration);
-    if (Option.isNone(recipe)) return Result.fail(Option.isSome(recipes.known(integration)) ? recipes.missing(integration) : missing);
-    return recipe.value.document.auth.kind === "anonymous" ? Result.fail(refusedAt(path, "This site needs no sign-in.")) : Result.succeed(recipe.value);
-  };
+  const recipeOf = (integration: string, missing: CatalogError): Result.Result<CompiledRecipe, CatalogError> =>
+    Result.fromOption(recipes.of(integration), () => (Option.isSome(recipes.known(integration)) ? recipes.missing(integration) : missing));
 
   const connectedAt = (rows: ReadonlyArray<Registered>, integration: string) => rows.filter((row) => row.integration === integration && isConnected(row));
 
@@ -495,7 +494,7 @@ const make = Effect.gen(function* () {
 
   const addIn = (rows: ReadonlyArray<Registered>, integration: string, label: string | undefined) =>
     Result.gen(function* () {
-      const recipe = yield* signedInWith(integration, "/integration", unknownIntegration(integration));
+      const recipe = yield* recipeOf(integration, unknownIntegration(integration));
       yield* placeFree(rows, integration);
       return { kind: "add", integration, recipe, label } satisfies Add;
     });
@@ -514,7 +513,8 @@ const make = Effect.gen(function* () {
     Result.gen(function* () {
       const row = yield* rowIn(rows, account);
       const { integration } = row;
-      const recipe = yield* signedInWith(integration, "/account", recipeRemoved);
+      const recipe = yield* recipeOf(integration, recipeRemoved);
+      if (needsNoSignIn(recipe) && isConnected(row)) return yield* Result.fail(refusedAt("/account", "This site needs no sign-in."));
       if (!isConnected(row)) yield* placeFree(rows, integration);
       return { kind: "repair", account, integration, recipe, connection: row.held.connection, connected: isConnected(row) } satisfies Repair;
     });
@@ -534,7 +534,7 @@ const make = Effect.gen(function* () {
       return Effect.gen(function* () {
         if ("integration" in target) {
           yield* ready(target.integration);
-          yield* Effect.fromResult(signedInWith(target.integration, "/integration", unknownIntegration(target.integration)));
+          yield* Effect.fromResult(recipeOf(target.integration, unknownIntegration(target.integration)));
         }
         const rows = yield* registry.known;
         if ("account" in target) yield* ready((yield* Effect.fromResult(rowIn(rows, target.account))).integration);
@@ -562,6 +562,8 @@ const make = Effect.gen(function* () {
     const live = liveIn(addsOf(integration));
     if (live !== undefined) return Result.succeed({ held: live });
     if (connected.length > 0) return Result.fail(limitReached);
+    const isLeft = ({ integration: site, held }: Registered) => site === integration && (held?._tag === "Disconnected" || held?._tag === "Deleting");
+    if (Option.exists(recipes.of(integration), needsNoSignIn) && rows.some(isLeft)) return Result.fail(disconnectedByUser("/integration"));
     const same = among((target) => target.integration === integration);
     const held = liveIn(same) ?? lastIn(same);
     if (held === undefined || (isOver(held) && !holdsAt(now, held))) return Result.succeed({ integration, begins: addIn(rows, integration, label) });
