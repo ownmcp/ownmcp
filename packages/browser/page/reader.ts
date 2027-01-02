@@ -6,7 +6,7 @@ import type { BrowserFailure } from "../errors.ts";
 import type { Generation } from "../supervisor.ts";
 import { type Activity, activityOf, type Refusal } from "./activity.ts";
 import { barOf, extract, look, seeing, spotOf } from "./document.ts";
-import { guardedTab } from "./guard.ts";
+import { guardedTab, inTurn } from "./guard.ts";
 
 export type PageVisit = Pick<Visit, "operation" | "url" | "page" | "limit" | "pager"> & { readonly notAfter?: number };
 
@@ -336,6 +336,8 @@ const visited = (session: Session, frameId: string, worldName: string, activity:
   }).pipe(Effect.catchTag("Ended", ({ found }) => Effect.succeed(found)));
 
 const causeOf = (failure: BrowserFailure | SessionUnavailable) => `${failure._tag}${"method" in failure ? ` of ${failure.method}` : ""}${"detail" in failure ? `, ${failure.detail}` : ""}`;
+
+export { inTurn };
 
 export const pageReader = (generation: Generation, { account, origin, create, prepare }: PageTab): Effect.Effect<PageReader, SessionUnavailable, Scope.Scope> =>
   Effect.gen(function* () {

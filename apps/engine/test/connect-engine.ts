@@ -113,6 +113,7 @@ export const scriptedBrowser = (root: string, special: Special = () => undefined
       return {
         leaseOf: (account) => ({ acquire: () => Effect.succeed(executorOf(account)) }),
         window,
+        recording: (account) => Effect.fail(new SessionUnavailable({ account })),
         identify,
         forget: (key) =>
           Effect.gen(function* () {

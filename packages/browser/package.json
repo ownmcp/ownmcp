@@ -8,6 +8,7 @@
     "test": "bun test --timeout 60000"
   },
   "exports": {
+    "./address-gate": "./page/gate.ts",
     "./authoring/recorder": "./authoring/recorder.ts",
     "./authoring/runner": "./authoring/runner.ts",
     "./display": "./display.ts",
