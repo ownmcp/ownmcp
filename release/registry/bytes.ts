@@ -5,11 +5,13 @@ export const sourceFile = "registry.json";
 const [recipeFile, logoFile, casesFile] = ["recipe.json", "icon.svg", "cases.json"];
 const format = 1;
 
+export const everyVersion = { from: "0.0.0", through: Array.from({ length: 3 }, () => Number.MAX_SAFE_INTEGER).join(".") };
+
 export type RecipeFiles = { readonly recipe: Uint8Array; readonly logo: Uint8Array; readonly cases?: Uint8Array };
 export type State = { readonly source: Uint8Array; readonly recipes: ReadonlyMap<string, RecipeFiles> };
 
 type Withdrawal = { readonly id: string; readonly from: string; readonly through: string; readonly reason: string };
-type Source = { readonly recipes: ReadonlyArray<{ readonly id: string; readonly version: string; readonly sameId: ReadonlyArray<{ readonly digest: string }> }>; readonly withdrawn: ReadonlyArray<Withdrawal> };
+type Source = { readonly recipes: ReadonlyArray<{ readonly id: string; readonly version: string; readonly sameId: ReadonlyArray<{ readonly digest: string }> }>; readonly withdrawn: ReadonlyArray<Withdrawal>; readonly retired?: ReadonlyArray<Pick<Withdrawal, "id" | "reason">> };
 
 const textOf = (bytes: Uint8Array) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
 
@@ -43,7 +45,7 @@ export const stateIn = async (directory: string): Promise<State | undefined> => 
 };
 
 export const bytesOf = ({ source, recipes }: State): Uint8Array => {
-  const { recipes: entries, withdrawn } = JSON.parse(textOf(source)) as Source;
+  const { recipes: entries, withdrawn, retired = [] } = JSON.parse(textOf(source)) as Source;
   const registry = {
     format,
     recipes: entries.map(({ id, version, sameId }) => {
@@ -52,7 +54,7 @@ export const bytesOf = ({ source, recipes }: State): Uint8Array => {
       const recipe = textOf(files.recipe);
       return { id, version, sameId: sameId.map(({ digest }) => digest), name: (JSON.parse(recipe) as { readonly name: string }).name, logo: textOf(files.logo), recipe };
     }),
-    withdrawn: withdrawn.map(({ id, from, through, reason }) => ({ id, from, through, reason })),
+    withdrawn: [...withdrawn, ...retired.map((held) => ({ ...held, ...everyVersion }))].map(({ id, from, through, reason }) => ({ id, from, through, reason })),
   };
   return new TextEncoder().encode(`${JSON.stringify(registry)}\n`);
 };

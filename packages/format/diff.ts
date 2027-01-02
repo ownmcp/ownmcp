@@ -312,6 +312,7 @@ const summaryChanges = (tool: string, released: CompiledRecipe, candidate: Compi
     ...delta("authority", at, new Set(left.origins), new Set(right.origins), "the tool newly reaches the authority", "the tool no longer reaches the authority"),
     ...delta("grant", at, grants(released, leftTask), grants(candidate, rightTask), "the tool newly sends", "the tool no longer sends"),
     ...effectChange(at, "tool", left.effect, right.effect),
+    ...right.entities.filter(({ id }) => !left.entities.some((entity) => entity.id === id)).map(({ id }): Change => ({ level: "major", direction: "entity", path: at, reason: `the tool newly reaches the entity ${id}` })),
     ...measures,
     ...reached,
   ];
