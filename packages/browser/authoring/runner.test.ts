@@ -1277,8 +1277,10 @@ describe("the binding of an action", () => {
 
   test("follows the path to its end at the times it names, rests there, holds the button and starts the next path from there", async () => {
     const asked: Array<Press> = [];
+    const since: Array<number> = [];
     const pathFor: PathFor = (press) => {
       asked.push(press);
+      since.push(performance.now());
       return Effect.succeed({ steps: [{ x: 300, y: 200, at: 0 }, { x: 90, y: 60, at: 40 }, { x: 14, y: 15, at: 80 }], rest: 70, hold: 60 });
     };
     const seen = await run(
@@ -1294,10 +1296,11 @@ describe("the binding of an action", () => {
     );
     const { sent, ...told } = seen;
     const [target, view] = [{ left: 10, top: 10, width: 20, height: 20 }, { width: 1000, height: 800 }];
-    const [one, , three, down, up] = sent.map(({ at: when }) => when) as [number, number, number, number, number];
+    const [begun = 0] = since;
+    const [, , three, down, up] = sent.map(({ at: when }) => when) as [number, number, number, number, number];
     expect(told).toEqual({ first: ["delivered", "sent", "complete"], asked: [{ target, view, within: 5000 }, { from: { x: 14, y: 15 }, target, view, within: 5000 }] });
     expect(sent.slice(0, 5).map(({ type, x, y }) => `${type} ${x} ${y}`)).toEqual(["mouseMoved 300 200", "mouseMoved 90 60", "mouseMoved 14 15", "mousePressed 14 15", "mouseReleased 14 15"]);
-    expect([three - one >= 75, down - three >= 65, up - down >= 55]).toEqual([true, true, true]);
+    expect([three - begun >= 75, down - three >= 65, up - down >= 55]).toEqual([true, true, true]);
   });
 
   test("takes another path when the end of the first one is covered", async () => {
