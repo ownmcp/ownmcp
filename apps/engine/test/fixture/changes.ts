@@ -85,7 +85,11 @@ const worldOf = async (label: string, profiles?: ReadonlyArray<string>) => {
       const reply = await asks(tool, { ...input, ...(intentId === undefined ? {} : { intentId }) });
       return errorClassOf(reply) ?? fieldOf(reply.result, "structuredContent", "state") ;
     };
-    return { send: changing("send_now"), invite: changing("invite_now"), archive: changing("archive_job"), follow: changing("follow_person"), attempts: async (tool: string) => fieldOf((await asks("ownmcp_attempt_list", { tool })).result, "structuredContent", "attempts", "length") };
+    const agreedTo = async (tool: string, input: Input) => {
+      const repeatOf = fieldOf((await asks(tool, input)).result, "_meta", "ownmcp/error", "nextAction", "repeatOf");
+      return errorClassOf(await asks(tool, { ...input, repeatOf: String(repeatOf) })) ?? "done";
+    };
+    return { agreedTo, send: changing("send_now"), invite: changing("invite_now"), archive: changing("archive_job"), follow: changing("follow_person"), attempts: async (tool: string) => fieldOf((await asks("ownmcp_attempt_list", { tool })).result, "structuredContent", "attempts", "length") };
   };
   return {
     ...world,
@@ -204,7 +208,7 @@ describe("a tracked job that is archived", () => {
 });
 
 test("a change without an answer stays at one a minute later, until the person says yes", async () => {
-  const { watch, site, plan, send, sends, archive, archived, pressed, stall } = await worldOf("lost");
+  const { watch, site, plan, send, sends, archive, archived, pressed, stall, agreedTo } = await worldOf("lost");
   await Effect.runPromise(site.changing.dropRepeats);
   await plan({ call: "send", answers: "lost", arrives: "at-once" });
   const ignored = { ...planner, answers: "ignored" };
@@ -217,9 +221,9 @@ test("a change without an answer stays at one a minute later, until the person s
   first.push(await cut);
   await release();
   await minuteLater();
-  const later = [await send(hello), await archive(ignored), await archive(held)];
+  const later = [await send(hello, "new-1"), await archive(ignored, "new-2"), await archive(held, "new-3")];
   const before = { sends: await sends(), ignored: await pressed(planner), held: await pressed(welder) };
-  const agreed = [await send(hello, "yes-1"), await archive(ignored, "yes-2")];
+  const agreed = [await agreedTo("send_now", hello), await agreedTo("archive_job", ignored)];
   expect({ first, later, before, agreed }).toEqual({
     first: ["OutcomeUnknown", "OutcomeUnknown", "OutcomeUnknown"],
     later: ["AttemptOpen", "AttemptOpen", "AttemptOpen"],

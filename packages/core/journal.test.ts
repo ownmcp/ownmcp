@@ -309,7 +309,7 @@ describe("write identity", () => {
     );
   });
 
-  test("repeatOf naming a claimed, in-flight or maybe_committed write refuses as open with no claim or debit, names a settled one, and is invalid for a released one", async () => {
+  test("repeatOf naming a claimed, in-flight or just lost write refuses as open with no claim or debit, names a settled one and one lost a minute ago, and is invalid for a released one", async () => {
     await scratch((file) =>
       runAt(
         withJournal(
@@ -328,8 +328,12 @@ describe("write identity", () => {
               expect({ pending, inFlight, unknown }).toEqual({ pending: "RepeatOpen", inFlight: "RepeatOpen", unknown: "RepeatOpen" });
               expect((yield* journal.claims).map(({ id }) => id)).toEqual([original.claim.id]);
               expect(yield* journal.balances("account-a", budget, names)).toMatchObject({ class: { spent: 1 }, day: { spent: 1 } });
+              yield* advance(60_000);
+              const yes = yield* journal.admit(budget, repeat);
+              expect(yes).toMatchObject({ _tag: "Claimed", claim: { repeatOf: original.claim.id } });
+              yield* journal.release(yes.claim.id, "sessionLost");
               yield* journal.settle(original.claim.id, { outcome: "committed" }, "succeeded");
-              expect(yield* journal.admit(budget, repeat)).toMatchObject({ _tag: "Claimed", claim: { repeatOf: original.claim.id } });
+              expect(yield* journal.admit(budget, repeat)).toMatchObject({ claim: { repeatOf: original.claim.id } });
               const unsent = yield* journal.admit(budget, writeOf({ identity: "identity-2" }));
               yield* journal.release(unsent.claim.id, "sessionLost");
               expect(yield* Effect.flip(journal.admit(budget, writeOf({ identity: "identity-2", repeatOf: unsent.claim.id })))).toMatchObject({ _tag: "RepeatInvalid" });
@@ -543,7 +547,7 @@ describe("the record of a deleted account", () => {
   const messaged = (journal: Journal, account: string, name: string, settlement: Settlement) =>
     Effect.gen(function* () {
       const { claim } = yield* journal.admit(budgetOf(), write(`${name}-${account}`, { account }));
-      const answer = yield* Effect.exit(journal.handoff(claim.id, Effect.void, { rules: { content: { key: mark(name), unique: { own: `unique-${name}` }, request: { control: "none" } } } }));
+      const answer = yield* Effect.exit(journal.handoff(claim.id, Effect.void, { rules: { content: { key: mark(name), unique: { own: `unique-${name}` } } } }));
       yield* Exit.isSuccess(answer) ? journal.settle(claim.id, settlement, "succeeded") : journal.release(claim.id, "platformRefused");
       return Exit.isSuccess(answer);
     });
@@ -553,7 +557,7 @@ describe("the record of a deleted account", () => {
       const seen = await runAt(
         withJournal(file, (journal) => Effect.gen(function* () {
           const cells = (...words: ReadonlyArray<string>) => Effect.promise(() => runAt(tellingCells(file, words)));
-          const left = Effect.map(Effect.all([cells(sealed(mark("lost")), "unique-lost"), cells(person), cells(sealed(mark("other")))]), ([lost, held, other]) => [...lost, ...held.filter((cell) => cell.startsWith("held_send")), ...other.map((cell) => `other ${cell}`)]);
+          const left = Effect.map(Effect.all([cells(sealed(mark("lost")), "unique-lost"), cells(sealed(mark("other")))]), ([lost, other]) => [...lost, ...other.map((cell) => `other ${cell}`)]);
           yield* messaged(journal, "account-a", "lost", { outcome: "maybe_committed" });
           yield* messaged(journal, "account-c", "other", { outcome: "maybe_committed" });
           yield* journal.forget(["account-a"]);
@@ -567,11 +571,11 @@ describe("the record of a deleted account", () => {
           return { before, after: yield* left };
         }), fresh),
       );
-      expect(seen).toEqual({ before: ["claim.content", "claim.unique_values", "held_send.intent", "other claim.content"], after: ["other claim.content"] });
+      expect(seen).toEqual({ before: ["claim.content", "claim.unique_values", "other claim.content"], after: ["other claim.content"] });
     });
   });
 
-  test("keeps the content of a send that may have arrived for the account that took over, and no intent that was held for it once that account is deleted too", async () => {
+  test("keeps the content of a send that may have arrived for the account that took over, until that account is deleted too", async () => {
     await scratch(async (file) => {
       const seen = await runAt(
         withJournal(file, (journal) => Effect.gen(function* () {
@@ -581,12 +585,11 @@ describe("the record of a deleted account", () => {
           const left = { arrived: yield* cells(sealed(mark("arrived")), "unique-arrived"), lost: yield* cells(sealed(mark("lost")), "unique-lost") };
           yield* journal.takeOver("account-b", ["account-a"]);
           went.push(yield* messaged(journal, "account-b", "lost", answered));
-          const held = yield* cells(person);
           yield* journal.forget(["account-b"]);
-          return { went, left, held: held.includes("held_send.intent"), after: yield* cells(person) };
+          return { went, left, after: yield* cells(person) };
         }), fresh),
       );
-      expect(seen).toEqual({ went: [true, true, false], left: { arrived: [], lost: ["claim.content", "claim.unique_values"] }, held: true, after: [] });
+      expect(seen).toEqual({ went: [true, true, false], left: { arrived: [], lost: ["claim.content", "claim.unique_values"] }, after: [] });
     });
   });
 
@@ -931,6 +934,9 @@ describe("the migration to the author chain", () => {
             }),
           );
           expect(observed).toEqual([Option.some(["committed", "companion"]), Option.some(["committed", undefined])]);
+          const repeats = (old.get("claim") ?? []).flatMap(({ id, repeat_of, account, scope }) => (repeat_of === null ? [] : [expect.objectContaining({ attempt: repeat_of, account, scope, claim: id })]));
+          expect(repeats).toHaveLength(1);
+          expect(yield* withSql(file, journalMigrations, (sql) => sql`SELECT * FROM repeated_send`)).toEqual(repeats);
         }),
       ),
     );

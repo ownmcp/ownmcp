@@ -6922,6 +6922,10 @@
                   "pending"
                 ]
               },
+              "attemptId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
               "principal": {
                 "anyOf": [
                   {
@@ -7017,6 +7021,7 @@
             },
             "required": [
               "state",
+              "attemptId",
               "principal"
             ],
             "additionalProperties": false
@@ -7149,6 +7154,13 @@
                   "check_first"
                 ]
               },
+              "attemptId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "until": {
+                "type": "string"
+              },
               "principal": {
                 "anyOf": [
                   {
@@ -7248,6 +7260,8 @@
             "required": [
               "state",
               "retry",
+              "attemptId",
+              "until",
               "principal",
               "settledAt"
             ],
@@ -7650,6 +7664,10 @@
                   "pending"
                 ]
               },
+              "attemptId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
               "principal": {
                 "anyOf": [
                   {
@@ -7745,6 +7763,7 @@
             },
             "required": [
               "state",
+              "attemptId",
               "principal"
             ],
             "additionalProperties": false
@@ -7877,6 +7896,13 @@
                   "check_first"
                 ]
               },
+              "attemptId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "until": {
+                "type": "string"
+              },
               "principal": {
                 "anyOf": [
                   {
@@ -7976,6 +8002,8 @@
             "required": [
               "state",
               "retry",
+              "attemptId",
+              "until",
               "principal",
               "settledAt"
             ],
@@ -8268,6 +8296,9 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{1,128}$"
           },
+          "repeatOf": {
+            "type": "string"
+          },
           "fresh": {
             "type": "boolean"
           }
@@ -8483,6 +8514,9 @@
           "intentId": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "repeatOf": {
+            "type": "string"
           }
         },
         "required": [

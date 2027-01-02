@@ -43,8 +43,8 @@ const seams = Layer.mergeAll(
   Layer.succeed(WriteJournal)({
     renewedAt: Effect.succeed(undefined),
     emptiedAt: () => Effect.succeed(undefined),
-    find: (authority) => Effect.succeed(scopeOf(authority.principal) === scope ? Option.some({ tool: send.name, record, settledAt }) : Option.none()),
-    resolve: (held) => Effect.succeed(held === scope ? Option.some({ tool: send.name, record, settledAt, account: "a1" }) : Option.none()),
+    find: (authority) => Effect.succeed(scopeOf(authority.principal) === scope ? Option.some({ id: "h1", tool: send.name, record, settledAt }) : Option.none()),
+    resolve: (held) => Effect.succeed(held === scope ? Option.some({ id: "h1", tool: send.name, record, settledAt, account: "a1" }) : Option.none()),
     list: (authority) => Effect.succeed(scopeOf(authority.principal) === scope ? [{ attemptId: "h1", state: "committed" as const }] : []),
   }),
   Layer.succeed(WriteHistory)({ page: () => Effect.succeed({ writes: [scope, "tailscale/elsewhere"].map((held, at) => ({ attemptId: `h${at + 1}`, state: "committed" as const, tool: send.name, account: "a1", scope: held, at: settledAt, settledAt })), cursor: null }) }),

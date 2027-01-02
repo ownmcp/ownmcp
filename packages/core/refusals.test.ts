@@ -68,14 +68,14 @@ describe("a journal or executor refusal as the caller sees it", () => {
 
   test("a repeat of no matching earlier write asks for a corrected input", () => {
     expect(observed(catalogErrorOf(new RepeatInvalid({ repeatOf: "claim-1" })))).toEqual({
-      meta: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: [] } },
+      meta: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: ["/repeatOf"] } },
       headline: "InputInvalid (input_invalid): The input is invalid.",
     });
   });
 
   test("a repeat of an open attempt asks before a new attempt", () => {
     expect(observed(catalogErrorOf(new RepeatOpen({ repeatOf: "claim-1" })))).toEqual({
-      meta: { class: "AttemptOpen", code: "attempt_open", nextAction: { kind: "ask_before_new_attempt" } },
+      meta: { class: "AttemptOpen", code: "attempt_open", nextAction: { kind: "ask_before_new_attempt", repeatOf: "claim-1" } },
       headline: "AttemptOpen (attempt_open): An earlier attempt at this write is still open.",
     });
   });

@@ -70,6 +70,7 @@ export const AttemptState: Schema.Union<readonly [Schema.Struct<{
         readonly clientId: Schema.String;
         readonly entry: Schema.Literal<"tailscale">;
     }>]>]>;
+    readonly attemptId: Schema.String;
     readonly state: Schema.Literal<"pending">;
 }>, Schema.Struct<{
     readonly settledAt: Schema.DateTimeUtcFromString;
@@ -106,6 +107,8 @@ export const AttemptState: Schema.Union<readonly [Schema.Struct<{
         readonly clientId: Schema.String;
         readonly entry: Schema.Literal<"tailscale">;
     }>]>]>;
+    readonly attemptId: Schema.String;
+    readonly until: Schema.DateTimeUtcFromString;
     readonly state: Schema.Literal<"maybe_committed">;
     readonly retry: Schema.Literal<"check_first">;
 }>, Schema.Struct<{

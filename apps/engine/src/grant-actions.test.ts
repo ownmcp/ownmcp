@@ -28,7 +28,7 @@ const committed: AttemptRecord = committedOf("r-1");
 
 const settledAt = Date.parse("2026-12-10T09:00:00.000Z");
 
-const found = { tool: send.name, record: committed, settledAt };
+const found = { id: "h1", tool: send.name, record: committed, settledAt };
 
 const stated = (profile: string, receipt = "r-1"): AttemptState => ({ ...committedOf(receipt), principal: { entry: "stdio", profile }, settledAt: DateTime.makeUnsafe(settledAt) });
 
@@ -449,7 +449,7 @@ describe("attempt show", () => {
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ renewedAt: Effect.succeed(undefined), emptiedAt: () => Effect.succeed(undefined), list: () => Effect.succeed([]),
         resolve: () => Effect.succeed(Option.none()),
-        find: ({ principal }, intentId) => Effect.succeed(principal._tag === "profile" && intentId === "k1" ? Option.some({ tool: send.name, record: committedOf(`r-${principal.profile}`), settledAt }) : Option.none()),
+        find: ({ principal }, intentId) => Effect.succeed(principal._tag === "profile" && intentId === "k1" ? Option.some({ id: "h1", tool: send.name, record: committedOf(`r-${principal.profile}`), settledAt }) : Option.none()),
       }),
     );
     const read = { tool: send.name, account: "a1", intentId: "k1" };
@@ -564,8 +564,8 @@ describe("the attempts of a write that the integration of its account does not o
       Layer.succeed(WriteJournal)({
         renewedAt: Effect.succeed(undefined),
         emptiedAt: () => Effect.succeed(undefined),
-        find: () => Effect.succeed(Option.some({ tool, record: unclear, settledAt })),
-        resolve: (_, account) => Effect.succeed(Option.some({ tool, record: unclear, settledAt, account })),
+        find: () => Effect.succeed(Option.some({ id: "h1", tool, record: unclear, settledAt })),
+        resolve: (_, account) => Effect.succeed(Option.some({ id: "h1", tool, record: unclear, settledAt, account })),
         list: () => Effect.succeed([{ attemptId: "h1", state: "maybe_committed" as const }]),
       }),
       Layer.succeed(WrittenTools)(written),

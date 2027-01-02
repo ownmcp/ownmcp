@@ -137,6 +137,7 @@ type Given = {
   readonly json: boolean;
   readonly input: Option.Option<string>;
   readonly intentId: Option.Option<string>;
+  readonly repeatOf: Option.Option<string>;
   readonly switches: { readonly [name: string]: boolean };
   readonly fields: { readonly [name: string]: Option.Option<string> };
 };
@@ -157,7 +158,7 @@ const optionalField = (name: string, value: Option.Option<Schema.Json>) => Optio
 
 const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
   const enveloped = isEnvelope(rpc);
-  const fields = scalarFields(rpc).filter(({ name }) => !enveloped || name !== "intentId");
+  const fields = scalarFields(rpc).filter(({ name }) => !enveloped || (name !== "intentId" && name !== "repeatOf"));
   const reported = reportOf(rpc);
   const exits = exitsOf(rpc);
   const decodeInput = Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.payloadSchema), strict);
@@ -168,20 +169,22 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
     Flag.optional,
   );
   const intentFlag = Flag.String("intent-id").pipe(Flag.withDescription("Names the intent of this write: a retry with the same id and input sends only if no earlier attempt since the start of the journal could have reached the site."));
+  const repeatFlag = Flag.String("repeat-of").pipe(Flag.withDescription("Names the earlier attempt that the user wants sent once more, in place of --intent-id."));
   const fieldFlags = Object.fromEntries(fields.map((field) => [field.name, flagOf(field)]));
   const secretFlag = Flag.Boolean(secretWord).pipe(Flag.withDefault(false), Flag.withDescription("Reads the value of a secret step from standard input to its end, for a script with a password manager."));
   const switches: { readonly [name: string]: Flag.Flag<boolean> } = takesSecretStdin(rpc) ? { [secretWord]: secretFlag } : {};
-  const payloadOf = (input: Option.Option<string>, intentId: Option.Option<string>, flagged: Flagged) =>
+  const payloadOf = ({ input, intentId, repeatOf }: Given, flagged: Flagged) =>
     Effect.gen(function* () {
       const read = Option.isSome(input) ? Option.some(yield* inputFrom(input.value)) : Option.none<Schema.Json>();
-      if (enveloped) return { ...(yield* fromFlags(flagged)), ...optionalField("input", read), ...optionalField("intentId", intentId) };
+      if (enveloped) return { ...(yield* fromFlags(flagged)), ...optionalField("input", read), ...optionalField("intentId", intentId), ...optionalField("repeatOf", repeatOf) };
       if (Option.isSome(read) && flagged.length > 0) return yield* invalid("Give the input either with --input or with field flags.");
       return Option.isSome(read) ? read.value : yield* fromFlags(flagged);
     });
-  const ran = ({ json, input, intentId, switches: switched, fields: given }: Given) =>
+  const ran = (asked: Given) =>
     Effect.gen(function* () {
+      const { json, intentId, switches: switched, fields: given } = asked;
       const flagged = fields.flatMap((field) => Option.match(given[field.name] ?? Option.none(), { onNone: () => [], onSome: (text) => [[field, text] as const] }));
-      const value = yield* payloadOf(input, intentId, flagged);
+      const value = yield* payloadOf(asked, flagged);
       const controls = enveloped ? {} : yield* controlsOf(intentId);
       const decoded = yield* decodeInput(value).pipe(Effect.mapError((issue) => new ActionFailed({ error: invalidInputFor(revisionReadOf(rpc))(issue) })));
       const result = yield* call(rpc._tag, decoded, controls, { secretStdin: switched[secretWord] === true }).pipe(Effect.mapError((error) => (isCatalogError(error) ? new ActionFailed({ error }) : error)));
@@ -191,7 +194,7 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
       return exits?.reply(result) ?? 0;
     }).pipe(
       Effect.tapError((failure) => {
-        if (json) return Console.log(JSON.stringify({ error: machineError(failure) }));
+        if (asked.json) return Console.log(JSON.stringify({ error: machineError(failure) }));
         return failure instanceof ActionFailed ? Console.error(failureText(failure.error)) : Effect.void;
       }),
       Effect.mapError((failure) => (exits !== undefined && failure instanceof ActionFailed ? new ActionExit({ code: exits.failure }) : failure)),
@@ -202,8 +205,8 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
   const flags = { json: jsonFlag, input: inputFlag, switches, fields: fieldFlags };
   const command =
     journaled || enveloped
-      ? Command.make(word, { ...flags, intentId: journaled ? intentFlag.pipe(Flag.map(Option.some)) : intentFlag.pipe(Flag.optional) }, run)
-      : Command.make(word, flags, (given) => run({ ...given, intentId: Option.none() }));
+      ? Command.make(word, { ...flags, intentId: journaled ? intentFlag.pipe(Flag.map(Option.some)) : intentFlag.pipe(Flag.optional), ...(enveloped ? { repeatOf: repeatFlag.pipe(Flag.optional) } : {}) }, (given) => run({ repeatOf: Option.none(), ...given }))
+      : Command.make(word, flags, (given) => run({ ...given, intentId: Option.none(), repeatOf: Option.none() }));
   return command.pipe(Command.withDescription(Option.getOrElse(Context.getOption(rpc.annotations, OpenRpc.Description), () => pathOf(rpc).join(" "))));
 };
 

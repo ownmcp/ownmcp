@@ -15,7 +15,7 @@ import { runAt, withJournal } from "./journal-store.ts";
 
 type Json = Schema.Json;
 export type Input = { readonly [name: string]: Json };
-export type Reply = "arrives" | "arrives unseen" | "is lost on the way" | "hangs" | "finds no browser" | "is refused" | number;
+export type Reply = "arrives" | "arrives unseen" | "is lost on the way" | "hangs" | "finds no browser" | "is refused" | number | Promise<void>;
 
 export const second = 1_000;
 export const minute = 60 * second;
@@ -50,9 +50,10 @@ export const makeSite = (presses?: Presses) => {
       const body = request.body === undefined ? {} : (JSON.parse(request.body) as Input);
       if (reply !== "is lost on the way") sent.push({ path: url.pathname + url.search, body, exclusive: request.subject !== undefined && "exclusive" in request.subject, at: yield* Effect.clockWith((clock) => clock.currentTimeMillis) });
       if (reply === "hangs") return yield* Effect.never;
+      if (reply instanceof Promise) yield* Effect.promise(() => reply);
       if (typeof reply === "number") return replied({}, reply);
       if (reply === "is refused") return replied({ sent: false, token: body["token"] ?? null }, 422);
-      return reply === "arrives" ? resultOf(url, body) : yield* new ReplyLost({ operation: request.operation });
+      return reply === "arrives" || reply instanceof Promise ? resultOf(url, body) : yield* new ReplyLost({ operation: request.operation });
     });
   const executor: Executor = {
     prepare: () => Effect.void,
@@ -84,7 +85,7 @@ export const reached = (holds: () => boolean): Effect.Effect<void> => Effect.sus
 
 export type Scratch = <A>(use: (file: string) => Promise<A>) => Promise<A>;
 
-export const assistantsOf = (scratch: Scratch, offered: Offered, pressing?: () => Presses) => async <A>(use: (parts: Parts) => Effect.Effect<A, unknown>, ...edits: ReadonlyArray<Edit>) => {
+export const assistantsOf = (scratch: Scratch, offered: Offered, pressing?: () => Presses, generation: "fresh" | "retained" = "fresh") => async <A>(use: (parts: Parts) => Effect.Effect<A, unknown>, ...edits: ReadonlyArray<Edit>) => {
   const compiled = compiledWith(offered, ...edits);
   return scratch((file) =>
     runAt(
@@ -107,7 +108,7 @@ export const assistantsOf = (scratch: Scratch, offered: Offered, pressing?: () =
             return yield* use({ site, journal, withdraw: () => void (level = "read"), waits: (isWaiting) => void (wanted = isWaiting), first: yield* callerFor("profile-1", offered.tools), second: yield* callerFor("profile-2", offered.tools.filter((name) => !offered.reads.includes(name))), elsewhere: yield* callerFor("profile-1", offered.tools, "account-b"), updated: (...more) => Effect.provideContext(callerFor("profile-3", offered.tools, session.account, compiledWith(offered, ...edits, ...more)), context) });
           }).pipe(Effect.provideService(ExecutorLease, fixedLease(site.executor)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)), Effect.scoped);
         },
-        { generation: "fresh" },
+        { generation },
       ),
     ),
   );
@@ -124,5 +125,6 @@ export type Caller = ReturnType<typeof callerOf>;
 export const hello = { person: "pat", name: "Pat Ray", text: "Hello" };
 export const answer = { conversation: "c-1", name: "Pat Ray", text: "Hello" };
 export const tagOf = (outcome: Outcome): string => ("_tag" in outcome ? outcome._tag : "sent");
+export const namedIn = (outcome: Outcome | undefined) => (outcome !== undefined && "attempt" in outcome ? outcome.attempt : "");
 export const idOf = (outcome: Outcome) => ("attemptId" in outcome ? (outcome.attemptId ?? "") : "");
 export const tokens = ({ sent }: ReturnType<typeof makeSite>) => sent.map(({ body }) => body["token"]);

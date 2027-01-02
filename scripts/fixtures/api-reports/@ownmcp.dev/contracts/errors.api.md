@@ -76,6 +76,7 @@ export const catalog: {
         } | {
             readonly kind: "ask_before_new_attempt";
             readonly after?: DateTime.Utc;
+            readonly repeatOf?: string;
         } | {
             readonly kind: "unlock_keyring";
         } | {
@@ -109,6 +110,7 @@ export const catalog: {
         } | {
             readonly kind: "ask_before_new_attempt";
             readonly after?: DateTime.Utc;
+            readonly repeatOf?: string;
         } | {
             readonly kind: "unlock_keyring";
         } | {
@@ -143,6 +145,7 @@ export const catalog: {
         } | {
             readonly kind: "ask_before_new_attempt";
             readonly after?: DateTime.Utc;
+            readonly repeatOf?: string;
         } | {
             readonly kind: "unlock_keyring";
         } | {
@@ -221,6 +224,7 @@ export const catalog: {
         }) => {
             after?: DateTime.Utc;
             kind: "ask_before_new_attempt";
+            repeatOf: string;
         };
     };
     readonly AttemptHeld: {
@@ -263,6 +267,7 @@ export const catalog: {
         } | {
             readonly kind: "ask_before_new_attempt";
             readonly after?: DateTime.Utc;
+            readonly repeatOf?: string;
         } | {
             readonly kind: "unlock_keyring";
         } | {
@@ -322,6 +327,7 @@ export const catalog: {
         } | {
             readonly kind: "ask_before_new_attempt";
             readonly after?: DateTime.Utc;
+            readonly repeatOf?: string;
         } | {
             readonly kind: "unlock_keyring";
         } | {
@@ -869,6 +875,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"ask_the_user">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"ask_before_new_attempt">;
+        readonly repeatOf: Schema.optionalKey<Schema.String>;
         readonly after: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"unlock_keyring">;
@@ -900,6 +907,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"ask_the_user">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"ask_before_new_attempt">;
+        readonly repeatOf: Schema.optionalKey<Schema.String>;
         readonly after: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"unlock_keyring">;
@@ -938,6 +946,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"ask_the_user">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"ask_before_new_attempt">;
+        readonly repeatOf: Schema.optionalKey<Schema.String>;
         readonly after: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"unlock_keyring">;
@@ -970,6 +979,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"ask_the_user">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"ask_before_new_attempt">;
+        readonly repeatOf: Schema.optionalKey<Schema.String>;
         readonly after: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"unlock_keyring">;
@@ -998,6 +1008,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"ask_the_user">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"ask_before_new_attempt">;
+        readonly repeatOf: Schema.optionalKey<Schema.String>;
         readonly after: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"unlock_keyring">;
@@ -1056,6 +1067,7 @@ export const NextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
     readonly kind: Schema.Literal<"ask_the_user">;
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"ask_before_new_attempt">;
+    readonly repeatOf: Schema.optionalKey<Schema.String>;
     readonly after: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"unlock_keyring">;
@@ -1140,6 +1152,7 @@ export const toRefusal: (error: CatalogError) => {
         } | {
             readonly kind: "ask_before_new_attempt";
             readonly after?: DateTime.Utc;
+            readonly repeatOf?: string;
         } | {
             readonly kind: "unlock_keyring";
         } | {

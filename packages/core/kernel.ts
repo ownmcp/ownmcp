@@ -48,7 +48,6 @@ import type { Outgoing } from "./change-task.ts";
 import { identityOf } from "./identity.ts";
 import { type ActionMark, type Apart, type AttemptHeld, type ActionReceipt, type Admission, Admitted, type Budget, type CaptureDisposition, type Claim, type CoolingDown, type HandoffRules, type HistoryResult, type Journal, type Keys, LimitReached, type LimitsGone, type Marker, type NamedAction, NotDispatchable, type Position, type RoleReservation, type Settlement, type SpentClasses, TooSoon, type Unit } from "./journal.ts";
 import type { HandOver, NotSent, Presses, PressVisit, Submit } from "./page-press.ts";
-import type { SendRequest } from "./send-rule.ts";
 import { admitTask, type Balances } from "./limits.ts";
 import { type Answer, type EntityRef, fenceOf, filled, MirrorAnswers, type MirrorRule, scopeFenceOf } from "./mirror-answers.ts";
 import { admittedPages } from "./page-admission.ts";
@@ -839,7 +838,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         );
       });
 
-    const dispatched = (tool: string, binding: WriteOperation, claim: string, content: Schema.JsonObject, asked: SendRequest, gate: Gate, spent: () => SpentClasses | undefined) =>
+    const dispatched = (tool: string, binding: WriteOperation, claim: string, content: Schema.JsonObject, repeatOf: string | undefined, gate: Gate, spent: () => SpentClasses | undefined) =>
       Effect.gen(function* () {
         const marker = { set: false };
         const { inside, running, sending, name } = gate;
@@ -868,12 +867,13 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
           });
         let handed = false;
         let ended = Option.none<Json>();
+        const contentOf = (outgoing?: Outgoing) => outgoing?.content ?? { operation: binding.operation, input: binding.canonical?.(content) ?? content };
         const handoff = (send: Effect.Effect<Json, SendFailure, Admitted | SessionExecutor>, outgoing?: Outgoing) =>
           Effect.gen(function* () {
             if (handed) return yield* refusedCall;
             handed = true;
             const rules: HandoffRules = {
-              ...(outgoing === undefined ? {} : { content: { key: yield* Effect.provideContext(identityOf({ content: outgoing.content }), context), unique: outgoing.unique, request: asked } }),
+              ...(binding.keyed === undefined && binding.repeatable === true ? {} : { content: { key: yield* Effect.provideContext(identityOf({ content: contentOf(outgoing) }), context), unique: outgoing?.unique ?? {}, repeatOf, ...(binding.keyed === undefined ? { mayFollow: true as const } : {}) } }),
               ...(binding.apart === undefined ? {} : { apart: binding.apart }),
             };
             const once = fenced(tool, "write", (notAfter) => whileOpen(Effect.andThen(Effect.andThen(holdOf(tool, binding).over, wanted), handedOff(claim, sentOnce(send, notAfter), { tool, executor: name, rules })))).pipe(Effect.catchTag("Expired", () => expired));
@@ -959,7 +959,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         return yield* Effect.fail(outcomeUnknown);
       });
 
-    const resumed = (tool: string, binding: WriteOperation, claim: Claim, resuming: boolean, content: Schema.JsonObject, asked: SendRequest) =>
+    const resumed = (tool: string, binding: WriteOperation, claim: Claim, resuming: boolean, content: Schema.JsonObject, repeatOf: string | undefined) =>
       Effect.gen(function* () {
         const unusable = yield* Effect.result(usable(binding));
         if (Result.isFailure(unusable)) return yield* Effect.andThen(Effect.ignore(journal.release(claim.id, "sessionLost", "as_is")), Effect.fail(unusable.failure));
@@ -975,7 +975,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
           if (Result.isFailure(replenished) && replenished.failure._tag === "LimitsGone") return yield* Effect.andThen(Effect.orDie(journal.release(claim.id, historyOf(replenished.failure))), Effect.fail(new Unsent()));
           if (Result.isFailure(replenished)) return yield* Effect.andThen(usable(binding), Effect.fail(toolErrorOf(replenished.failure)));
         }
-        return yield* leased(tool, binding, claim.id, (gate, spent) => dispatched(tool, binding, claim.id, content, asked, gate, spent));
+        return yield* leased(tool, binding, claim.id, (gate, spent) => dispatched(tool, binding, claim.id, content, repeatOf, gate, spent));
       });
 
     const recorded = (claim: Claim | undefined) =>
@@ -1009,10 +1009,9 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
           identity: yield* identityOf(binding.canonical?.(content) ?? content),
           ...(binding.invalidates === undefined ? {} : { invalidates: [...new Set(binding.invalidates.map(({ entity, key }) => fenceOf(entity, key(content))))] }),
           ...(controls.intentId === undefined ? {} : { intent: controls.intentId }),
-          ...(controls.repeatOf === undefined || binding.keyed !== undefined ? {} : { repeatOf: controls.repeatOf }),
+          ...(controls.repeatOf === undefined ? {} : { repeatOf: controls.repeatOf }),
           ...(binding.keyed !== undefined ? { equal: "atHandoff" } : binding.repeatable === true ? { equal: "repeatable" } : {}),
         };
-        const asked: SendRequest = controls.repeatOf !== undefined ? { control: "repeat", of: controls.repeatOf } : { control: controls.intentId === undefined ? "none" : "intent" };
         const admitted = yield* accepted(
           tool,
           "write",
@@ -1030,7 +1029,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         }
         if (_tag === "Duplicate") return yield* Effect.flatMap(Effect.orDie(journal.find(claim.id)), recorded);
         held.set(claim.id, done);
-        return yield* Effect.onExit(resumed(tool, binding, claim, _tag === "Resumed", content, asked), (exit) =>
+        return yield* Effect.onExit(resumed(tool, binding, claim, _tag === "Resumed", content, controls.repeatOf), (exit) =>
           Effect.andThen(
             Effect.sync(() => held.delete(claim.id)),
             Deferred.succeed(done, Option.filter(Exit.findErrorOption(exit), (error) => error._tag !== "Unsent")),

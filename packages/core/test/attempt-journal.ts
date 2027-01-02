@@ -19,7 +19,7 @@ const timeOf = (scope: Scope, record: AttemptRecord) => (scope.settledAt === und
 
 const keyOf = (scope: Pick<Scope, "principal" | "account" | "intentId">) => JSON.stringify([scopeOf(scope.principal), scope.account, scope.intentId]);
 
-const foundOf = (scope: Scope, record: AttemptRecord) => ({ tool: scope.unrecorded === true ? null : scope.tool, record, settledAt: timeOf(scope, record) });
+const foundOf = (scope: Scope, record: AttemptRecord) => ({ id: scope.attemptId ?? scope.intentId, tool: scope.unrecorded === true ? null : scope.tool, record, settledAt: timeOf(scope, record) });
 
 export type Lookups = { readonly failure?: LookupFailure; readonly during?: Effect.Effect<void>; readonly renewedAt?: number; readonly emptiedAt?: number };
 

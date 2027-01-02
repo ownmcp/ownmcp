@@ -1183,7 +1183,7 @@ describe("writes through two aliases of one operation", () => {
       }),
     );
     const invalid = { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" } };
-    expect(observed).toEqual({ intent: { ...invalid, details: { paths: [], reason: "intentConflict" } }, repeat: { ...invalid, details: { paths: [] } }, requests: 3 });
+    expect(observed).toEqual({ intent: { ...invalid, details: { paths: [], reason: "intentConflict" } }, repeat: { ...invalid, details: { paths: ["/repeatOf"] } }, requests: 3 });
   });
 
   const resumedThroughAlias = (failing: boolean) =>

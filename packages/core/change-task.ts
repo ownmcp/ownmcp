@@ -14,7 +14,7 @@ export interface LiveThenWrite<I, O> {
 }
 
 export interface Outgoing {
-  readonly content: Schema.Json;
+  readonly content?: Schema.Json;
   readonly unique: Unique;
 }
 
@@ -33,5 +33,5 @@ export const liveThenWrite = <I, O, B, E, R>(
       const request = unique === own ? first : yield* roles.request(input, live, unique);
       return yield* roles.decode(yield* (yield* SessionExecutor).write(request), { input, live, unique, sentBefore });
     });
-    return yield* handoff(send, roles.content === undefined ? undefined : { content: roles.content(input, live), unique: own });
+    return yield* handoff(send, { ...(roles.content === undefined ? {} : { content: roles.content(input, live) }), unique: own });
   });

@@ -20,11 +20,11 @@ const controlNames = ["account", "intentId", "repeatOf", "fresh"] as const;
 
 const nestedControl = (name: string): CatalogError => ({
   _tag: "InputInvalid",
-  details: [{ origin: "core", text: "The tool input takes no account, intentId, repeatOf or fresh; give account, intentId and fresh beside input." }],
+  details: [{ origin: "core", text: "The tool input takes no account, intentId, repeatOf or fresh; give account, intentId, repeatOf and fresh beside input." }],
   paths: [`/input/${name}`],
 });
 
-const intentRequired: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "A write takes an intent id." }], paths: ["/intentId"] };
+const intentRequired: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "A write takes an intent id, or repeatOf with the attempt that the user wants sent again." }], paths: ["/intentId"] };
 
 const unknownTool = (tool: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: "No tool of this name is in catalog list." }, { origin: "caller", text: tool }], paths: ["/tool"] });
 
@@ -49,16 +49,16 @@ const fittedOutput = (definition: ToolDefinition, { value, attemptId }: Dispatch
     }),
   );
 
-export const runTool = (caller: Caller, { tool, account, input, intentId, fresh }: Input<"tool call">) =>
+export const runTool = (caller: Caller, { tool, account, input, intentId, repeatOf, fresh }: Input<"tool call">) =>
   Effect.gen(function* () {
     const nested = controlNames.find((name) => Object.hasOwn(input, name));
     if (nested !== undefined) return yield* Effect.fail(nestedControl(nested));
     const platform = yield* PlatformDispatcher;
     const definition = yield* platform.definitionOf(tool);
     if (Option.isNone(definition)) return yield* Effect.andThen(accountsRead, Effect.flatMap(platform.refusalOf({ tool, ...(account === undefined ? {} : { account }) }, caller), (refusal) => Effect.fail(refusal)));
-    if (isJournaled(definition.value) && intentId === undefined) return yield* Effect.fail(intentRequired);
+    if (isJournaled(definition.value) && intentId === undefined && repeatOf === undefined) return yield* Effect.fail(intentRequired);
     yield* toolInputOf(definition.value, input);
-    const controls = { ...(intentId === undefined ? {} : { intentId }), ...(fresh === undefined ? {} : { fresh }) };
+    const controls = { ...(intentId === undefined ? {} : { intentId }), ...(repeatOf === undefined ? {} : { repeatOf }), ...(fresh === undefined ? {} : { fresh }) };
     const dispatched = yield* platform.call({ tool, ...(account === undefined ? {} : { account }), input, controls }, caller);
     yield* fittedOutput(definition.value, dispatched);
     const { value, attemptId, observation } = dispatched;
