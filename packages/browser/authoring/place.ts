@@ -155,7 +155,16 @@ export function placesInPage(this: { readonly bare: Bare; readonly apart: Apart;
     };
     return { before: walked("previousSibling"), after: walked("nextSibling") };
   };
-  const holdsLookalike = (role: string, name: string) => (sibling: PlaceNode) => [sibling, ...this.bare(sibling).querySelectorAll("*")].some((node) => roleOf(node) === role && nameOf(node) === name);
+  const isBoxed = (node: PlaceNode): boolean => {
+    const own = this.bare(node);
+    const { parentElement } = own;
+    return own.checkVisibility() || (parentElement !== null && (own.localName === "option" || getComputedStyle(node).display === "contents") && isBoxed(parentElement));
+  };
+  const offers = (isApart: ReturnType<typeof this.apart>) => (node: PlaceNode) => !isApart(node) && getComputedStyle(node).visibility === "visible" && isBoxed(node);
+  const holdsLookalike = (role: string, name: string) => {
+    const isOffered = offers(this.apart());
+    return (sibling: PlaceNode) => [sibling, ...this.bare(sibling).querySelectorAll("*")].some((node) => roleOf(node) === role && nameOf(node) === name && isOffered(node));
+  };
 
   const shown = (...tops: ReadonlyArray<PlaceNode>) => {
     const [texts, links]: [Array<string>, Array<string>] = [[], []];
@@ -266,12 +275,6 @@ export function placesInPage(this: { readonly bare: Bare; readonly apart: Apart;
     return { address: location.href, role, name, ...around(outer, whole), headings: headingsOver(node).map(whole), ...(read === undefined ? {} : { row: read }) };
   };
 
-  const isBoxed = (node: PlaceNode): boolean => {
-    const own = this.bare(node);
-    const { parentElement } = own;
-    return own.checkVisibility() || (parentElement !== null && (own.localName === "option" || getComputedStyle(node).display === "contents") && isBoxed(parentElement));
-  };
-
   const taking = new Set(["button", "checkbox", "combobox", "link", "listbox", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "radio", "searchbox", "slider", "spinbutton", "switch", "tab", "textbox", "treeitem"]);
   const plainTags = "div, span, p, ul, ol, li, dl, dt, dd, h1, h2, h3, h4, h5, h6, section, article, header, footer, main, nav, aside, table, thead, tbody, tr, td, th, b, i, em, strong, small, br, hr, label, img, picture, source, svg, path, g, use, script, style, link, meta";
 
@@ -280,7 +283,7 @@ export function placesInPage(this: { readonly bare: Bare; readonly apart: Apart;
     const groups = new Map<string, Map<object, Lookalike>>();
     for (const one of wanted) groups.set(keyOf(one), (groups.get(keyOf(one)) ?? new Map<object, Lookalike>()).set(one.node, one));
     const roles = new Set(wanted.map(({ role }) => role));
-    const isApart = this.apart();
+    const isOffered = offers(this.apart());
     const asked = new Set(wanted.map(({ node }) => node));
     const isTaken = [...roles].every((role) => taking.has(role));
     for (const root of roots) {
@@ -290,7 +293,7 @@ export function placesInPage(this: { readonly bare: Bare; readonly apart: Apart;
         if (role === "" || !roles.has(role)) continue;
         const one = { node, role, name: nameOf(node) };
         const group = groups.get(keyOf(one));
-        if (group !== undefined && !isApart(node) && getComputedStyle(node).visibility === "visible" && isBoxed(node)) group.set(node, one);
+        if (group !== undefined && isOffered(node)) group.set(node, one);
       }
     }
     return [...groups.values()].map((group) => [...group.values()]);

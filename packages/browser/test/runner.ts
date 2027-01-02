@@ -234,7 +234,7 @@ describe("an author action in Chrome", () => {
       }),
     );
     const isWhole = name === "a post of 8 MiB";
-    expect(seen).toEqual({ told: [["delivered", "sent", isWhole], ["delivered", "sent", true]], closed: [isWhole ? "ended" : "lost", "ended"], isDone: true, other: 2, count: 2 });
+    expect(seen).toEqual({ told: [["delivered", "sent", isWhole], ["delivered", "sent", true]], closed: ["lost", "ended"], isDone: true, other: 2, count: 2 });
   });
 
   test("answers a click on a button that an animation took away with the page as it is now, and the next click works", async () => {
@@ -798,7 +798,7 @@ describe("an author action in Chrome", () => {
               generation: {
                 ...browser,
                 call: (method, params, sessionId, within) =>
-                  String(Reflect.get(params ?? {}, "functionDeclaration")).startsWith("function pointInPage") ? Effect.tap(browser.call(method, params, sessionId, within), () => Effect.orDie(Effect.andThen(page.evaluate(`location.reload()`), page.until(`performance.getEntriesByType("navigation")[0].type === "reload" && document.readyState === "complete"`)))) : browser.call(method, params, sessionId, within),
+                  String(Reflect.get(params ?? {}, "functionDeclaration")).startsWith("function areaInPage") ? Effect.tap(browser.call(method, params, sessionId, within), () => Effect.orDie(Effect.andThen(page.evaluate(`location.reload()`), page.until(`performance.getEntriesByType("navigation")[0].type === "reload" && document.readyState === "complete"`)))) : browser.call(method, params, sessionId, within),
               },
             };
             const changed = yield* told((yield* runner({ tab: changes }))(click(own)));
