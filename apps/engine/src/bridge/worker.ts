@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Bridge, Network } from "@ownmcp.dev/bridge-sdk";
-import type { Capabilities, SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
+import { Capabilities, type SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import type { Connection } from "@ownmcp.dev/bridge-sdk/connect";
 import type { Binding, ProvenIdentity } from "@ownmcp.dev/bridge-sdk/identity";
-import { Cause, Data, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, Result, Scope } from "effect";
+import { Cause, Data, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, Result, Schema, Scope } from "effect";
 import { ChatError } from "effect/chat";
 import { fileFence } from "../fence-file.ts";
 import type { CheckedWasm } from "./loader.ts";
@@ -174,7 +174,11 @@ const networkFor = ({ requests }: Capabilities, { site, isNear }: Placed, given:
 
 type Asked = { readonly sites: Queue.Queue<Placed & { readonly site: SiteAddress }>; isBusy: boolean };
 
-const checking = ({ capabilities, checkSite }: Bridge, asked: Asked, reach: Reach | undefined) =>
+const soundCapabilities = Schema.decodeUnknownEffect(Schema.toType(Capabilities), { onExcessProperty: "error" });
+
+type Opened = { readonly bridge: Bridge; readonly capabilities: Capabilities };
+
+const checking = ({ bridge: { checkSite }, capabilities }: Opened, asked: Asked, reach: Reach | undefined) =>
   Effect.gen(function* () {
     if (checkSite === undefined) return yield* new Fault({ reason: "library" });
     for (;;) {
@@ -200,7 +204,11 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
       Effect.suspend(() => {
         if (!isDevelopment) resolveInside(root, placements);
         return open({ root, folders, wasm });
-      }).pipe(Effect.tap(({ capabilities }) => (hasSharedName(capabilities.requests.map(({ destination }) => destination)) ? Effect.fail(new Fault({ reason: "shared name" })) : Effect.void)));
+      }).pipe(
+        Effect.flatMap((bridge) => Effect.map(soundCapabilities(bridge.capabilities), (capabilities): Opened => ({ bridge, capabilities }))),
+        Effect.mapError((error) => (error instanceof Schema.SchemaError ? new Fault({ reason: "library" }) : error)),
+        Effect.tap(({ capabilities }) => (hasSharedName(capabilities.requests.map(({ destination }) => destination)) ? Effect.fail(new Fault({ reason: "shared name" })) : Effect.void)),
+      );
 
     if (purpose._tag === "CheckSites") {
       const asked: Asked = { sites: yield* Queue.unbounded<Placed & { readonly site: SiteAddress }>(), isBusy: false };
@@ -211,7 +219,7 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
           return Effect.asVoid(Queue.offer(asked.sites, frame));
         });
       yield* Effect.forkScoped(received(input, receive, ending));
-      yield* asFault(Effect.scoped(untilEnding(Effect.flatMap(opened({ directory: process.cwd(), assets: purpose.assets }), (bridge) => checking(bridge, asked, reach)))));
+      yield* asFault(Effect.scoped(untilEnding(Effect.flatMap(opened({ directory: process.cwd(), assets: purpose.assets }), (found) => checking(found, asked, reach)))));
       return endWith({ _tag: "Ended" });
     }
 
@@ -225,7 +233,7 @@ const served = (bridges: WorkerBridges, input: Input, reach: Reach | undefined) 
     };
     yield* Effect.forkScoped(received(input, receive, ending));
     const working = Effect.gen(function* () {
-      const { capabilities, connect, signIn } = yield* opened(folders);
+      const { bridge: { connect, signIn }, capabilities } = yield* opened(folders);
       let isLocal = false;
       const network = networkFor(capabilities, purpose, reach, () => {
         isLocal = true;

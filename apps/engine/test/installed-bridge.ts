@@ -10,6 +10,7 @@ const rows: readonly (readonly [string, Asked, Reached])[] = [
   ["the same holds for a site that the person has not confirmed", { site: "unconfirmed" }, refused],
   ["a site that the person has confirmed answers, and the library still opens no socket of its own", { site: "confirmed" }, { outcome: "ready", tried: ["library: 200, refused, refused, refused", "connect: 200, opened"], requests: 3, isTouched: true }],
   ["a bridge that claims every server of a shared name does not start", { named: "https://*.github.io" }, { outcome: "shared name", tried: [], requests: 0, isTouched: false }],
+  ["a bridge that claims every server does not start", { named: "https://*" }, { outcome: "library", tried: [], requests: 0, isTouched: false }],
 ];
 
 await script(async () => {
