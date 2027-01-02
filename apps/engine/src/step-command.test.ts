@@ -5,6 +5,7 @@ import { openSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type ConnectEngine, connectEngineAt, heldClock, type Reply, scriptedBrowser } from "../test/connect-engine.ts";
 import { compiledCommand } from "../test/compiled-command.ts";
+import { commandsIn, picksWay, textOf } from "../test/guides.ts";
 import { scratch } from "../test/harness.ts";
 import { type ChildEnvironment, childEnvironment, testEngine } from "../test/platform-engine.ts";
 import { codeStep, pageStep, pinStep, type ScriptedBridge, scriptedBridge, withWays } from "../test/scripted-steps.ts";
@@ -300,12 +301,14 @@ describe("a follow that names its step", () => {
 });
 
 describe("a person who picks another way to sign in", () => {
-  test("names its id and gets the first step of that way, from a code, a page and a secret", async () => {
+  test("names its id as the guide writes it and gets the first step of that way, from a code, a page and a secret", async () => {
+    const written = commandsIn(textOf("local.txt")).filter(picksWay).map((command) => command.split(" ").slice(3));
     const { env, begins } = await settingOf("steps-way");
     const from = { "a code": codeStep("qr-code"), "a page": pageStep(), "a secret": pinStep() };
     const picks = Object.values(from).map(async (first) => {
       const { attempt, run, step } = await begins(withWays(first, "number", "code"));
-      const child = fromPipe(env, ["--form", "follow", "--attempt", attempt, "--step", step, "--way", "number", "--json"], `${canary}\n`);
+      const typed: { readonly [word: string]: string } = { ATTEMPT: attempt, STEP: step, ID: "number" };
+      const child = fromPipe(env, [...written.flat().map((word) => typed[word] ?? word), "--json"], `${canary}\n`);
       await awaited(() => run.answers.length > 0);
       run.offers(withWays(nameStep, "code"));
       const { exitCode, left, said } = await child;

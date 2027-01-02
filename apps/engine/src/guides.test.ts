@@ -6,7 +6,7 @@ import { qualifiedOperations } from "@ownmcp.dev/actions/qualified";
 import { credentialId } from "@ownmcp.dev/mirror/credential";
 import { Effect, Schema } from "effect";
 import { enrolmentWith, scriptedBrowser, stableChrome } from "../test/connect-engine.ts";
-import { commandsIn, connectsAccount, guides, preparationIn } from "../test/guides.ts";
+import { commandsIn, connectsAccount, guides, picksWay, preparationIn, textOf } from "../test/guides.ts";
 import { run, scratch } from "../test/harness.ts";
 import { childEnvironment, childTarget, cliChild, integration, platformAt, runDaemon } from "../test/platform-engine.ts";
 import { until } from "../test/registered-accounts.ts";
@@ -18,12 +18,6 @@ const closers: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   for (const close of closers.splice(0).reverse()) await close();
 });
-
-const textOf = (name: string) => {
-  const guide = guides.find((each) => each.name === name);
-  if (guide === undefined) throw new Error(`docs/guides has no source of ${name}.`);
-  return guide.bytes.toString("utf8");
-};
 
 describe("the installed guides", () => {
   test("lie beside repair.txt in the installed layout of each system", () => {
@@ -83,7 +77,7 @@ describe("the installed guides", () => {
 const Started = Schema.Struct({ attempt: Schema.String });
 
 const signingIn = async () => {
-  const commands = commandsIn(textOf("local.txt")).filter(connectsAccount);
+  const commands = commandsIn(textOf("local.txt")).filter((command) => connectsAccount(command) && !picksWay(command));
   const [start, follow, ...rest] = commands;
   if (start === undefined || follow === undefined) throw new Error(`The guide has ${commands.length} commands for a sign-in.`);
   const root = scratch("guide-root");
