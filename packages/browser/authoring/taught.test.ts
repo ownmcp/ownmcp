@@ -265,6 +265,11 @@ describe("a one-time code", () => {
     expect(typed.requests[1]?.address).toBe(`https://shop.example/find?${word.replace(" ", "_")}=[typed:1]&city=Aachen` as RedactedText);
   });
 
+  test.each(["pin", "otp", "totp", "passcode"])("with letters in it is masked by the name %s alone", async (name) => {
+    const { requests } = await recorded({}, [reply("a", { [name]: "harbor lights" })]);
+    expect(holds({ requests }, "harbor lights")).toBe(false);
+  });
+
   test.each(["token", "otp", "app_otp", "userOtpCode", "code"])("of six digits is masked by the name %s alone, and no number under the plain name value", async (name) => {
     const seen = async (field: string) => holds(await recorded({}, [{ ...reply("a", { done: true }), method: "POST", sent: JSON.stringify({ [field]: code }) }]), code);
     expect([await seen(name), await seen("value"), await seen("footprint")]).toEqual([false, true, true]);

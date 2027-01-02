@@ -259,7 +259,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
     const masking = taught.isLost() ? Effect.succeed<Masking>(() => Effect.fail(new CustodianUnavailable({ custodian: "taught" }))) : maskingOf(late, marks);
     const isMasked = (late.length === 0 && !taught.isLost()) || (yield* Effect.isSuccess(Effect.flatMap(masking, masksEarlier)));
     if (isMasked) taught.settles(late);
-    return isMasked && taught.learnt() !== undefined;
+    return isMasked;
   });
 
   const shows = (read: PageRead) => Effect.suspend(() => (taught.late().length > 0 ? Effect.succeed(undefined) : Effect.flatMap(redacting, (redacted) => structureOf(read, redacted))));
