@@ -202,7 +202,7 @@ export const StorageNoDeps = Html.component({
             texts(h).children(title(h).children("Temporary files"), line(h).attr("role", "status").children(temporaryText({ clearing: model.clearing, offered, note: model.note }))),
             offered ? size(h).children(sizeText(temporaryBytes(shown))) : null,
             offered
-              ? Button(h, { variant: "outline", class: "h-7 rounded-lg px-2.5", props: { disabled: !clearable(model), focusableWhenDisabled: true }, onPress: StorageMessage.ClickedClear() })
+              ? Button(h, { variant: "outline", size: "sm", props: { disabled: !clearable(model), focusableWhenDisabled: true }, onPress: StorageMessage.ClickedClear() })
                   .attr("aria-label", "Clear temporary files")
                   .children("Clear")
               : null,
