@@ -54,6 +54,8 @@ export const openBundleInClaude = answeredYes("claude_open");
 
 export const showBundle = answeredYes("claude_show");
 
+export const openPlace = (place: "newestVersion" | "freshStartGuide") => Effect.orElseSucceed(Effect.tryPromise(() => invoke<boolean>("place_open", { place })), () => false);
+
 const opened = (cause: unknown) => new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) });
 
 const engineStreams = Effect.acquireRelease(

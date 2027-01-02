@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import type { CheckedStore } from "@ownmcp.dev/contracts/storage";
 import { account, closeSlowly, enroll, enter, heldReplies, lists, release, reread, set } from "./accounts.ts";
-import { expect, resize, running, settle, test } from "./fixture.ts";
+import { clipboard, copiedTexts, expect, placesOpened, resize, running, settle, test } from "./fixture.ts";
 import { schedules } from "./schedules.ts";
 
 type Store = CheckedStore["store"];
@@ -106,7 +106,7 @@ test.describe("the notice", () => {
     ],
     ["the state is unknown", { journal: { state: "unknown" } }, "Quit OwnMCP and open it again. Your data stays as it is. If you see this again, you can start fresh.", ["Start fresh", "Try again"]],
     ["the device has no room", { journal: missing, settings: { state: "unknown", reason: "storage_full" } }, "Your device has no room for the data of OwnMCP. Make space, then try again.", ["Try again"]],
-    ["the data is from a newer version behind a locked keyring", { journal: { state: "locked", reason: "newer_version" } }, "Your data is from a newer version of OwnMCP. Update OwnMCP, then open it again.", ["Try again"]],
+    ["the data is from a newer version behind a locked keyring", { journal: { state: "locked", reason: "newer_version" } }, "Your data is from a newer version of OwnMCP. Update OwnMCP, then open it again.", ["Open page"]],
     [
       "the record went missing while OwnMCP ran",
       { journal: { state: "missing", restartFirst: true }, settings: missing },
@@ -122,6 +122,21 @@ test.describe("the notice", () => {
       await expect(badges).toHaveText(["Not available", "Paused"]);
     });
   }
+
+  for (const opens of [true, false])
+    test(`leads from data of a newer version to ${opens ? "the page of the newest version" : "its link when the page does not open"}`, async ({ page }) => {
+      const { notice, buttons } = await open(page, { journal: { state: "unknown", reason: "newer_version" } });
+      await set(page, { opensPlaces: opens });
+      await clipboard(page, true);
+      await expect(buttons).toHaveText(["Open page"]);
+      await buttons.first().click();
+      await expect.poll(() => placesOpened(page)).toEqual(["newestVersion"]);
+      if (opens) return expect(buttons).toHaveText(["Open page"]);
+      await expect(notice).toContainText("Your browser did not open. Copy the link instead.");
+      await buttons.first().click();
+      await expect(notice).toContainText("Paste the link in your browser.");
+      expect(await copiedTexts(page)).toEqual(["https://ownmcp.dev"]);
+    });
 
   test("stands alone when the list of accounts itself is missing", async ({ page }) => {
     await page.goto("/accounts");
@@ -465,23 +480,75 @@ test.describe("Start fresh", () => {
     return shown;
   };
 
-  test("opens the guide first and copies its path", async ({ page, context, browserName }) => {
-    if (browserName === "chromium") await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  test("opens the guide first", async ({ page }) => {
     const { fresh, dialog } = await guided(page, { accounts: { state: "missing" } });
     await fresh.click();
     await expect(dialog).toHaveAccessibleName("Start fresh?");
     await expect(dialog.getByRole("definition").last()).toHaveText("Everything on LinkedIn. Your old data stays on your device.");
     await expect(dialog.getByRole("listitem")).toHaveText([
-      `1.Open the guide first. In your file manager, press Ctrl and L together, and paste this path. Then open the file.${path}`,
+      "1.Open the guide first.",
       "2.Quit OwnMCP from its tray icon.",
       "3.Move its data folder away, as the guide shows.",
       `4.Open OwnMCP. Add your accounts and connect your assistants again.${rights}`,
     ]);
     await expect(dialog.getByText(second, { exact: true })).toBeVisible();
-    await dialog.getByRole("button", { name: "Copy path", exact: true }).click();
-    await expect(dialog.getByRole("button", { name: /^Cop(ied|y path)$/ })).toBeVisible();
-    await expect(dialog.getByRole("status")).toHaveText(/^Cop/);
+    await dialog.getByRole("button", { name: "Open the guide", exact: true }).click();
+    await expect.poll(() => placesOpened(page)).toEqual(["freshStartGuide"]);
+    await expect(dialog.getByRole("button", { name: "Open the guide", exact: true })).toBeVisible();
   });
+
+  test("copies no path at a double click when the guide does not open", async ({ page }) => {
+    const { fresh, dialog } = await guided(page, { accounts: { state: "missing" } });
+    await set(page, { opensPlaces: false });
+    await clipboard(page, true);
+    await fresh.click();
+    await dialog.getByRole("button", { name: "Open the guide", exact: true }).click();
+    await expect(dialog.getByRole("status")).toHaveText("The guide did not open.");
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await settle(page);
+    await expect(dialog.getByRole("button", { name: "Copy path", exact: true })).toBeEnabled();
+    expect(await copiedTexts(page)).toEqual([]);
+    expect(await placesOpened(page)).toEqual(["freshStartGuide"]);
+  });
+
+  for (const late of [false, true])
+    test(`forgets a guide that did not open once the question closes${late ? ", also when the answer comes later" : ""}`, async ({ page }) => {
+      const { fresh, dialog } = await guided(page, { accounts: { state: "missing" } });
+      const guide = dialog.getByRole("button", { name: "Open the guide", exact: true });
+      await set(page, { opensPlaces: false, holding: late ? ["place_open"] : [] });
+      await fresh.click();
+      await guide.click();
+      if (late) await expect(guide).toBeDisabled();
+      else await expect(dialog.getByRole("status")).toHaveText("The guide did not open.");
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await fresh.click();
+      await release(page);
+      await settle(page);
+      await expect(guide).toBeEnabled();
+      await expect(dialog.getByText(path, { exact: true })).toHaveCount(0);
+      expect(await placesOpened(page)).toEqual(["freshStartGuide"]);
+    });
+
+  for (const [works, label, note] of [
+    [true, "Copied", "Copied"],
+    [false, "Copy path", "Copying did not work. Select the path and copy it yourself."],
+  ] as const)
+    test(`shows the path of a guide that does not open, ${works ? "and copies it" : "also when copying fails"}`, async ({ page }) => {
+      const { fresh, dialog } = await guided(page, { accounts: { state: "missing" } });
+      await set(page, { opensPlaces: false });
+      await clipboard(page, works);
+      await fresh.click();
+      await dialog.getByRole("button", { name: "Open the guide", exact: true }).click();
+      await expect(dialog.getByRole("status")).toHaveText("The guide did not open.");
+      await expect(dialog.getByRole("listitem").first()).toContainText(`1.Open the guide first. In your file manager, press Ctrl and L together, and paste this path. Then open the file.${path}`);
+      await dialog.getByRole("button", { name: "Copy path", exact: true }).click();
+      await expect(dialog.getByRole("status")).toHaveText(note);
+      await expect(dialog.getByRole("button", { name: label, exact: true })).toBeVisible();
+      expect(await copiedTexts(page)).toEqual(works ? [path] : []);
+      expect(await placesOpened(page)).toEqual(["freshStartGuide"]);
+    });
 
   test("is no way out of a broken key: the guide shows the entry, and the notice changes once the entry is gone", async ({ page }) => {
     const { notice, buttons, dialog, again } = await guided(page, { journal: { state: "key_malformed" } });
@@ -491,7 +558,7 @@ test.describe("Start fresh", () => {
     await expect(dialog).toHaveAccessibleName("Remove the damaged entry");
     await expect(dialog).toContainText("Your keyring has more entries of OwnMCP, and they look alike. Each of them opens a part of your data.Remove only this one entry.");
     await expect(dialog.getByRole("listitem")).toHaveText([
-      `1.Open the guide. In your file manager, press Ctrl and L together, and paste this path. Then open the file.${path}Go to the part "If an entry is not a key".`,
+      '1.Open the guide.Go to the part "If an entry is not a key".',
       "2.Quit OwnMCP from its tray icon.",
       "3.Remove the entry for the record of sent messages and used limits, as the guide shows.",
       "4.Open OwnMCP again. It then shows you how to go on.",
@@ -509,7 +576,7 @@ test.describe("Start fresh", () => {
     await fresh.click();
     await expect(dialog.getByRole("listitem")).toHaveText(["1.Quit OwnMCP from its tray icon.", "2.Move its data folder away. The folder is named dev.ownmcp.desktop.", `3.Open OwnMCP. Add your accounts and connect your assistants again.${rights}`]);
     await expect(dialog.getByText(second, { exact: true })).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Copy path" })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Open the guide" })).toHaveCount(0);
     await dialog.getByRole("button", { name: "Close", exact: true }).first().click();
     await expect(fresh).toBeFocused();
     expect(await renewals(page)).toEqual([]);

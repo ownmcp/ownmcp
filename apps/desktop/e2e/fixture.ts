@@ -123,4 +123,6 @@ export const clipboard = (page: Page, works: boolean) =>
 
 export const copiedTexts = (page: Page) => page.evaluate(() => (window as unknown as { readonly copied: readonly string[] }).copied);
 
+export const placesOpened = (page: Page) => page.evaluate(() => window.ownmcpShell.placesOpened);
+
 export { expect };

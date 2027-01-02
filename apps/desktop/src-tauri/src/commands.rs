@@ -14,6 +14,7 @@ macro_rules! with_commands {
             engine_front,
             claude_open,
             claude_show,
+            place_open,
             updates,
             updates_close,
             update_install,

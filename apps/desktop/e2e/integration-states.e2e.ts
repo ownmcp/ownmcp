@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { account, enroll, enter, heldReplies, release, reread, set, sites } from "./accounts.ts";
-import { clipboard, copiedTexts, expect, running, settle, test } from "./fixture.ts";
+import { clipboard, copiedTexts, expect, placesOpened, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
 type Registry = NonNullable<MockedShell["registry"]>;
@@ -77,8 +77,8 @@ const unusable = "Try again on another network. If this stays, get the newest ve
 
 const failures = [
   { failure: "offline", title: "OwnMCP cannot get the list of sites", text: "Check your internet connection, then try again.", short: "No connection", main: "Try again" },
-  { failure: "gone", title: "This OwnMCP may be too old to get its sites", text: newest, short: "This OwnMCP may be too old", main: "Copy link" },
-  { failure: "newerRegistry", title: "This OwnMCP may be too old to get its sites", text: newest, short: "This OwnMCP may be too old", main: "Copy link" },
+  { failure: "gone", title: "This OwnMCP may be too old to get its sites", text: newest, short: "This OwnMCP may be too old", main: "Open page" },
+  { failure: "newerRegistry", title: "This OwnMCP may be too old to get its sites", text: newest, short: "This OwnMCP may be too old", main: "Open page" },
   { failure: "expired", title: "The list of sites is too old", text: "Check the date on this device, then try again. If the date is right, OwnMCP gets a new list by itself.", short: "The list of sites is too old", main: "Try again" },
   { failure: "clock", title: "The date or time on this device looks wrong", text: "Set the right date and time, then try again. If they are right already, this ends by itself within 14 days.", short: "The date or time on this device looks wrong", main: "Try again" },
   { failure: "storage", title: "OwnMCP cannot save the list of sites", text: "Make some space on this device, then try again. If this stays, quit OwnMCP and open it again.", short: "OwnMCP cannot save the list", main: "Try again" },
@@ -115,7 +115,7 @@ for (const { failure, title, text, short, main } of failures) {
 }
 
 for (const { name, entry, badge, title, text, button } of [
-  { name: "needs a newer OwnMCP", entry: absent.needsUpdate, badge: "Needs update", title: "X needs a newer OwnMCP", text: "This device has OwnMCP 0.1.0. Get the newest version at ownmcp.dev.", button: "Copy link" },
+  { name: "needs a newer OwnMCP", entry: absent.needsUpdate, badge: "Needs update", title: "X needs a newer OwnMCP", text: "This device has OwnMCP 0.1.0. Get the newest version at ownmcp.dev.", button: "Open page" },
   { name: "is switched off", entry: absent.switchedOff, badge: "Switched off", title: "X is switched off for now", text: "It comes back by itself with its next update.", button: "Check now" },
 ] as const) {
   for (const failure of [undefined, "offline"] as const) {
@@ -310,15 +310,58 @@ for (const [works, label, note] of [
   [true, "Copied", "Paste the link in your browser."],
   [false, "Copy link", "Copying did not work. Type ownmcp.dev in your browser."],
 ] as const) {
-  test(`Copy link ${works ? "copies the address of the newest version" : "says how to go on when copying fails"}`, async ({ page }) => {
+  test(`a page that does not open gives its link, ${works ? "which is copied" : "and its address when copying fails"}`, async ({ page }) => {
     const { press, note: line } = await connectStep(page, told(absent.needsUpdate));
+    await set(page, { opensPlaces: false });
     await clipboard(page, works);
+    await press("Open page").click();
+    await expect(line).toHaveText("Your browser did not open. Copy the link instead.");
     await press("Copy link").click();
     await expect(line).toHaveText(note);
     await expect(press(label)).toBeVisible();
     expect(await copiedTexts(page)).toEqual(works ? ["https://ownmcp.dev"] : []);
+    expect(await placesOpened(page)).toEqual(["newestVersion"]);
   });
 }
+
+test("a page asked for once is opened once, and the button waits for the answer", async ({ page }) => {
+  const { press, note } = await connectStep(page, told(absent.needsUpdate));
+  await set(page, { opensPlaces: false, holding: ["place_open"] });
+  await press("Open page").click();
+  await expect.poll(() => heldReplies(page)).toBe(1);
+  await expect(press("Open page")).toBeDisabled();
+  await expect(press("Open page")).toBeFocused();
+  await press("Open page").press("Enter");
+  await release(page);
+  await expect(note).toHaveText("Your browser did not open. Copy the link instead.");
+  await expect(press("Copy link")).toBeEnabled();
+  expect(await placesOpened(page)).toEqual(["newestVersion"]);
+});
+
+test("a late answer for one site leaves the next one as it is", async ({ page }) => {
+  const other = { ...absent.switchedOff, integration: "y", label: "Y" };
+  const { dialog, add, site, press, note } = await connectStep(page, { ...told(absent.needsUpdate), integrations: [linkedinEntry, absent.needsUpdate, other] });
+  await set(page, { opensPlaces: false, holding: ["place_open"] });
+  await press("Open page").click();
+  await expect.poll(() => heldReplies(page)).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await add();
+  await site("Y").getByRole("button").click();
+  await expect(press("Check now")).toBeVisible();
+  const before = await note.textContent();
+  await release(page);
+  await settle(page);
+  await expect(note).toHaveText(before ?? "");
+});
+
+test("Open page opens the page with the newest version", async ({ page }) => {
+  const { press, note } = await connectStep(page, told(absent.needsUpdate));
+  await press("Open page").click();
+  await expect.poll(() => placesOpened(page)).toEqual(["newestVersion"]);
+  await expect(press("Open page")).toBeEnabled();
+  await expect(note).toHaveText("");
+});
 
 test.describe("Settings", () => {
   test.use({ timezoneId: "UTC" });
@@ -336,7 +379,7 @@ test.describe("Settings", () => {
     { name: "a check that failed", registry: { integrations: [], checkedAt: "2026-12-27T18:20:00.000Z", failure: "offline" }, line: "No connection, last checked yesterday at 18:20", button: "Try again" },
     { name: "an older check", registry: { integrations: [], checkedAt: "2026-12-03T18:20:00.000Z", failure: "expired" }, line: "The list of sites is too old, last checked on 3 December at 18:20", button: "Try again" },
     { name: "no check that worked", registry: { integrations: [], failure: "storage" }, line: "OwnMCP cannot save the list, no check has worked yet", button: "Try again" },
-    { name: "an OwnMCP that is too old", registry: { integrations: [], failure: "gone" }, line: "This OwnMCP may be too old, get the newest version at ownmcp.dev", button: "Copy link" },
+    { name: "an OwnMCP that is too old", registry: { integrations: [], failure: "gone" }, line: "This OwnMCP may be too old, get the newest version at ownmcp.dev", button: "Open page" },
   ] as const) {
     test(`tells of ${name}`, async ({ page }) => {
       const shown = await at(page, registry);
