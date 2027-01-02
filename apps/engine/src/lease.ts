@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type AppChromeExecutor, type Binding, bindAppChromeTab } from "@ownmcp.dev/browser/executor";
@@ -40,6 +41,7 @@ type Chrome = { readonly generation: Generation; readonly firstTabs: Effect.Effe
 const Created = Schema.Struct({ targetId: Schema.String });
 const Attached = Schema.Struct({ sessionId: Schema.String });
 const Framed = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ loaderId: Schema.String, url: Schema.String }) }) });
+const Carried = Schema.Struct({ cookies: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String, domain: Schema.String, path: Schema.String })) });
 const Unreached = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ unreachableUrl: Schema.String }) }) });
 const Visited = Schema.Struct({ currentIndex: Schema.Number, entries: Schema.Array(Schema.Struct({ url: Schema.String })) });
 const Evaluated = Schema.Struct({ result: Schema.Struct({ value: Schema.optionalKey(Schema.Unknown) }) });
@@ -682,7 +684,12 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
 
       const standingOf = (account: string, { generation: held, target, targetType }: Pick<Binding, "generation" | "target" | "targetType">, session: string) => {
         const unavailable = new SessionUnavailable({ account });
-        let last: { readonly loader: string; readonly standing: RecordingStanding } | undefined;
+        let last: { readonly page: string; readonly standing: RecordingStanding } | undefined;
+        const frame = Effect.map(Effect.flatMap(held.call("Page.getFrameTree", {}, session), Schema.decodeUnknownEffect(Framed)), ({ frameTree }) => frameTree.frame);
+        const carriedTo = (url: string) =>
+          Effect.map(Effect.flatMap(held.call("Network.getCookies", { urls: [url] }, session), Schema.decodeUnknownEffect(Carried)), ({ cookies }) =>
+            cookies.map(({ domain, path, name, value }) => JSON.stringify([domain, path, name, value])).sort(),
+          );
         const asked = (origin: string | undefined): Effect.Effect<RecordingStanding, SessionChanged | SessionUnavailable> =>
           Effect.gen(function* () {
             const { anonymous, bindings } = yield* planOf(account);
@@ -709,10 +716,13 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             return "signedIn";
           }).pipe(Effect.scoped);
         return Effect.gen(function* () {
-          const { loaderId, url } = (yield* Effect.flatMap(held.call("Page.getFrameTree", {}, session), Schema.decodeUnknownEffect(Framed))).frameTree.frame;
-          if (last?.loader === loaderId) return last.standing;
+          const { loaderId, url } = yield* frame;
+          const page = createHash("sha256").update(JSON.stringify([loaderId, URL.parse(url)?.origin, yield* carriedTo(url)])).digest("hex");
+          if (last?.page === page) return last.standing;
+          last = undefined;
           const standing: RecordingStanding = yield* asked(URL.parse(url)?.origin);
-          last = { loader: loaderId, standing };
+          if ((yield* frame).loaderId !== loaderId) return "unknown";
+          last = { page, standing };
           return standing;
         }).pipe(Effect.orElseSucceed((): RecordingStanding => "unknown"));
       };
