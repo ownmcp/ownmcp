@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
+import { field, type Get } from "./github.ts";
 
 export const inRepository = async <Result>(use: (folder: string) => Promise<Result>): Promise<Result> => {
   const folder = await mkdtemp(join(tmpdir(), "train-"));
@@ -41,6 +42,14 @@ const startsWith =
 
 export const isTrain = startsWith(trainPrefix);
 export const isMember = startsWith(memberPrefix);
+
+const verdictAuthor = "github-actions[bot]";
+
+export const greenVerdict = async (get: Get, repo: string, head: string): Promise<unknown> => {
+  const { body: newestFirst } = await get(`repos/${repo}/commits/${head}/statuses?per_page=100`);
+  const latest: unknown = Array.isArray(newestFirst) ? newestFirst.find((status) => field(status, "context") === "required") : undefined;
+  return field(latest, "state") === "success" && field(field(latest, "creator"), "login") === verdictAuthor ? latest : undefined;
+};
 
 export type Members = (train: string) => Promise<readonly string[] | undefined>;
 
