@@ -70,8 +70,8 @@ describe("the assistant program definitions", () => {
   });
 
   test("every HTTP entry carries the installation id in its route", () => {
-    const routes = localClients.flatMap(({ id, entries }: LocalClient) => (entries.http === undefined ? [] : [[id, entries.http(httpRouteOf("https://relay.example/", "abcdefghijklmnopqrstuvwxyz"))["url"]]]));
-    expect(routes).toEqual(routes.map(([id]) => [id, "https://relay.example/installations/abcdefghijklmnopqrstuvwxyz/mcp"]));
+    const httpEntries = localClients.flatMap(({ id, entries }: LocalClient) => (entries.http === undefined ? [] : [{ id, addresses: Object.values(entries.http(httpRouteOf("https://relay.example/", "abcdefghijklmnopqrstuvwxyz"))).filter((value) => String(value).includes("://")) }]));
+    expect(httpEntries).toEqual(httpEntries.map(({ id }) => ({ id, addresses: ["https://relay.example/installations/abcdefghijklmnopqrstuvwxyz/mcp"] })));
   });
 
   const passing: EvidenceRow = {

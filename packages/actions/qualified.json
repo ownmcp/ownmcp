@@ -116,5 +116,59 @@
     "scope": "personal",
     "operation": "vendorWrite",
     "date": "2026-12-24"
+  },
+  {
+    "client": "antigravity-cli",
+    "build": "1.6.7",
+    "system": "darwin",
+    "route": "localStdio",
+    "scope": "personal",
+    "operation": "vendorWrite",
+    "date": "2027-01-01"
+  },
+  {
+    "client": "antigravity-cli",
+    "build": "1.6.7",
+    "system": "linux",
+    "route": "localStdio",
+    "scope": "personal",
+    "operation": "vendorWrite",
+    "date": "2027-01-01"
+  },
+  {
+    "client": "antigravity-cli",
+    "build": "1.6.7",
+    "system": "win32",
+    "route": "localStdio",
+    "scope": "personal",
+    "operation": "vendorWrite",
+    "date": "2027-01-01"
+  },
+  {
+    "client": "antigravity-cli",
+    "build": "1.6.7",
+    "system": "darwin",
+    "route": "localStdio",
+    "scope": "personal",
+    "operation": "accountRead",
+    "date": "2027-01-01"
+  },
+  {
+    "client": "antigravity-cli",
+    "build": "1.6.7",
+    "system": "linux",
+    "route": "localStdio",
+    "scope": "personal",
+    "operation": "accountRead",
+    "date": "2027-01-01"
+  },
+  {
+    "client": "antigravity-cli",
+    "build": "1.6.7",
+    "system": "win32",
+    "route": "localStdio",
+    "scope": "personal",
+    "operation": "accountRead",
+    "date": "2027-01-01"
   }
 ]

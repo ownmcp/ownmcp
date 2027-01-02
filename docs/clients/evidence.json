@@ -1579,6 +1579,311 @@
         }
       },
       "features": {}
+    },
+    {
+      "client": "antigravity-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/53113922211",
+      "observedOn": "2027-01-01",
+      "build": "1.6.7",
+      "system": "darwin",
+      "channel": "install script",
+      "scope": "personal",
+      "foundBy": [
+        "~/.local/bin/agy"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after `agy mcp list`"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "antigravity-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/53113922211",
+      "observedOn": "2027-01-01",
+      "build": "1.6.7",
+      "system": "linux",
+      "channel": "install script",
+      "scope": "personal",
+      "foundBy": [
+        "~/.local/bin/agy",
+        "agy"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after `agy mcp list`"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "antigravity-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/53113922211",
+      "observedOn": "2027-01-01",
+      "build": "1.6.7",
+      "system": "win32",
+      "channel": "install script",
+      "scope": "personal",
+      "foundBy": [
+        "%LOCALAPPDATA%\\agy\\bin\\agy.exe"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after `agy mcp list`"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "antigravity-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/53113922211",
+      "observedOn": "2027-01-01",
+      "build": "1.6.7",
+      "system": "darwin",
+      "channel": "install script",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "a home folder made for the test",
+      "observations": {
+        "vendorWrite": {
+          "outcome": "passed",
+          "detail": "20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, an empty file, a file with a comment, a broken file. Every other entry stayed as it was. A linked file stayed a link and got no write"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "antigravity-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/53113922211",
+      "observedOn": "2027-01-01",
+      "build": "1.6.7",
+      "system": "linux",
+      "channel": "install script",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "a home folder made for the test",
+      "observations": {
+        "vendorWrite": {
+          "outcome": "passed",
+          "detail": "20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, an empty file, a file with a comment, a broken file. Every other entry stayed as it was. A linked file stayed a link and got no write"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "antigravity-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/53113922211",
+      "observedOn": "2027-01-01",
+      "build": "1.6.7",
+      "system": "win32",
+      "channel": "install script",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "a home folder made for the test",
+      "observations": {
+        "vendorWrite": {
+          "outcome": "passed",
+          "detail": "20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, an empty file, a file with a comment, a broken file. Every other entry stayed as it was"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "antigravity-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/53113922211",
+      "observedOn": "2027-01-01",
+      "build": "1.6.7",
+      "system": "darwin",
+      "channel": "install script",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "the entry of `client connect`, a scripted model, a permission for the tools of OwnMCP",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "`client connect` wrote the entry through `agy mcp add`"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "OwnMCP answers no earlier revision"
+        },
+        "fixtureRead": {
+          "outcome": "passed",
+          "detail": "one read reached the fixture site and named the intended account"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "antigravity-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/53113922211",
+      "observedOn": "2027-01-01",
+      "build": "1.6.7",
+      "system": "linux",
+      "channel": "install script",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "the entry of `client connect`, a scripted model, a permission for the tools of OwnMCP",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "`client connect` wrote the entry through `agy mcp add`"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "OwnMCP answers no earlier revision"
+        },
+        "fixtureRead": {
+          "outcome": "passed",
+          "detail": "one read reached the fixture site and named the intended account"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "antigravity-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/53113922211",
+      "observedOn": "2027-01-01",
+      "build": "1.6.7",
+      "system": "win32",
+      "channel": "install script",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "the entry of `client connect`, a scripted model, a permission for the tools of OwnMCP",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "`client connect` wrote the entry through `agy mcp add`"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "OwnMCP answers no earlier revision"
+        },
+        "fixtureRead": {
+          "outcome": "passed",
+          "detail": "one read reached the fixture site and named the intended account"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "antigravity-desktop",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/53113922211",
+      "observedOn": "2027-01-01",
+      "build": "2.43.1",
+      "system": "darwin",
+      "channel": "disk image",
+      "scope": "personal",
+      "foundBy": [
+        "/Applications/Antigravity.app"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "antigravity-desktop",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/53113922211",
+      "observedOn": "2027-01-01",
+      "build": "2.43.1",
+      "system": "linux",
+      "channel": "DEB",
+      "scope": "personal",
+      "foundBy": [
+        "/opt/Antigravity/antigravity-app",
+        "antigravity-app"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "server/discover from the app before a sign-in to Google"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "antigravity-desktop",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/53113922211",
+      "observedOn": "2027-01-01",
+      "build": "2.43.1",
+      "system": "win32",
+      "channel": "the vendor's installer",
+      "scope": "personal",
+      "foundBy": [
+        "%LOCALAPPDATA%\\Programs\\Antigravity\\Antigravity.exe"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "made empty by the installation"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "server/discover from the app before a sign-in to Google"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "antigravity-desktop",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/53114453709",
+      "observedOn": "2027-01-01",
+      "build": "2.43.1",
+      "system": "darwin",
+      "channel": "disk image",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "a file with one server",
+      "observations": {
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "server/discover from the app before a sign-in to Google"
+        }
+      },
+      "features": {}
     }
   ]
 }

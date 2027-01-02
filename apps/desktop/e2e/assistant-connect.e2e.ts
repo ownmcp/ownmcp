@@ -62,17 +62,17 @@ test.describe("the list of the assistants on this device", () => {
     await page.clock.install();
     const { dialog, connect } = await openDialog(page, { found: [] });
     await expect(dialog.getByRole("status")).toHaveText("OwnMCP did not find an assistant in the usual places.");
-    await expect(dialog).toContainText("Install Claude Code or Codex, then return to this window.");
+    await expect(dialog).toContainText("Install Claude Code, Codex or Antigravity, then return to this window.");
     await page.evaluate((found) => void (window.ownmcpShell.found = found), foundHere("claude-code"));
     await page.clock.runFor("00:06");
     await expect(connect("Claude Code")).toBeVisible();
-    await expect(dialog).not.toContainText("Install Claude Code or Codex");
+    await expect(dialog).not.toContainText("Install Claude Code");
   });
 
   test("says what to install when it can connect none of the ones it found", async ({ page }) => {
     const { dialog, found } = await openDialog(page, { found: foundHere("claude-desktop") });
     await expect(found.getByRole("listitem")).toHaveText(["ClaudeOwnMCP does not work with the Claude app yet"]);
-    await expect(dialog).toContainText("Install Claude Code or Codex, then return to this window.");
+    await expect(dialog).toContainText("Install Claude Code, Codex or Antigravity, then return to this window.");
     await expect(dialog).not.toContainText("did not find");
   });
 
@@ -312,6 +312,14 @@ test.describe("a connect", () => {
     expect(await requests(page)).toEqual([{ client: "codex-desktop", others: false }]);
   });
 
+  test("of Antigravity found as its app names it once and says to open it again", async ({ page }) => {
+    const { dialog, found, connect } = await openDialog(page, { found: foundHere("antigravity-desktop"), connects: added });
+    await expect(found.getByRole("listitem")).toHaveText(["AntigravityFor codingConnect"]);
+    await connect("Antigravity").click();
+    await expect(dialog).toHaveAccessibleDescription("Quit Antigravity and open it again. Then ask it something about your LinkedIn account.");
+    expect(await requests(page)).toEqual([{ client: "antigravity-desktop", others: false }]);
+  });
+
   test("says what else changed in the settings file at the same moment", async ({ page }) => {
     const { dialog } = await answered(page, { ...added, changed: ["other"] });
     await expect(dialog.getByRole("status")).toHaveText("Something else in /home/alex/.claude.json changed or disappeared at the same moment: other. Check it in the file. OwnMCP keeps no copy.");
@@ -405,12 +413,15 @@ test.describe("a connect that the person finishes", () => {
     await expect(shownText(page)).toHaveText(`claude mcp remove ownmcp --scope user\n${commandText}`, { useInnerText: true });
   });
 
-  for (const [name, reason, way] of [
+  for (const [name, reason, way, place] of [
+    ["fills a new file", "missing_directory", "Copy the text and save it as /home/alex/.claude.json. If there is an empty file with this name already, use that one.", "whole_file"],
+    ["adds the servers to a file that has settings alone", "existing_file", "Copy the text. Open /home/alex/.claude.json and paste the text right after the first {. Leave everything else in the file as it is.", "start_of_file"],
+    ["adds an entry beside other servers", "existing_file", "Copy the text. Open /home/alex/.claude.json, find mcpServers and paste the text right after the { that follows it. Leave everything else in the file as it is.", "start_of_servers"],
     ["adds an entry", "existing_file", "Copy the text and add it to /home/alex/.claude.json. Leave everything else in the file as it is. If there is no such file yet, create it."],
     ["replaces an entry", "replacement", "Copy the text and put it in place of mcpServers.ownmcp in /home/alex/.claude.json."],
   ] as const) {
     test(`without a command ${name} and names the file`, async ({ page }) => {
-      const { dialog } = await open(page, { ...byHand, reason, step: entryOnly });
+      const { dialog } = await open(page, { ...byHand, reason, step: { ...entryOnly, ...(place === undefined ? {} : { place }) } });
       await expect(dialog).toHaveAccessibleDescription(`${way} OwnMCP notices when you are done.`);
       await dialog.getByRole("button", { name: "Show the text" }).click();
       await expect(shownText(page)).toHaveText('{ "command": "ownmcp-stdio" }');

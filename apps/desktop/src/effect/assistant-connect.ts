@@ -53,6 +53,9 @@ const copy = {
   paste: mac ? "Copy the text, paste it into the Terminal app and press Return." : "Copy the text, paste it into a terminal and press Enter.",
   replace: (key: string, file: string) => `Copy the text and put it in place of ${key} in ${file}.`,
   add: (file: string) => `Copy the text and add it to ${file}. Leave everything else in the file as it is. If there is no such file yet, create it.`,
+  create: (file: string) => `Copy the text and save it as ${file}. If there is an empty file with this name already, use that one.`,
+  begin: (file: string) => `Copy the text. Open ${file} and paste the text right after the first {. Leave everything else in the file as it is.`,
+  insert: (servers: string, file: string) => `Copy the text. Open ${file}, find ${servers} and paste the text right after the { that follows it. Leave everything else in the file as it is.`,
   notices: "OwnMCP notices when you are done.",
   install: (name: string) => `Install OwnMCP in ${name}`,
   asks: (name: string) => `${name} opens and asks if you want to install OwnMCP. It warns you about access to your computer and can ask twice. Select "Install" each time.`,
@@ -159,9 +162,12 @@ const sideEffects = (result: Connected) => [...("changed" in result ? affected(r
 
 type Step = Extract<Screen, { readonly kind: "step" }>["answer"]["result"];
 
-const wayOf = ({ step: { command, key }, reason, destination }: Step) => {
+const wayOf = ({ step: { command, key, place }, reason, destination }: Step) => {
   if (command !== undefined) return copy.paste;
-  return reason === "replacement" ? copy.replace(key, destination) : copy.add(destination);
+  if (reason === "replacement") return copy.replace(key, destination);
+  if (place === "whole_file") return copy.create(destination);
+  if (place === "start_of_file") return copy.begin(destination);
+  return place === "start_of_servers" ? copy.insert(key.split(".")[0] ?? key, destination) : copy.add(destination);
 };
 
 const program = <Msg>(h: Html.H<Msg>, client: LocalClientId) => ProgramLogo(h, { id: client });
