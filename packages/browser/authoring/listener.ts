@@ -6,7 +6,7 @@ import type { BrowserFailure } from "../errors.ts";
 import type { SkippedEvent } from "../framing.ts";
 import type { Event } from "../supervisor.ts";
 import { type Bound, type Lost, originOf, type Tab } from "./binding.ts";
-import { answering, type Entered, hearing, looksInside } from "./entered.ts";
+import { answering, type Entered, hearing } from "./entered.ts";
 
 export const looks = { quiet: 500, longest: 5000, every: Duration.millis(50) } as const;
 
@@ -292,8 +292,7 @@ const listen = ({ generation, target, origin }: Tab, entered: Entered, waits: (c
         if (method === "Target.attachedToTarget") return yield* joins(sessionId, params);
         if (from.isService) return;
         if (event.skipped === true) return misses(sessionId, event);
-        const doubt = entered.see(event);
-        if (doubt !== undefined) yield* FiberSet.run(work, looksInside(generation.call, doubt));
+        entered.see(event);
         if (method === "Page.frameNavigated") yield* FiberSet.run(work, whileJoined(sessionId, answersFields(sessionId)));
         count(sessionId, event, yield* Clock.currentTimeMillis);
         if (sessionId !== page) return;

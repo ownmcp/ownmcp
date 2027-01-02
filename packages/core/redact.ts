@@ -343,7 +343,9 @@ const redirectCodes = (text: string): ReadonlyArray<Mark> =>
 
 const ordinaryCode = String.raw`(?:post|postal|zip|bar|(?<!\p{L})(?:qr|hs)|product|country|area|error|status)[ _-]?`;
 
-const spokenCode = new RegExp(String.raw`(?:(?<!${ordinaryCode})code|(?<![\p{L}\p{N}])(?:pin|otp|tan))(?![\p{L}\p{N}])[^\p{N}\r\n"]{0,24}(?<![\p{N}.,])(\p{N}{3}[ -]?\p{N}{3}|\p{N}{7,8})(?![\p{N}])`, "giu");
+const directly = String.raw`[^\p{L}\p{N}\r\n"]*(?:(?:is|ist|no|nr|number|nummer)[^\p{L}\p{N}\r\n"]*)?\p{N}`;
+
+const spokenCode = new RegExp(String.raw`(?:(?:(?<!${ordinaryCode})code|code(?!${directly}))|(?<![\p{L}\p{N}])(?:pin|otp|tan))(?![\p{L}\p{N}])[^\p{N}\r\n"]{0,24}(?<![\p{N}.,])(\p{N}{3}[ -]?\p{N}{3}|\p{N}{7,8})(?![\p{N}])`, "giu");
 
 const spokenCodes = (text: string): ReadonlyArray<Mark> =>
   [...text.matchAll(spokenCode)].map(({ 0: whole, 1: code = "", index }): Mark => ({ start: index + whole.length - code.length, end: index + whole.length, rule: "shape" }));
@@ -968,7 +970,9 @@ const stands = (text: string, start: number, end: number, isInside: boolean) => 
   return (opens.test(before) && closes.test(after)) || (opensInList.test(before) && closesInList.test(after)) || (isInside && !/[\p{L}\p{N}]$/u.test(before) && !/^[\p{L}\p{N}]/u.test(after));
 };
 
-const between = /[ \u00a0\u2007\u202f\u2011-]/gu;
+const between = /[ \u00a0\u2007\u202f\u2010-\u2015\u2212.\u00b7\u2022-]/gu;
+
+const widestGap = 3;
 
 const codeEnd = 10;
 
@@ -984,15 +988,31 @@ export const undivided = (value: string): string | undefined => {
 const codesOf = (values: ReadonlyArray<string>) => new Set(values.flatMap((value) => undivided(value) ?? []));
 
 const dividedFrom = (text: string, start: number, isWanted: (code: string, end: number, isDivided: boolean) => boolean) => {
-  let [code, isDivided] = ["", false];
+  let [code, isDivided, gap] = ["", false, 0];
   for (let at = start; at < text.length && code.length <= codeEnd; at += 1) {
     if (isOfWord(text, at)) {
       code += text[at];
+      gap = 0;
       if (!isOfWord(text, at + 1) && isWanted(code, at + 1, isDivided)) return at + 1;
-    } else if (withoutGaps(text.charAt(at)) === "" && isOfWord(text, at + 1)) isDivided = true;
-    else return undefined;
+    } else {
+      gap += 1;
+      if (gap > widestGap || withoutGaps(text.charAt(at)) !== "") return undefined;
+      isDivided = true;
+    }
   }
   return undefined;
+};
+
+const widestCut = 8;
+
+const lettersFrom = (text: string, start: number) => {
+  let [code, gap] = ["", 0];
+  for (let at = start; at < text.length; at += 1) {
+    gap = isOfWord(text, at) ? 0 : gap + 1;
+    if (gap === 0) code += text[at];
+    if (gap > widestCut || code.length > codeEnd) return "";
+  }
+  return code;
 };
 
 const startingWith = (codes: ReadonlySet<string>) => {
@@ -1081,11 +1101,16 @@ const beginningOne = (values: ReadonlyArray<string>) => {
 export const withoutBeginning = (values: ReadonlyArray<string>) => {
   const all = [...new Set(values.flatMap((value) => [value, unquoted(value), ...bytesOf(value).flatMap(coresOf)]))].filter((value) => value !== "");
   const codes = codesOf(values);
-  const longest = all.reduce((most, { length }) => Math.max(most, length), 0);
+  const longest = all.reduce((most, { length }) => Math.max(most, length), codes.size === 0 ? 0 : codeEnd * (widestCut + 1));
   const [firsts, begins, isStart] = [new Set(all.map(([first]) => first)), beginningOne(all), startingWith(codes)];
   const beginsCode = beginningOne([...codes]);
+  const isBeginning = (text: string, at: number) => {
+    if (firsts.has(text[at]) && begins(text.slice(at))) return true;
+    const code = isStart(text, at) ? lettersFrom(text, at) : "";
+    return code.length >= beginning && beginsCode(code);
+  };
   const startIn = (text: string) => {
-    for (let at = Math.max(0, text.length - longest); at <= text.length - beginning; at += 1) if ((firsts.has(text[at]) && begins(text.slice(at))) || (isStart(text, at) && dividedFrom(text, at, (code, end) => end === text.length && code.length >= beginning && beginsCode(code)) !== undefined)) return at;
+    for (let at = Math.max(0, text.length - longest); at <= text.length - beginning; at += 1) if (isBeginning(text, at)) return at;
     return undefined;
   };
   return (text: RedactedText): RedactedText => {

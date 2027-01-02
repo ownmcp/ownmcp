@@ -210,7 +210,7 @@ describe("a one-time code", () => {
     expect([seen.map(({ requests }) => requests.length), seen.map((one, at) => holds(one, at === 0 ? code : short))]).toEqual([[1, 1], [false, false]]);
   });
 
-  test.each([`Your verification code is ${code}.`, `${written("493", " 817")} is no code, your PIN is ${code}`, `Ihr Bestätigungscode lautet ${code}`, `Your TAN ${code}`, `The gate code ${code}`])("is masked in a sentence that names it, and nowhere else: %s", async (sentence) => {
+  test.each([`Your verification code is ${code}.`, `${written("493", " 817")} is no code, your PIN is ${code}`, `Ihr Bestätigungscode lautet ${code}`, `Your TAN ${code}`, `The gate code ${code}`, `Scan the QR code or enter ${code}`])("is masked in a sentence that names it, and nowhere else: %s", async (sentence) => {
     const { requests } = await recorded({}, [reply("a", { text: sentence }), shows("b", code)]);
     expect(requests.map((request) => holds({ requests: [request] }, code))).toEqual([false, true]);
   });
@@ -321,12 +321,51 @@ describe("a code or password that a person typed", () => {
   test.each([
     ["each digit", [...code]],
     ["each digit beside its name", [...code].flatMap((digit, at) => [`Digit ${at + 1}`, digit])],
+    ["each digit and a hyphen in the middle", [...code.slice(0, 3), "-", ...code.slice(3)]],
+    ["each digit and a bullet in the middle", [...code.slice(0, 3), "\u2022", ...code.slice(3)]],
   ])("stands in no list of a page that shows it in several elements: %s", async (_, texts) => {
     const taught = makeTaught();
     await recorded({ taught }, typing(code));
     const list = await listed(taught, ["Enter the code", ...texts, "Page", "1", "2", "3"]);
     expect(list?.filter((name) => /^\d$/u.test(name))).toEqual(["1", "2", "3"]);
     expect(list?.filter((name) => name.startsWith("[redacted:known"))).toHaveLength(code.length);
+  });
+
+  test.each([
+    ["two halves", 3],
+    ["three pairs", 2],
+  ])("is masked in a list and in a reply that hold it in %s, and a part of it alone is left", async (_, size) => {
+    const taught = makeTaught();
+    await recorded({ taught }, typing(code));
+    const parts = code.match(new RegExp(`.{${size}}`, "gu")) ?? [];
+    const { requests } = await recorded({ taught }, [reply("a", { shown: parts, other: ["x", parts.at(-1)] })]);
+    const left = (texts: ReadonlyArray<string>) => texts.map((text) => (text.startsWith("[redacted:known") ? "mask" : text));
+    const { shown, other } = JSON.parse(textOf(requests[0] ?? {})) as { readonly shown: ReadonlyArray<string>; readonly other: ReadonlyArray<string> };
+    expect([left((await listed(taught, ["Code", ...parts, "Next"])) ?? []), left(shown), other]).toEqual([["Code", ...parts.map(() => "mask"), "Next"], parts.map(() => "mask"), ["x", parts.at(-1) ?? ""]]);
+  });
+
+  test.each([" - ", " \u2013 ", "  ", ".", "\u00b7"])("is masked in one text with %p between its halves", async (between) => {
+    const taught = makeTaught();
+    await recorded({ taught }, typing(code));
+    const [shown = ""] = (await listed(taught, [`Use ${code.slice(0, 3)}${between}${code.slice(3)}, please.`])) ?? [];
+    expect(shown).toMatch(/^Use \[redacted:known[^\]]*\], please\.$/u);
+  });
+
+  test("leaves the numbers of a sentence that together have its digits", async () => {
+    const taught = makeTaught();
+    const sentence = `Seats ${code.match(/../gu)?.join(", ")} are free.`;
+    const { requests } = await recorded({ taught }, [...typing(code), reply("a", { note: sentence })]);
+    expect([textOf(requests[0] ?? {}), await listed(taught, [sentence])]).toEqual([JSON.stringify({ note: sentence }), [sentence]]);
+  });
+
+  test.each([
+    ["a counter before it", `2${code}`],
+    ["a counter after it", `${code}0`],
+    ["its repetition", `${code}${code}`],
+  ])("in one field per digit is masked alone when the fields of one row hold %s", async (_, row) => {
+    const taught = makeTaught();
+    const { requests } = await recorded({ taught }, [entering(`1#${row}`), reply("a", { value: code })]);
+    expect([textOf(requests[0] ?? {}).includes(code), ...((await listed(taught, [`Saved: ${code}`])) ?? [])]).toEqual([false, expect.stringMatching(/^Saved: \[redacted:known[^\]]*\]$/u)]);
   });
 
   test("of four digits in groups is masked where it is the whole value, and left in a sentence", async () => {
@@ -356,10 +395,15 @@ describe("the end of a stored text that was cut", () => {
     expect(await Effect.runPromise(Effect.flatMap(maskingOf(taught.late(), makeMarks("s")), (mask) => mask(entry)))).toBe(entry);
   });
 
-  test("keeps no first half of a code in groups", async () => {
+  test.each([
+    ["in groups", `${code.slice(0, 3)} ${code.slice(3, 5)}`],
+    ["before a hyphen", `${code.slice(0, 3)}-`],
+    ["before two blanks", `${code.slice(0, 3)}  `],
+    ["in a list of its digits", Array.from(code.slice(0, 5)).join('","')],
+  ])("keeps no first half of a code %s", async (_, half) => {
     const taught = makeTaught();
     await recorded({ taught }, typing(code));
-    expect(textOf(await masked(taught, `${before}${code.slice(0, 3)} ${code.slice(3, 5)}`, "cut"))).toBe(before);
+    expect(textOf(await masked(taught, `${before}${half}`, "cut"))).toBe(before);
   });
 });
 
@@ -369,32 +413,6 @@ describe("a header without a value of its own", () => {
     const sends = await recorded({ taught }, [{ ...reply("a", { ok: true }), headers: { authorization: `Bearer ${word}` } }]);
     const { requests } = await recorded({ taught }, [reply("b", { user: null, note: `${word}able ${word}` })]);
     expect([holds(sends, `Bearer ${word}`), textOf(requests[0] ?? {})]).toEqual([false, JSON.stringify({ user: null, note: `${word}able ${word}` })]);
-  });
-});
-
-describe("an event of a field that the page keeps closed", () => {
-  const input = (type: string) => ({ nodeName: "INPUT", attributes: ["class", "type", "type", type] });
-  const host = (type: string, mode = "closed") => ({ nodeName: "X-BOX", attributes: [], children: [], shadowRoots: [{ nodeName: "#document-fragment", shadowRootType: mode, children: [{ nodeName: "LABEL", children: [input(type)] }] }] });
-
-  test.each([
-    ["a tick", host("checkbox"), true],
-    ["a slider", host("range"), true],
-    ["a field of text", host("text"), false],
-    ["a password", host("password"), false],
-    ["a password in a component of its own", { nodeName: "X-BOX", shadowRoots: [{ shadowRootType: "closed", children: [host("password", "open")] }] }, false],
-    ["a tick beside a field that the page shows", { ...host("checkbox"), children: [input("password")] }, true],
-    ["a component that is gone", undefined, false],
-  ])("leaves the recording whole only when no text can stand there: %s", async (_, node, isWhole) => {
-    const taught = makeTaught();
-    const { receipt } = await Effect.runPromise(
-      Effect.gen(function* () {
-        const feed = yield* makeFeed();
-        feed.replies.set(`Runtime.evaluate ${tab.session}`, Effect.succeed({ result: node === undefined ? { type: "undefined" } : { objectId: "1" } }));
-        feed.replies.set(`DOM.describeNode ${tab.session}`, Effect.succeed({ node: node ?? {} }));
-        return yield* recordedOn(feed, { taught }, () => feed.publish([entering("?1")]));
-      }),
-    );
-    expect([receipt.closed, taught.learnt() !== undefined]).toEqual([isWhole ? "ended" : "lost", isWhole]);
   });
 });
 

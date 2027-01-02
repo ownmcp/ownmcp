@@ -383,7 +383,7 @@ jobs:
           fi
       - &test-the-recorder-against-the-fixture
         name: Test the recorder against the fixture site
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bun run e2e:recorder

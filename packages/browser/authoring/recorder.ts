@@ -8,7 +8,7 @@ import { bodyLimits, kindOf, textIn } from "./body.ts";
 import { type Candidate, candidateOf } from "./candidates.ts";
 import { makeCompared } from "./compared.ts";
 import { type Asking, makeCookies } from "./cookies.ts";
-import { answering, hearing, looksInside } from "./entered.ts";
+import { answering, hearing } from "./entered.ts";
 import { declaresBody, typeOf } from "./headers.ts";
 import { heldIn, type Hop, makeHops } from "./hops.ts";
 import { makeMarks, markerOf, type Marks } from "./marks.ts";
@@ -207,8 +207,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const followsFields = (event: Event) =>
       Effect.suspend(() => {
         if (!scope.hears(event)) return Effect.void;
-        const doubt = taught.entered.see(event);
-        if (doubt !== undefined) return FiberSet.run(work, looksInside(generation.call, doubt));
+        taught.entered.see(event);
         return event.method === "Page.frameNavigated" && event.sessionId !== undefined ? FiberSet.run(work, hearsAgain(event.sessionId)) : Effect.void;
       });
     const lane = yield* Semaphore.make(atOnce);

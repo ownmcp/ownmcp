@@ -1,5 +1,5 @@
 import { isList, type Node, NumberText, parsed, textOf } from "@ownmcp.dev/core/json-text";
-import { decodedFurther, type Decoded, type Range, searching, spellings, undivided } from "@ownmcp.dev/core/redact";
+import { decodedFurther, type Decoded, type Range, searching, spellings, undivided, withoutGaps } from "@ownmcp.dev/core/redact";
 
 export const typedMark = "[typed]";
 
@@ -94,6 +94,8 @@ const words = /[\p{L}\p{N}]+/gu;
 
 const isOne = (text: string) => /^[\p{L}\p{N}]$/u.test(text);
 
+const ofOnes = /^[\p{L}\p{N}]+$/u;
+
 const rowsIn = (group: ReadonlyArray<string>) => {
   const rows = group.reduce<ReadonlyArray<string>>((before, text) => (isOne(text.trim()) ? [...before.slice(0, -1), `${before.at(-1) ?? ""}${text.trim()}`] : [...before, ""]), [""]);
   return rows.filter((row) => row.length >= rowFrom);
@@ -107,15 +109,47 @@ interface Row {
 
 const headOf = (ones: ReadonlyArray<string | undefined>) => ones.slice(0, rowFrom).join("");
 
+const piecesFrom = (pieces: ReadonlyArray<string>, from: number, whole: string) => {
+  let [count, length] = [0, 0];
+  while (length < whole.length) {
+    const piece = pieces[from + count] ?? "";
+    if (piece === "" || !whole.startsWith(piece, length)) return 0;
+    count += 1;
+    length += piece.length;
+  }
+  return count;
+};
+
 const carrying = (rows: ReadonlyArray<Row>) => {
   const heads = Map.groupBy(
     rows.flatMap((row) => (row.isWhole ? [row] : row.ones.map((_, from) => ({ ...row, ones: row.ones.slice(from) })))).filter(({ ones }) => ones.length >= rowFrom && ones.every(isOne)),
     ({ ones }) => headOf(ones),
   );
-  return (texts: ReadonlyArray<string>): ReadonlyMap<number, string> => {
+  return (given: ReadonlyArray<string>, isJoined = true): ReadonlyMap<number, string> => {
     const found = new Map<number, string>();
     if (heads.size === 0) return found;
-    const shown = texts.map((text) => (isOne(text.trim()) ? text.trim() : undefined));
+    const [places, pieces]: [Array<number>, Array<string>] = [[], []];
+    for (const [at, text] of given.entries()) {
+      const piece = withoutGaps(text.trim());
+      if (piece === "" && text !== "") continue;
+      places.push(at);
+      pieces.push(ofOnes.test(piece) ? piece : "");
+    }
+    const marks = (at: number, value: string) => {
+      const place = places[at];
+      if (place !== undefined && !found.has(place)) found.set(place, value);
+    };
+    for (let from = 0; isJoined && from < pieces.length; from += 1) {
+      let [head, next] = ["", from];
+      while (head.length < rowFrom && (pieces[next] ?? "") !== "") {
+        head += pieces[next];
+        next += 1;
+      }
+      const wholes = (heads.get(head.slice(0, rowFrom)) ?? []).filter(({ isWhole }) => isWhole).map(({ value, ones }) => ({ value, count: piecesFrom(pieces, from, ones.join("")) }));
+      const longest = wholes.reduce((most, whole) => (whole.count > most.count ? whole : most), { value: "", count: 1 });
+      if (longest.count > 1) for (let index = 0; index < longest.count; index += 1) marks(from + index, longest.value);
+    }
+    const shown = pieces.map((piece) => (isOne(piece) ? piece : undefined));
     for (let step = 1; step <= widestStep; step += 1) {
       for (let from = 0; from + (rowFrom - 1) * step < shown.length; from += 1) {
         if (shown[from] === undefined) continue;
@@ -124,7 +158,7 @@ const carrying = (rows: ReadonlyArray<Row>) => {
         for (const { value, ones, isWhole } of heads.get(headOf(near)) ?? []) {
           const other = ones.findIndex((one, index) => shown[from + index * step] !== one);
           const length = other < 0 ? ones.length : isWhole ? 0 : other;
-          for (let index = 0; index < length; index += 1) found.set(from + index * step, isWhole ? value : (ones[index] ?? value));
+          for (let index = 0; index < length; index += 1) marks(from + index * step, isWhole ? value : (ones[index] ?? value));
         }
       }
     }
@@ -208,7 +242,7 @@ export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>, current: 
     }
     found.push(...long(text));
     const all = [...text.matchAll(words)];
-    for (const [at, value] of inFields(all.map(([word]) => word))) found.push({ start: all[at]?.index ?? 0, end: (all[at]?.index ?? 0) + (all[at]?.[0].length ?? 0), value });
+    for (const [at, value] of inFields(all.map(([word]) => word), false)) found.push({ start: all[at]?.index ?? 0, end: (all[at]?.index ?? 0) + (all[at]?.[0].length ?? 0), value });
     return found.map((range) => ({ ...original(range), mark: markOf(range.value ?? text.slice(range.start, range.end)) }));
   };
 

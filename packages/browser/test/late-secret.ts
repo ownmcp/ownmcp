@@ -29,7 +29,7 @@ const go = () => ask("/words?pin=" + secrets.code + "&password=" + encodeURIComp
     return ask("/nowhere/" + encodeURIComponent(secrets.words) + "?again=" + secrets.bearer, { "x-note": secrets.code + " " + secrets.csrf });
   });`;
 
-const six = (attributes: string, wraps: (input: string) => string, more = "") => `<h1>Morgenlatte</h1><main>${"123456".replace(/\d/gu, (digit) => wraps(`<input ${attributes.replace("$", digit)}>`))}</main>${sixSent}${more}`;
+const six = (attributes: string, wraps: (input: string) => string, before = "", after = "") => `<h1>Morgenlatte</h1>${before}<main>${"123456".replace(/\d/gu, (digit) => wraps(`<input ${attributes.replace("$", digit)}>`))}</main>${after}${sixSent}`;
 
 const sixSent = `<script>
   const start = (root, fields) => {
@@ -40,22 +40,23 @@ const sixSent = `<script>
         document.querySelector("h1").textContent = "Welcome";
       });
     };
-    root.addEventListener("input", ({ target }) => { target.value = target.value.slice(-1); fields[fields.indexOf(target) + 1]?.focus(); done(); });
+    root.addEventListener("input", ({ target }) => { if (target.value.length === fields.length) [...target.value].forEach((digit, at) => { fields[at].value = digit; }); else target.value = target.value.slice(-1); fields[fields.indexOf(target) + 1]?.focus(); done(); });
     root.addEventListener("paste", (event) => { event.preventDefault(); [...event.clipboardData.getData("text/plain")].forEach((digit, at) => { fields[at].value = digit; }); done(); });
     document.addEventListener("go", () => fields[0].focus());
   };
-  const inputs = [...document.querySelectorAll("input")];
+  const inputs = [...document.querySelectorAll("main input")];
   if (inputs.length > 0) start(document, inputs);
 </script>`;
 
-const closedFields = { tick: `<label><input type="checkbox"> I am human</label>`, slider: `<input type="range" value="0">`, card: `<form><input autocomplete="cc-number"><input autocomplete="cc-exp-month"><input autocomplete="cc-exp-year"><input autocomplete="cc-csc"></form>` };
+const closedFields = { tick: `<label><input type="checkbox"><input type="hidden" name="answer"> I am human</label>`, slider: `<input type="range" value="0">`, pasted: `<input>` };
 
 const closedPage = (name: keyof typeof closedFields) => `<h1>Morgenlatte</h1><x-box id="box" style="display:block;width:400px;height:60px"></x-box><script>
   const root = document.querySelector("#box").attachShadow({ mode: "closed", delegatesFocus: true });
   root.innerHTML = ${JSON.stringify(closedFields[name])};
   root.firstChild.style.cssText = "display:block;width:400px;height:60px";
-  window.first = root.querySelector("input");
-  root.addEventListener("input", () => fetch("/keep").then(() => document.querySelector("h1").textContent = "Welcome"));
+  const welcomes = () => fetch("/keep").then(() => document.querySelector("h1").textContent = "Welcome");
+  root.addEventListener("input", welcomes);
+  root.addEventListener("paste", (event) => { event.preventDefault(); welcomes(); });
 </script>`;
 
 const html = (body: string) => new Response(`<!doctype html><title>Morgenlatte</title>${body}`, { headers: { "content-type": "text/html", "set-cookie": `li_at=${secrets.cookie}; Path=/; HttpOnly` } });
@@ -81,6 +82,7 @@ const answers: { readonly [path: string]: () => Response } = {
   "/six/plain": () => html(six(`inputmode="numeric" aria-label="Please enter OTP character $"`, (input) => input)),
   "/six/deep": () => html(six(`maxlength="1" aria-label="Digit $"`, (input) => `<div><div>${input}</div></div>`)),
   "/six/side": () => html(six(`maxlength="1" aria-label="Digit $"`, (input) => input)),
+  "/six/counted": () => html(six(`maxlength="1" aria-label="Digit $"`, (input) => input, `<label>Guests <input value="2"></label>`, `<label>Nights <input value="3"></label>`)),
   "/six/shadow": () => html(`<h1>Morgenlatte</h1><one-time-code></one-time-code>${sixSent}<script>
     const root = document.querySelector("one-time-code").attachShadow({ mode: "open" });
     root.innerHTML = "<div>" + "<input maxlength=1>".repeat(6) + "</div>";
@@ -94,11 +96,11 @@ const answers: { readonly [path: string]: () => Response } = {
   </script>`),
   "/closed/tick": () => html(closedPage("tick")),
   "/closed/slider": () => html(closedPage("slider")),
-  "/closed/card": () => html(closedPage("card")),
+  "/closed/pasted": () => html(closedPage("pasted")),
   "/player": () => html(`<h1>Morgenlatte</h1><audio id="box" controls src="/tone" style="width:400px"></audio><script>addEventListener("input", () => document.querySelector("h1").textContent = "Welcome");</script>`),
   "/tone": () => new Response(tone, { headers: { "content-type": "audio/wav" } }),
-  "/settings": () => html(`<h1>Welcome</h1><form><label><input type="checkbox" name="save_password" value="true" checked> Keep me</label><input type="radio" name="otp_channel" value="email"><input type="submit" id="password-submit" value="Change password"></form><p>Change password every year</p>
-    <script>void fetch("/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "ada@shop.example", isNew: true }) });</script>`),
+  "/settings": () => html(`<h1>Welcome</h1><form><label><input type="checkbox" name="save_password" value="true" checked> Keep me</label><input type="radio" name="otp_channel" value="email"><input type="submit" id="password-submit" value="Change password"><input type="hidden" name="require_password" value="false"><input type="hidden" name="otp_channel" value="email">${Array.from("2026", (value) => `<input name="itemQuantity" value="${value}">`).join("")}</form><p>Change password every year</p>
+    <script>void fetch("/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "ada@shop.example", isNew: false, count: 1, year: "2026" }) });</script>`),
   "/beside": () => html(`<main><h1>Morgenlatte</h1></main><script>document.body.append(Object.assign(document.createElement("iframe"), { src: location.href.replace("127.0.0.1", "localhost").replace("beside", "sign-in") }));</script>`),
   "/pay": () => html(`<form><input name="n1"><input name="n3" autocomplete="cc-number"><input name="k2" autocomplete="cc-csc"><input name="word"></form>
     <script>addEventListener("input", () => parent.postMessage([...document.querySelectorAll("input")].map(({ value }) => value), "*"));</script>`),
@@ -287,7 +289,7 @@ describe("what a person types into a password or code field", () => {
   }, 120_000);
 
   test("and that stood in the page before the first action is known, whatever names the elements of that page have", async () => {
-    const earlier = `${["enteredBefore", "enteredSeen", "enteredClosed"].map((id) => `<p id="${id}"></p>`).join("")}<input type="password" value="${person.password}">`;
+    const earlier = `${["enteredBefore", "enteredSeen"].map((id) => `<p id="${id}"></p>`).join("")}<input type="password" value="${person.password}">`;
     const { steps } = await run(played("/welcome", () => [shown], () => Effect.void, { acts: () => Effect.void, when: "during", earlier }));
     expect(steps.at(-1)?.names).toEqual(expect.arrayContaining(["Welcome", expect.stringMatching(/^\[redacted:known.* harbor$/u)]));
     expect(JSON.stringify(steps)).not.toContain(person.password);
@@ -321,12 +323,13 @@ describe("what a person types into a password or code field", () => {
   const sentTo = (entries: ReadonlyArray<ReadonlyArray<StoredEntry>>, path: string) =>
     entries.flat().flatMap(({ kind, detail, sent: body }) => (kind === "request" && String(Reflect.get(Object(detail), "address")).endsWith(path) && body !== undefined && "text" in body ? [String(body.text)] : []));
 
-  const sixIn = (way: "typed" | "pasted"): Beside => (browser, { sessionId }) =>
+  const sixIn = (way: "typed" | "whole" | "pasted"): Beside => (browser, { sessionId }) =>
     Effect.gen(function* () {
       const runs = (expression: string) => browser.call("Runtime.evaluate", { expression, userGesture: true }, sessionId);
       yield* Effect.sleep(Duration.millis(700));
       yield* runs(`document.dispatchEvent(new Event("go"))`);
       if (way === "typed") for (const text of person.code) yield* Effect.andThen(browser.call("Input.insertText", { text }, sessionId), Effect.sleep(Duration.millis(60)));
+      else if (way === "whole") yield* browser.call("Input.insertText", { text: person.code }, sessionId);
       else yield* runs(`(() => { const clipboardData = new DataTransfer(); clipboardData.setData("text/plain", ${JSON.stringify(person.code)}); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true, composed: true })); })()`);
     });
 
@@ -335,6 +338,8 @@ describe("what a person types into a password or code field", () => {
     ["fields in two elements of their own", "/six/deep", "typed"],
     ["fields of an open component", "/six/shadow", "typed"],
     ["fields that the page fills after a paste", "/six/side", "pasted"],
+    ["fields that the page fills from the first one", "/six/plain", "whole"],
+    ["fields between two others with one digit", "/six/counted", "typed"],
   ] as const)("in %s is one code, in the request and in the list", async (_, address, way) => {
     const { steps, entries } = await run(played(address, () => [welcomed, shown], () => Effect.void, { acts: sixIn(way), when: "during" }));
     expect(sentTo(entries, "/check")).toEqual([expect.stringMatching(/^\{"word":"harbor","value":"\[redacted:known[^"]*"\}$/u)]);
@@ -358,26 +363,21 @@ describe("what a person types into a password or code field", () => {
     expect(steps.at(-1)?.names).toContain("Welcome");
   }, 120_000);
 
-  const Remote = Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ objectId: Schema.String }) }));
-  const Node = Schema.decodeUnknownEffect(Schema.Struct({ node: Schema.Struct({ backendNodeId: Schema.Number }) }));
-  const Frames = Schema.decodeUnknownEffect(Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ id: Schema.String }) }) }));
-
-  test("is meant when Chrome fills a field of a closed component, so no text stays", async () => {
+  test("is meant when a closed component takes a paste by itself, so no text stays", async () => {
     const acts: Beside = (browser, { sessionId }) =>
       Effect.gen(function* () {
         yield* Effect.sleep(Duration.millis(700));
-        const { result } = yield* Effect.flatMap(browser.call("Runtime.evaluate", { expression: "window.first" }, sessionId), Remote);
-        const { node } = yield* Effect.flatMap(browser.call("DOM.describeNode", { objectId: result.objectId }, sessionId), Node);
-        const { frameTree } = yield* Effect.flatMap(browser.call("Page.getFrameTree", {}, sessionId), Frames);
-        yield* browser.call("Autofill.trigger", { fieldId: node.backendNodeId, frameId: frameTree.frame.id, card: { number: payer.card.replaceAll(" ", ""), name: "Ada", expiryMonth: "04", expiryYear: "2031", cvc: payer.check } }, sessionId);
+        yield* browser.call("Page.bringToFront", {}, sessionId);
+        yield* browser.call("Runtime.evaluate", { expression: `(() => { const box = document.body.appendChild(document.createElement("textarea")); box.value = "${person.word}"; box.select(); document.execCommand("copy"); box.remove(); document.querySelector("#box").focus(); })()`, userGesture: true }, sessionId);
+        yield* browser.call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "v", code: "KeyV", windowsVirtualKeyCode: 86, commands: ["paste"] }, sessionId);
       });
-    const { steps } = await run(played("/closed/card", () => [welcomed, shown], () => Effect.void, { acts, when: "during" }));
+    const { steps } = await run(played("/closed/pasted", () => [welcomed, shown], () => Effect.void, { acts, when: "during" }));
     expect(steps.map(({ disposition, names }) => [disposition, names.length])).toEqual([["complete", 0], ["lost", 0], ["lost", 0]]);
   }, 120_000);
 
-  test("is not the value of a box, a choice or a button, so these stay readable", async () => {
+  test("is not the value of a box, a choice, a button, a hidden field or a quantity, so these stay readable", async () => {
     const { steps, entries } = await run(played("/settings", () => [shown], () => Effect.void));
-    expect(sentTo(entries, "/check")).toEqual([`{"email":"ada@shop.example","isNew":true}`]);
+    expect(sentTo(entries, "/check")).toEqual([`{"email":"ada@shop.example","isNew":false,"count":1,"year":"2026"}`]);
     expect(steps.at(-1)?.names).toEqual(expect.arrayContaining(["Change password", "Change password every year"]));
     expect(JSON.stringify(entries)).toContain(`{\\"isRight\\":true}`);
   }, 120_000);
