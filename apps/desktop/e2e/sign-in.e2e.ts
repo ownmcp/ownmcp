@@ -159,7 +159,7 @@ test.describe("the dialog of a sign-in", () => {
       await expect(dialog).toHaveAccessibleName("Opening LinkedIn");
       await move(page, waitingToClose);
       await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
-      expect(await calls(page)).toEqual({ starts: [{ integration: "linkedin" }], presents: [], cancels: [] });
+      expect(await calls(page)).toEqual({ starts: [{ integration: "linkedin" }], presents: [], cancels: [], replies: [] });
     });
   }
 
@@ -178,7 +178,7 @@ test.describe("the dialog of a sign-in", () => {
     await press("Sign in").focus();
     await holdEnter(page);
     await expect(dialog).toHaveAccessibleName("Opening LinkedIn");
-    expect(await calls(page)).toEqual({ starts: [{ integration: "linkedin", account: "linkedin-1" }], presents: [], cancels: [] });
+    expect(await calls(page)).toEqual({ starts: [{ integration: "linkedin", account: "linkedin-1" }], presents: [], cancels: [], replies: [] });
   });
 
   test("tries again once by a held Enter, also when each try fails at once", async ({ page }) => {
@@ -354,7 +354,7 @@ test.describe("a hidden sign-in", () => {
       await expect(step("alex-morgan")).toHaveText("Continue");
       await step("alex-morgan").click();
       await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
-      expect(await calls(page)).toEqual({ starts: [{ integration: "linkedin", account: "linkedin-1" }], presents: [], cancels: [] });
+      expect(await calls(page)).toEqual({ starts: [{ integration: "linkedin", account: "linkedin-1" }], presents: [], cancels: [], replies: [] });
     });
   }
 

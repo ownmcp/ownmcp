@@ -1,13 +1,13 @@
-import { StepCutoff, StepId } from "@ownmcp.dev/contracts/connect";
+import { StepCutoff, StepId, StepWay } from "@ownmcp.dev/contracts/connect";
 import { Effect, Redacted, Result, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 import { LackBadge, StateBadge } from "./account-state.ts";
-import { add, cancel, catchUp, change, check, codeOf, coolDown, enter, follow, hide, known as knowns, present, reading, rest, start, untilLoaded } from "./accounts.ts";
+import { add, cancel, catchUp, change, check, choose, codeOf, coolDown, enter, follow, hide, known as knowns, present, reading, rest, start, untilLoaded } from "./accounts.ts";
 import { type CodeKind, CodeWell, kindOf, Shown } from "./code.ts";
 import { connectCopy, endText, endTitle, pauseWords } from "./connect-copy.ts";
-import { canTryAgain, checkBegun, coolsUntil, dismissed, holderOf, isRunning, isStepped, Known, lackBehind, nothingKnown, offersWay, pausesUntil, phaseOf, shown, shownLack, shownSignIn, type SignIn as Held, signInOf, Target, targetOf } from "./connecting.ts";
+import { canTryAgain, checkBegun, coolsUntil, dismissed, holderOf, isRunning, isStepped, Known, lackBehind, nothingKnown, offersWay, pausesUntil, phaseOf, shown, shownLack, shownSignIn, type SignIn as Held, signInOf, Target, targetOf, wasLeft } from "./connecting.ts";
 import { CopyText } from "./copy.ts";
 import { failures, integrationCopy, lackSentence, lackWords, missingSites, newestLink, noteOf } from "./integration-copy.ts";
 import { asksInSteps, isLoading, type Lack, lackOf, listedSites, listState, onlySite, siteIn } from "./integration-state.ts";
@@ -43,6 +43,8 @@ export const CheckIntegrations = Command.make("ownmcp/CheckIntegrations", {}, ()
 export const CopyNewestLink = CopyText.make({ text: newestLink });
 
 const CancelSignIn = Command.make("ownmcp/CancelSignIn", { args: aimed }, ({ target }) => cancel(target));
+
+const ChooseWay = Command.make("ownmcp/ChooseWay", { args: { attempt: Schema.String, step: StepId, way: StepId } }, ({ attempt, step, way }) => choose(attempt, step, way));
 
 const ShowWindow = Command.make("ownmcp/ShowWindow", { args: { attempt: Schema.String } }, ({ attempt }) => present(attempt));
 
@@ -105,7 +107,7 @@ const IgnoreRepeatedPress = Mount.make("ownmcp/IgnoreRepeatedPress", {}, (elemen
   }),
 );
 
-const Code = Schema.Struct({ attempt: Schema.String, step: StepId, action: Schema.String, cutoff: Schema.toType(StepCutoff), shown: Schema.NullOr(Schema.Redacted(Schema.toType(Shown))) });
+const Code = Schema.Struct({ attempt: Schema.String, step: StepId, action: Schema.String, ways: Schema.Array(StepWay), cutoff: Schema.toType(StepCutoff), shown: Schema.NullOr(Schema.Redacted(Schema.toType(Shown))) });
 
 type Code = typeof Code.Type;
 
@@ -119,6 +121,7 @@ const Message = UiSchema.TaggedEnum({
   ClickedStart: aimed,
   ClickedCancel: aimed,
   ClickedShow: { attempt: Schema.String },
+  ClickedWay: { attempt: Schema.String, step: StepId, way: StepId },
   ClickedCheck: {},
   ClickedCopy: {},
   Copied: { done: Schema.Boolean },
@@ -190,7 +193,7 @@ const codeWanted = (known: Known) => {
       Stream.flatMap(Stream.fromEffect(codeOf(attempt, id)), (read) => {
         if (Result.isFailure(read) && read.failure._tag === "InputInvalid") return Stream.empty;
         const shown = Result.isSuccess(read) ? Redacted.make(Redacted.value(read.success).code) : null;
-        return Stream.succeed(Message.Coded({ code: { attempt, step: id, action: step.place.action, cutoff, shown } }));
+        return Stream.succeed(Message.Coded({ code: { attempt, step: id, action: step.place.action, ways: step.ways ?? [], cutoff, shown } }));
       }),
     ),
   ];
@@ -220,6 +223,7 @@ export const SignInNoDeps = Html.component({
       ClickedStart: ({ target }) => $.evolve({}).run(StartSignIn.make({ target, opener: null }).pipe(Command.asNoop)),
       ClickedCancel: ({ target }) => $.evolve({}).run(CancelSignIn.make({ target }).pipe(Command.asNoop)),
       ClickedShow: ({ attempt }) => $.evolve({}).run(ShowWindow.make({ attempt }).pipe(Command.asNoop)),
+      ClickedWay: (choice) => $.evolve({}).run(ChooseWay.make(choice).pipe(Command.asNoop)),
       ClickedCheck: () => $.evolve({ copied: null }).run(CheckIntegrations.make({}).pipe(Command.asNoop)),
       ClickedCopy: () => $.evolve({ copied: null }).run(CopyNewestLink.pipe(Command.map((done) => Message.Copied({ done })))),
       Copied: ({ done }) => $.evolve({ copied: done }),
@@ -368,7 +372,17 @@ export const SignInNoDeps = Html.component({
       const { site, label } = named;
       const { step } = held;
       const withAccount = (text: string) => (label === null ? text : `${text} ${connectCopy.ofAccount(label)}`);
-      const buttons = steady(leave(dialog, connectCopy.cancel));
+      const isLeft = wasLeft(held, step);
+      const isOpening = step._tag === "Starting" || step._tag === "Opening";
+      const offer = step._tag === "Stepping" || isLeft ? step.step : undefined;
+      const otherWays = (offer?.ways ?? (isOpening ? code?.ways : undefined) ?? []).map(({ id, label }) =>
+        Button(h, {
+          ...quiet,
+          props: { disabled: waiting || step._tag !== "Stepping", focusableWhenDisabled: true },
+          onPress: offer === undefined || held.attempt === null ? undefined : Message.ClickedWay({ attempt: held.attempt, step: offer.id, way: id }),
+        }).key(id).children(label),
+      );
+      const buttons = DialogFooter(h, { apart: true }).key("footer").children(leave(dialog, connectCopy.cancel), ...otherWays);
       const isCurrent = code !== null && code.attempt === held.attempt && step._tag === "Stepping" && step.step.id === code.step;
       if (isCurrent && code.shown === null) return framed(dialog, named, { title: connectCopy.unshownTitle, text: connectCopy.unshownText }, buttons);
       if (step._tag === "Stepping" && step.step.kind !== "display") return framed(dialog, named, { title: connectCopy.connectTitle(site), text: withAccount(step.step.place.action) }, buttons);
@@ -376,6 +390,7 @@ export const SignInNoDeps = Html.component({
       const time = isCurrent && kind === "text" ? connectCopy.worksUntil(timeOf(code.cutoff.at)) : null;
       const note = time === null || codeCopied === null ? time : `${codeCopied ? connectCopy.codeCopied : connectCopy.codeUncopied} ${time}`;
       const words = (): Words => {
+        if (isLeft) return { title: connectCopy.connectTitle(site), text: connectCopy.contactText(site) };
         if (step._tag === "Checking") return { title: step.step === undefined ? connectCopy.savingTitle : connectCopy.checkingTitle, text: connectCopy.checkingText };
         if (code === null || code.shown === null) return { title: connectCopy.connectTitle(site), text: step._tag === "Stepping" ? withAccount(step.step.place.action) : connectCopy.contactText(site) };
         return { title: codeTitles[kind](site), text: withAccount(step._tag === "Stepping" ? step.step.place.action : code.action) };

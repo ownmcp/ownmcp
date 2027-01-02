@@ -261,6 +261,83 @@ test("a code that was used leaves the dialog, which says what OwnMCP does and cl
   await expect(dialog).toHaveCount(0);
 });
 
+test.describe("another way to sign in", () => {
+  const offers = (shown: ReturnType<typeof shows>, id: string, label: string) => ({ ...shown, step: { ...shown.step, ways: [{ id, label }] } }) as const;
+  const scans = (id: string) => offers(shows(id), "number", "Use a phone number instead");
+  const types = offers(shows("typed", typeText), "code", "Scan a code instead");
+
+  const shown = async (page: Page) => {
+    const view = await linking(page);
+    await move(page, scans("two"));
+    await expect.poll(() => scanned(page)).toBe(contents.two);
+    return { ...view, number: view.press("Use a phone number instead"), back: view.press("Scan a code instead") };
+  };
+
+  test("takes the place of the code, and the way back too", async ({ page }) => {
+    const { dialog, code, number, back } = await shown(page);
+    await settle(page);
+    const place = await dialog.boundingBox();
+    await number.click();
+    await expect(code).toHaveCount(0);
+    await expect(number).toBeDisabled();
+    await expect(dialog).toHaveAccessibleName("Connect WhatsApp");
+    await expect(dialog).toHaveAccessibleDescription("OwnMCP contacts WhatsApp. This can take a few seconds.");
+    await move(page, types);
+    await expect(dialog).toHaveAccessibleName("Enter this code in WhatsApp");
+    await expect(number).toHaveCount(0);
+    await back.click();
+    await expect(back).toBeDisabled();
+    await move(page, scans("three"));
+    await expect.poll(() => scanned(page)).toBe(contents.three);
+    await settle(page);
+    expect(await dialog.boundingBox()).toEqual(place);
+    expect(await calls(page)).toMatchObject({ starts: [{ integration: "whatsapp" }], replies: [{ step: "two", way: "number" }, { step: "typed", way: "code" }] });
+  });
+
+  test("leaves no device on the phone when the person cancels after the choice", async ({ page }) => {
+    const { dialog, number, press } = await shown(page);
+    await number.click();
+    await expect(number).toBeDisabled();
+    await press("Cancel").click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(async () => (await calls(page)).cancels).toHaveLength(1);
+    await expect(page.getByText(hint)).toHaveCount(0);
+  });
+
+  test("can be chosen again after a choice that failed, and the code still counts", async ({ page }) => {
+    const { code, number, press, row } = await shown(page);
+    await set(page, { replyRefusal: { _tag: "NetworkUnavailable" } });
+    await number.click();
+    await expect.poll(async () => (await calls(page)).replies).toHaveLength(1);
+    await expect(number).toBeEnabled();
+    await expect(code).toBeVisible();
+    await move(page, { state: "checking", step: scans("two").step });
+    await expect(code).toHaveCount(0);
+    await press("Cancel").click();
+    await expect(row("WhatsApp")).toContainText(hint);
+  });
+
+  test("ends with its time, and no new sign-in starts with a code to scan", async ({ page }) => {
+    const { dialog, number } = await shown(page);
+    await number.click();
+    await move(page, types);
+    await expect(dialog).toHaveAccessibleName("Enter this code in WhatsApp");
+    await move(page, { state: "expired", source: "provider" });
+    await expect(dialog).toHaveAccessibleName("Sign-in to WhatsApp did not finish");
+    expect((await calls(page)).starts).toHaveLength(1);
+  });
+
+  test("keeps its button while a new code is on its way", async ({ page }) => {
+    const { code, number } = await shown(page);
+    await move(page, { state: "expired", source: "provider" });
+    await begun(page, 2);
+    await expect(code).toHaveCount(0);
+    await expect(number).toBeDisabled();
+    await move(page, scans("three"));
+    await expect(number).toBeEnabled();
+  });
+});
+
 test("a code that the engine keeps back has a way out", async ({ page }) => {
   const { first, dialog } = await open(page);
   await set(page, { codes: { one: { refused: { _tag: "GrantDenied" } } } });

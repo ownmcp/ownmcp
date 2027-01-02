@@ -32,7 +32,7 @@ type SignInAnswer = typeof AccountConnectState.Encoded extends infer S ? (S exte
 
 type SignInMove = SignInAnswer | Refused;
 
-type SignInCalls = { readonly starts: SignInTarget[]; readonly presents: string[]; readonly cancels: string[] };
+type SignInCalls = { readonly starts: SignInTarget[]; readonly presents: string[]; readonly cancels: string[]; readonly replies: { readonly step: unknown; readonly way?: unknown; readonly values?: unknown }[] };
 
 type Offering = { readonly auth?: "browserSession" | "anonymous" | "steps"; readonly label: string; readonly logo: string; readonly actions: readonly Offered[] };
 
@@ -139,6 +139,7 @@ export type MockedShell = {
   savingSignIn: boolean;
   followsWithin: number;
   readonly signIns: SignInCalls;
+  replyRefusal: CatalogError | null;
   readonly order: string[];
   readonly signInStartsElsewhere: (target: SignInTarget) => string;
   readonly moveSignIn: (move: SignInMove, attempt?: string) => void;
@@ -495,6 +496,17 @@ const shownCode = (payload: unknown): unknown => {
   return code ?? { refused: { _tag: "InputInvalid", details: [{ origin: "core", text: "This step is no longer open." }], paths: [] } };
 };
 
+const stepReply = (payload: unknown): unknown => {
+  const { replyRefusal, signIns } = window.ownmcpShell;
+  const [attempt, step, way, values] = ["attempt", "step", "way", "values"].map((key): unknown => channelOf(payload, key));
+  signIns.replies.push({ step, ...(way === undefined ? { values } : { way }) });
+  const held = mockedSignIns.find((one) => one.attempt === attempt);
+  if (held === undefined) return { refused: { _tag: "ReceiptUnavailable" } };
+  if (replyRefusal !== null) return { refused: replyRefusal };
+  if ("state" in held.state && held.state.state === "step" && held.state.step.id === step) settleSignIn(held, { state: "checking", step: held.state.step });
+  return signInAnswer(held);
+};
+
 const connecting = (payload: unknown): unknown => {
   const { access, signInRefusal, signIns, savingSignIn } = window.ownmcpShell;
   const [form, attempt, known, integration, account] = ["form", "attempt", "state", "integration", "account"].map((key): unknown => channelOf(payload, key));
@@ -641,6 +653,8 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return connecting(payload);
     case "step show":
       return shownCode(payload);
+    case "step value":
+      return stepReply(payload);
     case "integration list":
       return {
         integrations: Object.entries(access.integrations)
@@ -863,7 +877,8 @@ window.ownmcpShell = {
   codes: {},
   savingSignIn: false,
   followsWithin: 1_000,
-  signIns: { starts: [], presents: [], cancels: [] },
+  signIns: { starts: [], presents: [], cancels: [], replies: [] },
+  replyRefusal: null,
   order: [],
   signInStartsElsewhere: (target) => startSignIn(target).attempt,
   moveSignIn: (move, attempt) => {

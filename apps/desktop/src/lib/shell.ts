@@ -105,3 +105,11 @@ export const shownCode = (attempt: string, step: StepId) =>
       return isShownCode(shown) ? shown : yield* Effect.fail(unopened);
     }),
   );
+
+export const chooseWay = (attempt: string, step: StepId, way: StepId) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const call = yield* connectCaller(steps)(yield* Effect.mapError(openedSocket, () => unopened), face);
+      yield* call("step value", { attempt, step, way });
+    }),
+  );

@@ -4,9 +4,9 @@ import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { Clock, Effect, Option, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
 import { rereads, waitingText } from "$lib/current.ts";
-import { allowEngineFront, engine, enginePhases, openedEngine, shownCode } from "$lib/shell.ts";
+import { allowEngineFront, chooseWay, engine, enginePhases, openedEngine, shownCode } from "$lib/shell.ts";
 import { listAccountsAndSignIns } from "./access/contract.ts";
-import { adding, answered, asked, begun, cancelling, checkEnded, cooled, coolsUntil, type FollowEnd, followed, hidden, isStepped, type Known, knownState, lacksIntegration, type Listed, noted, nothingKnown, onlyOffer, opensAtOnce, phaseOf, read, refused, rested, shownLack, shownSignIn, signInOf, type Started, startedBetween, type Target, told, tried, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
+import { adding, answered, asked, begun, cancelling, checkEnded, chosen, cooled, coolsUntil, type FollowEnd, followed, hidden, isStepped, type Known, knownState, lacksIntegration, type Listed, noted, nothingKnown, onlyOffer, opensAtOnce, phaseOf, read, refused, rested, shownLack, shownSignIn, signInOf, type Started, startedBetween, type Target, told, tried, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
 import { forgetEnded } from "./deletion-run.ts";
 import { isLoading } from "./integration-state.ts";
 import { takingTurn } from "./pages/reads.ts";
@@ -269,6 +269,13 @@ const codeTries = 3;
 
 export const codeOf = (attempt: string, step: StepId) =>
   shownCode(attempt, step).pipe(Effect.retry({ times: codeTries - 1, schedule: Schedule.spaced(firstPause), while: ({ _tag }) => _tag === "OutcomeUnknown" || _tag === "EngineStopped" }), Effect.result);
+
+export const choose = (attempt: string, step: StepId, way: StepId) =>
+  Effect.gen(function* () {
+    yield* change((held) => chosen(held, attempt, step));
+    const reply = yield* Effect.result(chooseWay(attempt, step, way));
+    if (Result.isFailure(reply) && reply.failure._tag !== "OutcomeUnknown") yield* change((held) => chosen(held, attempt, null));
+  });
 
 const presenting = Semaphore.makeUnsafe(1);
 
