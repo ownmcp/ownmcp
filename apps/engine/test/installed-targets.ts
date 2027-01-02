@@ -228,17 +228,32 @@ export const targets: Partial<Record<NodeJS.Platform, (bundle: string) => Promis
 
 export type Shell = { readonly lines: readonly string[]; readonly stop: () => Promise<void> };
 
-const webviewsOf = (shell: string) => run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*--webview-exe-name=${path.basename(shell)} *' } | ForEach-Object { $_.ProcessId }) -join ' '`], { timeoutMs: long });
+const webviewsOf = (shell: string) => {
+  const query = `
+    $ErrorActionPreference = 'Stop'
+    foreach ($view in Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'") {
+      if ($view.CommandLine -notlike '*--webview-exe-name=${path.basename(shell)} *') { continue }
+      $type = if ($view.CommandLine -match '--type=([a-z-]+)') { $Matches[1] } else { 'browser' }
+      $parent = Get-CimInstance Win32_Process -Filter "ProcessId = $($view.ParentProcessId)" | Where-Object { $_.CreationDate -le $view.CreationDate }
+      $state = if ($parent) { 'running' } else { 'ended' }
+      "$type $($view.ProcessId) of $state parent $($view.ParentProcessId) since $($view.CreationDate.ToUniversalTime().ToString('HH:mm:ss.fff'))"
+    }
+  `;
+  return run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query], { timeoutMs: long });
+};
 
 export const launch = async (target: Target): Promise<Shell> => {
   if (process.platform === "win32") {
+    let last = "no answer";
     await until(
       async () => {
-        const left = await webviewsOf(target.shell);
-        return left.exitCode === 0 && left.stdout.trim() === "";
+        const { exitCode, stdout, stderr } = await webviewsOf(target.shell);
+        const left = stdout.trim().split(/\r?\n/).filter((line) => line !== "");
+        last = exitCode === 0 ? `still there: ${left.join(", ")}` : `the query failed: exit ${exitCode}, ${stderr.trim()}`;
+        return exitCode === 0 && left.length === 0;
       },
       60_000,
-      "The end of the WebView2 processes of the app before",
+      () => `The end of the WebView2 processes of the app before (${last})`,
     );
   }
   const child = Bun.spawn([target.shell], { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
