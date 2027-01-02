@@ -20,7 +20,7 @@ export const macosPackages: Watched = {
 
 export const macosTests: Watched = {
   workflow: "platform.yml",
-  jobs: ["platform / platform macos-latest"],
+  jobs: ["platform / platform macos-latest", "platform / recorder macos-latest"],
   title: "macOS tests on main",
   what: "macOS tests",
   whenRed: "Hold every PR except the fix.",

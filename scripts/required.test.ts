@@ -11,7 +11,7 @@ const passing = succeeded(expected);
 
 describe("the verdict of ci", () => {
   test("passes when every expected job succeeded", () => {
-    expect(verdict(ci, passing)).toEqual({ state: "success", summary: "The 10 jobs of .github/workflows/ci.yml succeeded." });
+    expect(verdict(ci, passing)).toEqual({ state: "success", summary: "The 13 jobs of .github/workflows/ci.yml succeeded." });
   });
 
   test.each([
@@ -39,7 +39,7 @@ describe("the verdict of ci", () => {
     ["one Linux job beside the check, browser and desktop jobs", [...passing, { name: "platform ubuntu-latest", conclusion: "success" }], "holds the job platform ubuntu-latest, which the verdict does not expect."],
     ["one Windows job in place of the check and browser jobs", succeeded(oneWindowsJob), "check windows-latest did not run. browser windows-latest did not run."],
     ["one Windows job beside the check and browser jobs", [...passing, { name: "windows-latest", conclusion: "success" }], "holds the job windows-latest, which the verdict does not expect."],
-    ["the split check and desktop jobs", succeeded(split), "check ubuntu-latest did not run. browser ubuntu-latest did not run. platform macos-latest did not run."],
+    ["the split check and desktop jobs", succeeded(split), "check ubuntu-latest did not run. browser ubuntu-latest did not run. recorder ubuntu-latest did not run. platform macos-latest did not run."],
     ["a split desktop job beside the platform jobs", [...passing, { name: "desktop macos-latest", conclusion: "success" }], "holds the job desktop macos-latest, which the verdict does not expect."],
     ["a split check job in place of a platform job", succeeded(expected.map((name) => (name === "platform macos-latest" ? "macos-latest" : name))), "platform macos-latest did not run."],
   ])("fails %s", (_, jobs, message) => {
@@ -74,9 +74,10 @@ const jobsPage = (id: number, jobs: readonly Annotated[]) => ({ total_count: job
 const reviewed: readonly Job[] = [{ name: "dependency review", conclusion: "success" }];
 
 const conclude = (jobs: readonly Job[], name: string, conclusion: string) => jobs.map((job) => (job.name === name ? { ...job, conclusion } : job));
-const leftToTrain = conclude(passing, "platform macos-latest", "skipped");
+const recorder = ["recorder ubuntu-latest", "recorder macos-latest", "recorder windows-latest"];
+const leftToTrain = conclude(conclude(passing, "platform macos-latest", "skipped"), "recorder macos-latest", "skipped");
 const inPlatform = "platform / platform macos-latest";
-const ranApart = [...succeeded(platform.jobs), ...expected.filter((name) => name !== "platform macos-latest").map((name) => ({ name: `platform / ${name}`, conclusion: "skipped" }))];
+const ranApart = [...succeeded(platform.jobs), ...expected.filter((name) => !platform.jobs.includes(`platform / ${name}`)).map((name) => ({ name: `platform / ${name}`, conclusion: "skipped" }))];
 const testedBefore: readonly Job[] = [{ name: "tested tree", conclusion: "success" }, { name: "platform", conclusion: "skipped" }];
 
 const sessionsJob = ["desktop_sessions", "desktop sessions ubuntu-24.04"] as const;
@@ -94,9 +95,10 @@ const jobsBefore = [
 const workflowWith = (jobs: readonly (readonly [string, string])[]) =>
   `name: ci\n\non:\n  pull_request:\n  push:\n    branches: [main]\n\njobs:\n${jobs.map(([key, name]) => `  ${key}:\n    name: ${name}\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n`).join("")}`;
 const ciBefore = workflowWith(jobsBefore);
-const ciNow = workflowWith([...jobsBefore, sessionsJob]);
+const ciWithoutRecorder = workflowWith([...jobsBefore, sessionsJob]);
+const ciNow = workflowWith([...jobsBefore, sessionsJob, ["recorder_linux", "recorder ubuntu-latest"], ["recorder_windows", "recorder windows-latest"], ["recorder_macos", "recorder macos-latest"]]);
 const ciSplit = workflowWith(split.map((name, index) => [`job_${index}`, name]));
-const passingBefore = passing.filter((job) => job.name !== sessionsJob[1]);
+const passingBefore = passing.filter(({ name }) => name !== sessionsJob[1] && !recorder.includes(name));
 
 const annotation = (level: string, message: string) => ({ path: ".github", blob_href: `https://github.com/ownmcp/ownmcp/blob/${head}/.github`, start_line: 1, start_column: null, end_line: 1, end_column: null, annotation_level: level, title: "", message, raw_details: "" });
 const takenOver = annotation("failure", "Canceling since a higher priority waiting request for ci-245 exists");
@@ -222,7 +224,7 @@ describe("the status required on the head commit", () => {
   test("passes a push to main on ci alone", async () => {
     const { posted, run } = github([{ id: 6, status: "completed", event: "push" }], { 6: passing }, [], ciNow);
     await run();
-    expect(posted).toEqual([status("success", "The 10 jobs of .github/workflows/ci.yml succeeded.", 6)]);
+    expect(posted).toEqual([status("success", "The 13 jobs of .github/workflows/ci.yml succeeded.", 6)]);
   });
 
   test("keeps a pull request head pending until dependency review runs on it", async () => {
@@ -295,7 +297,7 @@ describe("the status required on the head commit", () => {
   });
 
   test("fails a main commit whose run lacks a job of its own ci.yml", async () => {
-    const { posted, run } = github([{ id: 12, status: "completed", event: "push" }], { 12: passingBefore }, [], ciNow);
+    const { posted, run } = github([{ id: 12, status: "completed", event: "push" }], { 12: passingBefore }, [], ciWithoutRecorder);
     await run();
     expect(posted).toEqual([status("failure", "desktop sessions ubuntu-24.04 did not run.", 12)]);
   });
@@ -305,16 +307,18 @@ describe("the status required on the head commit", () => {
     ["a push to another branch", { event: "push", branch: "feature" }],
     ["a push from another repository", { event: "push", repository: "fork/ownmcp" }],
   ])("judges %s by the jobs main expects", async (_, run13) => {
-    const { posted, run } = github([{ id: 13, status: "completed", ...run13 }], { 13: passingBefore });
+    const { posted, run } = github([{ id: 13, status: "completed", ...run13 }], { 13: passing.filter(({ name }) => name !== sessionsJob[1]) });
     await run();
     expect(posted).toEqual([status("failure", "desktop sessions ubuntu-24.04 did not run.", 13)]);
   });
 
   test.each<[string, readonly Job[], string, string]>([
-    ["passes a main commit after macOS passed in its own workflow", ranApart, "success", "The 10 jobs of .github/workflows/ci.yml succeeded."],
-    ["passes a main commit whose tree a train had tested", testedBefore, "success", "The 10 jobs of .github/workflows/ci.yml succeeded."],
+    ["passes a main commit after macOS passed in its own workflow", ranApart, "success", "The 13 jobs of .github/workflows/ci.yml succeeded."],
+    ["passes a main commit whose tree a train had tested", testedBefore, "success", "The 13 jobs of .github/workflows/ci.yml succeeded."],
     ["fails a main commit with a red Mac in its own workflow", conclude(ranApart, inPlatform, "failure"), "failure", `${inPlatform} ended with failure.`],
-    ["fails a main commit whose macOS workflow was cancelled", conclude(testedBefore, "platform", "cancelled"), "failure", `${inPlatform} did not run. .github/workflows/platform.yml holds the job platform, which the verdict does not expect.`],
+    ["fails a main commit whose macOS workflow was cancelled", conclude(testedBefore, "platform", "cancelled"), "failure", `${inPlatform} did not run. platform / recorder macos-latest did not run. .github/workflows/platform.yml holds the job ...`],
+    ["fails a main commit whose recorder on macOS is red", conclude(ranApart, "platform / recorder macos-latest", "failure"), "failure", "platform / recorder macos-latest ended with failure."],
+    ["fails a main commit whose recorder on macOS is missing", ranApart.filter(({ name }) => name !== "platform / recorder macos-latest"), "failure", "platform / recorder macos-latest did not run."],
     ["fails a main commit whose question for a tested tree is red", conclude(testedBefore, "tested tree", "failure"), "failure", "tested tree ended with failure."],
   ])("%s", async (_, jobs, state, summary) => {
     const { posted, run } = github([{ id: 18, status: "completed", event: "push" }], { 18: leftToTrain, 19: jobs }, [], ciNow, "ahead", [{ id: 19, status: "completed", event: "push" }]);
@@ -322,17 +326,11 @@ describe("the status required on the head commit", () => {
     expect(posted).toMatchObject([{ body: { state, description: summary } }]);
   });
 
-  const ciWithRecorder = workflowWith([...jobsBefore, sessionsJob, ["recorder_linux", "recorder ubuntu-latest"], ["recorder_windows", "recorder windows-latest"], ["recorder_macos", "recorder macos-latest"]]);
-  test.each<[string, readonly Job[], string]>([
-    ["passes a main commit whose recorder passed on macOS", [...ranApart, { name: "platform / recorder macos-latest", conclusion: "success" }], "success"],
-    ["passes a main commit with a recorder whose tree a train had tested", testedBefore, "success"],
-    ["fails a main commit whose recorder on macOS is red", [...ranApart, { name: "platform / recorder macos-latest", conclusion: "failure" }], "failure"],
-    ["fails a main commit whose recorder on macOS is missing", ranApart, "failure"],
-  ])("%s", async (_, jobs, state) => {
-    const pushed = [...leftToTrain, ...succeeded(["recorder ubuntu-latest", "recorder windows-latest"]), { name: "recorder macos-latest", conclusion: "skipped" }];
-    const { posted, run } = github([{ id: 18, status: "completed", event: "push" }], { 18: pushed, 19: jobs }, [], ciWithRecorder, "ahead", [{ id: 19, status: "completed", event: "push" }]);
+  test("asks an older main commit for no recorder after main adds one", async () => {
+    const before = (jobs: readonly Job[]) => jobs.filter(({ name }) => !name.includes("recorder"));
+    const { posted, run } = github([{ id: 18, status: "completed", event: "push" }], { 18: before(leftToTrain), 19: before(ranApart) }, [], ciWithoutRecorder, "ahead", [{ id: 19, status: "completed", event: "push" }]);
     await run();
-    expect(posted).toMatchObject([{ body: { state } }]);
+    expect(posted).toEqual([status("success", "The 10 jobs of .github/workflows/ci.yml succeeded.", 18)]);
   });
 
   test("judges a main commit by its push while the nightly run of the same commit runs", async () => {
@@ -357,7 +355,7 @@ describe("the status required on the head commit", () => {
   });
 
   test.each(["behind", "diverged"])("judges a push named main by the jobs main expects when main is %s", async (onMain) => {
-    const { posted, run } = github([{ id: 16, status: "completed", event: "push" }], { 16: passingBefore }, [], ciBefore, onMain);
+    const { posted, run } = github([{ id: 16, status: "completed", event: "push" }], { 16: passing.filter(({ name }) => name !== sessionsJob[1]) }, [], ciBefore, onMain);
     await run();
     expect(posted).toEqual([status("failure", "desktop sessions ubuntu-24.04 did not run.", 16)]);
   });
@@ -524,26 +522,23 @@ describe("the status required on a head that leaves macOS to a train", () => {
     expect(await evaluate({ [member]: waiting, [train]: tested(changes) }, [openTrain], { [train]: [member] })).toEqual({ state: state as "failure", summary });
   });
 
-  const recorder = ["recorder ubuntu-latest", "recorder windows-latest", "recorder macos-latest"];
   const macRecorder = "platform / recorder macos-latest";
-  const withRecorder = conclude([...leftToTrain, ...succeeded(recorder)], "recorder macos-latest", "skipped");
-  const onMac = [...ranApart, ...succeeded([macRecorder]), { name: "platform 2 / recorder macos-latest", conclusion: "skipped" }];
-  const onTrain = (jobs: readonly Job[], apart: readonly Job[] = onMac) => evaluate({ [member]: waiting, [train]: tested({ ci: { branch: "train/1", jobs }, platform: { branch: "train/1", jobs: apart } }) }, [openTrain], { [train]: [member] });
+  const onMac = [...ranApart, { name: "platform 2 / recorder macos-latest", conclusion: "skipped" }];
+  const onTrain = (jobs: readonly Job[], apart: readonly Job[]) => evaluate({ [member]: waiting, [train]: tested({ ci: { branch: "train/1", jobs }, platform: { branch: "train/1", jobs: apart } }) }, [openTrain], { [train]: [member] });
 
-  test("passes a train with the three recorder jobs", async () => {
-    expect((await onTrain(withRecorder)).state).toBe("success");
+  test("passes a train whose recorder ran on each system", async () => {
+    expect((await onTrain(leftToTrain, onMac)).state).toBe("success");
   });
 
   type Red = [name: string, jobs: readonly Job[], apart: readonly Job[], problem: string];
   test.each<Red>([
-    ...recorder.map((name): Red => [`without ${name}`, withRecorder.filter((job) => job.name !== name), onMac, `${name} did not run.`]),
-    ...recorder.map((name): Red => [`with ${name} alone`, withRecorder.filter((job) => job.name === name || !recorder.includes(job.name)), onMac, recorder.filter((other) => other !== name).map((other) => `${other} did not run.`).join(" ")]),
-    ...recorder.slice(0, 2).flatMap((name) => ["skipped", "failure", "cancelled"].map((conclusion): Red => [`whose ${name} ended with ${conclusion}`, conclude(withRecorder, name, conclusion), onMac, `${name} ended with ${conclusion}.`])),
-    ...["skipped", "failure", "cancelled"].map((conclusion): Red => [`whose recorder on macOS ended with ${conclusion}`, withRecorder, conclude(onMac, macRecorder, conclusion), `${macRecorder} ended with ${conclusion}.`]),
-    ["whose recorder on macOS is missing", withRecorder, ranApart, `${macRecorder} did not run.`],
-    ["with a fourth recorder job", [...withRecorder, { name: "recorder windows-11-arm", conclusion: "success" }], onMac, ".github/workflows/ci.yml holds the job recorder windows-11-arm, which the verdict does not expect."],
-    ["with an unknown recorder job alone", [...leftToTrain, { name: "recorder windows-11-arm", conclusion: "success" }], ranApart, ".github/workflows/ci.yml holds the job recorder windows-11-arm, which the verdict does not expect."],
-    ["with a recorder on macOS alone", leftToTrain, onMac, `.github/workflows/platform.yml holds the job ${macRecorder}, which the verdict does not expect.`],
+    ...recorder.map((name): Red => [`without ${name}`, leftToTrain.filter((job) => job.name !== name), onMac, `${name} did not run.`]),
+    ...recorder.map((name): Red => [`with ${name} alone`, leftToTrain.filter((job) => job.name === name || !recorder.includes(job.name)), onMac, recorder.filter((other) => other !== name).map((other) => `${other} did not run.`).join(" ")]),
+    ["without a recorder", leftToTrain.filter(({ name }) => !recorder.includes(name)), onMac, recorder.map((name) => `${name} did not run.`).join(" ")],
+    ...recorder.filter((name) => !name.includes("macos")).flatMap((name) => ["skipped", "failure", "cancelled"].map((conclusion): Red => [`whose ${name} ended with ${conclusion}`, conclude(leftToTrain, name, conclusion), onMac, `${name} ended with ${conclusion}.`])),
+    ...["skipped", "failure", "cancelled"].map((conclusion): Red => [`whose recorder on macOS ended with ${conclusion}`, leftToTrain, conclude(onMac, macRecorder, conclusion), `${macRecorder} ended with ${conclusion}.`]),
+    ["whose recorder on macOS is missing", leftToTrain, onMac.filter(({ name }) => name !== macRecorder), `${macRecorder} did not run.`],
+    ["with a fourth recorder job", [...leftToTrain, { name: "recorder windows-11-arm", conclusion: "success" }], onMac, ".github/workflows/ci.yml holds the job recorder windows-11-arm, which the verdict does not expect."],
   ])("fails a train %s", async (_, jobs, apart, problem) => {
     expect(await onTrain(jobs, apart)).toEqual({ state: "failure", summary: `Train #440: ${problem}` });
   });
@@ -610,7 +605,7 @@ describe("the status required on a head that leaves macOS to a train", () => {
     ["is red", apart(conclude(ranApart, inPlatform, "failure")), "failure", `${inPlatform} ended with failure.`],
     ["got no runner", apart(conclude(ranApart, inPlatform, "cancelled")), "failure", `${inPlatform} ended with cancelled.`],
     ["was skipped", apart(conclude(ranApart, inPlatform, "skipped")), "failure", `${inPlatform} ended with skipped.`],
-    ["was left out as on main", apart(testedBefore), "failure", `${inPlatform} did not run. .github/workflows/platform.yml holds the job platform, which the verdict does not expect.`],
+    ["was left out as on main", apart(testedBefore), "failure", `${inPlatform} did not run. platform / recorder macos-latest did not run. .github/workflows/platform.yml holds the job platform, which the verdict does not expect.`],
     ["ran beside a red comparison of the tree", apart(conclude(ranApart, "tested tree", "failure")), "failure", "tested tree ended with failure."],
     ["ran beside a job that it should skip", apart(conclude(ranApart, "platform / workflow lint", "success")), "failure", ".github/workflows/platform.yml holds the job platform / workflow lint, which the verdict does not expect."],
     ["still runs", apart(ranApart, { status: "in_progress" }), "pending", ".github/workflows/platform.yml run 8 is in_progress."],
