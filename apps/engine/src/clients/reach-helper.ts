@@ -4,20 +4,22 @@ import { proof, ready } from "./reach-mode.ts";
 
 const decodePath = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String));
 
-const touch = (file: string) =>
+const answers = ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP", "EISDIR", ...(process.platform === "win32" ? ["EBUSY"] : [])];
+
+const isAnswer = (error: unknown) => typeof error === "object" && error !== null && "code" in error && answers.some((code) => code === error.code);
+
+const isReached = (file: string) =>
   fs.promises
     .open(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0))
     .then((handle) => handle.close())
-    .catch(() => fs.promises.stat(file))
-    .catch(() => undefined);
+    .then(() => true, isAnswer);
 
 const say = (line: string) => fs.writeSync(1, `${line}\n`);
 
 const answer = async (line: string) => {
   const space = line.indexOf(" ");
   const file = decodePath(line.slice(space + 1));
-  if (file !== proof) await touch(file);
-  say(line.slice(0, space));
+  if (file === proof || (await isReached(file))) say(line.slice(0, space));
 };
 
 export const runReachHelper = () => {
