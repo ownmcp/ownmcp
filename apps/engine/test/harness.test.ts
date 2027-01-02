@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -48,6 +48,34 @@ test("stops the process it noted, and leaves a later one with the same number al
     earlier.kill();
     later.kill();
     await Promise.all([earlier.exited, later.exited]);
+  }
+});
+
+test.each([
+  ["that ends right before SIGTERM", { SIGTERM: "ends and refuses" }, ["SIGTERM"], undefined],
+  ["that ends right before SIGKILL", { SIGTERM: "goes on", SIGKILL: "ends and refuses" }, ["SIGTERM", "SIGKILL"], undefined],
+  ["that outlives both signals", { SIGTERM: "goes on", SIGKILL: "refuses" }, ["SIGTERM", "SIGKILL"], "after SIGKILL did not happen within 1000 ms."],
+])("tells the truth about a process %s", async (_, answers: Readonly<Record<string, string>>, signals, failure) => {
+  const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "ignore", "ignore"] });
+  const sent: unknown[] = [];
+  const { kill } = process;
+  const stubbed = spyOn(process, "kill").mockImplementation((pid, name = "SIGTERM") => {
+    if (pid !== child.pid || name === 0) return kill.call(process, pid, name);
+    sent.push(name);
+    const answer = answers[name] ?? "";
+    if (answer.startsWith("ends")) kill.call(process, pid, "SIGKILL");
+    if (answer.endsWith("refuses")) throw Object.assign(new Error("kill() failed: EPERM"), { code: "EPERM" });
+    return true;
+  });
+  try {
+    const outcome = await stopPid(child.pid, startOf(child.pid), 1_000).then(() => undefined, (error: Error) => error.message);
+    if (failure === undefined) expect(outcome).toBeUndefined();
+    else expect(outcome).toEndWith(failure);
+    expect(sent).toEqual(signals);
+  } finally {
+    stubbed.mockRestore();
+    child.kill("SIGKILL");
+    await child.exited;
   }
 });
 
