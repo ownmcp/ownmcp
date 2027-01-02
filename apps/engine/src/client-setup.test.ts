@@ -94,6 +94,8 @@ describe("client setup", () => {
           ["grok-build", "absent"],
           ["codex-cli", "other_installation"],
           ["codex-desktop", "other_installation"],
+          ["antigravity-cli", "absent"],
+          ["antigravity-desktop", "absent"],
           ["grok-terminal", "unknown"],
         ],
         accounts: [

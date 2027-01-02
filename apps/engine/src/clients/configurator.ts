@@ -5,8 +5,8 @@ import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { defaultProfile, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { Context, Duration, Effect, Option, Result, Schema } from "effect";
 import { bundledIn, bundleOf, dropBundle, extensionId, launchIn, writeBundle } from "./bundle.ts";
-import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, type Fingerprints, type Form, isSwitchedOff } from "./document.ts";
-import { asideOf, type Contents, generationAt, identityOf, inodeOf, isRefusal, isSameFile, mayWrite, moveAside, type Observed, observe, publishVacant, removeFile, sharedContents, stage, stageOf } from "./files.ts";
+import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, type Fingerprints, type Form, isSwitchedOff, type Room, serversText, serverText } from "./document.ts";
+import { asideOf, type Contents, generationAt, identityOf, inodeOf, isLinked, isRefusal, isSameFile, mayWrite, moveAside, observe, type Observed, publishVacant, removeFile, sharedContents, stage, stageOf } from "./files.ts";
 import type { Finish, Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
 import { destinationOf, resolve, type Surroundings } from "./places.ts";
 import type { Write } from "./programs.ts";
@@ -50,7 +50,7 @@ type Held = { readonly file: string; readonly reason: ManagedReason; readonly st
 
 type Intended = { readonly launch: Launch; readonly entry: Entry; readonly fingerprint: string; readonly registered?: string | undefined };
 
-type Seen = { readonly _tag: "Absent"; readonly directory: boolean } | { readonly _tag: "File"; readonly fingerprint: string | undefined; readonly entry: Schema.Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly form: Form; readonly digest: string; readonly generation: string | undefined };
+type Seen = { readonly _tag: "Absent"; readonly directory: boolean } | { readonly _tag: "File"; readonly fingerprint: string | undefined; readonly entry: Schema.Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly form: Form; readonly room: Room; readonly digest: string; readonly generation: string | undefined };
 
 type Present = Extract<Seen, { readonly _tag: "File" }>;
 
@@ -145,7 +145,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
     if (observed._tag === "Unreadable") return Effect.fail({ _tag: "ConfigUnreadable" });
     const decoded = decode(client.format, new TextDecoder().decode(observed.bytes));
     if (decoded._tag === "Invalid") return Effect.fail({ _tag: "InvalidConfig", reason: decoded.reason });
-    return Effect.succeed({ _tag: "File", fingerprint: decoded.entry === undefined ? undefined : fingerprintOf(decoded.entry), entry: decoded.entry, others: decoded.others, noted: decoded.noted, form: decoded.form, digest: digestOf(observed.bytes), generation: observed.generation });
+    return Effect.succeed({ _tag: "File", fingerprint: decoded.entry === undefined ? undefined : fingerprintOf(decoded.entry), entry: decoded.entry, others: decoded.others, noted: decoded.noted, form: decoded.form, room: decoded.room, digest: digestOf(observed.bytes), generation: observed.generation });
   };
 
   const look = (client: LocalClient, file: string) => Effect.flatMap(observe(file), (observed) => seenOf(client, observed));
@@ -153,19 +153,31 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const lookOrForeign = (client: LocalClient, file: string, fingerprint: string) =>
     Effect.map(Effect.exit(look(client, file)), (seen) => (seen._tag === "Success" ? { seen: seen.value, kind: kindOf(seen.value, fingerprint) } : { seen: undefined, kind: "foreign_entry" as const }));
 
-  const commandsFor = (client: LocalClient, seen: Seen | undefined) => (formIn(seen) === "inline" ? (writerOf(system, client) ?? client).commands : client.writer === "appServer" ? undefined : client.commands);
+  const commandsFor = (client: LocalClient, seen: Seen | undefined) => (formIn(seen) === "inline" ? (writerOf(system, client) ?? client).commands : client.commands?.overwrites ? undefined : client.commands);
 
-  const addStep = (client: LocalClient, { launch, entry }: Intended, seen?: Seen): Step => {
+  const textFor = ({ format }: LocalClient, { entry }: Intended, seen?: Seen): Pick<Step, "entry" | "place"> => {
+    if (format.format === "toml") return { entry: entryText(format, entry) };
+    if (seen?._tag === "Absent" || seen?.room === "file") return { entry: entryText(format, entry), place: "whole_file" };
+    if (seen?.room === "notes") return { entry: entryText(format, entry) };
+    if (seen?.room === "braces" || seen?.room === "settings") return { entry: serversText(format, entry, seen.room === "settings"), place: "start_of_file" };
+    if (seen?.entry !== undefined) return { entry: serverText(format, entry, false) };
+    return { entry: serverText(format, entry, Object.keys(seen?.others ?? {}).some((name) => name.startsWith(`${format.key[0]}.`))), place: "start_of_servers" };
+  };
+
+  const addStep = (client: LocalClient, wanted: Intended, seen?: Seen): Step => {
     const commands = commandsFor(client, seen);
-    return { kind: "add", key: client.format.key.join("."), entry: entryText(client.format, entry), ...(commands === undefined ? {} : { command: commands.add.stdio(launch) }), after: client.after };
+    return { kind: "add", key: client.format.key.join("."), ...textFor(client, wanted, seen), ...(commands === undefined ? {} : { command: commands.add.stdio(wanted.launch) }), after: client.after };
   };
 
   const argumentsStep = (client: LocalClient, { launch }: Intended): Step => ({ kind: "add", key: [...client.format.key, "args"].join("."), entry: argumentsText(launch.args), after: client.after });
 
   const isWhole = (client: LocalClient, { registered }: Intended, { entry, fingerprint, form }: Present) => form === "plain" && isBare(client, entry) && (fingerprint === registered || (client.writer === "commands" && isWritten(client, entry)));
 
-  const replaceStep = (client: LocalClient, wanted: Intended, seen: Present): Step =>
-    isWhole(client, wanted, seen) ? { ...addStep(client, wanted), ...(client.writer !== "commands" || client.commands === undefined ? {} : { commandBefore: client.commands.remove }) } : argumentsStep(client, wanted);
+  const replaceStep = (client: LocalClient, wanted: Intended, seen: Present): Step => {
+    if (!isWhole(client, wanted, seen)) return argumentsStep(client, wanted);
+    const commands = client.writer === "commands" ? commandsFor(client, seen) : undefined;
+    return { ...addStep(client, wanted, seen), ...(commands === undefined ? {} : { commandBefore: commands.remove }) };
+  };
 
   const removeStep = (client: LocalClient, seen?: Seen): Step => {
     const commands = commandsFor(client, seen);
@@ -224,6 +236,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
     Effect.gen(function* () {
       const writer = writerOf(system, client);
       if (writer === undefined || !(yield* mayWrite(destination)) || destination !== destinationOf(client, system, settings.surroundings)) return undefined;
+      if (writer.commands?.replacesLink && (yield* isLinked(destination))) return undefined;
       return (yield* settings.qualifies(writer, "vendorWrite", destination)) ? writer : undefined;
     });
 

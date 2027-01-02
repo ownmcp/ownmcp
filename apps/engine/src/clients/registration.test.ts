@@ -25,7 +25,7 @@ const idIn = async (where: Root) => {
   return fs.readFileSync(installationFile(where.data), "utf8").trim();
 };
 
-const neighbour = (client: LocalClient) => (client.format.format === "json" ? { mcpServers: { other: { command: "other", env: { TOKEN: secret } } } } : `[mcp_servers.other]\ncommand = "other"\n\n[mcp_servers.other.env]\nTOKEN = "${secret}"\n`);
+const neighbour = (client: LocalClient) => (client.format.format === "toml" ? `[mcp_servers.other]\ncommand = "other"\n\n[mcp_servers.other.env]\nTOKEN = "${secret}"\n` : { mcpServers: { other: { command: "other", env: { TOKEN: secret } } } });
 
 const fileWith = (client: LocalClient, entry: Entry | undefined) => {
   const beside = neighbour(client);
