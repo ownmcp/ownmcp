@@ -3147,59 +3147,61 @@ describe("author probe", () => {
     );
   };
 
-  test("20 calls of each account beside an open recording", async () => {
-    const seen = await withEngine([enrolled("a"), enrolled("b")], ({ watch, whoami }, site) =>
-      onScreen(async ({ windowsOf }) => {
-        await whoami("a");
-        await whoami("b");
-        const generation = watch.watched().find(({ account }) => account === "a");
-        if (generation === undefined) throw new Error("No Chrome of a.");
-        const [first = ""] = generation.made;
-        await evaluateIn(generation, first, "void (globalThis.kept = 1)");
-        const session = () => Effect.runPromise(Effect.map(site.count("session"), ({ requests }) => requests));
-        const before = [await calls(whoami), await calls(whoami)];
-        const tab = await openedBeside(generation);
-        const marks = makeMarks("s");
-        let [navigations, hops, isOver] = [0, 0, false];
-        const working = (async () => {
-          while (!isOver) {
-            hops += await Effect.runPromise(
-              Effect.scoped(
-                Effect.gen(function* () {
-                  const recorder = yield* record<never>({ generation: generation.chrome, target: tab.targetId, navigates: true, typed: [], required: ["accounts"], custodians: Effect.succeed([memoryCustodian("accounts", [])]), marks, sink: { request: () => Effect.void, observed: () => Effect.void, stopped: Effect.never } });
-                  const startedAt = Date.now();
-                  yield* Effect.promise(() => tab.call("Page.navigate", { url: `${site.origin}/reading/?n=${navigations}` }));
-                  yield* Effect.sleep(Duration.millis(150));
-                  return (yield* recorder.end({ startedAt, listeners: [] })).hops;
-                }),
-              ),
-            );
-            navigations += 1;
-          }
-        })();
-        const asked = await session();
-        const beside = [await calls(whoami), await calls(whoami)];
-        const requests = (await session()) - asked;
-        isOver = true;
-        await working;
-        const hold = await Effect.runPromise(site.hold("held", "before"));
-        const held = tab.call("Page.navigate", { url: `${site.origin}/api/held` }).catch(() => undefined);
-        await Effect.runPromise(hold.reached);
-        const whileHeld = await calls(whoami);
-        await Effect.runPromise(hold.release);
-        await held;
-        const document = await evaluateIn(generation, first, `({ kept: globalThis.kept, visibility: document.visibilityState, focus: document.hasFocus() })`);
-        await tab.call("Page.close").catch(() => undefined);
-        await Bun.sleep(500);
-        return { before, beside, requests, navigations, hops, whileHeld, document, starts: watch.watched().length, afterClose: await whoami("a"), windows: (await windowsOf(generation.pid)).length };
-      }),
-    );
-    say("calls beside", seen);
-    expect(seen.navigations).toBeGreaterThan(0);
-  }, 180_000);
+  for (const beside of ["nothing", "a recording at work", "a recording whose page never answers"] as const)
+    test(`20 calls of each account beside ${beside}`, async () => {
+      const seen = await withEngine([enrolled("a"), enrolled("b")], ({ watch, whoami }, site) =>
+        onScreen(async ({ windowsOf }) => {
+          await whoami("a");
+          await whoami("b");
+          const generation = watch.watched().find(({ account }) => account === "a");
+          if (generation === undefined) throw new Error("No Chrome of a.");
+          const [first = ""] = generation.made;
+          await evaluateIn(generation, first, "void (globalThis.kept = 1)");
+          const session = () => Effect.runPromise(Effect.map(site.count("session"), ({ requests }) => requests));
+          const asked = await session();
+          const counted = { navigations: 0, hops: 0 };
+          let isOver = false;
+          const tab = beside === "nothing" ? undefined : await openedBeside(generation);
+          const marks = makeMarks("s");
+          const work = async (own: NonNullable<typeof tab>) => {
+            while (!isOver) {
+              counted.hops += await Effect.runPromise(
+                Effect.scoped(
+                  Effect.gen(function* () {
+                    const recorder = yield* record<never>({ generation: generation.chrome, target: own.targetId, navigates: true, typed: [], required: ["accounts"], custodians: Effect.succeed([memoryCustodian("accounts", [])]), marks, sink: { request: () => Effect.void, observed: () => Effect.void, stopped: Effect.never } });
+                    const startedAt = Date.now();
+                    yield* Effect.promise(() => own.call("Page.navigate", { url: `${site.origin}/reading/?n=${counted.navigations}` }));
+                    yield* Effect.sleep(Duration.millis(150));
+                    return (yield* recorder.end({ startedAt, listeners: [] })).hops;
+                  }),
+                ),
+              );
+              counted.navigations += 1;
+            }
+          };
+          const working = tab === undefined || beside !== "a recording at work" ? Promise.resolve() : work(tab);
+          const hold = beside === "a recording whose page never answers" ? await Effect.runPromise(site.hold("held", "before")) : undefined;
+          const held = hold === undefined ? undefined : tab?.call("Page.navigate", { url: `${site.origin}/api/held` }).catch(() => undefined);
+          if (hold !== undefined) await Effect.runPromise(hold.reached);
+          const ran = await calls(whoami);
+          isOver = true;
+          await working;
+          if (hold !== undefined) await Effect.runPromise(hold.release);
+          await held;
+          const requests = (await session()) - asked;
+          const document = await evaluateIn(generation, first, `({ kept: globalThis.kept, visibility: document.visibilityState, focus: document.hasFocus() })`);
+          if (tab !== undefined) await Effect.runPromise(generation.chrome.call("Target.closeTarget", { targetId: tab.targetId }));
+          await Bun.sleep(500);
+          return { ran, requests, ...counted, document, afterClose: await whoami("a"), starts: watch.watched().length, windows: (await windowsOf(generation.pid)).length };
+        }),
+      );
+      say(`calls beside ${beside}`, seen);
+      expect(seen.starts).toBe(2);
+    }, 180_000);
 
   test("a second tab of an account without a sign-in", async () => {
     const root = temporary("ownmcp-browsers-");
+    await seeded(root, ["open-1"]);
     const watch = watching();
     const seen = await withSite(
       Effect.promise(async () => {
