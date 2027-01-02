@@ -945,17 +945,34 @@ const engineAloneUpdateCase = async (target: Target, setup: string) => {
   for (const pid of shells) await stopPid(pid);
 };
 
-const oldFileRemovalCase = async (target: Target) => {
+const folderRemovalCase = async (target: Target, label: string, prepare: (shim: Bun.Subprocess) => Promise<string>) => {
   const folder = path.dirname(target.shell);
-  fs.copyFileSync(target.command, `${target.command}.1.old`);
   const { shim, answered } = await hold(target.stdio, entryArguments(dataIn(process.env)));
   const reply = await answered();
+  const prepared = await prepare(shim);
+  const heldBefore = alive(shim);
   const removed = await target.remove();
-  await row("removal after an update: the folder of the app goes with a connected assistant and an old file in it", async () => verdict(reply.result === "pass" && removed.exitCode === 0 && !fs.existsSync(folder), `${reply.observed}, ${shown(removed)}, left ${JSON.stringify(fs.existsSync(folder) ? fs.readdirSync(folder) : [])}`));
-  await ended([shim]);
+  await row(label, async () =>
+    verdict(reply.result === "pass" && heldBefore && removed.exitCode === 0 && (await ended([shim])) && !fs.existsSync(folder), `${reply.observed}, ${prepared}, held before ${heldBefore}, ${shown(removed)}, shim end ${endOf(shim)}, left ${JSON.stringify(fs.existsSync(folder) ? fs.readdirSync(folder) : [])}`),
+  );
   const installed = await target.install();
   if (installed.exitCode !== 0) throw new Error(`The install after the removal failed: ${shown(installed)}`);
 };
+
+const oldFileRemovalCase = (target: Target) =>
+  folderRemovalCase(target, "removal after an update: the folder of the app goes with a connected assistant and an old file in it", async () => {
+    fs.copyFileSync(target.command, `${target.command}.1.old`);
+    return "old file ownmcp.exe.1.old";
+  });
+
+const suspendedCommandRemovalCase = (target: Target) =>
+  folderRemovalCase(target, "removal with a suspended stdio command and no engine: the command ends and the folder of the app goes", async (shim) => {
+    const ran = await powershell(
+      `$native = Add-Type -Name Native -Namespace Suspend -PassThru -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr handle);'; $status = $native::NtSuspendProcess([Diagnostics.Process]::GetProcessById(${shim.pid}).Handle); $engines = { @(Get-Process ownmcp-engine -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${target.engine}' }) }; $tries = 0; do { & $engines | Stop-Process -Force; Start-Sleep -Seconds 1; $left = (& $engines).Count; $tries += 1 } while ($left -gt 0 -and $tries -lt 20); "$status $left"`,
+    );
+    if (ran.stdout.trim() !== "0 0") throw new Error(`The stdio command is not suspended without an engine: ${shown(ran)}, ${ran.stdout.trim()}`);
+    return "suspended, no engine";
+  });
 
 const longFolderCase = async (target: Target, setup: string) => {
   const usual = path.dirname(target.shell);
@@ -1025,6 +1042,7 @@ const updateCase = async (target: Target, setup: string) => {
   await wayBackBesideSetupCase(target, setup);
   await engineAloneUpdateCase(target, setup);
   await oldFileRemovalCase(target);
+  await suspendedCommandRemovalCase(target);
   await longFolderCase(target, setup);
 };
 
