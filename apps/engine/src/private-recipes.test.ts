@@ -51,7 +51,8 @@ const deviceOf = (label: string) => {
       const { file, recipes } = await Effect.runPromise(own.states);
       return [file, ...recipes.map(({ runs, base, newer }) => [runs, base, newer])];
     };
-    return { ...engine, refresh, call, release, withdraw, turn, use, states };
+    const shown = () => Effect.runPromise(own.states);
+    return { ...engine, refresh, call, release, withdraw, turn, use, states, shown };
   };
   return { root, browser, registry, start };
 };
@@ -303,6 +304,32 @@ describe("a private recipe", () => {
       refused: ["/recipe/limits/accountPerDay"],
       before: { first: true, second: false, third: false },
       after: { first: false, second: false, third: true },
+    });
+  });
+
+  test("shows the app its tools with what they do, which are off and which the public one has, and the time of the release, also while it rests", async () => {
+    const { engine } = await connectedDevice("shown");
+    await engine.release(ownWith(["first"]));
+    await engine.release(ownWith(["first", "second"]));
+    await engine.turn("second", false);
+    const look = async () => {
+      const { recipes } = await engine.shown();
+      const [held] = recipes;
+      return { ...held, tools: held?.tools.filter(({ name }) => ["second", "read_conversation", "send_message"].includes(name)) };
+    };
+    const runs = await look();
+    await engine.release(ownWith(["first", "second"]));
+    const again = await look();
+    await engine.use("public");
+    const rests = await look();
+    const tool = { isOff: false, isPublic: true, changes: true };
+    expect({ runs, again: again.releasedAt === runs.releasedAt, rests: { ...rests, isSame: rests.releasedAt === runs.releasedAt && Bun.deepEquals(rests.tools, runs.tools) } }).toEqual({
+      runs: {
+        integration, name: fixtureRecipe.document.name, runs: "current", base: version("1.0.0"), releasedAt: expect.any(Number),
+        tools: [{ ...tool, name: "read_conversation", description: "Finds a conversation by participant and reads it." }, { ...tool, name: "send_message", description: "Sends a message to a conversation." }, { name: "second", description: "Reads the account, second.", changes: false, isOff: true, isPublic: false }],
+      },
+      again: true,
+      rests: { integration, name: fixtureRecipe.document.name, runs: "public", rests: true, releasedAt: expect.any(Number), tools: expect.any(Array), isSame: true },
     });
   });
 

@@ -13,12 +13,14 @@ const PublicBase = Schema.Struct({ version: RecipeVersion, digest: Schema.String
 
 const PrivateVersion = Schema.Struct({ recipe, logo, sameId, base: Schema.optionalKey(PublicBase) });
 
+const KeptVersion = Schema.Struct({ ...PrivateVersion.fields, releasedAt: Schema.Int });
+
 const PrivateRecipe = Schema.Struct({
   id,
   name: Schema.String,
   tools: Schema.Record(Schema.String, Schema.Literals(["read", "write"])),
-  current: PrivateVersion,
-  before: Schema.optionalKey(PrivateVersion),
+  current: KeptVersion,
+  before: Schema.optionalKey(KeptVersion),
   rests: Schema.optionalKey(Schema.Literal(true)),
 });
 
@@ -27,6 +29,8 @@ const SwitchedOff = Schema.Record(Schema.String, Schema.Array(Schema.String));
 const PrivateFile = Schema.Struct({ format: Schema.Literal(1), recipes: Schema.Array(PrivateRecipe), off: SwitchedOff });
 
 export type PrivateVersion = typeof PrivateVersion.Type;
+
+export type KeptVersion = typeof KeptVersion.Type;
 
 export type PrivateRecipe = typeof PrivateRecipe.Type;
 

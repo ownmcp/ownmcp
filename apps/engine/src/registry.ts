@@ -12,7 +12,7 @@ import { Bridges, type BridgeStops, type BridgeVersion } from "./bridge/stops.ts
 import { sharesChrome } from "./chrome-parts.ts";
 import { DeviceStores, FenceStore } from "./platform.ts";
 import type { RecipeFollower } from "./recipe-changes.ts";
-import { type PrivateRead, type PrivateRecipe, type PrivateVersion, readPrivate } from "./private-recipe-file.ts";
+import { type PrivateRead, type PrivateRecipe, type KeptVersion, type PrivateVersion, readPrivate } from "./private-recipe-file.ts";
 import { readCopy, type RecipeCopy, type Site, writeCopy } from "./recipe-file.ts";
 import { makeRecipes, named } from "./recipes.ts";
 import { decide } from "./registry-decision.ts";
@@ -96,7 +96,7 @@ const withRanges = (copy: RecipeCopy, { withdrawn }: Registry): RecipeCopy => {
 
 const isOn = (copy: RecipeCopy, line: number, { held }: Site) => !held.withdrawn && held.line >= Math.max(copy.line, line);
 
-type Choice = { readonly runs: "current" | "before"; readonly version: PrivateVersion; readonly integration: Integration };
+type Choice = { readonly runs: "current" | "before"; readonly version: KeptVersion; readonly integration: Integration };
 
 export const chosenOf = ({ compiled }: Pick<Held, "compiled">, { id, current, before }: PrivateRecipe): Choice | undefined => {
   for (const [runs, version] of [["current", current], ["before", before]] as const) {
