@@ -124,7 +124,7 @@ const anyItem = (at: Steps) => at.map((step) => (typeof step === "number" ? "*" 
 
 const identifier = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/iu;
 
-const countIn = (value: Json | undefined) => {
+export const countIn = (value: Json | undefined) => {
   const text = value === undefined ? undefined : textOf(value);
   return text === undefined || !/^(?:0|[1-9]\d{0,14})$/u.test(text) ? undefined : Number(text);
 };
@@ -136,6 +136,8 @@ const lengthsIn = (value: Json): ReadonlyArray<number> => {
 
 const pageName = /page|^pg?$|index/iu;
 
+export const isPageName = (place: Place) => pageName.test(String(("at" in place && typeof place.at !== "number" ? place.at.findLast((part) => typeof part === "string") : undefined) ?? ("name" in place ? place.name : "")));
+
 const numberedFrom = (before: Seen, after: Seen, changed: ReadonlyArray<Leaf>): OutlinedPaging | undefined => {
   const [moved, ...others] = changed.filter(({ value }) => typeof value !== "string" || !identifier.test(value));
   if (moved === undefined || others.length > 0 || before.reply === undefined || [...before.leaves.keys()].some((key) => !after.leaves.has(key))) return undefined;
@@ -144,7 +146,7 @@ const numberedFrom = (before: Seen, after: Seen, changed: ReadonlyArray<Leaf>): 
   const [from, to] = [countIn(earlier?.value), countIn(moved.value)];
   if (place.in === "path" || place.in === "header" || to === undefined || (earlier !== undefined && from === undefined)) return undefined;
   const omitFirst = from === undefined;
-  if (pageName.test(String(place.at.findLast((part) => typeof part === "string") ?? ("name" in place ? place.name : "")))) {
+  if (isPageName(place)) {
     const last = from ?? (to === 1 ? 0 : 1);
     return to === last + 1 ? { kind: "pageNumber", place, first: last === 0 ? 0 : 1, omitFirst } : undefined;
   }
