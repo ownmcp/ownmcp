@@ -1,5 +1,7 @@
 import { Clock, Deferred, Duration, Effect, Option } from "effect";
 
+export const sessionCookie = "sid";
+
 export const accounts = { a: "Ada", b: "Ben", c: "Cy" } as const;
 
 export type AccountId = keyof typeof accounts;
@@ -35,6 +37,18 @@ export type OriginName = "origin" | "transport";
 export type LimitForm = "retry-after" | "bare" | "text";
 
 type Limit = { readonly form: LimitForm; readonly lasting: number; until: number | undefined };
+
+export type ArrivedAt = OriginName | "second";
+
+export interface Arrival {
+  readonly at: ArrivedAt;
+  readonly method: string;
+  readonly path: string;
+  readonly query: string;
+  readonly destination: string | undefined;
+  readonly mode: string | undefined;
+  readonly time: number;
+}
 
 export type Reply =
   | "receipt"
@@ -127,6 +141,7 @@ export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
   const connections = new WeakSet<object>();
   const armed: { misdirections: number; drops: Array<(session: string | undefined) => void>; repeatsAfter: string | undefined; secondOriginRequests: number; limit: Limit | undefined; slowness: Duration.Input } = { misdirections: 0, drops: [], repeatsAfter: undefined, secondOriginRequests: 0, limit: undefined, slowness: 0 };
   const secondOriginPaths: string[] = [];
+  let arrivals: readonly Arrival[] = [];
   const streamEnds = { cancelled: 0, completed: 0 };
 
   const bump = (operation: Operation, field: keyof Counts) => {
@@ -181,6 +196,14 @@ export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
         armed.secondOriginRequests += 1;
         secondOriginPaths.push(path);
       }),
+    arrive: (arrival: Arrival) =>
+      Effect.sync(() => {
+        arrivals = [...arrivals, arrival];
+      }),
+    arrivals: Effect.sync(() => arrivals),
+    clearArrivals: Effect.sync(() => {
+      arrivals = [];
+    }),
     pass,
     raise: (counter: Counter) =>
       Effect.sync(() => {

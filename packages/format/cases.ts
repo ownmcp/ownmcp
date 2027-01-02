@@ -1,7 +1,9 @@
 import { catalog, pointerOf } from "@ownmcp.dev/contracts/errors";
 import { Record, Result, Schema, SchemaIssue } from "effect";
-import { type CompiledRecipe, HttpStatus, type Refusals, rolesOf, translateInput } from "./document.ts";
+import { PressRead, pressStates } from "./change.ts";
+import { changes, type CompiledRecipe, HttpStatus, type Refusals, taskFor, tasksOf, translateInput } from "./document.ts";
 import { isObject, toolInputOf } from "./input.ts";
+import { PageRead } from "./page.ts";
 import type { Refusal } from "./profile.ts";
 import { caseRepeats, sameJson } from "./request.ts";
 import { checkSource, type Json } from "./source.ts";
@@ -41,6 +43,20 @@ const Exchange = Schema.Struct({
 export type Exchange = typeof Exchange.Type;
 
 export const ErrorClass = Schema.Literals(Record.keys(catalog));
+
+const Visit = Schema.Struct({ url: Schema.String, number: Schema.optionalKey(Schema.Int) });
+
+const pageExchanges = [
+  Schema.Struct({ page: Visit, read: PageRead }),
+  Schema.Struct({ page: Visit, absent: Schema.Literal(true) }),
+  Schema.Struct({ page: Visit, failed: ErrorClass }),
+] as const;
+export type PageExchange = (typeof pageExchanges)[number]["Type"];
+
+const pressExchanges = [Schema.Struct({ press: Visit, did: Schema.optionalKey(PressRead.annotate({ description: "What the page showed after the press. Without it, the answer was lost after the press." })) }), Schema.Struct({ press: Visit, failed: ErrorClass })] as const;
+export type PressExchange = (typeof pressExchanges)[number]["Type"];
+
+const exchangeForms = [Exchange, ...pageExchanges, ...pressExchanges] as const;
 
 export const WriteState = Schema.Literals(["committed", "rejected", "not_sent", "maybe_committed"]);
 export type WriteState = typeof WriteState.Type;
@@ -92,7 +108,8 @@ export const ReplayCase = Schema.Struct({
   expect: Expectation,
   then: Schema.optionalKey(Schema.Array(Call)),
   coverage: Schema.optionalKey(Schema.Array(Coverage)),
-  exchanges: Schema.Array(Exchange),
+  unique: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  exchanges: Schema.Array(Schema.Union(exchangeForms)),
 });
 export type ReplayCase = typeof ReplayCase.Type;
 
@@ -116,33 +133,57 @@ export const fileRefusals = (name: string) => {
     const [first, ...rest] = refusals;
     return Result.fail([first ?? refusalAt([], `the ${name} file does not match format version 1`), ...rest]);
   };
-  return { refusalAt, failed };
+  const refusalsOf = (issue: SchemaIssue.Issue, above: ReadonlyArray<string | number> = []) => located(issue).issues.map(({ path = [], message }) => refusalAt([...above, ...path.map((key) => String(typeof key === "object" ? key.key : key))], message));
+  return { refusalAt, refusalsOf, failed };
 };
 
 export const decodedFile = <S extends Schema.ConstraintDecoder<unknown>>(name: string, schema: S, onExcessProperty: "error" | "ignore" = "error") => {
   const decode = Schema.decodeUnknownResult(schema);
-  const { refusalAt, failed } = fileRefusals(name);
+  const { refusalsOf, failed } = fileRefusals(name);
   return (bytes: Uint8Array): Result.Result<S["Type"], Refusals> => {
     const source = checkSource(bytes);
     if (Result.isFailure(source)) return failed(source.failure.map(({ kind, place }) => ({ declaration: name, field: "", pointer: place.pointer, reason: `${kind} at line ${place.line}, column ${place.column}` })));
     const decoded = decode(source.success, { errors: "all", onExcessProperty });
     if (Result.isSuccess(decoded)) return Result.succeed(decoded.success);
-    return failed(located(decoded.failure.issue).issues.map(({ path = [], message }) => refusalAt(path.map((key) => String(typeof key === "object" ? key.key : key)), message)));
+    return failed(refusalsOf(decoded.failure.issue));
   };
 };
 
 const decode = decodedFile("cases", ReplayCases);
-const { refusalAt, failed } = fileRefusals("cases");
+const { refusalAt, refusalsOf, failed } = fileRefusals("cases");
+
+const closestForms = (exchange: Json) => {
+  const shared = exchangeForms.map((form) => ({ form, count: isObject(exchange) ? Object.keys(exchange).filter((key) => Object.hasOwn(form.fields, key)).length : 0 }));
+  const most = Math.max(...shared.map(({ count }) => count));
+  return shared.filter(({ count }) => count === most).map(({ form }) => form);
+};
+
+const exchangeAt = /^(\/cases\/(\d+)\/exchanges\/(\d+))(?:\/|$)/u;
+
+const ofClosestForm = (bytes: Uint8Array, refusals: Refusals): ReadonlyArray<Refusal> => {
+  const source = Result.getOrUndefined(checkSource(bytes));
+  const seen = new Set<string>();
+  return refusals.flatMap((refusal) => {
+    const [, above, at, position] = exchangeAt.exec(refusal.pointer) ?? [];
+    const exchange = ["cases", at, "exchanges", position].reduce<Json | undefined>((value, key) => (key === undefined ? undefined : isObject(value) ? value[key] : Array.isArray(value) ? value[Number(key)] : undefined), source);
+    if (above === undefined || exchange === undefined) return [refusal];
+    if (seen.has(above)) return [];
+    seen.add(above);
+    return closestForms(exchange).flatMap((form) => Result.match(Schema.decodeUnknownResult(form)(exchange, { errors: "all", onExcessProperty: "error" }), { onSuccess: () => [], onFailure: ({ issue }) => refusalsOf(issue, ["cases", Number(at), "exchanges", Number(position)]) }));
+  });
+};
 
 export const validateCases = (bytes: Uint8Array, recipe: CompiledRecipe): Result.Result<ReplayCases, Refusals> => {
   const decoded = decode(bytes);
-  if (Result.isFailure(decoded)) return decoded;
+  if (Result.isFailure(decoded)) return failed(ofClosestForm(bytes, decoded.failure));
   const refusals: Refusal[] = [];
   const seen = new Set<string>();
   const typedWrite = (tool: string) => {
     const task = Object.hasOwn(recipe.document.tools, tool) ? recipe.document.tools[tool]?.task : undefined;
-    return task !== undefined && rolesOf(task).some(([, id]) => recipe.operations.get(id)?.declaration.effect === "write");
+    return task !== undefined && changes(recipe.document, task);
   };
+  const pressed = (tools: ReadonlyArray<string>) =>
+    tools.flatMap((tool) => (Object.hasOwn(recipe.document.tools, tool) ? [recipe.document.tools[tool]] : [])).flatMap((tool) => (tool === undefined ? [] : tasksOf(tool))).flatMap((task) => (task.kind === "press" ? (recipe.presses.get(task.press)?.declaration ?? []) : []));
   decoded.success.cases.forEach((replayCase, index) => {
     if (!Object.hasOwn(recipe.document.tools, replayCase.tool)) refusals.push(refusalAt(["cases", index, "tool"], `the recipe declares no tool ${replayCase.tool}`));
     if (typedWrite(replayCase.tool) && replayCase.expect.write === undefined) refusals.push(refusalAt(["cases", index, "expect", "write"], `a case of ${replayCase.tool} states its write outcome`));
@@ -152,7 +193,16 @@ export const validateCases = (bytes: Uint8Array, recipe: CompiledRecipe): Result
       if (call.follow === true && call.continuation !== undefined) refusals.push(refusalAt(["cases", index, "then", position, "follow"], "a call follows the previous continuation or names one, not both"));
       if (typedWrite(tool) && call.expect.write === undefined) refusals.push(refusalAt(["cases", index, "then", position, "expect", "write"], `a call of ${tool} states its write outcome`));
     });
-    replayCase.exchanges.forEach(({ request, reply }, exchange) => {
+    replayCase.exchanges.forEach((recorded, exchange) => {
+      if ("press" in recorded && "did" in recorded && recorded.did !== undefined) {
+        const { state, fields } = recorded.did;
+        const presses = pressed([replayCase.tool, ...(replayCase.then ?? []).flatMap(({ tool }) => tool ?? [])]);
+        const states = new Set(presses.flatMap(pressStates));
+        if (!states.has(state)) refusals.push(refusalAt(["cases", index, "exchanges", exchange, "did", "state"], `the press ends with one of ${[...states].join(", ")}`));
+        if (fields !== undefined && presses.every(({ form }) => form === undefined)) refusals.push(refusalAt(["cases", index, "exchanges", exchange, "did", "fields"], "the press opens no form"));
+      }
+      if (!("request" in recorded)) return;
+      const { request, reply } = recorded;
       for (const { name, reason } of caseRepeats(request.headers)) refusals.push(refusalAt(["cases", index, "exchanges", exchange, "request", "headers", name], reason));
       for (const { name, reason } of caseRepeats(reply?.headers)) refusals.push(refusalAt(["cases", index, "exchanges", exchange, "reply", "headers", name], reason));
     });
@@ -161,9 +211,9 @@ export const validateCases = (bytes: Uint8Array, recipe: CompiledRecipe): Result
     seen.add(key);
   });
   for (const [tool, declared] of Object.entries(recipe.document.tools)) {
-    const { task, inputDependent = [] } = declared;
+    const { inputDependent = [] } = declared;
     const results = decoded.success.cases.flatMap((replayCase) => {
-      const input = Result.flatMap(translateInput(declared, replayCase.input), (translated) => toolInputOf(recipe, task, translated));
+      const input = Result.flatMap(translateInput(declared, replayCase.input), (translated) => toolInputOf(recipe, taskFor(declared, translated), translated));
       return replayCase.tool === tool && "result" in replayCase.expect && Result.isSuccess(input) ? [{ input: input.success, result: replayCase.expect.result }] : [];
     });
     for (const field of inputDependent) {

@@ -86,6 +86,12 @@ describe("evaluate", () => {
   };
   const output = codec({ type: "object", properties: { id: { type: "string" }, note: { type: ["string", "null"] } }, required: ["id"], additionalProperties: false });
 
+  test("joins the parts of a text with one space and leaves out the blank ones", () => {
+    const name: Field = { name: "name", selector: compiled("#"), join: ["#/first", "#/middle", "#/last"].map(compiled), required: false };
+    const named = (reply: Json) => evaluate({ _tag: "fields", fields: [name] }, JSON.stringify(reply), codec({ type: "object", properties: { name: { type: "string" } } }));
+    expect([named({ first: "Ada", middle: " ", last: "Test " }), named({ first: " ", middle: "", last: null })]).toEqual([Result.succeed({ name: "Ada Test" }), Result.succeed({})]);
+  });
+
   test("omits a missing optional value and keeps a present null", () => {
     expect(evaluate(fields, '{"id": "a"}', output)).toEqual(Result.succeed({ id: "a" }));
     expect(evaluate(fields, '{"id": "a", "meta": {"note": null}}', output)).toEqual(Result.succeed({ id: "a", note: null }));

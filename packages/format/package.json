@@ -10,12 +10,17 @@
   "exports": {
     "./brand": "./brand.ts",
     "./cases": "./cases.ts",
+    "./change": "./change.ts",
     "./claims": "./claims.ts",
     "./diff": "./diff.ts",
     "./directory": "./directory.ts",
     "./document": "./document.ts",
     "./evidence": "./evidence.ts",
+    "./input": "./input.ts",
     "./json": "./json.ts",
+    "./outcome": "./outcome.ts",
+    "./page": "./page.ts",
+    "./parts": "./parts.ts",
     "./profile": "./profile.ts",
     "./registry": "./registry.ts",
     "./replay": "./replay.ts",
@@ -26,7 +31,9 @@
     "./source": "./source.ts",
     "./summary": "./summary.ts",
     "./tool-schema": "./tool-schema.ts",
-    "./view": "./view.ts"
+    "./values": "./values.ts",
+    "./view": "./view.ts",
+    "./visit": "./visit.ts"
   },
   "dependencies": {
     "@ownmcp.dev/contracts": "workspace:*",
