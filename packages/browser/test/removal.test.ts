@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { removeOnceReleased } from "./removal.ts";
+import { removeOnceReleased, renameOnceReleased } from "./removal.ts";
 
 const idle = path.join(import.meta.dir, "idle.ts");
 
@@ -49,4 +49,13 @@ test.skipIf(process.platform !== "win32")("a folder that a process holds for a m
   const holder = Bun.spawn([copy, idle], { ...quiet, timeout: 1_000 });
   await removeOnceReleased(directory).finally(() => holder.kill());
   expect(existsSync(directory)).toBe(false);
+});
+
+test.skipIf(process.platform !== "win32")("a file that a process has open for a moment gets its new name", async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "ownmcp-held-"));
+  const holder = await readingIn(directory);
+  setTimeout(() => holder.kill(), 1_000);
+  await renameOnceReleased(path.join(directory, "held.txt"), path.join(directory, "renamed.txt")).finally(() => holder.kill());
+  expect(readdirSync(directory)).toEqual(["renamed.txt"]);
+  await removeOnceReleased(directory);
 });

@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { renameSync, rmSync } from "node:fs";
 import path from "node:path";
 
 const heldCodes = new Set(["EBUSY", "EPERM"]);
@@ -11,11 +11,11 @@ const holdersOf = async (directory: string) => {
   return exitCode === 0 ? listed.trim() || "nobody found" : "not listed";
 };
 
-export const removeOnceReleased = async (directory: string, releaseMs = 10_000) => {
+const onceReleased = async (directory: string, act: () => void, releaseMs: number) => {
   const deadline = performance.now() + releaseMs;
   for (;;) {
     try {
-      rmSync(directory, { recursive: true, force: true });
+      act();
       return;
     } catch (error) {
       if (!isHeld(error)) throw error;
@@ -24,3 +24,7 @@ export const removeOnceReleased = async (directory: string, releaseMs = 10_000) 
     }
   }
 };
+
+export const removeOnceReleased = (directory: string, releaseMs = 10_000) => onceReleased(directory, () => rmSync(directory, { recursive: true, force: true }), releaseMs);
+
+export const renameOnceReleased = (from: string, to: string, releaseMs = 10_000) => onceReleased(path.dirname(from), () => renameSync(from, to), releaseMs);
