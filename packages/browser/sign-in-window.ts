@@ -7,7 +7,7 @@ import { opensAtSite, Paused, patternsOf, type SignInPage, Unread } from "./paus
 import { type Layout, type ProcessTable, reasonOf, removed, signInLayout, signInLayouts } from "./profile.ts";
 import { processTable } from "./processes.ts";
 import { type Answer, SignInEnded, signInRules, unjudged } from "./sign-in-rules.ts";
-import { type Generation, generation, type Options, skipBlankPasswordSignIn } from "./supervisor.ts";
+import { type Generation, generation, type Options, ownSettings, skipBlankPasswordSignIn } from "./supervisor.ts";
 
 export type { SignInPage };
 
@@ -25,8 +25,6 @@ const pagesAskedEvery = Duration.millis(500);
 
 const lastWordWithin = Duration.seconds(5);
 
-const withoutPreloading = JSON.stringify({ net: { network_prediction_options: 2 } });
-
 const lastPage = {
   responseCode: 200,
   responseHeaders: [{ name: "content-type", value: "text/html; charset=utf-8" }],
@@ -42,7 +40,7 @@ const prepared = (layout: Layout) =>
     yield* skipBlankPasswordSignIn(layout);
     yield* inFolder(() => {
       mkdirSync(profile);
-      writeFileSync(path.join(profile, "Preferences"), withoutPreloading);
+      writeFileSync(path.join(profile, "Preferences"), JSON.stringify(ownSettings));
     });
   });
 

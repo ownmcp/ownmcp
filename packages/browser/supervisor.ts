@@ -195,18 +195,27 @@ const settingsIn = (file: string) => {
   return { settings: {}, damaged: true };
 };
 
-const neverPreload = 2;
+type Settings = Readonly<Record<string, unknown>>;
 
-const withoutPreloading = (layout: Layout) =>
+export const ownSettings = {
+  net: { network_prediction_options: 2 },
+  autofill: { profile_enabled: false, credit_card_enabled: false },
+  credentials_enable_service: false,
+  credentials_enable_autosignin: false,
+} as const satisfies Settings;
+
+const settled = (settings: Settings, own: Settings): Settings => ({ ...settings, ...Object.fromEntries(Object.entries(own).map(([name, value]) => [name, isSettings(value) ? settled(isSettings(settings[name]) ? settings[name] : {}, value) : value])) });
+
+const withOwnSettings = (layout: Layout) =>
   Effect.try({
     try: () => {
       const profile = path.join(layout.profile, "Default");
       const file = path.join(profile, "Preferences");
-      const { settings, damaged }: { readonly settings: Readonly<Record<string, unknown>>; readonly damaged: boolean } = settingsIn(file);
-      const net = isSettings(settings["net"]) ? settings["net"] : {};
-      if (net["network_prediction_options"] === neverPreload) return damaged;
+      const { settings, damaged }: { readonly settings: Settings; readonly damaged: boolean } = settingsIn(file);
+      const next = JSON.stringify(settled(settings, ownSettings));
+      if (next === JSON.stringify(settings)) return damaged;
       mkdirSync(profile, { recursive: true });
-      writeFileSync(`${file}.ownmcp`, JSON.stringify({ ...settings, net: { ...net, network_prediction_options: neverPreload } }), { mode: 0o600 });
+      writeFileSync(`${file}.ownmcp`, next, { mode: 0o600 });
       renameSync(`${file}.ownmcp`, file);
       return damaged;
     },
@@ -250,7 +259,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       () => removeIfFree(directory),
     );
     yield* skipBlankPasswordSignIn(layout);
-    yield* withoutPreloading(layout);
+    yield* withOwnSettings(layout);
     const keepsSignIn = options.keepsSignIn ?? false;
     if (keepsSignIn) yield* removeSessions(layout);
     const launched = yield* launch(options.executable, layout, chromeArguments(layout, keepsSignIn), { BREAKPAD_DUMP_LOCATION: crashDumps }, options.place ?? "userDesktop");

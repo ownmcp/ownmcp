@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { FixtureSite } from "@ownmcp.dev/fixture-site";
 import type { Dialog, FormField, Press } from "@ownmcp.dev/format/change";
-import { Data, Deferred, Effect, Exit, Fiber, Option } from "effect";
+import { Data, Deferred, Duration, Effect, Exit, Fiber, Option } from "effect";
 import { attach } from "../cdp.ts";
 import { type HandOver, type Pressed, pagePresser, type PressVisit } from "../page/press.ts";
 import type { Answers } from "../page/walk.ts";
@@ -373,3 +375,26 @@ describe("a form of another make", () => {
     expect(await shownForm(fields, applies, { answers: sent })).toEqual({ label: "changed", fields: [], sent: [] });
   }, 60_000);
 });
+
+test("what was typed into a form stays in no file of the profile", async () => {
+  const filesIn = (directory: string) => readdirSync(directory, { recursive: true, withFileTypes: true }).flatMap((entry) => (entry.isFile() ? [path.join(entry.parentPath, entry.name)] : []));
+  const typed = "Quarrystone";
+  const seen = await run(
+    Effect.gen(function* () {
+      const directory = yield* data;
+      const label = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const own = yield* started(directory);
+          yield* blank(own);
+          const { pressing } = yield* forming("steps=contact,review", { press: applies, chrome: () => own, visit: { answers: { ...given, "First name": typed } } });
+          const exit = yield* Effect.exit(pressing);
+          yield* Effect.sleep(Duration.seconds(3));
+          return labelled(exit);
+        }),
+      );
+      const holding = filesIn(directory).filter((file) => [Buffer.from(typed), Buffer.from(typed, "utf16le")].some((text) => readFileSync(file).includes(text)));
+      return [label, holding.map((file) => path.basename(file))];
+    }),
+  );
+  expect(seen).toEqual(["done", []]);
+}, 90_000);

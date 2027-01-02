@@ -86,7 +86,7 @@ test("a read ends with SessionUnavailable when Chrome is gone, and nothing waits
   expect(seen).toBe("SessionUnavailable");
 }, 90_000);
 
-test("a profile from before gets the setting against loading ahead at its next start, and keeps its other settings", async () => {
+test("a profile from before gets the settings against loading ahead and keeping what was typed at its next start, and keeps its other settings", async () => {
   const settings = await run(
     Effect.gen(function* () {
       const directory = yield* data;
@@ -98,7 +98,7 @@ test("a profile from before gets the setting against loading ahead at its next s
       return JSON.parse(readFileSync(file, "utf8"));
     }),
   );
-  expect([settings.net.network_prediction_options, settings.intl.accept_languages]).toEqual([2, "de"]);
+  expect([settings.net.network_prediction_options, settings.autofill.profile_enabled, settings.credentials_enable_service, settings.intl.accept_languages]).toEqual([2, false, false, "de"]);
 }, 60_000);
 
 const settingsAfterStart = (place: (file: string) => void) =>
