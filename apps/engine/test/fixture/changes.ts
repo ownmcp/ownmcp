@@ -158,6 +158,7 @@ describe("a tracked job that is archived", () => {
     const done = await running;
     await pause;
     await pausing("resume");
+    await call("whoami");
     const reading = call("read_person", { person: tamsin.person, delay: "12000" });
     await openPage("/reading/");
     const waiting = archive(welder);
