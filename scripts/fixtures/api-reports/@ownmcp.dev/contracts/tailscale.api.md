@@ -13,6 +13,9 @@ export const CaptiveNetwork: Schema.Literals<readonly ["unknown", "unchecked"]>;
 export const nextStepsOn: (system: keyof typeof deviceWords) => { readonly [S in RouteState]: string | null; };
 
 // @public (undocumented)
+export const reachOn: (system: keyof typeof deviceWords) => string;
+
+// @public (undocumented)
 export const RouteChange: Schema.Struct<{
     readonly on: Schema.Boolean;
 }>;
@@ -42,6 +45,7 @@ export type RoutePhase = typeof RoutePhase.Type;
 // @public (undocumented)
 export const RouteShown: Schema.Struct<{
     readonly on: Schema.Boolean;
+    readonly warning: Schema.optionalKey<Schema.String>;
     readonly state: Schema.Literals<readonly ["off", "off_unsaved", "unmeasured", "needs_app", "not_installed", "not_running", "signed_out", "needs_approval", "tagged", "incomplete", "https_off", "no_permission", "port_taken", "funnel_on", "starting", "ready", "stopping", "unreachable", "connection_unavailable", "sign_ins_pending", "sign_ins_unavailable", "withdrawal_unverified"]>;
     readonly next: Schema.optionalKey<Schema.String>;
     readonly command: Schema.optionalKey<Schema.String>;
