@@ -24,7 +24,7 @@ import { MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones, type Schedule } from "./schedule.ts";
 import type { TimeZone } from "./time.ts";
 import { periodWindow } from "./windows.ts";
-import { advance, budgetOf, carrier, day, hour, journalKey, runAt, start, withJournal, withSql } from "./test/journal-store.ts";
+import { advance, budgetOf, carrier, day, hour, journalKey, runAt, sealed, start, withJournal, withSql } from "./test/journal-store.ts";
 import { type Answer, makeOrigin, ok, type Sent } from "./test/origin.ts";
 import type { ReadTool, ToolDefinition } from "./tool.ts";
 import type { RoleSummary, ToolSummary } from "@ownmcp.dev/format/summary";
@@ -791,10 +791,9 @@ describe("the dispatcher over the journal and the session executor", () => {
         ),
       ),
     );
-    const redirected = { error: { class: "Redirected", code: "redirected", nextAction: { kind: "repair_integration" } } };
     const denied = { error: { class: "OriginDenied", code: "origin_denied", nextAction: { kind: "repair_integration" } } };
     expect(observed).toEqual([
-      { result: redirected, again: unknownOutcome, outcomes: ["maybe_committed"], mutations: 1 },
+      { result: unknownOutcome, again: unknownOutcome, outcomes: ["maybe_committed"], mutations: 1 },
       { result: denied, again: denied, outcomes: ["rejected", "rejected"], mutations: 2 },
     ]);
   });
@@ -1495,7 +1494,7 @@ describe("the dispatcher over the journal and the session executor", () => {
             yield* killedAt(file, cut, limits, sent);
             const start = yield* Effect.exit(
               withSql(file, journalMigrations, (sql) =>
-                Effect.andThen(sql`CREATE TEMP TRIGGER cut BEFORE UPDATE OF held ON claim WHEN OLD.held > 0 AND NEW.held = 0 BEGIN SELECT RAISE(ABORT, 'cut'); END`, makeJournal(sql).recover),
+                Effect.andThen(sql`CREATE TEMP TRIGGER cut BEFORE UPDATE OF held ON claim WHEN OLD.held > 0 AND NEW.held = 0 BEGIN SELECT RAISE(ABORT, 'cut'); END`, makeJournal(sql, { sealed }).recover),
               ),
             );
             yield* advance(1_000);
@@ -1884,6 +1883,27 @@ describe("a pause of the account during a dispatch", () => {
       );
     const stopped = (prepared: number): Awaited<ReturnType<typeof written>> => ({ outcome: accountPaused, prepared, operations: ["conversation.live", "csrf.token"], mutations: 0, claims: [["released", "not_sent"]] });
     expect([await written("token"), await written("preparation")]).toEqual([stopped(0), stopped(1)]);
+  });
+
+  test("a write that nobody wants any more right before its send is not sent, and the same call goes out once later", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        let isWanted = true;
+        let wants = false;
+        const executor: Executor = { ...origin.executor, prepare: () => Effect.sync(() => void (isWanted = wants)) };
+        const call = callOf(yield* dispatcherOf(journal, executor, {}, { ...session, wanted: Effect.sync(() => isWanted) }));
+        const send = call("message_send", { text: "hello", intentId: "intent-1" });
+        const left = { outcome: yield* send, mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+        wants = true;
+        return { left, later: yield* send, mutations: origin.mutations() };
+      }),
+    );
+    expect(observed).toEqual({
+      left: { outcome: expect.objectContaining({ error: expect.objectContaining({ class: "NetworkUnavailable" }) }), mutations: 0, claims: [["released", "not_sent"]] },
+      later: { result: { text: "sent" } },
+      mutations: 1,
+    });
   });
 
   test("a running read that a hold reaches right before its request waits for the hold, and names the pause when the account is paused too", async () => {
@@ -3030,6 +3050,33 @@ describe("the role vector in the dispatcher", () => {
   });
 });
 
+describe("an operation that counts in a daily and a weekly class", () => {
+  const weekly: ReadBinding = { ...detailed, ...(detailed.summary === undefined ? {} : { summary: { ...detailed.summary, roles: detailed.summary.roles.map((role) => (role.role === "detail" ? { ...role, furtherClasses: ["weekly"] } : role)) } }) };
+  const inBoth = (limit: number, items: number) =>
+    fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site(({ request }) => (request.operation === "conversation.list" ? ok(keys(items)) : undefined)));
+        const { classes, routes, ...rest } = limitsOf();
+        const dispatcher = yield* makeDispatcher<Tools>(journal, settingsOf({ ...rest, classes: { ...classes, weekly: { window: "utcWeek", limit } }, routes: { ...routes, detail: { perMinute: 10 } } }, always), { message_send: writeBinding, conversation_list: weekly }, session).pipe(
+          Effect.provideService(ExecutorLease, fixedLease(origin.executor)),
+          Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
+        );
+        const outcome = yield* callOf(dispatcher)("conversation_list", {});
+        const spent = (name: string, period: "utcDay" | "utcWeek") => Effect.map(journal.balances(session.account, budgetOf({ classWindow: periodWindow(period) }), { class: name, route: "detail" }), (balances) => balances.class.spent);
+        const { detail, day } = yield* vectorLedger(journal);
+        return { outcome, daily: yield* spent("read", "utcDay"), weekly: yield* spent("weekly", "utcWeek"), detail, day, sent: origin.sent().length };
+      }),
+    );
+
+  test("spends both for each read that was sent, and one request", async () => {
+    expect(await inBoth(3, 2)).toEqual({ outcome: { result: { items: [{ id: "c" }, { id: "c" }] } }, daily: 3, weekly: 2, detail: 4, day: 5, sent: 3 });
+  });
+
+  test("is refused without a request if the weekly class has too little room", async () => {
+    expect(await inBoth(2, 1)).toEqual({ outcome: { error: expect.objectContaining({ class: "RateLimited" }) }, daily: 0, weekly: 0, detail: 0, day: 0, sent: 0 });
+  });
+});
+
 const failingAt = (operation: string) => site(({ request }) => (request.operation === operation ? "lost" : undefined));
 
 const silentAt = (inner: Executor, operation: string) =>
@@ -3230,7 +3277,7 @@ const switchedJournal = <A, E>(file: string, use: (journal: Journal, arm: (failu
   return Effect.scoped(
     Effect.gen(function* () {
       const sql = yield* open({ path: file, key: journalKey, identity: "dispatch", generation: "fresh", migrations: journalMigrations });
-      const journal = makeJournal(sql);
+      const journal = makeJournal(sql, { sealed });
       let failure: CommitFailure | undefined;
       const marking: Journal = {
         ...journal,
@@ -3254,6 +3301,7 @@ const attemptsIn = (journal: Journal): AttemptJournal => ({
   find: () => Effect.succeedNone,
   list: () => Effect.succeed([]),
   renewedAt: Effect.succeed(undefined),
+  emptiedAt: () => Effect.succeed(undefined),
   resolve: (scope, attemptId) =>
     Effect.flatMap(Effect.orDie(journal.attemptInScope(scope, attemptId)), (row) =>
       Option.match(row, {

@@ -179,7 +179,7 @@ describe("a call that is open when the engine stops, and the journal of the next
       read: (request) => (request.operation === "getConversation" ? Effect.andThen(held.wait, site.executor.read(request)) : site.executor.read(request)),
       write: (request) => {
         writes += 1;
-        return Effect.andThen(held.wait, site.executor.write(request));
+        return Effect.tap(site.executor.write(request), () => held.wait);
       },
     };
     return { site, held, executor, writes: () => writes };

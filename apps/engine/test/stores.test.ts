@@ -9,8 +9,9 @@ import { ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
 import { type Authority, checkGrant, isWrite, principalOf, profileOf, scopeOf } from "@ownmcp.dev/core/grant";
 import { type Journal, makeJournal } from "@ownmcp.dev/core/journal";
 import { traceOf } from "@ownmcp.dev/core/log";
-import { filled, MirrorAnswers } from "@ownmcp.dev/core/mirror-answers";
+import { fenceOf, filled, MirrorAnswers } from "@ownmcp.dev/core/mirror-answers";
 import type { MirrorPages } from "@ownmcp.dev/core/mirror-pages";
+import { type PageMark, pageStoreOf, type StoredPageRule } from "@ownmcp.dev/core/page-store";
 import { compileRecipe } from "@ownmcp.dev/core/recipe";
 import { type CredentialRef, ready, storeStateOf, unavailable } from "@ownmcp.dev/mirror/credential";
 import { StoreLocked } from "@ownmcp.dev/mirror/gate";
@@ -20,7 +21,7 @@ import { Unicode, UnicodeUnavailable } from "@ownmcp.dev/mirror/unicode";
 import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, type Schema, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { always, granted, limitsOf, session, site, writeBinding } from "../../../packages/core/test/dispatch.ts";
-import { budgetOf, writeOf } from "../../../packages/core/test/journal-store.ts";
+import { budgetOf, sealed, writeOf } from "../../../packages/core/test/journal-store.ts";
 import { makeOrigin } from "../../../packages/core/test/origin.ts";
 import { type Enrolled, Installed, layerAccounts } from "../src/accounts.ts";
 import { actionTools, platformToolOf } from "../src/actions.ts";
@@ -526,7 +527,7 @@ test("the log text of a full journal and of a journal without a table tells whic
           Effect.gen(function* () {
             const sql = yield* stores.journal(journalFile(root), "retained");
             yield* sql.unsafe(statement);
-            const journal = makeJournal(sql);
+            const journal = makeJournal(sql, { sealed });
             const failed = yield* Effect.exit(Effect.forEach(Array.from({ length: 200 }, (_, index) => `i-${index}`), (intent) => Effect.flatMap(claimed(journal, intent), (id) => journal.handoff(id, Effect.void))));
             return traceOf(errorOf(failed));
           }),
@@ -720,6 +721,97 @@ describe("the platform dispatch runs behind the device journal", () => {
       }),
     );
     expect(seen).toEqual({ same: true, during: [], after: ["send"], answer: false });
+  });
+
+  describe("the stored pages of a person", () => {
+    const at = (key: string, page = "overview"): StoredPageRule => ({ page, entity: "person", key, address: `https://people.example/in/${key}/`, digest: "d", maxAgeMs: 60_000 });
+    const readOf = (key: string, more = {}) => ({ landing: `https://people.example/in/${key}/`, fields: { name: "Ada Test" }, regions: { main: { text: "Engineer", links: [] } }, entries: 0, ...more });
+    const pagesOf = <A>(use: (parts: Effect.Success<ReturnType<typeof parted>>) => Effect.Effect<A, unknown>) => {
+      const root = installation();
+      return seedAccounts(root).then(() => built(platformAt(root), (context) => Effect.flatMap(parted(context), use)));
+    };
+    const parted = (context: Platform) =>
+      Effect.gen(function* () {
+        const journal = yield* Context.get(context, DispatchJournal).use(Effect.succeed);
+        const storeOf = (account: string) => pageStoreOf(Context.get(context, MirrorAnswers), journal, account);
+        const now = Date.now();
+        const store = storeOf("a");
+        let reads = 0;
+        const keepAt = (rule: StoredPageRule, mark: PageMark, more = {}) =>
+          Effect.suspend(() => {
+            reads += 1;
+            return store.keep(rule, { read: readOf(rule.key, more), readAt: now + reads, end: now + reads }, mark);
+          });
+        const keep = (rule: StoredPageRule, more = {}) => Effect.flatMap(store.markOf(rule), (mark) => keepAt(rule, mark, more));
+        const held = (rules: ReadonlyArray<StoredPageRule>, from = store, time = now) => Effect.map(from.stored(rules, time), (found) => [...found.keys()]);
+        const invited = (key: string) =>
+          Effect.map(journal.admit(budgetOf(), writeOf({ account: "a", scope, intent: `invite-${key}`, tool: "invite", invalidates: [fenceOf("person", key)] })), ({ claim }) => ({
+            send: journal.handoff(claim.id, Effect.void),
+            settle: journal.settle(claim.id, { outcome: "committed" }, "succeeded"),
+          }));
+        return { now, store, storeOf, keep, keepAt, held, invited };
+      });
+
+    test("answer with what was read until they are too old or the page is described in another way", async () => {
+      const seen = await pagesOf(({ now, store, keep, held }) =>
+        Effect.gen(function* () {
+          yield* keep(at("ada"));
+          const found = (yield* store.stored([at("ada")], now)).get("overview")?.read;
+          return { found, otherDigest: yield* held([{ ...at("ada"), digest: "e" }]), tooOld: yield* held([at("ada")], store, now + 61_000) };
+        }),
+      );
+      expect(seen).toEqual({ found: readOf("ada"), otherDigest: [], tooOld: [] });
+    });
+
+    test("are all stale after a change of any person, whatever name the change gives, and are stored again when they are read after it", async () => {
+      const both = [at("ada"), at("ada", "skills")];
+      const seen = await pagesOf(({ keep, held, invited }) =>
+        Effect.gen(function* () {
+          yield* Effect.forEach([...both, at("pat")], (rule) => keep(rule));
+          const before = yield* held(both);
+          const change = yield* invited("member-7");
+          yield* Effect.andThen(change.send, change.settle);
+          const after = { ada: yield* held(both), pat: yield* held([at("pat")]) };
+          yield* Effect.forEach(both, (rule) => keep(rule));
+          return { before, after, again: yield* held(both) };
+        }),
+      );
+      expect(seen).toEqual({ before: ["overview", "skills"], after: { ada: [], pat: [] }, again: ["overview", "skills"] });
+    });
+
+    test("leave out a page that was being read when the change began, whether the change still runs or is done", async () => {
+      const seen = await pagesOf(({ store, keepAt, held, invited }) =>
+        Effect.gen(function* () {
+          const begun = yield* store.markOf(at("ada"));
+          const change = yield* invited("ada");
+          yield* change.send;
+          yield* keepAt(at("ada"), begun);
+          yield* keepAt(at("ada", "skills"), yield* store.markOf(at("ada", "skills")));
+          const running = yield* held([at("ada"), at("ada", "skills")]);
+          yield* change.settle;
+          yield* keepAt(at("ada"), begun);
+          return { running, done: yield* held([at("ada")]) };
+        }),
+      );
+      expect(seen).toEqual({ running: [], done: [] });
+    });
+
+    test("leave out a page that led to another address, answered for other letters, or was still loading", async () => {
+      const seen = await pagesOf(({ keep, held }) =>
+        Effect.gen(function* () {
+          yield* keep(at("member-7"), { landing: "https://people.example/in/ada/" });
+          yield* keep(at("kim"), { unsettled: true });
+          yield* keep(at("lou"));
+          return { member: yield* held([at("member-7")]), loading: yield* held([at("kim")]), letters: yield* held([at("LOU")]), own: yield* held([at("lou")]) };
+        }),
+      );
+      expect(seen).toEqual({ member: [], loading: [], letters: [], own: ["overview"] });
+    });
+
+    test("stay with the account that read them", async () => {
+      const seen = await pagesOf(({ storeOf, keep, held }) => Effect.andThen(keep(at("ada")), Effect.all({ a: held([at("ada")]), b: held([at("ada")], storeOf("b")) })));
+      expect(seen).toEqual({ a: ["overview"], b: [] });
+    });
   });
 
   test.skipIf(process.platform === "win32")("C3: a journal replaced after the start refuses the next platform call before any lease", async () => {

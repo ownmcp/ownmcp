@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Result, Schema, SemVer } from "effect";
 import { decodedFile, fileRefusals } from "./cases.ts";
-import { answerPartsOf, type CompiledOperation, type CompiledRecipe, probePartsOf, RecipeDocument, type Refusals, type RoleName, rolesOf, tasksOf, type Tool } from "./document.ts";
+import { answerPartsOf, type CompiledOperation, type CompiledPage, type CompiledRecipe, probePartsOf, RecipeDocument, type Refusals, type RoleName, rolesOf, tasksOf, type Tool } from "./document.ts";
 import { declaredOf, requiredOf } from "./input.ts";
 import { canonicalJson } from "./json.ts";
 import { sameJson } from "./request.ts";
@@ -79,6 +79,8 @@ export const signInDigest = (recipe: CompiledRecipe): string => {
 };
 
 export const answerDigest = (recipe: CompiledRecipe, operation: CompiledOperation): string => digestOf(answerPartsOf(recipe, operation));
+
+export const pageDigest = ({ origin, declaration: { path, request = {}, page } }: CompiledPage): string => digestOf({ origin, path, request, page });
 
 export interface SavedSignIn {
   readonly origins: ReadonlyArray<string>;

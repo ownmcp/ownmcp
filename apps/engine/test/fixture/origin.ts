@@ -52,7 +52,7 @@ describe("the origin rules of a signed-in account through its Chrome", () => {
     });
     const refused = {
       read: "Redirected",
-      written: "Redirected",
+      written: "OutcomeUnknown",
       again: "OutcomeUnknown",
       requests: ["GET /api/conversations/c-2", "GET /api/conversations/c-1", "GET /api/compose?conversation=c-1", "POST /api/conversations/c-1/messages"],
     };

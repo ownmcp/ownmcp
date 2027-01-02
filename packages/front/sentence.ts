@@ -1,4 +1,4 @@
-import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
+import { languageName, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { sentences, type Wording } from "@ownmcp.dev/core/sentences";
 import { DateTime } from "effect";
 
@@ -25,6 +25,7 @@ const viewSentences: Sentences = {
   AccountDisconnected: () => "Your account is disconnected in OwnMCP. Connect it again there.",
   AccountCheckpoint: () => "The site wants a security check for your account. Sign in again in OwnMCP, because a sign-in in your own browser does not help.",
   DeviceBusy: (_, { again }) => `OwnMCP is still busy with earlier requests for your account. ${again}`,
+  LanguageUnsupported: ({ language }, { again }) => `This tool works only while the site shows your account in ${languageName(language)}. Change the language in your settings on the site. ${again}`,
   InputInvalid: assistantKnows,
   NotFound: assistantKnows,
   CursorExpired: assistantKnows,
@@ -37,6 +38,8 @@ const viewSentences: Sentences = {
   AnswerUnreadable: assistantKnows,
   AttemptRejected: assistantKnows,
   AttemptOpen: assistantKnows,
+  AttemptHeld: assistantKnows,
+  RecipientMismatch: assistantKnows,
   Redirected: assistantKnows,
   SettingRefused: assistantKnows,
   SettingsConflict: assistantKnows,

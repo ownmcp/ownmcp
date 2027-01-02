@@ -42,6 +42,7 @@ const seams = Layer.mergeAll(
   Layer.succeed(Installed)({ known, ever: known, integrationOf: () => Option.none(), formerly: () => Option.none(), usable: () => [], withoutAccounts: () => [] }),
   Layer.succeed(WriteJournal)({
     renewedAt: Effect.succeed(undefined),
+    emptiedAt: () => Effect.succeed(undefined),
     find: (authority) => Effect.succeed(scopeOf(authority.principal) === scope ? Option.some({ tool: send.name, record, settledAt }) : Option.none()),
     resolve: (held) => Effect.succeed(held === scope ? Option.some({ tool: send.name, record, settledAt, account: "a1" }) : Option.none()),
     list: (authority) => Effect.succeed(scopeOf(authority.principal) === scope ? [{ attemptId: "h1", state: "committed" as const }] : []),

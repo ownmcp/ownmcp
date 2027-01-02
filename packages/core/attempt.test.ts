@@ -128,6 +128,12 @@ describe("the attempt read", () => {
     expect({ intent: read({ tool: send.name, account: "a1", intentId: "k9" }), attempt: read({ attemptId: "h9" }), known: read({ tool: send.name, account: "a1", intentId: "k1" }) }).toEqual({ intent: unknown, attempt: unknown, known: stated(committed) });
   });
 
+  test("says for an intent id of an account with an emptied record up to when a write may be missing, with the later time after a new journal", () => {
+    const read = (times: Parameters<typeof journalOf>[1], request: AttemptRequest = { tool: send.name, account: "a1", intentId: "k9" }, level: Level = "readWrite") => outcome(run(readAttempt(reading(current(owner, level)), request, journalOf([], times).journal)));
+    const since = (at: number) => ({ state: "absent", journalSince: DateTime.makeUnsafe(at) }) as const;
+    expect([read({ emptiedAt: 5 }), read({ emptiedAt: 5, renewedAt: 9 }), read({ emptiedAt: 9, renewedAt: 5 }), read({ emptiedAt: 5 }, { attemptId: "h9" }), read({ emptiedAt: 5 }, undefined, "read"), read({ emptiedAt: 5 }, { tool: list.name, account: "a1", intentId: "k9" }, "read")]).toEqual([since(5), since(9), since(9), { state: "absent" }, "GrantDenied", "GrantDenied"]);
+  });
+
   test("denies after revocation before the lookup and withholds the answer after revocation during delivery", () => {
     const { journal, lookups } = journalOf([[scope("k1"), committed]]);
     const request = { tool: send.name, account: "a1", intentId: "k1" };
@@ -265,6 +271,7 @@ describe("the attempt list under the current authority", () => {
       find: () => Effect.succeed(Option.none()),
       resolve: () => Effect.succeed(Option.none()),
       renewedAt: Effect.succeed(undefined),
+      emptiedAt: () => Effect.succeed(undefined),
       list: () => Effect.andThen(during, Effect.sync(() => ((lookups += 1), [{ attemptId: "h1", state: "committed" as const }]))),
     };
     return { journal, lookups: () => lookups };

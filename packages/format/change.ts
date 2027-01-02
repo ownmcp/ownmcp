@@ -71,6 +71,7 @@ export const Press = Schema.Struct({
     description: "The language of the texts that are pressed, such as en. It takes a page in en and in each kind of it, such as en-US. On a page in another language the call ends before the first press.",
   }),
   effect: Schema.Literals(["read", "write"]),
+  needed: Schema.optionalKey(Schema.NonEmptyArray(Schema.String).annotate({ description: "The paths of the requests to the page's own origin that bring what is pressed, * for one whole segment. A redirected request counts by its first address. Only these hold the press and its proof, besides scripts until loaded. Without them, all fetches of the page's own origin count." })),
   repeatable: Schema.optionalKey(Schema.Literal(true)),
   row: Schema.optionalKey(Row),
   compare: Schema.optionalKey(Schema.NonEmptyArray(Schema.Struct({ select: Css, input: Schema.String }))),
@@ -94,7 +95,7 @@ export const takesLanguage = ({ language }: Pick<Press, "language">, page: strin
 
 export const pressStates = ({ effect, ends, form }: Press): ReadonlyArray<string> => ["done", ...new Set(ends?.map(({ state }) => state)), ...(effect === "write" && form !== undefined ? ["needs_answers"] : [])];
 
-export const PressTask = Schema.Struct({ kind: Schema.Literal("press"), press: Name, undo: Schema.optionalKey(Schema.NonEmptyString) });
+export const PressTask = Schema.Struct({ kind: Schema.Literal("press"), press: Name, read: Schema.optionalKey(Schema.String.annotate({ description: "The tool that shows whether the change arrived. An answer after a lost reply names it." })), undo: Schema.optionalKey(Schema.NonEmptyString) });
 export type PressTask = typeof PressTask.Type;
 
 export const answerProblems = ["missing", "not_named", "unknown_field", "unknown_option"] as const;
@@ -122,8 +123,9 @@ const holds = (comparison: Comparison, live: Values, input: Values) => {
   const seen = own(live, comparison.field);
   const wanted = "input" in comparison ? own(input, comparison.input) : comparison.equal;
   if (seen === undefined || seen === null || wanted === undefined || wanted === null) return false;
-  if (!Array.isArray(wanted)) return same(seen, wanted);
-  return wanted.length > 0 && Array.isArray(seen) && wanted.every((entry: Schema.Json) => seen.some((item: Schema.Json) => same(item, entry)));
+  const named = (entry: Schema.Json) => !("input" in comparison) || typeof entry !== "string" || folded(entry) !== "";
+  if (!Array.isArray(wanted)) return named(wanted) && same(seen, wanted);
+  return wanted.length > 0 && Array.isArray(seen) && wanted.every((entry: Schema.Json) => named(entry) && seen.some((item: Schema.Json) => same(item, entry)));
 };
 
 const inputsOf = ({ compare }: Target) => compare.flatMap((comparison) => ("input" in comparison ? [comparison.input] : []));

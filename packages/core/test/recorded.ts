@@ -57,9 +57,9 @@ export const recorded = (replayCase: ReplayCase) => {
         strays.push(asked.url);
         return Effect.fail(new UpstreamChanged({ operation: asked.operation }));
       }
-      if ("failed" in exchange) return Effect.succeed({ kind: "changed" });
+      if ("failed" in exchange) return Effect.succeed(exchange.failed === "NotFound" ? { kind: "reply", reply: { status: 404, headers: {}, body: "" } } : { kind: "changed" });
       return Effect.succeed("absent" in exchange ? { kind: "absent" } : { kind: "read", page: exchange.read });
     });
-  const executor: Executor = { prepare, read: answer, write: answer, visit };
+  const executor: Executor = { prepare, read: answer, write: answer, visits: (_call, walk) => walk(visit) };
   return { executor, visits: (): ReadonlyArray<PageVisit> => [...visits], sent: () => [...sent], strays: () => [...strays] };
 };
