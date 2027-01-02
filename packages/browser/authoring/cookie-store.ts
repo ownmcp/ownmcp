@@ -22,7 +22,8 @@ export interface CookieStore {
   readonly look: (answer: unknown, now: number) => void;
   readonly changes: () => ReadonlyArray<StoreChange>;
   readonly isRead: () => boolean;
-  readonly isCompared: () => boolean;
+  readonly isKept: () => boolean;
+  readonly hasGap: () => boolean;
   readonly stop: () => void;
 }
 
@@ -79,7 +80,8 @@ export const makeCookieStore = (room: Room, noted: (cookie: Pick<Stored, "name" 
     },
     changes: () => changes,
     isRead,
-    isCompared: () => isWhole && !hasGap && isRead(),
+    isKept: () => isWhole && isRead(),
+    hasGap: () => hasGap,
     stop: () => {
       before = undefined;
       changes.length = 0;

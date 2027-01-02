@@ -10,7 +10,7 @@ import type { Failure, Hop } from "./hops.ts";
 import { isUnmarked, type Marks, valueMark, withMarks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { isApart, isApartIn, isApartText, isProtectedFields, isProtectedText, protectedMark, withoutProtected } from "./protected.ts";
-import { outlining } from "./outline.ts";
+import { longestShown, outlining } from "./outline.ts";
 import { type Part, partsIn, scalar } from "./parts.ts";
 import { isReleasedHeader } from "./released.ts";
 import { rejoined } from "./rejoined.ts";
@@ -250,7 +250,7 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
     return Effect.gen(function* () {
       return {
         ...bare,
-        name: yield* inName(name),
+        name: yield* ofCookie(name, isOutline),
         ...(change === "deleted" ? {} : { value: marked(valueMark(marks, value)) }),
         ...(domain === undefined ? {} : { domain: yield* inPlace(domain) }),
         ...(path === undefined ? {} : { path: isOutline ? marked(outline.ofPath(path)) : yield* inPlace(path) }),
@@ -264,10 +264,12 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
 
   const names = new Map<string, RedactedText>();
 
-  const namesOf = (sent: ReadonlyArray<CookieSent>) =>
+  const ofCookie = (name: string, isOutline: boolean) => (isOutline && name.length > longestShown ? Effect.succeed(marked(valueMark(marks, name))) : inName(name));
+
+  const namesOf = (sent: ReadonlyArray<CookieSent>, isOutline: boolean) =>
     Effect.forEach([...new Set(sent.map(({ name }) => name))], (name) => {
       const before = names.get(name);
-      return before === undefined ? Effect.tap(inName(name), (read) => Effect.sync(() => void names.set(name, read))) : Effect.succeed(before);
+      return before === undefined ? Effect.tap(ofCookie(name, isOutline), (read) => Effect.sync(() => void names.set(name, read))) : Effect.succeed(before);
     });
 
   const request = (hop: Hop, evidence: Evidence, positions: number | undefined): Effect.Effect<Observation, CustodianUnavailable> =>
@@ -283,7 +285,7 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
         ...(positions === undefined ? {} : { positions }),
         address,
         headers: linked(yield* redact({ sent, received }, comparison, [], marker), yield* linksIn(hop)),
-        ...(withCookies === undefined ? {} : { cookies: yield* namesOf(withCookies) }),
+        ...(withCookies === undefined ? {} : { cookies: yield* namesOf(withCookies, false) }),
         sent: yield* bodyOf(hop.sent, typeOf(hop.headers), isRemote(hop.address)),
         received: body,
       };
@@ -307,7 +309,7 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
         ...bareOf(hop, evidence),
         address: address === undefined ? null : marked(address),
         headers: yield* redact(headers, comparison, [], marker),
-        ...(withCookies === undefined ? {} : { cookies: yield* namesOf(withCookies) }),
+        ...(withCookies === undefined ? {} : { cookies: yield* namesOf(withCookies, true) }),
         sent: yield* outlineOf(hop.sent, typeOf(hop.headers)),
         received: yield* outlineOf(hop.received, typeOf(hop.answered)),
       };

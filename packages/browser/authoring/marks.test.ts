@@ -103,6 +103,30 @@ test.each(["allowObjectTypes", "decodeUnknownSync", "getAuthenticationTokenProvi
   expect(await stored(JSON.stringify([{ [name]: 1 }]))).toBe(JSON.stringify([{ [name]: 1 }]));
 });
 
+test.each(["ctl00$ContentPlaceHolder1$txtName", "ctl00$cphMain$LoginView1$btnLogin", "LoginView12$btnLogin", "ctl00$MainContent$GridView123"])("a name that ASP.NET writes stays: %s", async (name) => {
+  expect(await stored(JSON.stringify([{ [name]: 1, __EVENTTARGET: name }]))).toBe(JSON.stringify([{ [name]: 1, __EVENTTARGET: name }]));
+  const sent = `__EVENTTARGET=${encodeURIComponent(name)}&${encodeURIComponent(name)}=x`;
+  const { requests } = await recorded({}, [{ id: "r", url: `${site}/?next=${encodeURIComponent(encodeURIComponent(name))}`, method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, sent }]);
+  expect([requests[0]?.sent, requests[0]?.address]).toEqual([{ state: "complete", text: sent }, `${site}/?next=${encodeURIComponent(encodeURIComponent(name))}`] as never);
+});
+
+test("a code in words has its mark", async () => {
+  expect(await stored(JSON.stringify({ label: "BlueHorseTable42", next: "see BlueHorseTable42" }))).toBe(`{"label":"[value:s:1]","next":"see [value:s:1]"}`);
+});
+
+test.each(["BlueHorseTable42$", "$BlueHorseTable42", "BlueHorseTable42$1", "9$BlueHorseTable42"])("a code in words beside a lone sign has its mark: %s", async (code) => {
+  expect(await stored(JSON.stringify({ label: code }))).toBe(`{"label":"${code.replace("BlueHorseTable42", "[value:s:1]")}"}`);
+});
+
+test("random letters in the form of a word of ASP.NET have their mark", async () => {
+  const code = written("QzxKwvBnp", "XrtZkqWvm12");
+  expect(await stored(JSON.stringify([{ [`ctl00$${code}$txtName`]: 1 }]))).toBe('[{"ctl00$[value:s:1]$txtName":1}]');
+});
+
+test.each(["ContentPlHolder1", "ContentPlaceHolder1234", "ContentPlace1Holder"])("a word with too short parts, too many digits or digits inside has its mark: %s", async (part) => {
+  expect(await stored(JSON.stringify([{ [`ctl00$${part}$txtName`]: 1 }]))).toBe('[{"ctl00$[value:s:1]$txtName":1}]');
+});
+
 test("a value in a path has its mark also when the path is a name", async () => {
   expect(await stored(`{"12gm4k6/getItem/WyI1MTA3MjYzMyJd":526}`)).toBe(`{"12gm4k6/getItem/[value:s:1]":526}`);
 });

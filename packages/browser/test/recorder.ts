@@ -381,11 +381,11 @@ describe("a recording in Chrome", () => {
         return { ...seen, origin: site.origin };
       }),
     );
-    const shown = (text: unknown) => String(text).replaceAll(/\[value:[a-z]+:\d+\]/gu, "[#]");
+    const shown = (text: unknown) => String(text).replaceAll(/\[value:[a-z]+:\d+\]/gu, "[#]").replaceAll(/\[path:\d+\]/gu, "[part]");
     const [saved, left] = withoutIcon(requests, origin);
     expect([receipt.closed, receipt.unheard, candidatesOf(receipt).map(({ path }) => path)]).toEqual(["lost", 1, [undefined, undefined]]);
-    expect([saved?.method, saved?.status, shown(saved?.address), saved !== undefined && "text" in saved.sent && shown(saved.sent.text)]).toEqual(["POST", 200, `${origin}/[value:short]/[value:short]?draft=[#]`, '{"text":"[#]","tags":["[value:short]",null]}']);
-    expect([left?.method, shown(left?.address)]).toEqual(["GET", `${origin}/[value:short]`]);
+    expect([saved?.method, saved?.status, shown(saved?.address), saved !== undefined && "text" in saved.sent && shown(saved.sent.text)]).toEqual(["POST", 200, `${origin}/[part]/[part]?draft=[#]`, '{"text":"[#]","tags":["[value:short]",null]}']);
+    expect([left?.method, shown(left?.address)]).toEqual(["GET", `${origin}/[part]`]);
     expect(JSON.stringify(requests)).not.toMatch(/first|typing|home/u);
   });
 
