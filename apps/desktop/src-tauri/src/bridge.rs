@@ -12,6 +12,16 @@ type Stream = tokio::net::UnixStream;
 #[cfg(windows)]
 type Stream = tokio::net::windows::named_pipe::NamedPipeClient;
 
+pub struct Proof {
+    pub engine: u32,
+    pub key: ownmcp_supervisor::Key,
+}
+
+fn preface(engine: Option<&Engine>, proof: Option<&Proof>) -> Vec<u8> {
+    let known = proof.filter(|proof| engine.is_some_and(|engine| engine.pid == proof.engine));
+    known.map_or_else(|| PREFACE.to_vec(), |proof| format!("ownmcp rpc key={}\n", proof.key.reveal()).into_bytes())
+}
+
 pub struct Engine {
     pub pid: u32,
     #[cfg(windows)]
@@ -108,15 +118,15 @@ impl Bridge {
         }
     }
 
-    pub async fn open(&self, incoming: Channel<InvokeResponseBody>, endpoint: Option<String>) -> Result<u32, String> {
+    pub async fn open(&self, incoming: Channel<InvokeResponseBody>, endpoint: Option<String>, proof: Option<Proof>) -> Result<u32, String> {
         let page = self.state().admitted.remove(&incoming.id()).ok_or(RELOADED)?;
         let endpoint = endpoint.ok_or("The engine is not ready.")?;
-        self.connect(&endpoint, incoming, page).await.map_err(|error| error.to_string())
+        self.connect(&endpoint, proof.as_ref(), incoming, page).await.map_err(|error| error.to_string())
     }
 
-    async fn connect(&self, endpoint: &str, incoming: Channel<InvokeResponseBody>, page: u64) -> std::io::Result<u32> {
+    async fn connect(&self, endpoint: &str, proof: Option<&Proof>, incoming: Channel<InvokeResponseBody>, page: u64) -> std::io::Result<u32> {
         let (mut stream, engine) = dial(endpoint).await?;
-        stream.write_all(PREFACE).await?;
+        stream.write_all(&preface(engine.as_ref(), proof)).await?;
         let (mut reader, writer) = tokio::io::split(stream);
         let mut state = self.state();
         if state.page != page {
@@ -175,7 +185,9 @@ impl Bridge {
 
 #[cfg(all(test, unix))]
 mod admission {
-    use super::{Bridge, Connection, Engine};
+    use super::{Bridge, Connection, Engine, Proof};
+    use ownmcp_supervisor::Key;
+    use std::io::{BufRead, BufReader};
     use std::os::unix::net::UnixListener;
     use tauri::ipc::Channel;
     use tempfile::TempDir;
@@ -198,7 +210,7 @@ mod admission {
         if retired {
             bridge.retire();
         }
-        tauri::async_runtime::block_on(bridge.open(incoming, endpoint))
+        tauri::async_runtime::block_on(bridge.open(incoming, endpoint, None))
     }
 
     #[test]
@@ -222,6 +234,35 @@ mod admission {
         assert_eq!((bridge.retire(), bridge.admissions()), (1, 0));
     }
 
+    fn first_line(proof: Option<Proof>) -> String {
+        let (endpoint, (listener, _folder)) = engine();
+        let bridge = Bridge::default();
+        let incoming = Channel::new(|_| Ok(()));
+        bridge.admit(incoming.id());
+        tauri::async_runtime::block_on(bridge.open(incoming, Some(endpoint), proof)).unwrap_or_else(|error| panic!("the open failed: {error}"));
+        let (stream, _) = listener.accept().unwrap_or_else(|error| panic!("nobody called: {error}"));
+        let mut line = String::new();
+        BufReader::new(stream)
+            .read_line(&mut line)
+            .unwrap_or_else(|error| panic!("the call is unreadable: {error}"));
+        line
+    }
+
+    #[test]
+    fn the_key_goes_to_the_process_that_got_it_alone() {
+        let key = Key::random().unwrap_or_else(|| panic!("the system gave no key"));
+        let to = |engine| first_line(Some(Proof { engine, key: key.clone() }));
+        let own = std::process::id();
+        assert_eq!(
+            (to(own), to(own + 1), first_line(None)),
+            (
+                format!("ownmcp rpc key={}\n", key.reveal()),
+                "ownmcp rpc\n".to_owned(),
+                "ownmcp rpc\n".to_owned()
+            )
+        );
+    }
+
     #[test]
     fn a_second_admission_of_a_pending_channel_keeps_the_first_page() {
         let (endpoint, _engine) = engine();
@@ -230,7 +271,7 @@ mod admission {
         let first = bridge.admit(incoming.id());
         bridge.retire();
         let second = bridge.admit(incoming.id());
-        let opened = tauri::async_runtime::block_on(bridge.open(incoming, Some(endpoint)));
+        let opened = tauri::async_runtime::block_on(bridge.open(incoming, Some(endpoint), None));
         assert_eq!((first, second, opened), (true, false, Err(super::RELOADED.into())));
     }
 
@@ -344,7 +385,7 @@ pub mod tests {
 
     async fn answered(name: &str, reading: tauri::async_runtime::JoinHandle<Vec<u8>>) -> (bool, Vec<u8>, Vec<u32>) {
         let bridge = Bridge::default();
-        let opened = bridge.connect(name, Channel::new(|_| Ok(())), 0).await.is_ok();
+        let opened = bridge.connect(name, None, Channel::new(|_| Ok(())), 0).await.is_ok();
         let mut allowed = Vec::new();
         bridge.allow_front(|pid| allowed.push(pid));
         let seen = tokio::time::timeout(std::time::Duration::from_secs(10), reading)
@@ -384,7 +425,7 @@ pub mod tests {
     async fn failure(name: &str) -> (Option<u32>, Duration) {
         let started = Instant::now();
         let bridge = Bridge::default();
-        let call = bridge.connect(name, Channel::new(|_| Ok(())), 0);
+        let call = bridge.connect(name, None, Channel::new(|_| Ok(())), 0);
         let tried = tokio::time::timeout(Duration::from_secs(10), call)
             .await
             .unwrap_or_else(|_| panic!("the call to {name} did not end within 10 s"));
@@ -417,7 +458,7 @@ pub mod tests {
     fn calling(bridge: &Arc<Bridge>, name: &str) -> tauri::async_runtime::JoinHandle<Result<(), String>> {
         let (bridge, name) = (bridge.clone(), name.to_owned());
         tauri::async_runtime::spawn(async move {
-            let opened = bridge.connect(&name, Channel::new(|_| Ok(())), 0).await;
+            let opened = bridge.connect(&name, None, Channel::new(|_| Ok(())), 0).await;
             opened.map(drop).map_err(|error| error.to_string())
         })
     }
@@ -498,7 +539,7 @@ pub mod tests {
         assert_ne!(server_user, user(), "the pipe server runs as the current user");
         let _holder = tauri::async_runtime::block_on(async { taken(&name) });
         let bridge = Bridge::default();
-        let opened = tauri::async_runtime::block_on(bridge.connect(&name, Channel::new(|_| Ok(())), 0)).is_ok();
+        let opened = tauri::async_runtime::block_on(bridge.connect(&name, None, Channel::new(|_| Ok(())), 0)).is_ok();
         let mut allowed = Vec::new();
         bridge.allow_front(|pid| allowed.push(pid));
         assert_eq!((opened, appeared(&result), allowed), (false, "0".to_owned(), Vec::new()));
@@ -511,7 +552,7 @@ pub mod tests {
         assert_eq!(server_user, user(), "the control pipe server runs as another user");
         let _holder = tauri::async_runtime::block_on(async { taken(&name) });
         let bridge = Bridge::default();
-        let opened = tauri::async_runtime::block_on(bridge.connect(&name, Channel::new(|_| Ok(())), 0)).is_ok();
+        let opened = tauri::async_runtime::block_on(bridge.connect(&name, None, Channel::new(|_| Ok(())), 0)).is_ok();
         let mut allowed = Vec::new();
         bridge.allow_front(|pid| allowed.push(pid.to_string()));
         bridge.retire();

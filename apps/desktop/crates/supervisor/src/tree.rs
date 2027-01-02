@@ -55,7 +55,7 @@ pub struct Tree {
 impl Tree {
     pub fn spawn(command: &mut Command) -> std::io::Result<Tree> {
         let group = Group::new()?;
-        let child = Group::prepare(command).spawn()?;
+        let child = Group::spawn(command)?;
         let tree = Tree { child, group, open: true };
         tree.group.adopt(&tree.child)?;
         Ok(tree)
@@ -112,8 +112,10 @@ impl Drop for Tree {
 mod posix {
     use rustix::io::Errno;
     use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process_group, waitid};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
     use std::os::unix::process::CommandExt;
-    use std::process::{Child, Command};
+    use std::process::{Child, Command, Stdio};
 
     pub struct Group;
 
@@ -129,8 +131,13 @@ mod posix {
             Ok(Group)
         }
 
-        pub fn prepare(command: &mut Command) -> &mut Command {
-            command.process_group(0)
+        pub fn spawn(command: &mut Command) -> std::io::Result<Child> {
+            let (ours, theirs) = UnixStream::pair()?;
+            let spawned = command.process_group(0).stdin(OwnedFd::from(theirs)).spawn();
+            command.stdin(Stdio::null());
+            let mut child = spawned?;
+            child.stdin = Some(OwnedFd::from(ours).into());
+            Ok(child)
         }
 
         pub fn adopt(&self, _child: &Child) -> std::io::Result<()> {
@@ -168,7 +175,7 @@ mod posix {
 mod windows {
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
-    use std::process::{Child, Command};
+    use std::process::{Child, Command, Stdio};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next};
     use windows_sys::Win32::System::JobObjects::{
@@ -249,8 +256,8 @@ mod windows {
             Ok(group)
         }
 
-        pub fn prepare(command: &mut Command) -> &mut Command {
-            command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
+        pub fn spawn(command: &mut Command) -> std::io::Result<Child> {
+            command.stdin(Stdio::piped()).creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED).spawn()
         }
 
         pub fn adopt(&self, child: &Child) -> std::io::Result<()> {
