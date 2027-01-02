@@ -297,6 +297,15 @@ describe("the placements of a target", () => {
 const address = (name: string, version: string) => `${npmRegistry}/${name}/-/${name}-${version}.tgz`;
 const mapping = { id: "line", version: "1.2.3", repository: "ownmcp-integrations/line", commit: "a".repeat(40), member: "mappings/line.mjs", sha256: "b".repeat(64) };
 
+const chat = JSON.parse(await readFile(path.join(import.meta.dir, "..", "fixtures", "chat", "capabilities.json"), "utf8")) as Entry;
+
+const bridgesWith = async (name: string, library: Entry | undefined, entry: Entry) => {
+  const [capabilities, input] = [`${name}.capabilities.json`, path.join(work, `${name}.json`)];
+  await writeFile(path.join(work, capabilities), JSON.stringify({ ...chat, ...(library === undefined ? {} : { library: { source: "https://registry.npmjs.org", ...library } }) }));
+  await writeFile(input, JSON.stringify([{ ...mapping, capabilities, ...entry }]));
+  return input;
+};
+
 describe("a written lock", () => {
   const archives = new Map([
     [address("app", "1.0.0"), packed(packageTar("app", "1.0.0", { "a.js": "x", "a.wasm": "wasm" }))],
@@ -313,8 +322,7 @@ describe("a written lock", () => {
   const missing = new Set<string>();
   beforeAll(async () => {
     await folderWith("line", packages);
-    bridges = path.join(work, "bridges.json");
-    await writeFile(bridges, JSON.stringify([{ ...mapping, packages: "line" }]));
+    bridges = await bridgesWith("line", { name: "app", version: "1.0.0" }, { packages: "line" });
     registry = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -331,7 +339,7 @@ describe("a written lock", () => {
     const lock = Result.getOrThrow(decodeLock(await lockOf(bridges, archivesFrom(registry.url.origin))));
     expect<unknown>(lock.mappings.map(({ placements, ...pin }) => ({ pin, placements: placements.map(({ path: place, address: from, files, wasm, targets }) => ({ place, from, files, wasm: wasm.map(({ member, size }) => [member, size]), targets })) }))).toEqual([
       {
-        pin: mapping,
+        pin: { ...mapping, library: true },
         placements: [
           { place: "node_modules/app", from: address("app", "1.0.0"), files: 3, wasm: [["a.wasm", 4]], targets: ["darwin-aarch64", "windows-x86_64", "linux-x86_64"] },
           { place: "node_modules/for-glibc", from: address("for-glibc", "1.0.0"), files: 1, wasm: [], targets: ["linux-x86_64"] },
@@ -345,11 +353,11 @@ describe("a written lock", () => {
     const bytes = packed(packageTar("risky", "1.0.0", { "a.js": text }));
     const fetchArchive = async () => bytes;
     await folderWith("risky", { "": { dependencies: { risky: "1.0.0" } }, "node_modules/risky": { version: "1.0.0", resolved: address("risky", "1.0.0"), integrity: integrityOf(bytes) } });
-    const input = path.join(work, "risky.json");
-    await writeFile(input, JSON.stringify([{ ...mapping, packages: "risky" }]));
+    const library = { name: "risky", version: "1.0.0" };
+    const input = await bridgesWith("risky", library, { packages: "risky" });
     await expect(lockOf(input, fetchArchive)).rejects.toThrow("The library of line is refused:\nnode_modules/risky/a.js has Function, places: 1, at 1:1.");
     const known = [{ file: "node_modules/risky/a.js", sha256: new Bun.CryptoHasher("sha256").update(text).digest("hex"), kind: "Function", places: 1 }];
-    await writeFile(input, JSON.stringify([{ ...mapping, packages: "risky", known }]));
+    await bridgesWith("risky", library, { packages: "risky", known });
     expect(Result.getOrThrow(decodeLock(await lockOf(input, fetchArchive))).mappings[0]?.placements.map(({ path: place }) => place)).toEqual(["node_modules/risky"]);
   });
 
@@ -361,9 +369,40 @@ describe("a written lock", () => {
       "node_modules/plain": entryOf("plain", plain),
       "node_modules/risky": { ...entryOf("risky", risky), optional: true, os: ["linux"] },
     });
-    const input = path.join(work, "linux-alone.json");
-    await writeFile(input, JSON.stringify([{ ...mapping, packages: "linux-alone" }]));
+    const input = await bridgesWith("linux-alone", { name: "plain", version: "1.0.0" }, { packages: "linux-alone" });
     await expect(lockOf(input, async (from) => (from === address("plain", "1.0.0") ? plain : risky))).rejects.toThrow("The library of line is refused:\nnode_modules/risky/a.js has eval, places: 1, at 1:1.");
+  });
+
+  test("has no placement for a bridge whose capabilities name no library, and asks no registry", async () => {
+    const input = await bridgesWith("own", undefined, { id: "moodle" });
+    const lock = await lockOf(input, () => Promise.reject(new Error("a request")));
+    expect<unknown>(Result.getOrThrow(decodeLock(lock)).mappings).toEqual([{ ...mapping, id: "moodle", library: false, placements: [] }]);
+  });
+
+  test("is not written when the packages do not fit the library of the capabilities", async () => {
+    const entryOf = (name: string, version: string, rest = {}) => ({ version, resolved: address(name, version), integrity: integrityOf(packed(packageTar(name, version))), ...rest });
+    await folderWith("nested", {
+      "": { dependencies: { app: "2.0.0", x: "1.0.0" } },
+      "node_modules/app": entryOf("app", "2.0.0"),
+      "node_modules/x": entryOf("x", "1.0.0", { dependencies: { app: "1.0.0" } }),
+      "node_modules/x/node_modules/app": entryOf("app", "1.0.0"),
+    });
+    const message = async (name: string, library: Entry | undefined, entry: Entry) => lockOf(await bridgesWith(name, library, entry), archivesFrom(registry.url.origin)).then(() => "written", (error: Error) => error.message);
+    expect(
+      await Promise.all([
+        message("unnamed", undefined, { packages: "line" }),
+        message("without-packages", { name: "app", version: "1.0.0" }, {}),
+        message("another-version", { name: "app", version: "1.0.1" }, { packages: "line" }),
+        message("nested-alone", { name: "app", version: "1.0.0" }, { packages: "nested" }),
+        message("known-alone", undefined, { known: [{ file: "a.js", sha256: "c".repeat(64), kind: "eval", places: 1 }] }),
+      ]),
+    ).toEqual([
+      "line has packages, and its capabilities name no library.",
+      "The packages of line lack the library app 1.0.0 of its capabilities.",
+      "The packages of line lack the library app 1.0.1 of its capabilities.",
+      "The packages of line lack the library app 1.0.0 of its capabilities.",
+      "The library of line is refused:\nThe known eval of a.js does not fit the tree.",
+    ]);
   });
 
   test("is not written while a selected optional archive is missing", async () => {
