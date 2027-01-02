@@ -22,15 +22,43 @@ const hidePageShadow = () => {
   document.adoptedStyleSheets.push(sheet);
 };
 
+const traceCalls = () => {
+  const shell = (window as unknown as { __TAURI_INTERNALS__: { invoke: (command: string, payload?: unknown, ...rest: unknown[]) => Promise<unknown> } }).__TAURI_INTERNALS__;
+  const plain = shell.invoke.bind(shell);
+  const open = new Map<number, string>();
+  const calls: string[] = [];
+  let count = 0;
+  const textOf = (payload: unknown) => (payload instanceof Uint8Array ? new TextDecoder().decode(payload) : JSON.stringify(payload) ?? "").slice(0, 160);
+  shell.invoke = (command, payload, ...rest) => {
+    const id = (count += 1);
+    const name = `${Math.round(performance.now())} ${id} ${command} ${textOf(payload)}`;
+    open.set(id, name);
+    calls.push(name);
+    return plain(command, payload, ...rest).finally(() => open.delete(id));
+  };
+  Object.assign(window, { ownmcpCalls: { open, calls } });
+};
+
+const traceOf = (page: Page) =>
+  page.evaluate(() => {
+    const { ownmcpTurn: held, ownmcpCalls: shell } = window as unknown as {
+      ownmcpTurn?: { turn: unknown; asks: Map<number, string>; steps: string[] };
+      ownmcpCalls: { open: Map<number, string>; calls: string[] };
+    };
+    return { now: Math.round(performance.now()), asks: [...(held?.asks ?? [])], steps: held?.steps.slice(-60), open: [...shell.open.values()], calls: shell.calls.slice(-80), refused: window.ownmcpShell.refused(), attempts: window.ownmcpShell.attempts(), heldReplies: window.ownmcpShell.held(), listeners: window.ownmcpShell.listeners() };
+  });
+
 export const test = base.extend<{ pageShadow: boolean }, { ipc: string }>({
   ipc: [async ({}, use) => use(await bundled(new URL("./ipc.ts", import.meta.url))), { scope: "worker" }],
   pageShadow: async ({ browserName }, use) => use(browserName !== "webkit"),
-  page: async ({ page, ipc, pageShadow }, use) => {
+  page: async ({ page, ipc, pageShadow }, use, info) => {
     await page.addInitScript({ content: ipc });
+    await page.addInitScript(traceCalls);
     if (!pageShadow) await page.addInitScript(hidePageShadow);
     await page.goto("/");
     await expect(page.locator("[data-location]")).toBeVisible();
     await use(page);
+    if (info.status !== info.expectedStatus) console.log(`TRACE ${info.titlePath.join(" > ")}\n${JSON.stringify(await traceOf(page).catch(String), null, 1)}`);
   },
 });
 

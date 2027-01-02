@@ -6,6 +6,28 @@ import { stoppedText } from "./lines.ts";
 
 const turn = Semaphore.makeUnsafe(1);
 
+const asks = new Map<number, string>();
+
+const steps: string[] = [];
+
+let count = 0;
+
+Object.assign(window, { ownmcpTurn: { turn, asks, steps } });
+
+const traced = <A, E, R>(effect: Effect.Effect<A, E, R>, name: string) =>
+  Effect.suspend(() => {
+    const id = (count += 1);
+    const step = (what: string) =>
+      Effect.sync(() => {
+        if (what === "gone") asks.delete(id);
+        else asks.set(id, `${what} ${name}`);
+        steps.push(`${Math.round(performance.now())} ${id} ${what} ${name}`);
+      });
+    return Effect.andThen(step("waits"), Effect.onExit(turn.withPermit(Effect.andThen(step("holds"), effect)), () => step("gone")));
+  });
+
+const caller = () => new Error().stack?.split("\n").slice(2, 5).join(" < ") ?? "";
+
 export type Read<A> = { readonly answer: A; readonly at: number } | { readonly failure: string; readonly at: number };
 
 export type Reread<A> = Read<A> | { readonly failure: null; readonly at: number };
@@ -16,7 +38,7 @@ const told = <A>(effect: Effect.Effect<A, CatalogError>, place: Place): Effect.E
     onSuccess: (answer): Read<A> => ({ answer, at: Date.now() }),
   });
 
-export const inTurn = <A>(effect: Effect.Effect<A, CatalogError>, place: Place): Effect.Effect<Read<A>> => turn.withPermit(told(effect, place));
+export const inTurn = <A>(effect: Effect.Effect<A, CatalogError>, place: Place): Effect.Effect<Read<A>> => traced(told(effect, place), JSON.stringify(place));
 
 const repeating = <A>(read: Effect.Effect<Read<A>>, interval: number) =>
   Stream.mapEffect(rereadsEvery(interval), (phase): Effect.Effect<Reread<A>> => {
@@ -28,6 +50,6 @@ export const rereading = <A>(read: Effect.Effect<A, CatalogError>, place: Place,
 
 export const rereadingAside = <A>(read: Effect.Effect<A, CatalogError>, place: Place, interval = minute) => repeating(told(read, place), interval);
 
-export const takingTurn = <A, E, R>(effect: Effect.Effect<A, E, R>) => turn.withPermit(effect);
+export const takingTurn = <A, E, R>(effect: Effect.Effect<A, E, R>) => traced(effect, caller());
 
 export const inTurnResult = <A>(effect: Effect.Effect<A, CatalogError>) => takingTurn(Effect.result(effect));
