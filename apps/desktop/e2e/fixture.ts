@@ -55,6 +55,9 @@ const traceOf = (page: Page) =>
     const shownFiber = (fiber: any, depth = 0): unknown => ({
       id: fiber.id,
       exit: fiber._exit !== undefined,
+      ended: String(fiber._exit).slice(0, 1500),
+      lost: fiber._lost,
+      ops: (fiber._ops ?? []).slice(-80),
       running: fiber._running,
       interruptible: fiber.interruptible,
       interrupted: fiber._interruptedCause !== undefined,

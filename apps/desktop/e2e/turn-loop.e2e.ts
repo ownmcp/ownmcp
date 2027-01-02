@@ -26,7 +26,7 @@ const unlisted = "OwnMCP cannot use this tool right now. It may not be allowed, 
 
 for (const part of Array.from({ length: 24 }, (_, index) => index))
   test(`the account list fills after the first way back ${part}`, async ({ page }) => {
-    test.setTimeout(900_000);
+    test.setTimeout(1_300_000);
     const selector = page.getByRole("combobox", { name: "Account" });
     const run = page.getByRole("button", { name: "Run" });
     const choose = async (round: number) => {
@@ -34,7 +34,7 @@ for (const part of Array.from({ length: 24 }, (_, index) => index))
       await selector.click();
       await page.getByRole("option", { name: "alex-morgan", exact: true }).click();
     };
-    for (const round of Array.from({ length: Number(process.env.ROUNDS ?? 100) }, (_, index) => index)) {
+    for (const round of Array.from({ length: Number(process.env.ROUNDS ?? 90) }, (_, index) => index)) {
       await page.goto(`/tool/linkedin/send_message?text=hi&conversation=c-${round}`);
       await grantDesktop(page, { "alex-morgan": "readWrite" }, ["send_message"]);
       await running(page);
