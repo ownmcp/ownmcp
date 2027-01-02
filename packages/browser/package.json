@@ -11,6 +11,7 @@
     "./authoring/recorder": "./authoring/recorder.ts",
     "./authoring/runner": "./authoring/runner.ts",
     "./display": "./display.ts",
+    "./empty-extension": "./empty-extension.ts",
     "./errors": "./errors.ts",
     "./executor": "./executor.ts",
     "./extension-executor": "./extension-executor.ts",

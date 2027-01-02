@@ -922,6 +922,46 @@ describe("a signed-in account whose site cannot be reached", () => {
     expect(observed).toEqual({ given: "ReplyLost", beside: true, left: false, after: { id: "a" }, starts: 1 });
   }, 120_000);
 
+  const tracked = (chrome: Generation, open: Set<string>, closed: () => void = () => undefined): Generation["call"] => (method, params, ...rest) =>
+    Effect.tap(chrome.call(method, params, ...rest), (reply) =>
+      Effect.sync(() => {
+        if (method === "Target.createTarget") open.add(Schema.decodeUnknownSync(Created)(reply).targetId);
+        if (method === "Target.closeTarget" && open.delete(Schema.decodeUnknownSync(Created)(params).targetId)) closed();
+      }),
+    );
+
+  test("a tab is open in the Chrome of a at each moment from its first tab on", async () => {
+    const open = new Set<string>();
+    const left: Array<number> = [];
+    const observed = await withEngine(
+      [enrolled("a")],
+      async ({ watch, whoami, send }) => ({ answers: [await whoami(), await send()], starts: watch.watched().length }),
+      undefined,
+      (_, chrome) => tracked(chrome, open, () => left.push(open.size)),
+    );
+    expect({ ...observed, closed: left.length > 0, least: Math.min(...left) }).toEqual({ answers: [{ id: "a" }, { id: "c-1-m4" }], starts: 1, closed: true, least: 1 });
+  }, 120_000);
+
+  test.skipIf(process.platform !== "darwin")("a whose Chrome refuses the extension of OwnMCP, and a hidden tab while no other is open, answers whoami and has no page left", async () => {
+    const open = new Set<string>();
+    const isHidden = Schema.is(Schema.Struct({ hidden: Schema.Literal(true) }));
+    const observed = await withEngine(
+      [enrolled("a")],
+      async ({ watch, whoami }) => {
+        const answer = await whoami();
+        const chrome = lastOf(watch.watched());
+        await until(async () => (await pagesIn(chrome)).length === 0, 5_000);
+        return { answer, pages: await pagesIn(chrome), starts: watch.watched().length };
+      },
+      undefined,
+      (_, chrome) => {
+        const call = tracked(chrome, open);
+        return (method, params, ...rest) => (method === "Extensions.loadUnpacked" || (isHidden(params) && open.size === 0) ? Effect.fail(new Refused({ method, detail: "no extension is on" })) : call(method, params, ...rest));
+      },
+    );
+    expect(observed).toEqual({ answer: { id: "a" }, pages: [], starts: 1 });
+  }, 120_000);
+
   const closing = "connection: close\r\ncontent-length: 0\r\n\r\n";
 
   test.each([
