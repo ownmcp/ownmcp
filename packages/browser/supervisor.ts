@@ -339,7 +339,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       Effect.gen(function* () {
         const result = yield* stopBrowser(launched, profileReleased(layout), yield* options.steps ?? Effect.succeed(stopSteps));
         yield* Deferred.succeed(stopped, result);
-        if (result.resolved) yield* removeRecord(layout);
+        if (result.resolved) yield* Effect.andThen(Effect.ignore(removeSessions(layout)), removeRecord(layout));
       }),
     );
     const version = yield* call("Browser.getVersion", undefined, undefined, options.firstAnswer ?? Duration.seconds(60)).pipe(

@@ -551,14 +551,13 @@ describe("the start of a browser that keeps a sign-in", () => {
 
   const linked = (target: string, link: string) => symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
 
-  const startOn = (data: string, layout: Layout) =>
-    run(Effect.scoped(Effect.as(generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void, keepsSignIn: true }), "started")).pipe(Effect.catch((failure) => Effect.succeed(failure._tag))));
+  const startOn = (data: string, layout: Layout, whileItRuns: () => object = () => ({}), keepsSignIn = true) =>
+    run(Effect.scoped(Effect.map(generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void, keepsSignIn }), (): object => ({ outcome: "started", ...whileItRuns() }))).pipe(Effect.catch((failure) => Effect.succeed({ outcome: failure._tag }))));
 
   test("the old tabs of every profile folder are gone, and the other files of the profiles stay", async () => {
     await withData(async (data, layout) => {
       for (const profile of ["Default", "Profile 1"]) for (const folder of ["Sessions", "Sessions_Encrypted", "Network"]) tabsIn(path.join(layout.profile, profile, folder));
-      const outcome = await startOn(data, layout);
-      expect({ outcome, first: readdirSync(path.join(layout.profile, "Default")).toSorted(), second: readdirSync(path.join(layout.profile, "Profile 1")) }).toEqual({ outcome: "started", first: ["Network", "Preferences"], second: ["Network"] });
+      expect(await startOn(data, layout, () => ({ first: readdirSync(path.join(layout.profile, "Default")).toSorted(), second: readdirSync(path.join(layout.profile, "Profile 1")) }))).toEqual({ outcome: "started", first: ["Network", "Preferences"], second: ["Network"] });
     });
   }, 40_000);
 
@@ -568,8 +567,7 @@ describe("the start of a browser that keeps a sign-in", () => {
       const kept = tabsIn(path.join(outside, "Sessions"));
       tabsIn(path.join(layout.profile, "Default", "Sessions"));
       linked(outside, path.join(layout.profile, "Profile 1"));
-      const outcome = await startOn(data, layout);
-      expect({ outcome, kept: namesIn(kept), old: readdirSync(path.join(layout.profile, "Default")) }).toEqual({ outcome: "started", kept: ["Tabs_1"], old: ["Preferences"] });
+      expect(await startOn(data, layout, () => ({ kept: namesIn(kept), old: readdirSync(path.join(layout.profile, "Default")) }))).toEqual({ outcome: "started", kept: ["Tabs_1"], old: ["Preferences"] });
     });
   }, 40_000);
 
@@ -578,8 +576,7 @@ describe("the start of a browser that keeps a sign-in", () => {
       const outside = tabsIn(path.join(data, "outside"));
       mkdirSync(path.join(layout.profile, "Default"), { recursive: true });
       linked(outside, path.join(layout.profile, "Default", "Sessions"));
-      const outcome = await startOn(data, layout);
-      expect({ outcome, kept: namesIn(outside), old: readdirSync(path.join(layout.profile, "Default")) }).toEqual({ outcome: "started", kept: ["Tabs_1"], old: ["Preferences"] });
+      expect(await startOn(data, layout, () => ({ kept: namesIn(outside), old: readdirSync(path.join(layout.profile, "Default")) }))).toEqual({ outcome: "started", kept: ["Tabs_1"], old: ["Preferences"] });
     });
   }, 40_000);
 
@@ -588,8 +585,15 @@ describe("the start of a browser that keeps a sign-in", () => {
       const target = path.join(data, "elsewhere");
       tabsIn(path.join(target, "Default", "Sessions"));
       linked(target, layout.profile);
-      const outcome = await startOn(data, layout);
-      expect({ outcome, old: readdirSync(path.join(target, "Default")) }).toEqual({ outcome: "started", old: ["Preferences"] });
+      expect(await startOn(data, layout, () => ({ old: readdirSync(path.join(target, "Default")) }))).toEqual({ outcome: "started", old: ["Preferences"] });
+    });
+  }, 40_000);
+
+  test.each([["the first start", false], ["a later start", true]])("the tabs of %s, with what was typed into them, are gone once the browser has stopped", async (_, keepsSignIn) => {
+    await withData(async (data, layout) => {
+      const profile = path.join(layout.profile, "Default");
+      const seen = await startOn(data, layout, () => ({ open: namesIn(tabsIn(path.join(profile, "Sessions"))) }), keepsSignIn);
+      expect({ ...seen, left: readdirSync(profile) }).toEqual({ outcome: "started", open: ["Tabs_1"], left: ["Preferences"] });
     });
   }, 40_000);
 
@@ -601,8 +605,7 @@ describe("the start of a browser that keeps a sign-in", () => {
       const refused = await startOn(data, layout);
       const started = await holders(layout);
       chmodSync(profile, 0o700);
-      const next = await startOn(data, layout);
-      expect({ refused, started, next, old: readdirSync(profile) }).toEqual({ refused: "SetupFailed", started: [], next: "started", old: ["Preferences"] });
+      expect({ refused, started, next: await startOn(data, layout, () => ({ old: readdirSync(profile) })) }).toEqual({ refused: { outcome: "SetupFailed" }, started: [], next: { outcome: "started", old: ["Preferences"] } });
     });
   }, 40_000);
 });
