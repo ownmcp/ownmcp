@@ -52,6 +52,7 @@ export interface RecorderOptions<E> {
   readonly target: string;
   readonly navigates: boolean;
   readonly typed: ReadonlyArray<string>;
+  readonly types?: boolean;
   readonly required: ReadonlyArray<string>;
   readonly custodians: Effect.Effect<ReadonlyArray<Custodian>>;
   readonly marks: Marks;
@@ -97,7 +98,7 @@ const own = "recording";
 
 export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E>, BrowserFailure | Schema.SchemaError, Lifetime.Scope> =>
   Effect.gen(function* () {
-    const { generation, target, navigates, typed, required, custodians, marks, sink, automatic = automaticOperation, ceiling = frameBudget } = options;
+    const { generation, target, navigates, typed, types = false, required, custodians, marks, sink, automatic = automaticOperation, ceiling = frameBudget } = options;
     const { sessionId: session } = yield* Effect.flatMap(generation.call("Target.attachToTarget", { targetId: target, flatten: true }), Attached);
     yield* Effect.addFinalizer(() => Effect.ignore(generation.call("Target.detachFromTarget", { sessionId: session })));
     const events = yield* generation.events;
@@ -332,7 +333,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       if (comparison._tag === "Unavailable") return undefined;
       const marker = markerOf(marks, learnt.isNamed);
       const masked = yield* Effect.orElseSucceed(Effect.forEach(typed, (text) => redact(text, comparison, credentialNames, marker)), () => undefined);
-      return masked === undefined ? undefined : observing({ comparison, marker, marks, typed: typedText([typed, masked]) });
+      return masked === undefined ? undefined : observing({ comparison, marker, marks, typed: typedText([typed, masked], types ? typed.length : undefined), cookies });
     });
 
     const isBefore = ({ source, loader, document }: Hop) => scope.document() !== frame.loaderId && (source === "page" ? loader : document) !== scope.document();

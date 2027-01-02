@@ -48,8 +48,8 @@ test("a recorded action is in the capture store with its requests in order and w
     }).pipe(Effect.scoped, Effect.provide(servicesAt(root)), Effect.runPromise);
     expect(entries.map(({ kind }) => kind)).toEqual(["request", "cookie", "request", "observed"]);
     expect(entries[0]).toMatchObject({
-      detail: { reference: 1, evidence: "unlinked", method: "GET", address: `${site}/find?q=[typed]&token=[redacted:known]`, status: 200 },
-      received: { state: "complete", text: `{"echo":"[redacted:known]","asked":"[typed]","message":"[protected]"}` },
+      detail: { reference: 1, evidence: "unlinked", method: "GET", address: `${site}/find?q=[typed:1]&token=[redacted:known]`, status: 200 },
+      received: { state: "complete", text: `{"echo":"[redacted:known]","asked":"[typed:1]","message":"[protected]"}` },
     });
     expect(entries[1]).toMatchObject({ detail: { by: "reply", change: "set", request: 1, name: "session" } });
     expect(entries[2]).toMatchObject({ detail: { reference: 2, evidence: "batch", positions: 2, status: null }, received: { state: "incomplete" } });

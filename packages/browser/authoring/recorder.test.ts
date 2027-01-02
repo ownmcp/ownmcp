@@ -687,6 +687,102 @@ describe("a cookie in a recording", () => {
   });
 });
 
+describe("a header of a request in a recording", () => {
+  const sentOf = (requests: ReadonlyArray<Observation>, at = 0): unknown => Reflect.get(Object(requests[at]?.headers), "sent");
+
+  const shown = async (headers: Readonly<Record<string, string>>, sends: ReadonlyArray<readonly [string, string]> = [], setup: Parameters<typeof recorded>[0] = {}) => {
+    const { requests } = await recorded(setup, [{ id: "r", headers }, withCookies("r", { sends })]);
+    return sentOf(requests);
+  };
+
+  test.each(["2.0.0", "1.12", "7", "42", "493", "true", "web", "en_US", "de-DE", "desktop", "h2", "a b"])("is shown when it is as plain as %s", async (value) => {
+    expect(await shown({ "x-restli-protocol-version": value })).toEqual({ "x-restli-protocol-version": value });
+  });
+
+  test.each(["4938", "493817", "493 817", "493-817", "1234.5", "ab12cd", "2.0.0-b", "desktops", "192.168.1.20"])("is masked when it reads %s", async (value) => {
+    expect(await shown({ "x-shop-version": value })).toEqual({ "x-shop-version": "[redacted:header]" });
+  });
+
+  test.each(["x-csrf-token", "x-pin", "x-pin-entry", "x-2fa", "x-mfa", "x-pw", "x-codes", "x-otp", "x-session-version", "authorization"])("is masked under the name %s, also when it is plain", async (name) => {
+    expect(await shown({ [name]: "42" })).toEqual({ [name]: "[redacted:header]" });
+  });
+
+  test.each([["x-otp", "482913"], ["x-pin", "4829"], ["x-2fa", "482913"], ["X-GitHub-OTP", "482913"], ["x-access-token", "ab12cd"]])("holds no one-time code and no short token: %s", async (name, value) => {
+    const { requests } = await recorded({}, [{ id: "r", headers: { [name]: value } }]);
+    expect(sentOf(requests)).toEqual({ [name]: "[redacted:header]" });
+    expect(JSON.stringify(requests)).not.toContain(value);
+  });
+
+  test("is masked when a cookie, the typed text or a known credential has the same value, also one of another request", async () => {
+    const masked = { "x-shop-version": "[redacted:header]" };
+    expect(await shown({ "x-shop-version": "2.0.0" }, [["version", "2.0.0"]])).toEqual(masked);
+    expect(await shown({ "x-shop-version": "42" }, [], { typed: ["42"] })).toEqual(masked);
+    const { requests } = await recorded({}, [{ id: "r", headers: { "x-shop-version": "2.0.0" } }, { id: "s" }, withCookies("s", { sets: ["version=2.0.0"] })]);
+    expect(sentOf(requests)).toEqual(masked);
+  });
+
+  test.each([
+    ["as it is", "ajax:4938170026", "ajax:4938170026", "[cookie:JSESSIONID:raw]"],
+    ["with its quotes", `"ajax:4938170026"`, `"ajax:4938170026"`, "[cookie:JSESSIONID:raw]"],
+    ["without its quotes", `"ajax:4938170026"`, "ajax:4938170026", "[cookie:JSESSIONID:unquote]"],
+    ["decoded", "ajax%3A4938170026%3D", "ajax:4938170026=", "[cookie:JSESSIONID:decode]"],
+    ["behind a scheme", "ajax:4938170026", "Bearer ajax:4938170026", "Bearer [cookie:JSESSIONID:raw]"],
+  ])("names the cookie that its value is, and how it differs from it: %s", async (_, cookie, value, kept) => {
+    const headers = await shown({ "csrf-token": value, accept: "*/*" }, [["theme", "dark"], ["JSESSIONID", cookie]]);
+    expect(headers).toEqual({ "csrf-token": kept, accept: "*/*" });
+  });
+
+  test.each([
+    ["another value", [["JSESSIONID", "ajax:4938170027"]], "ajax:4938170026"],
+    ["a part of the value", [["JSESSIONID", "ajax:4938170026"]], "ajax:4938170026;x"],
+    ["its value in quotes of the header alone", [["JSESSIONID", "ajax:4938170026"]], `"ajax:4938170026"`],
+    ["a short value", [["theme", "dark-1"]], "dark-1"],
+    ["the same value in two cookies", [["JSESSIONID", "ajax:4938170026"], ["copy", "ajax:4938170026"]], "ajax:4938170026"],
+  ] as const)("names no cookie for %s", async (_, sends, value) => {
+    expect(await shown({ "csrf-token": value }, sends)).toEqual({ "csrf-token": "[redacted:header]" });
+  });
+
+  test("has neither value of a cookie that changes during the action", async () => {
+    const [first, second] = ["ajax:4938170026", "ajax:7710442938"];
+    const { requests, cookies } = await recorded({}, [
+      { id: "a", headers: { "csrf-token": first } },
+      withCookies("a", { sends: [["JSESSIONID", first]] }),
+      withCookies("a", { sets: [`JSESSIONID="${second}"; Path=/`] }),
+      { id: "b", headers: { "csrf-token": first } },
+      withCookies("b", { sends: [["JSESSIONID", second]] }),
+      { id: "c", headers: { "csrf-token": second } },
+      withCookies("c", { sends: [["JSESSIONID", second]] }),
+    ]);
+    expect([0, 1, 2].map((at) => sentOf(requests, at))).toEqual([{ "csrf-token": "[cookie:JSESSIONID:raw]" }, { "csrf-token": "[redacted:header]" }, { "csrf-token": "[cookie:JSESSIONID:raw]" }]);
+    for (const value of [first, second, "4938170026", "7710442938"]) expect(JSON.stringify([requests, cookies])).not.toContain(value);
+  });
+
+  test("has no secret in the name of its cookie", async () => {
+    expect(JSON.stringify(await shown({ "csrf-token": "ajax:4938170026" }, [[mixed, "ajax:4938170026"]]))).not.toContain(mixed);
+  });
+});
+
+describe("a text that an earlier action typed", () => {
+  const earlier = { typed: ["Ann", "en", "meet me at the pier", "42"], types: false };
+
+  test("is named by the number of its action in every later recording", async () => {
+    const body = JSON.stringify({ to: "Ann", text: "meet me at the pier", begun: "meet me", note: `so ${"meet me at the pier"}` });
+    const { requests } = await recorded(earlier, [{ id: "r", method: "POST", url: `${site}/send?text=meet+me+at+the+pier`, headers: { "content-type": "application/json" }, sent: body, body }]);
+    const kept = `{"to":"[typed:1]","text":"[typed:3]","begun":"[typed:3]","note":"so [typed:3]"}`;
+    expect([String(requests[0]?.address), textOf(requests[0]?.sent), textOf(requests[0]?.received)]).toEqual([`${site}/send?text=[typed:3]`, kept, kept]);
+  });
+
+  test("stays as it is below three characters, and is named in the recording of its own action", async () => {
+    const body = JSON.stringify({ lang: "en", size: "42", count: 42 });
+    expect(await received(body, earlier)).toBe(body);
+    expect(await received(body, { ...earlier, types: true })).toBe(`{"lang":"en","size":"[typed:4]","count":"[typed:4]"}`);
+  });
+
+  test("is named when it was typed one letter at a time", async () => {
+    expect(await received(`{"said":"hello","other":"help"}`, { typed: [..."hello"], types: false })).toBe(`{"said":"[typed:1]","other":"help"}`);
+  });
+});
+
 describe("a credential in a recording", () => {
   const spelled = (value: string) => [value, encodeURIComponent(value), encodeURIComponent(value).replace(/%[0-9A-F]{2}/gu, (code) => code.toLowerCase()), Buffer.from(value).toString("base64"), Buffer.from(value).toString("base64url")];
 
@@ -1425,12 +1521,12 @@ describe("text that the person types", () => {
     for (const text of beginnings.filter(({ length }) => length >= 3)) for (const written of [text, encodeURIComponent(text), text.replaceAll(" ", "+")]) expect(stored).not.toContain(written);
     const last = requests.slice(-4);
     expect(last.map(({ address, sent }) => [String(address), textOf(sent)])).toEqual([
-      [`${site}/find?lang=en&q=[typed]`, undefined],
-      [`${site}/find/[typed]/all`, undefined],
-      [`${site}/api`, `{"variables":"{\\"text\\":\\"[typed]\\"}"}`],
-      [`${site}/api`, "lang=en&q=[typed]"],
+      [`${site}/find?lang=en&q=[typed:1]`, undefined],
+      [`${site}/find/[typed:1]/all`, undefined],
+      [`${site}/api`, `{"variables":"{\\"text\\":\\"[typed:1]\\"}"}`],
+      [`${site}/api`, "lang=en&q=[typed:1]"],
     ]);
-    expect(textOf(last[0]?.received)).toBe(`{"asked":"[typed]","hits":["other"]}`);
+    expect(textOf(last[0]?.received)).toBe(`{"asked":"[typed:1]","hits":["other"]}`);
   });
 
   test("is in no address of a header and in no part after the #", async () => {
@@ -1441,16 +1537,16 @@ describe("text that the person types", () => {
     };
     const { requests } = await recorded({ typed: [typed] }, [{ id: "r", answered }, { id: "s", answered: { link: "/find?q=hello+wor", refresh: "5" } }, { id: "t", answered: { location: "find?q=hello+wor#!/find/hello%20wor?q=hello+wor" } }]);
     expect<unknown>(requests.map(({ headers }) => headers)).toEqual([
-      { sent: {}, received: { location: `${site}/find?q=[typed]#q=[typed]`, link: `<${site}/find?q=[typed]&page=2>; rel="next", <${site}/[typed]>; rel="prev"`, refresh: `5; url=${site}/find?q=[typed]` } },
-      { sent: {}, received: { link: "/find?q=[typed]", refresh: "5" } },
-      { sent: {}, received: { location: "find?q=[typed]#!/find/[typed]?q=[typed]" } },
+      { sent: {}, received: { location: `${site}/find?q=[typed:1]#q=[typed:1]`, link: `<${site}/find?q=[typed:1]&page=2>; rel="next", <${site}/[typed:1]>; rel="prev"`, refresh: `5; url=${site}/find?q=[typed:1]` } },
+      { sent: {}, received: { link: "/find?q=[typed:1]", refresh: "5" } },
+      { sent: {}, received: { location: "find?q=[typed:1]#!/find/[typed:1]?q=[typed:1]" } },
     ]);
   });
 
   test("is looked for in addresses inside addresses only so deep, and an address that goes deeper goes", async () => {
     const nested = (levels: number) => Array.from({ length: levels }).reduce<string>((address) => `${site}/find?next=${encodeURIComponent(address)}`, `${site}/find?q=hello+wor`);
     const { requests } = await recorded({ typed: [typed] }, [{ id: "r", url: nested(1), answered: { "content-type": "application/json", location: nested(7) }, body: JSON.stringify({ to: nested(1), deep: nested(7), deeper: `hello&${"amp;".repeat(7)}#32;wor`, flat: "/#".repeat(20_000) }) }]);
-    const kept = `${site}/find?next=${encodeURIComponent(`${site}/find?q=`)}[typed]`;
+    const kept = `${site}/find?next=${encodeURIComponent(`${site}/find?q=`)}[typed:1]`;
     expect(String(requests[0]?.address)).toBe(kept);
     expect(JSON.parse(textOf(requests[0]?.received) ?? "")).toEqual({ to: kept, deep: "[redacted:shape]", deeper: "[typed]", flat: "/#".repeat(20_000) });
     expect<unknown>(requests[0]?.headers).toEqual({ sent: {}, received: { "content-type": "application/json", location: "[redacted:shape]" } });
@@ -1460,12 +1556,12 @@ describe("text that the person types", () => {
   const lines = "application/x-ndjson";
   const page = "text/html; charset=utf-8";
   const written: ReadonlyArray<readonly [string, string, string, string]> = [
-    ["an event stream", events, `event: hit\ndata: {"asked":"hello wor","n":1}\n\ndata: hello wor\n\n`, `event: hit\ndata: {"asked":"[typed]","n":1}\n\ndata: [typed]\n\n`],
-    ["lines of JSON", lines, `{"asked":"hello"}\n{"n":1,"asked":"hello wor"}\n`, `{"asked":"[typed]"}\n{"n":1,"asked":"[typed]"}\n`],
-    ["JSON behind a guard", "application/json", `)]}'\n{"asked":"hello wor"}`, `)]}'\n{"asked":"[typed]"}`],
-    ["a form that is sent as text", "text/plain;charset=UTF-8", "lang=en&q=hello%20wor", "lang=en&q=[typed]"],
-    ["an attribute, a link and the text of a page", page, `<input value="hello wor"><a href="/find?q=hello+wor&amp;page=2">next</a><b> hello wor </b><i>so hello wor</i><u>hello world</u>`, `<input value="[typed]"><a href="/find?q=[typed]&amp;page=2">next</a><b> [typed] </b><i>so hello wor</i><u>hello world</u>`],
-    ["a script of a page", page, `<script>window.state = {"asked":"hello wor","inner":"{\\"asked\\":\\"hello wor\\"}"}</script>`, `<script>window.state = {"asked":"[typed]","inner":"{\\"asked\\":\\"[typed]\\"}"}</script>`],
+    ["an event stream", events, `event: hit\ndata: {"asked":"hello wor","n":1}\n\ndata: hello wor\n\n`, `event: hit\ndata: {"asked":"[typed:1]","n":1}\n\ndata: [typed:1]\n\n`],
+    ["lines of JSON", lines, `{"asked":"hello"}\n{"n":1,"asked":"hello wor"}\n`, `{"asked":"[typed:1]"}\n{"n":1,"asked":"[typed:1]"}\n`],
+    ["JSON behind a guard", "application/json", `)]}'\n{"asked":"hello wor"}`, `)]}'\n{"asked":"[typed:1]"}`],
+    ["a form that is sent as text", "text/plain;charset=UTF-8", "lang=en&q=hello%20wor", "lang=en&q=[typed:1]"],
+    ["an attribute, a link and the text of a page", page, `<input value="hello wor"><a href="/find?q=hello+wor&amp;page=2">next</a><b> hello wor </b><i>so hello wor</i><u>hello world</u>`, `<input value="[typed:1]"><a href="/find?q=[typed:1]&amp;page=2">next</a><b> [typed:1] </b><i>so hello wor</i><u>hello world</u>`],
+    ["a script of a page", page, `<script>window.state = {"asked":"hello wor","inner":"{\\"asked\\":\\"hello wor\\"}"}</script>`, `<script>window.state = {"asked":"[typed:1]","inner":"{\\"asked\\":\\"[typed:1]\\"}"}</script>`],
   ];
 
   test.each([
@@ -1475,7 +1571,7 @@ describe("text that the person types", () => {
     const next = (...parts: ReadonlyArray<string>) => parts.map((part) => `<script>${opening}${JSON.stringify(part)}${closing}</script>`).join("<b>x</b>");
     const whole = `1:{"id":"${mixed}","password":"hunter2","asked":"${typed}"}`;
     const [first, second, third] = [whole.indexOf(mixed) + 7, whole.indexOf("hunter2") - 1, whole.indexOf(typed) + 4];
-    expect(await received(next(whole.slice(0, first), whole.slice(first, second), whole.slice(second, third), whole.slice(third)), { typed: [typed] }, page)).toBe(next(`1:{"id":"[value:s:1]","password":"[redacted:name]","asked":"[typed]"}`, "", "", ""));
+    expect(await received(next(whole.slice(0, first), whole.slice(first, second), whole.slice(second, third), whole.slice(third)), { typed: [typed] }, page)).toBe(next(`1:{"id":"[value:s:1]","password":"[redacted:name]","asked":"[typed:1]"}`, "", "", ""));
   });
 
   test.each(written)("is not in %s", async (_, type, body, kept) => {
@@ -1502,7 +1598,7 @@ describe("text that the person types", () => {
     const { requests } = await recorded({ typed: [lined] }, [
       { id: "r", method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, sent: "to=ann&note=Dear+Ann%2C%0D%0Athe+code+is+4711%2C+love", body: JSON.stringify({ note: "Dear Ann,\r\nthe code is 4711", start: "Dear Ann,\r\nthe" }) },
     ]);
-    expect([textOf(requests[0]?.sent), textOf(requests[0]?.received)]).toEqual(["to=ann&note=[typed]%2C+love", `{"note":"[typed]","start":"[typed]"}`]);
+    expect([textOf(requests[0]?.sent), textOf(requests[0]?.received)]).toEqual(["to=ann&note=[typed:1]%2C+love", `{"note":"[typed:1]","start":"[typed:1]"}`]);
   });
 
   test.each([
@@ -1512,22 +1608,22 @@ describe("text that the person types", () => {
     ["AC/DC live", "AC/DC%20live"],
   ])("goes when the site does not encode it: %s", async (text, query) => {
     const { requests } = await recorded({ typed: [text] }, [{ id: "r", url: `${site}/find?lang=en&q=${query}&page=2` }, { id: "s", url: `${site}/find/${query}` }]);
-    expect(requests.map(({ address }) => String(address))).toEqual([`${site}/find?lang=en&q=[typed]&page=2`, `${site}/find/[typed]`]);
+    expect(requests.map(({ address }) => String(address))).toEqual([`${site}/find?lang=en&q=[typed:1]&page=2`, `${site}/find/[typed:1]`]);
   });
 
   test("goes as a whole value also with one or two characters, and a part of it that short stays", async () => {
-    const { requests } = await recorded({ typed: ["ab", "xyz"] }, [{ id: "r", method: "POST", url: `${site}/find/ab?q=ab&r=xy`, headers: { "content-type": "application/x-www-form-urlencoded" }, sent: "q=ab&r=a", body: `{"asked":"ab","part":"xy"}` }]);
-    expect([String(requests[0]?.address), textOf(requests[0]?.sent), textOf(requests[0]?.received)]).toEqual([`${site}/find/[typed]?q=[typed]&r=xy`, "q=[typed]&r=a", `{"asked":"[typed]","part":"xy"}`]);
+    const { requests } = await recorded({ typed: ["xyz", "ab"] }, [{ id: "r", method: "POST", url: `${site}/find/ab?q=ab&r=xy`, headers: { "content-type": "application/x-www-form-urlencoded" }, sent: "q=ab&r=a", body: `{"asked":"ab","part":"xy"}` }]);
+    expect([String(requests[0]?.address), textOf(requests[0]?.sent), textOf(requests[0]?.received)]).toEqual([`${site}/find/[typed:2]?q=[typed:2]&r=xy`, "q=[typed:2]&r=a", `{"asked":"[typed:2]","part":"xy"}`]);
   });
 
   test("goes as a number, also as its beginning and in JSON inside a text", async () => {
     const body = { whole: 4711, begun: 471, other: 4712, inner: JSON.stringify({ whole: 4711, other: 11 }), short: 42 };
-    expect(JSON.parse((await received(JSON.stringify(body), { typed: ["4711", "42"] })) ?? "")).toEqual({ whole: "[typed]", begun: "[typed]", other: 4712, inner: `{"whole":"[typed]","other":11}`, short: "[typed]" });
+    expect(JSON.parse((await received(JSON.stringify(body), { typed: ["4711", "42"] })) ?? "")).toEqual({ whole: "[typed:1]", begun: "[typed:1]", other: 4712, inner: `{"whole":"[typed:1]","other":11}`, short: "[typed:2]" });
   });
 
   test("is looked for beside a backslash and a capital letter", async () => {
     const { requests } = await recorded({ typed: [typed] }, [{ id: "r", url: `${site}/find?in=C:\\Files\\New\\Users&q=hello%20wor`, body: `{"in":"C:\\\\Files\\\\Users","q":"hello wor"}` }]);
-    expect([String(requests[0]?.address), textOf(requests[0]?.received)]).toEqual([`${site}/find?in=C:\\Files\\New\\Users&q=[typed]`, `{"in":"C:\\\\Files\\\\Users","q":"[typed]"}`]);
+    expect([String(requests[0]?.address), textOf(requests[0]?.received)]).toEqual([`${site}/find?in=C:\\Files\\New\\Users&q=[typed:1]`, `{"in":"C:\\\\Files\\\\Users","q":"[typed:1]"}`]);
   });
 
   test.each([
@@ -1538,12 +1634,12 @@ describe("text that the person types", () => {
     ["its escape in JSON", "application/json", `{"note":"Dear Ann.\\u00a0 See you at nine"}`],
   ])("counts each kind of space as a space: %s", async (_, type, body) => {
     const { requests } = await recorded({ typed: ["Dear Ann.  See you at nine"] }, [{ id: "r", method: "POST", headers: { "content-type": type }, sent: body }]);
-    expect(textOf(requests[0]?.sent)).toContain("[typed]");
+    expect(textOf(requests[0]?.sent)).toContain("[typed:1]");
     expect(textOf(requests[0]?.sent)).not.toMatch(/Ann|nine/u);
   });
 
   test("with two spaces typed one after the other is found where the page shows one", async () => {
-    expect(await received(`{"note":"Dear Ann. See you at nine","begun":"Dear Ann. See"}`, { typed: [..."Dear Ann.  See you at nine"] })).toBe(`{"note":"[typed]","begun":"[typed]"}`);
+    expect(await received(`{"note":"Dear Ann. See you at nine","begun":"Dear Ann. See"}`, { typed: [..."Dear Ann.  See you at nine"] })).toBe(`{"note":"[typed:1]","begun":"[typed:1]"}`);
   });
 
   test("is looked for after a body of backslashes in a time that grows with the size alone", async () => {
@@ -1553,21 +1649,21 @@ describe("text that the person types", () => {
   test("of many lines is looked for in a time that grows with the size alone", async () => {
     const lines = Array.from({ length: 20_000 }, (_, index) => `line ${index} of a long letter`);
     const body = JSON.stringify(Array.from({ length: 8000 }, (_, index) => ({ id: index, note: `line of ${index}`, asked: lines[index] })));
-    expect(await received(body, { typed: [lines.join("\n")] })).toBe(JSON.stringify(Array.from({ length: 8000 }, (_, index) => ({ id: index, note: `line of ${index}`, asked: "[typed]" }))));
+    expect(await received(body, { typed: [lines.join("\n")] })).toBe(JSON.stringify(Array.from({ length: 8000 }, (_, index) => ({ id: index, note: `line of ${index}`, asked: "[typed:1]" }))));
   });
 
   test("goes out of a longer text from 16 characters on", async () => {
     const long = "a rather long line";
-    expect(await received(JSON.stringify({ a: `You asked: ${long}.`, b: "You asked: short" }), { typed: [long, "short"] })).toBe(`{"a":"You asked: [typed].","b":"You asked: short"}`);
+    expect(await received(JSON.stringify({ a: `You asked: ${long}.`, b: "You asked: short" }), { typed: [long, "short"] })).toBe(`{"a":"You asked: [typed:1].","b":"You asked: short"}`);
   });
 
   const three = "see you at nine\nbring the red folder\nand tell nobody";
 
   test.each([
-    ["elements", "text/html", `<div>${three.replaceAll("\n", "</div><div>")}</div>`, "<div>[typed]</div><div>[typed]</div><div>[typed]</div>"],
-    ["line breaks of a page", "text/html", `<p>${three.replaceAll("\n", "<br>")}</p>`, "<p>[typed]<br>[typed]<br>[typed]</p>"],
-    ["blocks of JSON", "application/json", JSON.stringify(three.split("\n").map((text) => ({ text }))), `[{"text":"[typed]"},{"text":"[typed]"},{"text":"[typed]"}]`],
-    ["events", "text/event-stream", `data: ${three.replaceAll("\n", "\ndata: ")}\n\n`, "data: [typed]\ndata: [typed]\ndata: [typed]\n\n"],
+    ["elements", "text/html", `<div>${three.replaceAll("\n", "</div><div>")}</div>`, "<div>[typed:1]</div><div>[typed:1]</div><div>[typed:1]</div>"],
+    ["line breaks of a page", "text/html", `<p>${three.replaceAll("\n", "<br>")}</p>`, "<p>[typed:1]<br>[typed:1]<br>[typed:1]</p>"],
+    ["blocks of JSON", "application/json", JSON.stringify(three.split("\n").map((text) => ({ text }))), `[{"text":"[typed:1]"},{"text":"[typed:1]"},{"text":"[typed:1]"}]`],
+    ["events", "text/event-stream", `data: ${three.replaceAll("\n", "\ndata: ")}\n\n`, "data: [typed:1]\ndata: [typed:1]\ndata: [typed:1]\n\n"],
   ])("goes line by line in %s", async (_, type, body, kept) => {
     expect(await received(body, { typed: [three] }, type)).toBe(kept);
   });
@@ -1576,25 +1672,31 @@ describe("text that the person types", () => {
     const code = await received(`{"code":"482913","part":"8291","other":"482914","last":"13"}`, { typed: [..."482913"] });
     const line = await recorded({ typed: ["one", "meet me ", "at the pier"] }, [{ id: "r", url: `${site}/find?q=meet+me+at+the+pier&page=2`, body: `{"said":"meet me at the pier","begun":"meet me at"}` }]);
     const name = await received(`{"name":"Ann Lee","other":"Ann Lind"}`, { typed: ["Ann", "Lee"] });
-    expect([code, String(line.requests[0]?.address), textOf(line.requests[0]?.received), name]).toEqual([`{"code":"[typed]","part":"[typed]","other":"482914","last":"[typed]"}`, `${site}/find?q=[typed]&page=2`, `{"said":"[typed]","begun":"[typed]"}`, `{"name":"[typed]","other":"Ann Lind"}`]);
+    expect([code, String(line.requests[0]?.address), textOf(line.requests[0]?.received), name]).toEqual([`{"code":"[typed:1]","part":"[typed:2]","other":"482914","last":"[typed:5]"}`, `${site}/find?q=[typed:2]&page=2`, `{"said":"[typed:2]","begun":"[typed:2]"}`, `{"name":"[typed:1]","other":"Ann Lind"}`]);
   });
 
   test("goes when the site puts a space between the turns", async () => {
-    expect(await received(`{"said":"meet me at the pier"}`, { typed: ["one", "meet me", "at the pier"] })).toBe(`{"said":"[typed]"}`);
+    expect(await received(`{"said":"meet me at the pier"}`, { typed: ["one", "meet me", "at the pier"] })).toBe(`{"said":"[typed:2]"}`);
+  });
+
+  test("keeps the short end of several turns out of the recording of the last one alone", async () => {
+    const body = `{"code":"482913","last":"13"}`;
+    expect(await received(body, { typed: [..."482913"] })).toBe(`{"code":"[typed:1]","last":"[typed:5]"}`);
+    expect(await received(body, { typed: [..."482913"], types: false })).toBe(`{"code":"[typed:1]","last":"13"}`);
   });
 
   test("goes as a beginning when the next part of a path begins like it too", async () => {
     const { requests } = await recorded({ typed: ["rock/pop hits"] }, [{ id: "r", url: `${site}/find/rock/pod` }]);
-    expect(String(requests[0]?.address)).toBe(`${site}/find/[typed]/pod`);
+    expect(String(requests[0]?.address)).toBe(`${site}/find/[typed:1]/pod`);
   });
 
   test("goes as a name in JSON, and a name that can be a field of the site stays", async () => {
     const question = "what is wrong with my knee";
-    expect(await received(JSON.stringify({ hits: { [question]: 3, "what is": 2, title: 1 } }), { typed: [question, "title"] })).toBe(`{"hits":{"[typed]":3,"[typed]:1":2,"title":1}}`);
+    expect(await received(JSON.stringify({ hits: { [question]: 3, "what is": 2, title: 1 } }), { typed: [question, "title"] })).toBe(`{"hits":{"[typed:1]":3,"[typed:1]:1":2,"title":1}}`);
   });
 
   test("that holds a credential is found after the credential is masked", async () => {
-    expect(await received(JSON.stringify({ a: "my key is k-55512345 ok" }), { typed: ["my key is k-55512345 ok"], holds: ["k-55512345"] })).toBe(`{"a":"[typed]"}`);
+    expect(await received(JSON.stringify({ a: "my key is k-55512345 ok" }), { typed: ["my key is k-55512345 ok"], holds: ["k-55512345"] })).toBe(`{"a":"[typed:1]"}`);
   });
 });
 

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
 import type { Event } from "../supervisor.ts";
+import type { CookieSent } from "./header-values.ts";
 import { HeaderFields } from "./headers.ts";
 import type { Room } from "./room.ts";
 
@@ -30,6 +31,8 @@ export interface CookieSeen extends CookieTold {
 export interface Cookies {
   readonly see: (event: Event, now: number) => void;
   readonly list: () => ReadonlyArray<CookieSeen>;
+  readonly sentWith: (asking: Asking) => ReadonlyArray<CookieSent>;
+  readonly values: () => ReadonlySet<string> | undefined;
   readonly dropped: () => number;
   readonly stop: () => void;
 }
@@ -52,6 +55,7 @@ interface Chain {
   readonly request: string;
   readonly steps: Array<Step>;
   readonly asked: Array<ReadonlyArray<CookieTold>>;
+  readonly sent: Array<ReadonlyArray<CookieSent>>;
   readonly answered: Array<ReadonlyArray<CookieTold>>;
 }
 
@@ -95,14 +99,36 @@ const samenessSize = 44;
 export const makeCookies = (room: Room): Cookies => {
   const chains = new Map<string, Chain>();
   const withheld = new Set<string>();
-  let [dropped, isStopped] = [0, false];
+  const jar = new Map<string, CookieSent>();
+  const values = new Set<string>();
+  let [dropped, isStopped, isWhole] = [0, false, true];
 
   const chainOf = (event: Event, request: string) => {
     const session = event.sessionId ?? "";
     const key = `${session}/${request}`;
-    const chain = chains.get(key) ?? { session, request, steps: [], asked: [], answered: [] };
+    const chain = chains.get(key) ?? { session, request, steps: [], asked: [], sent: [], answered: [] };
     chains.set(key, chain);
     return chain;
+  };
+
+  const noted = (value: string) => {
+    if (values.has(value)) return true;
+    if (!room.take(value.length)) isWhole = false;
+    else values.add(value);
+    return values.has(value);
+  };
+
+  const shared = ({ name, value }: CookieSent): ReadonlyArray<CookieSent> => {
+    const key = JSON.stringify([name, value]);
+    const before = jar.get(key);
+    if (before !== undefined) return [before];
+    if (!room.take(key.length)) {
+      isWhole = false;
+      return [];
+    }
+    const cookie = { name, value };
+    jar.set(key, cookie);
+    return [cookie];
   };
 
   const held = (told: ReadonlyArray<CookieTold>, more = 0): ReadonlyArray<CookieTold> => {
@@ -135,7 +161,9 @@ export const makeCookies = (room: Room): Cookies => {
       .filter((one) => !withheld.has(sameness(one)));
     const kept = held(told, told.length * samenessSize);
     for (const one of kept) withheld.add(sameness(one));
-    chainOf(event, sent.requestId).asked.push(kept);
+    const chain = chainOf(event, sent.requestId);
+    chain.asked.push(kept);
+    chain.sent.push((sent.associatedCookies ?? []).flatMap(({ cookie, blockedReasons }) => (noted(cookie.value) && blockedReasons.length === 0 ? shared(cookie) : [])));
   };
 
   const answered = (event: Event, now: number) => {
@@ -150,6 +178,7 @@ export const makeCookies = (room: Room): Cookies => {
       }),
       ...refused.map(({ line, reasons }): CookieTold => ({ at: now, change: "refused", ...readLine(line, now).cookie, reasons })),
     ];
+    for (const { value } of told) noted(value);
     chainOf(event, reply.requestId).answered.push(held(told));
   };
 
@@ -169,19 +198,34 @@ export const makeCookies = (room: Room): Cookies => {
     }
   };
 
-  const cookiesIn = ({ session, request, steps, asked: before, answered: after }: Chain): ReadonlyArray<CookieSeen> => {
-    const told = steps.flatMap(({ isTold }, occurrence) => (isTold ? [{ session, request, occurrence }] : []));
-    return [before, after].flatMap((messages) => messages.flatMap((found, index) => found.map((one): CookieSeen => ({ asking: told[index], ...one }))));
+  const toldIn = ({ steps }: Chain) => steps.flatMap(({ isTold }, occurrence) => (isTold ? [occurrence] : []));
+
+  const cookiesIn = (chain: Chain): ReadonlyArray<CookieSeen> => {
+    const { session, request } = chain;
+    const told = toldIn(chain);
+    return [chain.asked, chain.answered].flatMap((messages) =>
+      messages.flatMap((found, index) => {
+        const occurrence = told[index];
+        return found.map((one): CookieSeen => ({ asking: occurrence === undefined ? undefined : { session, request, occurrence }, ...one }));
+      }),
+    );
   };
 
   return {
     see,
     list: () => [...chains.values()].flatMap(cookiesIn),
+    sentWith: ({ session, request, occurrence }) => {
+      const chain = chains.get(`${session}/${request}`);
+      return (isWhole ? chain?.sent[toldIn(chain).indexOf(occurrence)] : undefined) ?? [];
+    },
+    values: () => (isWhole ? values : undefined),
     dropped: () => dropped,
     stop: () => {
       isStopped = true;
       chains.clear();
       withheld.clear();
+      jar.clear();
+      values.clear();
     },
   };
 };

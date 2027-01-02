@@ -5,6 +5,7 @@ import type { Evidence } from "./attribution.ts";
 import { bodyLimits, type HeldBody, kindOf, type ObservedBody } from "./body.ts";
 import { type Headers, keptAnswers, keptHeaders, typeOf } from "./headers.ts";
 import type { CookieChange, CookieTold } from "./cookies.ts";
+import { cookieIn, type CookieSent, isSimple } from "./header-values.ts";
 import type { Failure, Hop } from "./hops.ts";
 import { isUnmarked, type Marks, valueMark, withMarks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
@@ -70,6 +71,13 @@ const maskedHeader = "[redacted:header]";
 
 const marked = (text: string) => text as RedactedText;
 
+const linked = (headers: RedactedJson, links: Readonly<Record<string, RedactedText>>): RedactedJson => {
+  const copy: unknown = structuredClone(headers);
+  const sent = Object(Reflect.get(Object(copy), "sent"));
+  for (const [name, link] of Object.entries(links)) if (Object.hasOwn(sent, name)) sent[name] = link;
+  return copy as RedactedJson;
+};
+
 const methodOf = (method: string) => marked(/^[A-Z]{1,16}$/u.test(method) ? method : "OTHER");
 
 const partsOf = (address: string): ReadonlyArray<string> => /^([^?#]*)(\?[^#]*)?(#.*)?$/su.exec(address)?.slice(1).filter((part) => part !== undefined) ?? [];
@@ -104,9 +112,10 @@ export interface Observing {
   readonly marker: Marker;
   readonly marks: Marks;
   readonly typed: Typed;
+  readonly cookies: { readonly sentWith: (hop: Hop) => ReadonlyArray<CookieSent>; readonly values: () => ReadonlySet<string> | undefined };
 }
 
-export const observing = ({ comparison, marker, marks, typed }: Observing) => {
+export const observing = ({ comparison, marker, marks, typed, cookies }: Observing) => {
   const redacted = (text: string) => redact(text, comparison, credentialNames, marker);
 
   const markOf = (value: string) => `[value:${marks.of(value)}]`;
@@ -189,11 +198,29 @@ export const observing = ({ comparison, marker, marks, typed }: Observing) => {
       return observed;
     }).pipe(Effect.catchDefect(() => Effect.succeed(withheld("invalid"))));
 
-  const headersOf = (headers: Headers, keeps: (name: string) => boolean) =>
+  const inMasked = (name: string, value: string) =>
+    Effect.gen(function* () {
+      const values = cookies.values();
+      if (values === undefined || !isSimple(name, value, values)) return maskedHeader;
+      return typed.inText(value) === value && (yield* redacted(value)) === value ? value : maskedHeader;
+    });
+
+  const linksIn = (hop: Hop) =>
+    Effect.gen(function* () {
+      const links: Record<string, RedactedText> = {};
+      const sent = cookies.sentWith(hop);
+      for (const [name, value] of Object.entries(hop.headers)) {
+        const found = keptHeaders.has(name.toLowerCase()) ? undefined : cookieIn(value, sent);
+        if (found !== undefined) links[name] = marked(`${found.scheme}[cookie:${yield* inName(found.cookie, "=x")}:${found.form}]`);
+      }
+      return links;
+    });
+
+  const headersOf = (headers: Headers, keeps: (name: string) => boolean, other: (name: string, value: string) => Effect.Effect<string, CustodianUnavailable> = () => Effect.succeed(maskedHeader)) =>
     Effect.map(
       Effect.forEach(
         Object.entries(headers),
-        ([name, value]) => (keeps(name.toLowerCase()) ? Effect.map(inHeader(name, value), (copy) => [name, copy] as const) : Effect.succeed([name, maskedHeader] as const)),
+        ([name, value]) => (keeps(name.toLowerCase()) ? Effect.map(inHeader(name, value), (copy) => [name, copy] as const) : Effect.map(other(name, value), (copy) => [name, copy] as const)),
       ),
       (entries) => Object.fromEntries(entries),
     );
@@ -233,7 +260,7 @@ export const observing = ({ comparison, marker, marks, typed }: Observing) => {
 
   const request = (hop: Hop, evidence: Evidence, positions: number | undefined): Effect.Effect<Observation, CustodianUnavailable> =>
     Effect.gen(function* () {
-      const sent = yield* headersOf(hop.headers, (name) => keptHeaders.has(name));
+      const sent = yield* headersOf(hop.headers, (name) => keptHeaders.has(name), inMasked);
       const { address, argument } = yield* inAddress(hop.address);
       const received = yield* headersOf(hop.answered, (name) => keptAnswers.has(name));
       const body = yield* bodyOf(hop.received, typeOf(hop.answered), isRemote(hop.address), argument);
@@ -242,7 +269,7 @@ export const observing = ({ comparison, marker, marks, typed }: Observing) => {
         ...sizeOf(hop, body),
         ...(positions === undefined ? {} : { positions }),
         address,
-        headers: yield* redact({ sent, received }, comparison, [], marker),
+        headers: linked(yield* redact({ sent, received }, comparison, [], marker), yield* linksIn(hop)),
         sent: yield* bodyOf(hop.sent, typeOf(hop.headers), isRemote(hop.address)),
         received: body,
       };

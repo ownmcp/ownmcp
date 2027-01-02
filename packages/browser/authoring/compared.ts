@@ -4,7 +4,7 @@ import type { Event } from "../supervisor.ts";
 import { bodyLimits } from "./body.ts";
 import { HeaderFields, type Headers, keptAnswers, keptHeaders } from "./headers.ts";
 import type { Hop } from "./hops.ts";
-import { credentialNames } from "./names.ts";
+import { credentialNames, issuing } from "./names.ts";
 import { isPlain } from "./plain.ts";
 import { rejoined } from "./rejoined.ts";
 import { makeRoom } from "./room.ts";
@@ -35,8 +35,6 @@ const Extra = Schema.decodeUnknownOption(Schema.Struct({ headers: HeaderFields }
 const usedFrom = 8;
 
 const issuedFrom = 16;
-
-const issuing = /auth|token|sess|sid|csrf|xsrf|secret|key|jwt|pass|login|credential|signature|ticket|nonce|otp|verif|assertion|(?:^|[_-])(?:pin|code)$/iu;
 
 const setByBrowser = (name: string) =>
   /^(?:sec-(?!websocket-protocol$)|if-)/u.test(name) || ["accept-encoding", "cache-control", "connection", "content-length", "dnt", "host", "origin", "pragma", "priority", "purpose", "range", "referer", "te", "upgrade-insecure-requests", "user-agent"].includes(name);
