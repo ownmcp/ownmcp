@@ -14,6 +14,7 @@ import { makeOffered } from "../offered.ts";
 import { layerNoRecipes, Recipes } from "../accounts.ts";
 import { BridgeConnections, noConnections } from "./host.ts";
 import { type BridgeIntegration, bridgeProvider, layerBridges } from "./provider.ts";
+import { Bridges, type BridgeStops, bridgeStops } from "./stops.ts";
 
 const closers: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -22,14 +23,14 @@ afterEach(async () => {
 
 const inRoom = (account: string, paused = false): Enrolled => ({ account, integration: chat, connection: 1, paused, bindings: [], folder: undefined });
 
-const startedOver = async (held: BridgeIntegration, port: BridgeConnections, rooms: ReadonlyArray<string>) => {
+const startedOver = async (held: BridgeIntegration, port: BridgeConnections, rooms: ReadonlyArray<string>, stops: BridgeStops = bridgeStops([])) => {
   const root = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-bridge-"));
   closers.push(async () => rmSync(root, { recursive: true, force: true }));
   const site = fixtureSite();
   const { lease, acquired } = scriptedLease(() => Effect.succeed(site.executor));
   await seedAccounts(root, ["a", ...rooms]);
   const target = testEndpoint(root);
-  const bridges = layerBridges([held]).pipe(Layer.provide(Layer.succeed(BridgeConnections)(port)));
+  const bridges = Layer.merge(layerBridges([held]).pipe(Layer.provide(Layer.succeed(BridgeConnections)(port))), Layer.succeed(Bridges)(stops));
   const daemon = runDaemon(platformAt(root).place, target, undefined, Layer.merge(enrolmentOf(sourceWith([enrolled("a"), ...rooms.map((account) => inRoom(account))]), lease), bridges));
   await daemon.announced;
   closers.push(() => daemon.stop());
@@ -57,6 +58,18 @@ describe("a bridge and a recipe in one engine", () => {
     ];
     expect(answers.map((answer) => (Result.isSuccess(answer) ? "answer" : answer.failure._tag))).toEqual(["answer", "answer", "answer", "GrantDenied"]);
     expect({ site: site.requests().length, rooms: service.count("/ask"), posts: service.count("/send"), browsers: acquired(), open: open() }).toEqual({ site: 1, rooms: 1, posts: 1, browsers: ["a"], open: 0 });
+  });
+
+  test("the list of sites says that a bridge is switched off until it is on again", async () => {
+    const stops = bridgeStops([]);
+    const { port } = portOver(new Map());
+    const { target } = await startedOver(chatWith(), port, ["c"], stops);
+    const listed = async () => Schema.decodeUnknownSync(Schema.toType(IntegrationList))(await callAction(target, "integration list", {})).integrations.map(({ integration: id, switchedOff }) => [id, switchedOff]);
+    const before = await listed();
+    stops.set([chat]);
+    const during = await listed();
+    stops.set([]);
+    expect({ before: Object.fromEntries(before), during: Object.fromEntries(during), after: await listed() }).toEqual({ before: { [integration]: undefined, [chat]: undefined }, during: { [integration]: undefined, [chat]: true }, after: before });
   });
 
   test("two accounts of one bridge each reach their own connection, wait for their own queue and have the limits of the bridge", async () => {

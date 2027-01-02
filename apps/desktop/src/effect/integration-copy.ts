@@ -55,6 +55,8 @@ export const integrationCopy = {
   emptyText: "New sites appear here by themselves.",
   settings: "Integrations",
   check: "Check now",
+  recheck: "Check again",
+  install: "Update OwnMCP",
   update: "Update",
   copy: "Copy link",
   copied: "Copied",
@@ -73,7 +75,7 @@ export const lackWords = (lack: Lack, site: string, version: string | null): { r
     case "NeedsUpdate":
       return { title: `${site} needs a newer OwnMCP`, text: `${version === null ? "" : `This ${device} has OwnMCP ${version}. `}${newest}.` };
     case "SwitchedOff":
-      return { title: `${site} is switched off for now`, text: "It comes back by itself with its next update." };
+      return { title: `${site} is switched off for now`, text: lack.returnsWith === "app" ? "It comes back with an update of OwnMCP." : "It comes back by itself with its next update." };
   }
 };
 
@@ -106,7 +108,7 @@ export const momentOf = (at: number, now: number) => {
   return `${word} at ${clock(at)}`;
 };
 
-export type Way = "again" | "check" | "copy" | "update";
+export type Way = "again" | "check" | "recheck" | "copy" | "update" | "install";
 
 type Newer = { readonly label: string; readonly newerVersion: string };
 

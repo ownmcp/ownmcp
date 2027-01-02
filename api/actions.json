@@ -6602,6 +6602,12 @@
                 },
                 "newerVersion": {
                   "type": "string"
+                },
+                "switchedOff": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
                 }
               },
               "required": [

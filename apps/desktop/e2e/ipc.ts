@@ -108,6 +108,7 @@ export type MockedShell = {
   settling: Settling | null;
   accountsFailing: CatalogError | null;
   unreadableSites: readonly string[];
+  stoppedBridges: readonly string[];
   newerVersions: Readonly<Record<string, string>>;
   whyAbsent: CatalogError;
   resume: Answered;
@@ -661,7 +662,7 @@ const answerOf = (tag: string, payload: unknown): unknown => {
           .filter(([integration]) => !window.ownmcpShell.unreadableSites.includes(integration))
           .map(([integration, { label, logo, auth = "browserSession" }]) => {
             const newerVersion = window.ownmcpShell.newerVersions[integration];
-            return { integration, label, logo, auth, ...(newerVersion === undefined ? {} : { newerVersion }) };
+            return { integration, label, logo, auth, ...(newerVersion === undefined ? {} : { newerVersion }), ...(window.ownmcpShell.stoppedBridges.includes(integration) ? { switchedOff: true } : {}) };
           }),
       };
     case "account resume":
@@ -838,6 +839,7 @@ window.ownmcpShell = {
   settling: null,
   accountsFailing: null,
   unreadableSites: [],
+  stoppedBridges: [],
   newerVersions: {},
   whyAbsent: { _tag: "RecipeRemoved" },
   resume: { state: "active" },

@@ -29,12 +29,12 @@ const xAccount = { selector: "alexmorgan", label: "@alexmorgan", integration: "x
 
 const linkedinAccount = account("alex-morgan", "alex-morgan", "linkedin", "active");
 
-type Start = { readonly registry: Registry | null; readonly accounts?: MockedShell["access"]["accounts"]; readonly integrations?: MockedShell["access"]["integrations"]; readonly path?: string };
+type Start = { readonly registry: Registry | null; readonly accounts?: MockedShell["access"]["accounts"]; readonly integrations?: MockedShell["access"]["integrations"]; readonly path?: string; readonly stopped?: readonly string[] };
 
-const open = async (page: Page, { registry, accounts = [], integrations = {}, path = "/accounts" }: Start) => {
+const open = async (page: Page, { registry, accounts = [], integrations = {}, path = "/accounts", stopped = [] }: Start) => {
   await page.goto(path);
   await enroll(page, accounts, integrations);
-  await set(page, { registry });
+  await set(page, { registry, stoppedBridges: stopped });
   await running(page);
   await expect(page.getByText("Starting OwnMCP", { exact: true })).toHaveCount(0);
   const dialog = page.getByRole("dialog");
@@ -294,6 +294,83 @@ test("the page of an account shows that it checks, and gets its switch back", as
 test("a disconnected account keeps its state while its site is switched off", async ({ page }) => {
   const { row } = await open(page, { registry: told(absent.switchedOff), accounts: [{ ...xAccount, state: "disconnected" }], integrations: { linkedin } });
   await expect(row("@alexmorgan").locator("[data-slot=badge]")).toHaveText("Disconnected");
+});
+
+test.describe("a site whose part in OwnMCP is switched off", () => {
+  const whatsapp = { ...sites.whatsapp, auth: "steps" } as const;
+  const title = "WhatsApp is switched off for now";
+  const text = "It comes back with an update of OwnMCP.";
+  const held = account("whatsapp-1", "+1 415 555 0132", "whatsapp", "active");
+
+  const toldOff = (page: Page, accounts: MockedShell["access"]["accounts"]) => open(page, { registry: { integrations: [], checkedAt }, accounts, integrations: { linkedin, whatsapp }, stopped: ["whatsapp"] });
+
+  const becomes = (page: Page, kind: "ready" | "none") => page.evaluate((kind) => window.ownmcpShell.updates({ installed: "0.1.0", overdue: null, update: kind === "ready" ? { kind, version: "0.1.1", unreached: false } : { kind } }), kind);
+
+  test("says so before a sign-in starts, and is there again after a check", async ({ page }) => {
+    const { dialog, press, site, add, starts } = await toldOff(page, [linkedinAccount]);
+    await add();
+    await expect(site("WhatsApp").getByRole("button")).toHaveText("WhatsAppSign in from this windowSwitched off");
+    await site("WhatsApp").getByRole("button").click();
+    await expect(dialog).toHaveAccessibleName("Connect WhatsApp");
+    await expect(dialog.getByRole("status").filter({ hasText: title })).toHaveText(`${title}${text}`);
+    await expect(press("Update OwnMCP")).toHaveCount(0);
+    expect(await starts()).toEqual([]);
+    await press("Check again").click();
+    await expect(dialog.getByRole("status").filter({ hasText: "still off" })).toBeVisible();
+    await set(page, { stoppedBridges: [] });
+    await press("Check again").click();
+    await expect(press("Check again")).toHaveCount(0);
+    await expect(press("Connect")).toBeEnabled();
+  });
+
+  test("offers the update once it is ready, and installs it", async ({ page }) => {
+    const { dialog, press, site, add } = await toldOff(page, [linkedinAccount]);
+    await becomes(page, "ready");
+    await add();
+    await site("WhatsApp").getByRole("button").click();
+    await press("Update OwnMCP").click();
+    await expect(press("Update OwnMCP")).toBeDisabled();
+    await becomes(page, "none");
+    await expect(press("Update OwnMCP")).toHaveCount(0);
+    await expect(dialog).toHaveAccessibleName("Connect WhatsApp");
+  });
+
+  test("says so at its account", async ({ page }) => {
+    const { row } = await toldOff(page, [held]);
+    await becomes(page, "ready");
+    await expect(row("+1 415 555 0132").locator("[data-slot=badge]")).toHaveText("Switched off");
+    await row("+1 415 555 0132").getByRole("link").click();
+    const main = page.getByRole("main");
+    await expect(main.getByRole("status").filter({ hasText: title })).toHaveText(`${title}${text}`);
+    await expect(main.getByRole("button", { name: "Check again", exact: true })).toBeEnabled();
+    await main.getByRole("button", { name: "Update OwnMCP", exact: true }).click();
+    await expect(main.getByRole("button", { name: "Update OwnMCP", exact: true })).toBeDisabled();
+  });
+
+  test("keeps its words in whole lines at its account in a narrow window", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 760 });
+    const { row } = await toldOff(page, [held]);
+    await becomes(page, "ready");
+    await row("+1 415 555 0132").getByRole("link").click();
+    const main = page.getByRole("main");
+    await expect(main.getByRole("button", { name: "Update OwnMCP", exact: true })).toBeInViewport({ ratio: 1 });
+    const line = await main.getByText(title, { exact: true }).evaluate((words) => words.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(words).lineHeight));
+    expect(line).toBe(1);
+  });
+
+  test("keeps its buttons beside its words at its account after a check", async ({ page }) => {
+    await page.setViewportSize({ width: 640, height: 760 });
+    const { row } = await toldOff(page, [held]);
+    await becomes(page, "ready");
+    await row("+1 415 555 0132").getByRole("link").click();
+    const main = page.getByRole("main");
+    await main.getByRole("button", { name: "Check again", exact: true }).click();
+    const words = main.getByRole("status").filter({ hasText: /still off$/u });
+    await expect(words).toHaveCount(1);
+    const [told, button] = await Promise.all([words, main.getByRole("button", { name: "Update OwnMCP", exact: true })].map((part) => part.boundingBox()));
+    if (!told || !button) throw new Error("The account shows no words or no button.");
+    expect(button.x).toBeGreaterThanOrEqual(told.x + told.width);
+  });
 });
 
 test("a list without a site says so and can be checked", async ({ page }) => {
