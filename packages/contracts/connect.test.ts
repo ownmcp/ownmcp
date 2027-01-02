@@ -45,3 +45,8 @@ test("the answer about a step leaves out a code, a link, a whole address and a v
   expect(JSON.stringify(told)).not.toContain("canary");
   expect(steps.every(takes(SignInStep))).toBe(true);
 });
+
+test("a field of a kind that only a later bridge knows stays as it is", () => {
+  const step = { kind: "input", id: "s-1", place, fields: [{ name: "extension", label: "Extension", secret: false, kind: "extension" }] };
+  expect<unknown>(Schema.decodeUnknownSync(SignInStep)(step)).toEqual(step);
+});
