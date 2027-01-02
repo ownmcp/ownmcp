@@ -56,7 +56,7 @@ const siteNamed = (id: string, name: string, tool: string) => {
 
 type Site = IntegrationList["integrations"][number];
 
-const shownAs = (integration: string, label: string, auth: Site["auth"] = "anonymous"): Site => ({ integration, label, logo: fixtureLogo, auth });
+const shownAs = (integration: string, label: string, auth: Site["auth"] = "anonymous"): Site => ({ integration, label, logo: fixtureLogo, auth, accounts: "one" });
 
 const daemonWith = async (recipes: ReadonlyMap<string, CompiledRecipe>, accounts: ReadonlyArray<Enrolled> = []) => {
   const root = made();

@@ -357,6 +357,7 @@ export type IntegrationActionsRequest = typeof IntegrationActionsRequest.Type;
 export const IntegrationList: Schema.Struct<{
     readonly integrations: Schema.$Array<Schema.Struct<{
         readonly auth: Schema.Literals<readonly ["browserSession", "anonymous", "steps"]>;
+        readonly accounts: Schema.Literals<readonly ["one", "several"]>;
         readonly newerVersion: Schema.optionalKey<Schema.String>;
         readonly integration: Schema.String;
         readonly label: Schema.String;

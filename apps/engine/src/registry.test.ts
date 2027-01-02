@@ -739,7 +739,7 @@ describe("with updates off", () => {
     const { failure } = await engine.refresh();
     expect({ waited, assistant, before, failure, seen: await seenIn(engine), after: await engine.call(account, "who_else") }).toEqual({
       waited: true,
-      assistant: { integrations: [{ integration, label: "Fixture site", logo: entryOf("1.0.0").logo, auth: "browserSession" }] },
+      assistant: { integrations: [{ integration, label: "Fixture site", logo: entryOf("1.0.0").logo, auth: "browserSession", accounts: "one" }] },
       before: "GrantDenied",
       failure: "offline",
       seen: replaced,

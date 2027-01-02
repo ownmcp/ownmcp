@@ -6612,6 +6612,13 @@
                     "steps"
                   ]
                 },
+                "accounts": {
+                  "type": "string",
+                  "enum": [
+                    "one",
+                    "several"
+                  ]
+                },
                 "newerVersion": {
                   "type": "string"
                 }
@@ -6620,7 +6627,8 @@
                 "integration",
                 "label",
                 "logo",
-                "auth"
+                "auth",
+                "accounts"
               ],
               "additionalProperties": false
             }

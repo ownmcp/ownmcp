@@ -360,16 +360,16 @@ describe("what the command line says about recordings", () => {
 
 test("the command line names each site with its id, says which one needs no sign-in, and prints no logo", () => {
   const logo = "<svg/>";
-  expect(integrationReport({ integrations: [{ integration: "maple", label: "Maple", logo, auth: "browserSession" }, { integration: "site-open", label: "Fixture site open", logo, auth: "anonymous" }] })).toBe("This version of OwnMCP has these sites:\n\n  Maple (maple)\n  Fixture site open (site-open), needs no sign-in");
+  expect(integrationReport({ integrations: [{ integration: "maple", label: "Maple", logo, auth: "browserSession", accounts: "one" }, { integration: "site-open", label: "Fixture site open", logo, auth: "anonymous", accounts: "one" }] })).toBe("This version of OwnMCP has these sites:\n\n  Maple (maple)\n  Fixture site open (site-open), needs no sign-in");
 });
 
 test("the command line says which site signs in in steps", () => {
-  expect(integrationReport({ integrations: [{ integration: "chat", label: "Fixture chat", logo: "<svg/>", auth: "steps" }] })).toBe("This version of OwnMCP has these sites:\n\n  Fixture chat (chat), sign-in in steps");
+  expect(integrationReport({ integrations: [{ integration: "chat", label: "Fixture chat", logo: "<svg/>", auth: "steps", accounts: "several" }] })).toBe("This version of OwnMCP has these sites:\n\n  Fixture chat (chat), sign-in in steps");
 });
 
 test("the list of sites names each newer version that waits and the command that installs it", () => {
   const logo = "<svg/>";
-  expect(integrationReport({ integrations: [{ integration: "maple", label: "Maple", logo, auth: "browserSession", newerVersion: "1.0.1" }, { integration: "oak", label: "Oak", logo, auth: "browserSession" }] })).toBe("This version of OwnMCP has these sites:\n\n  Maple (maple), version 1.0.1 waits\n  Oak (oak)\n\nTo install what waits, run ownmcp integration refresh.");
+  expect(integrationReport({ integrations: [{ integration: "maple", label: "Maple", logo, auth: "browserSession", accounts: "one", newerVersion: "1.0.1" }, { integration: "oak", label: "Oak", logo, auth: "browserSession", accounts: "one" }] })).toBe("This version of OwnMCP has these sites:\n\n  Maple (maple), version 1.0.1 waits\n  Oak (oak)\n\nTo install what waits, run ownmcp integration refresh.");
 });
 
 const named = Schema.decodeSync(Unlisted);

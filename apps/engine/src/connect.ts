@@ -24,7 +24,7 @@ import { RecipeRegistry } from "./registry.ts";
 import { type Confirmed, forgottenOn, pauseNameOf, type Prepared, type Published, SavedAccounts, type Session, type SignedIn } from "./saved-accounts.ts";
 import { unknownAccount } from "./settings-actions.ts";
 import { besideSaved, foundIn, refusedWith, type Reports, type SignInEvidence, type SignInFinding, signInOrigin, strangerRemoved } from "./sign-in-finding.ts";
-import { type SignInSource, SignInSources, type StepAnswer, type StepCode } from "./sign-in-steps.ts";
+import { accountsAt, type SignInSource, SignInSources, type StepAnswer, type StepCode } from "./sign-in-steps.ts";
 import { argumentsOf, firstUse, idOf, issuedAt, keptFor, type StartReference, startsCleared, storedResult } from "./start-reference.ts";
 import { codeOf, cutoffOf, type OpenStep, personOf, type ShownStep, stepping, type Stepping } from "./stepping.ts";
 
@@ -879,7 +879,7 @@ const make = Effect.gen(function* () {
 
   type Choice = Result.Result<{ readonly held: Held } | { readonly integration: string; readonly begins: Result.Result<Add | Repair, CatalogError> }, CatalogError>;
 
-  const severalOf = (integration: string) => Option.exists(sources.of(integration), ({ accounts }) => accounts === "several");
+  const severalOf = (integration: string) => accountsAt(sources, integration) === "several";
 
   const repairFor = (view: View, rows: ReadonlyArray<Registered>, account: string, now: number): Choice => {
     const row = rows.find((held) => held.account === account);

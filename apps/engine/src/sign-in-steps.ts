@@ -57,3 +57,5 @@ export type SignInSource = {
 export type SignInSources = { readonly of: (integration: string) => Option.Option<SignInSource> };
 
 export const SignInSources = Context.Reference<SignInSources>("ownmcp/engine/SignInSources", { defaultValue: () => ({ of: () => Option.none() }) });
+
+export const accountsAt = (sources: SignInSources, integration: string): AccountLimit => Option.match(sources.of(integration), { onNone: () => "one", onSome: ({ accounts }) => accounts });

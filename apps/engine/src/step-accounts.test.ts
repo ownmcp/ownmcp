@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { Duration, Effect, Option, Result } from "effect";
+import { IntegrationList } from "@ownmcp.dev/contracts/grant";
+import { Duration, Effect, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { type ConnectEngine, connectEngineAt, scriptedBrowser } from "../test/connect-engine.ts";
 import { scratch } from "../test/harness.ts";
@@ -326,4 +327,22 @@ test("an assistant, the record of the device and the log learn no code, link or 
   const text = JSON.stringify([heard, activity, engine.logs]);
   const states = JSON.stringify(activity);
   expect({ leaked: text.includes("canary"), kinds: new Set(heard.map((state) => Reflect.get(Object(state), "step")?.kind)), recorded: states.includes('"state":"opening"') }).toEqual({ leaked: false, kinds: new Set([undefined, "display", "browser"]), recorded: true });
+});
+
+test.each([
+  ["one", "AccountLimitReached"],
+  ["several", "opening"],
+] as const)("the list of integrations says that a site takes %s, and a second sign-in there ends with %s", async (accounts, word) => {
+  const bridge = scriptedBridge({ accounts });
+  const root = scratch("accounts-listed");
+  const engine = await connectEngineAt(root, scriptedBrowser(root), { chromes: [], sources: { of: (integration) => (integration === "site" ? Option.some(bridge.source) : Option.none()) } });
+  engines.push(engine);
+  const first = await engine.send({ integration: "site" });
+  await reached(async () => bridge.runs.length === 1);
+  bridge.last().ends(proven());
+  const { attempt } = bridge.last();
+  await reached(async () => Reflect.get(await engine.send({ form: "follow", attempt }), "state") === "connected");
+  const { integrations } = Schema.decodeUnknownSync(IntegrationList)(await callAction(engine.target, "integration list", {}));
+  const second = await engine.send({ integration: "site" });
+  expect({ first: Reflect.get(first, "state"), listed: integrations.map(({ integration, accounts }) => [integration, accounts]), second: Reflect.get(second, "state") ?? Reflect.get(second, "error") }).toEqual({ first: "opening", listed: [["site", accounts], ["site-open", "one"]], second: word });
 });

@@ -8,6 +8,7 @@ import { resumed } from "./platform.ts";
 import { grantOf } from "./policy.ts";
 import { Principal } from "./profiles.ts";
 import { RecipeRegistry } from "./registry.ts";
+import { accountsAt, SignInSources } from "./sign-in-steps.ts";
 
 const byText = Order.String;
 
@@ -54,11 +55,12 @@ const byLabel = Order.combine(
 
 export const listIntegrations = Effect.gen(function* () {
   const { usable, withoutAccounts } = yield* Installed;
+  const sources = yield* SignInSources;
   const isOwner = (yield* Principal)._tag === "Owner";
   const sites = isOwner ? usable() : withoutAccounts();
   const round = isOwner ? yield* (yield* RecipeRegistry).round : Option.none();
   const newerOf = (integration: string) => Option.match(Option.flatMapNullishOr(round, ({ newer }) => newer.get(integration)), { onNone: () => ({}), onSome: (newerVersion) => ({ newerVersion }) });
-  return { integrations: sites.map(({ id, name, logo, auth }) => ({ integration: id, label: name, logo, auth, ...newerOf(id) })).toSorted(byLabel) } satisfies IntegrationList;
+  return { integrations: sites.map(({ id, name, logo, auth }) => ({ integration: id, label: name, logo, auth, accounts: accountsAt(sources, id), ...newerOf(id) })).toSorted(byLabel) } satisfies IntegrationList;
 });
 
 export const showIntegrationActions = ({ integration }: IntegrationActionsRequest) =>
