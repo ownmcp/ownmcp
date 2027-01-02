@@ -109,9 +109,10 @@ const controls = { checkbox, choice, file: typed, list, number: typed, suggestio
 
 const asked = (question) => {
   const id = "_r_" + (ids += 1) + "_";
-  const title = question.label + (question.isRequired ? "*" : "");
+  const isMarked = question.isRequired && !question.isUnmarked;
+  const title = question.label + (isMarked ? "*" : "");
   const isGroup = question.kind === "choice" || question.kind === "checkbox";
-  const control = controls[question.kind](question, { id, required: question.isRequired, "aria-label": question.named === "attribute" ? question.label : undefined });
+  const control = controls[question.kind](question, { id, required: isMarked, "aria-label": question.named === "attribute" ? question.label : undefined });
   const name = question.named === "label" ? el("label", { for: id }, el("span", { "aria-hidden": "true" }, title), el("span", { class: "unseen" }, title)) : question.named === "paragraph" || isGroup ? el("p", {}, title) : undefined;
   return el("div", question.isOutside ? {} : { "data-question": question.id }, ...(name === undefined ? [] : [name]), control);
 };
