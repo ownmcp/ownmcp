@@ -10,7 +10,7 @@ import { processTable } from "@ownmcp.dev/browser/processes";
 import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, type ProcessTable, readRecord, resetProfiles, settledRows } from "@ownmcp.dev/browser/profile";
 import { type Generation, generation, type Options, type Place, type StopSteps, stopSteps } from "@ownmcp.dev/browser/supervisor";
 import { markOf } from "@ownmcp.dev/core/account";
-import { AccountPaused, type ExecutorFailure, type Identity, isSilent, type LeaseFailure, ReplyLost, SessionUnavailable } from "@ownmcp.dev/core/executor";
+import { AccountPaused, type ExecutorFailure, type Identity, isSilent, type LeaseFailure, ReplyLost, type SessionChanged, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { said } from "@ownmcp.dev/core/log";
 import { compileRecipe } from "@ownmcp.dev/core/recipe";
 import { Array as Arr, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore, Stream } from "effect";
@@ -19,7 +19,7 @@ import { AccountRegistry, AccountSource, Recipes } from "./accounts.ts";
 import { removed } from "./browser-folder.ts";
 import { Candidates } from "./candidates.ts";
 import { askEvery, type ChromeWatch, chromeWatch } from "./chrome-watch.ts";
-import { AccountLease, ChromeMissing, FolderKept, noPause, NoSignIn, type SignInPause, type SignInRefusal, type SignInReport, type SignInWindow, type WindowEnd, type WindowFailure, WindowOpen } from "./dispatch.ts";
+import { AccountLease, ChromeMissing, FolderKept, noPause, NoSignIn, type RecordingStanding, type SignInPause, type SignInRefusal, type SignInReport, type SignInWindow, type WindowEnd, type WindowFailure, WindowOpen } from "./dispatch.ts";
 import { reported } from "./identity.ts";
 import { FenceStore } from "./platform.ts";
 import { type Call, departures, leaveWithin, type RunningCalls, runningCalls } from "./running-calls.ts";
@@ -39,6 +39,7 @@ type Chrome = { readonly generation: Generation; readonly firstTabs: Effect.Effe
 
 const Created = Schema.Struct({ targetId: Schema.String });
 const Attached = Schema.Struct({ sessionId: Schema.String });
+const Framed = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ loaderId: Schema.String, url: Schema.String }) }) });
 const Unreached = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ unreachableUrl: Schema.String }) }) });
 const Visited = Schema.Struct({ currentIndex: Schema.Number, entries: Schema.Array(Schema.Struct({ url: Schema.String })) });
 const Evaluated = Schema.Struct({ result: Schema.Struct({ value: Schema.optionalKey(Schema.Unknown) }) });
@@ -52,6 +53,7 @@ const isPageCreated = Schema.is(PageCreated);
 const isPageShown = Schema.is(PageShown);
 
 const isDestroyed = Schema.is(Created);
+const isAttached = Schema.is(Attached);
 
 const isLogged = Schema.is(Schema.Struct({ entry: Schema.Struct({ text: Schema.String }) }));
 
@@ -678,6 +680,43 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           return { ...raisedBy(shown), asksNoMore: Deferred.await(asksNoMore) };
         });
 
+      const standingOf = (account: string, { generation: held, target, targetType }: Pick<Binding, "generation" | "target" | "targetType">, session: string) => {
+        const unavailable = new SessionUnavailable({ account });
+        let last: { readonly loader: string; readonly standing: RecordingStanding } | undefined;
+        const asked = (origin: string | undefined): Effect.Effect<RecordingStanding, SessionChanged | SessionUnavailable> =>
+          Effect.gen(function* () {
+            const { anonymous, bindings } = yield* planOf(account);
+            const binding = bindings.find((each) => each.origin === origin);
+            if (anonymous || bindings.length === 0) return "none";
+            if (binding === undefined) return "unknown";
+            const { identity, proof, watching } = binding;
+            const sessions: Array<string> = [];
+            const own: Generation = {
+              ...held,
+              call: (method, params, sessionId, within) => Effect.tap(held.call(method, params, sessionId, within), (reply) => Effect.sync(() => void (method === "Target.attachToTarget" && isAttached(reply) && sessions.push(reply.sessionId)))),
+            };
+            yield* Effect.addFinalizer(() => Effect.forEach(sessions, (sessionId) => Effect.ignore(held.call("Target.detachFromTarget", { sessionId })), { discard: true }));
+            const { identify } = yield* bindAppChromeTab({ generation: own, current: Effect.succeedSome(held), target, targetType, account, origin: binding.origin, proof });
+            const report = yield* reported(identify({}), unavailable);
+            const seen = yield* watching.witness ?? Effect.succeed(() => Effect.void);
+            if (report._tag === "SignedOut") {
+              yield* seen("signedOut");
+              return "signedOut";
+            }
+            if (report._tag !== "Subject" || identity?._tag !== "Subject") return "unknown";
+            if (report.subject !== identity.subject) return "otherAccount";
+            yield* seen("signedIn");
+            return "signedIn";
+          }).pipe(Effect.scoped);
+        return Effect.gen(function* () {
+          const { loaderId, url } = (yield* Effect.flatMap(held.call("Page.getFrameTree", {}, session), Schema.decodeUnknownEffect(Framed))).frameTree.frame;
+          if (last?.loader === loaderId) return last.standing;
+          const standing: RecordingStanding = yield* asked(URL.parse(url)?.origin);
+          last = { loader: loaderId, standing };
+          return standing;
+        }).pipe(Effect.orElseSucceed((): RecordingStanding => "unknown"));
+      };
+
       const unwatched: Pick<SignInArrivals, "shows" | "gone"> = { shows: () => Effect.void, gone: () => Effect.void };
 
       const recordingTab = (account: string, rules: Pick<GateRules, "opens" | "shows">) =>
@@ -696,11 +735,12 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               if (!chrome.hasFirstTabs() && own.recorded.size === 0) yield* Effect.flatMap(Effect.forkIn(chrome.end, scopeOf(account)), Fiber.join);
             }),
           );
-          yield* Effect.gen(function* () {
+          const session = yield* Effect.gen(function* () {
             const { sessionId } = yield* attached(held, target);
             yield* held.call("Page.enable", {}, sessionId);
             yield* place.prepare(sessionId);
             yield* gate.guards({ target, session: sessionId });
+            return sessionId;
           }).pipe(Effect.mapError(() => unavailable));
           yield* chrome.settled;
           const closed = yield* Effect.forkScoped(
@@ -711,7 +751,8 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               }
             }),
           );
-          return { generation: held, target, current: Effect.sync(() => Option.fromUndefinedOr(readable(account))), refused: gate.refused, gone: Effect.raceFirst(Fiber.join(closed), Effect.asVoid(held.ended)) };
+          const standing = standingOf(account, { generation: held, target, targetType: tabPlace?.targetType ?? "page" }, session);
+          return { generation: held, target, standing, current: Effect.sync(() => Option.fromUndefinedOr(readable(account))), refused: gate.refused, gone: Effect.raceFirst(Fiber.join(closed), Effect.asVoid(held.ended)) };
         });
 
       const recording = (account: string) =>

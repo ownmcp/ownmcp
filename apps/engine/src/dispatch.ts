@@ -53,7 +53,10 @@ export type SignInReport =
 
 export type TabRules = { readonly opens: (address: string) => boolean; readonly shows: (address: string) => boolean };
 
+export type RecordingStanding = "signedIn" | "signedOut" | "unknown" | "none" | "otherAccount";
+
 export type RecordingTab = {
+  readonly standing: Effect.Effect<RecordingStanding>;
   readonly generation: Generation;
   readonly current: Effect.Effect<Option.Option<Pick<Generation, "directory">>>;
   readonly target: string;

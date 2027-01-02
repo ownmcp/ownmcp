@@ -176,19 +176,19 @@ export const makeRecordings = <Held, E>(rows: RecordingRows<E>) =>
       waitsFor: (scope: string, id: string, person: Effect.Effect<unknown>) => Effect.flatMap(found(scope, id), (one) => Effect.asVoid(Effect.forkIn(holding(one, person), one.scope))),
       end: (scope: string, id: string, reason?: string) => Effect.flatMap(found(scope, id), (one) => finish(one, reason === undefined ? { state: "done", reason: sentences.done } : { state: "notDone", reason })),
       takeAway: (taken: Taken, isMeant: (place: Place, id: string) => boolean) =>
-        Effect.uninterruptible(
-          Effect.flatMap(
-            starting.withPermit(Effect.sync(() => [...open.values()].filter(({ place, id }) => isMeant(place, id)))),
+        Effect.suspend(() => {
+          const meant = Effect.suspend(() =>
             Effect.forEach(
-              (one) =>
-                Effect.suspend(() => {
-                  one.taken ??= taken;
-                  return Effect.andThen(Deferred.succeed(one.cut, undefined), finish(one, takenBy(taken)));
-                }),
+              [...open.values()].filter(({ place, id }) => isMeant(place, id)),
+              (one) => {
+                one.taken ??= taken;
+                return Effect.andThen(Deferred.succeed(one.cut, undefined), finish(one, takenBy(taken)));
+              },
               { concurrency: "unbounded", discard: true },
             ),
-          ),
-        ),
+          );
+          return Effect.uninterruptible(Effect.andThen(meant, starting.withPermit(meant)));
+        }),
       open: Effect.sync(() => [...open.values()].map(shown)),
     };
   });

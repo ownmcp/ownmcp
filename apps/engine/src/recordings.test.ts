@@ -147,6 +147,21 @@ describe("the ends of a recording", () => {
     expect(seen).toEqual({ waits: undefined, running: "RecordingOver", told: reason, stored: reason });
   });
 
+  test("taking it away waits for no other recording that is starting", async () => {
+    const seen = await played(
+      Effect.gen(function* () {
+        const { recordings, start, endOf } = yield* setUp;
+        const id = yield* start("a");
+        yield* Effect.forkChild(recordings.start(at("b"), Effect.never));
+        yield* Effect.yieldNow;
+        yield* Effect.forkChild(recordings.takeAway("accountDeleted", ({ account }) => account === "a"));
+        yield* minute(0.1);
+        return endOf(id)?.reason;
+      }),
+    );
+    expect(seen).toBe("The account was deleted.");
+  });
+
   test("taking it away reaches a recording that is starting", async () => {
     const seen = await played(
       Effect.gen(function* () {

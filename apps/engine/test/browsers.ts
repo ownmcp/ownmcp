@@ -2503,7 +2503,7 @@ describe("the tab of a recording", () => {
           const scope = yield* Scope.make();
           const tab = yield* Scope.provide(Effect.flatMap(lease.recording(account), (recording) => recording.tab(every)), scope);
           const { sessionId } = yield* Effect.flatMap(tab.generation.call("Target.attachToTarget", { targetId: tab.target, flatten: true }), Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String })));
-          const evaluated = (expression: string) => Effect.map(Effect.flatMap(tab.generation.call("Runtime.evaluate", { expression, returnByValue: true, userGesture: true }, sessionId), Schema.decodeUnknownEffect(Value)), ({ result }) => result.value);
+          const evaluated = (expression: string) => Effect.map(Effect.flatMap(tab.generation.call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true }, sessionId), Schema.decodeUnknownEffect(Value)), ({ result }) => result.value);
           const goes = (address: string) =>
             Effect.gen(function* () {
               yield* tab.generation.call("Page.navigate", { url: `${site.origin}${address}` }, sessionId);
@@ -2572,6 +2572,32 @@ describe("the tab of a recording", () => {
       }),
     );
     expect(observed).toEqual({ refused: "SessionUnavailable", during: { title: "Sign in", running: 1 }, after: 0 });
+  }, 120_000);
+
+  test("a tab tells who is signed in, asks once for each page it loads, and notices another person", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { opened } = yield* recordedOn(site, [enrolled("a")]);
+        const { tab, goes, evaluated, end } = yield* opened("a");
+        const signsIn = (account: string) => Effect.asVoid(evaluated(`fetch("/session", { method: "POST", body: JSON.stringify({ account: "${account}" }) }).then(({ status }) => status)`));
+        const standing = [];
+        const asked = Effect.map(site.count("session"), ({ requests }) => requests);
+        yield* goes("/next");
+        standing.push(yield* tab.standing);
+        yield* signsIn("a");
+        yield* goes("/home");
+        const before = yield* asked;
+        standing.push(yield* tab.standing, yield* tab.standing);
+        const questions = (yield* asked) - before;
+        yield* signsIn("b");
+        yield* goes("/next");
+        standing.push(yield* tab.standing);
+        yield* end;
+        return { standing, questions };
+      }),
+    );
+    expect(observed).toEqual({ standing: ["signedOut", "signedIn", "signedIn", "otherAccount"], questions: 1 });
   }, 120_000);
 
   test("a window that the page of an account without a sign-in opens is closed, loads nothing, and leaves the recording where it was", async () => {
