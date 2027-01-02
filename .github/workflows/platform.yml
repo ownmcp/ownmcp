@@ -29,8 +29,10 @@ jobs:
       actions: read
       contents: read
       pull-requests: read
+      statuses: read
     outputs:
       macos: ${{ steps.decide.outputs.macos }}
+      caches: ${{ steps.decide.outputs.caches }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
@@ -73,6 +75,17 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       platform: true
+
+  caches:
+    name: platform / caches
+    needs: tested
+    if: github.event_name == 'push' && needs.tested.outputs.caches == 'true'
+    permissions: *read
+    uses: ./.github/workflows/ci.yml
+    with:
+      platform: true
+      request: 0
+      caches: true
 
   platform_2:
     name: platform 2

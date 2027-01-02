@@ -8,7 +8,7 @@ import { field, type Get } from "./github.ts";
 import { testedOnce } from "./mac-requests.ts";
 import { decide, macosTests, readCommits } from "./main-packages.ts";
 import { ci, dependencyReview, packages, platform, report } from "./required.ts";
-import { cacheRequest, trainRunOn } from "./tested-trees.ts";
+import { cacheRequest, testedBy } from "./tested-trees.ts";
 
 type Step = readonly [name: string, conclusion: string];
 type Listed = { readonly name: string; readonly conclusion: string; readonly started?: string; readonly attempt?: number; readonly completed?: string; readonly steps?: readonly Step[] };
@@ -288,7 +288,7 @@ describe.each(["failure", "cancelled"])("a tree on main that a train had tested 
       throw new Error(`unexpected request ${url}`);
     }) satisfies Get,
   });
-  const withoutCache: Listed = { ...tester(second), steps: [setUp, leaves("success"), [cacheRequest, "success"], done] };
+  const withoutCache: Listed = { ...tester(second), steps: [...firstSteps("success", green), [cacheRequest, "success"]] };
 
   test.each<[string, readonly Listed[], boolean, string]>([
     ["the second Mac tested it", [left(first), tester(second), left(third)], true, "clear"],
@@ -304,15 +304,16 @@ describe.each(["failure", "cancelled"])("a tree on main that a train had tested 
     ["the test broke off and GitHub had no other Mac", [lost(first), lost(second), tester(third, "cancelled")], false, "untested"],
     ["every Mac left", [left(first), left(second), left(third)], false, "untested"],
     ["GitHub had no Mac", [lost(first), lost(second), lost(third)], false, "untested"],
-    ["the second Mac found an empty cache", [left(first), withoutCache, left(third)], false, "untested"],
+    ["the second Mac found an empty cache", [left(first), withoutCache, left(third)], true, "clear"],
   ])("gets its answer when %s", async (_, requests, skips, state) => {
-    expect((await trainRunOn({ ...source(requests), workflow: macosTests.workflow, jobs: macosTests.jobs }, tree)) !== undefined).toBe(skips);
+    const train = await testedBy({ ...source(requests), workflow: macosTests.workflow, jobs: macosTests.jobs }, tree);
+    expect([train !== undefined, train?.asksForCaches ?? false]).toEqual([skips, requests.includes(withoutCache)]);
     expect(decide(await readCommits({ ...source(requests), watched: macosTests }), now, macosTests).name).toBe(state as "clear");
   });
 
   test("needs its own Mac when another job of the train is red", async () => {
     const requests = [left(first), tester(second), left(third)];
-    expect(await trainRunOn({ ...source(requests, [{ name: "tested tree", conclusion: "failure" }, ...succeeded([recorder])]), workflow: macosTests.workflow, jobs: macosTests.jobs }, tree)).toBeUndefined();
+    expect(await testedBy({ ...source(requests, [{ name: "tested tree", conclusion: "failure" }, ...succeeded([recorder])]), workflow: macosTests.workflow, jobs: macosTests.jobs }, tree)).toBeUndefined();
   });
 });
 
@@ -456,16 +457,16 @@ describe("the question of the first Mac before its browser suites", () => {
 });
 
 describe("the steps of the macOS job", () => {
-  const listed = async (share: Share): Promise<readonly Step[]> => {
-    const env = Object.fromEntries(Object.entries(noted).flatMap(([line, name]) => (name === share && line !== "" ? [line.trim().split("=")] : []))) as Readonly<Record<string, string>>;
-    const github = { event_name: "pull_request", repository: "ownmcp/ownmcp", head_ref: "train/1", event: { pull_request: { head: { repo: { full_name: "ownmcp/ownmcp" } } } } };
-    const cached = new Proxy({}, { get: () => ({ outcome: "success", outputs: { "cache-hit": "true" } }) });
+  const onTrain = { event_name: "pull_request", repository: "ownmcp/ownmcp", head_ref: "train/1", event: { pull_request: { head: { repo: { full_name: "ownmcp/ownmcp" } } } } };
+  const variables = (share: Share): Readonly<Record<string, string>> => Object.fromEntries(Object.entries(noted).flatMap(([line, name]) => (name === share && line !== "" ? [line.trim().split("=")] : [])));
+  const listed = async (share: Share, env = variables(share), github: object = onTrain, hit = "true", inputs: object = { platform: true, request: 1, caches: false }): Promise<readonly Step[]> => {
+    const cached = new Proxy({}, { get: () => ({ outcome: "success", outputs: { "cache-hit": hit } }) });
     const runs = (condition: unknown): boolean => {
       if (condition === undefined) return true;
       const source = String(condition)
         .replace(/^\$\{\{|\}\}$/gu, "")
         .replace(/\.([a-z]+(?:-[a-z]+)+)/gu, '["$1"]');
-      return Boolean(new Function("github", "runner", "env", "steps", "always", "cancelled", "failure", "startsWith", `return (${source});`)(github, { os: "macOS" }, env, cached, () => true, () => false, () => false, (text: string, prefix: string) => text.startsWith(prefix)));
+      return Boolean(new Function("github", "inputs", "runner", "env", "steps", "always", "cancelled", "failure", "startsWith", `return (${source});`)(github, inputs, { os: "macOS" }, env, cached, () => true, () => false, () => false, (text: string, prefix: string) => text.startsWith(prefix)));
     };
     return [setUp, ...(await macSteps()).map((step): Step => [stepName(step), runs(field(step, "if")) ? "success" : "skipped"]), done];
   };
@@ -492,6 +493,49 @@ describe("the steps of the macOS job", () => {
   test("let the first Mac ask after all its other tests and right before the browser suites", async () => {
     const steps = await ran("everything");
     expect(steps.slice(steps.indexOf(asks("success")[0]))).toEqual([asks("success")[0], ...browser, "Record the tested candidate", "Complete job"]);
+  });
+
+  const onMain = { event_name: "push", repository: "ownmcp/ownmcp", head_ref: "" };
+  const saves = /^Run actions\/cache\/save@/u;
+  const commandOf = async () => new Map((await macSteps()).map((step) => [stepName(step), String(field(step, "run"))]));
+
+  test.each([
+    ["an empty cache", "false", 6, ["Fetch the crates of the lockfile", "Compile the debug dependencies for the cache", "Remove the workspace crates from the compiled debug dependencies"]],
+    ["every cache", "true", 2, []],
+  ])("fill the caches without a test on main when the Mac finds %s", async (_, hit, saved, more) => {
+    const step = (await macSteps()).find((known) => field(known, "name") === "Leave every test to the train");
+    expect(field(step, "if")).toBe("inputs.caches");
+    const folder = await mkdtemp(join(tmpdir(), "mac-step-"));
+    try {
+      const file = join(folder, "env");
+      await $`bash --noprofile --norc -eo pipefail -c ${String(field(step, "run"))}`.env({ ...process.env, GITHUB_ENV: file }).quiet();
+      const env = Object.fromEntries((await Bun.file(file).text()).trim().split("\n").map((line) => line.split("=")));
+      const steps = (await listed("nothing", env, onMain, hit, { platform: true, request: 0, caches: true })).flatMap(([name, conclusion]) => (conclusion === "success" ? [name] : []));
+      const commands = await commandOf();
+      const tests = /check:|e2e:|bun run test|cargo test(?!.*--no-run)|cargo fmt/u;
+      expect(steps.filter((name) => tests.test(commands.get(name) ?? ""))).toEqual([]);
+      expect(steps).not.toContain("Record the tested candidate");
+      expect(steps.filter((name) => saves.test(name) || name === "Save the compiled debug dependencies")).toHaveLength(saved);
+      expect(steps.filter((name) => /crates|Compile the debug/u.test(name))).toEqual(more);
+      expect(steps).toContain("Restore the compiled debug dependencies");
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  test("compile for the cache on no Mac that runs the tests", async () => {
+    const steps = await listed("everything", {}, onMain, "false", { platform: true, request: 1, caches: false });
+    expect(new Map(steps.map(([name, conclusion]) => [name, conclusion])).get("Compile the debug dependencies for the cache")).toBe("skipped");
+  });
+
+  test("save the packages of Bun and Cargo on main before the first test", async () => {
+    const steps = await macSteps();
+    const command = (pattern: RegExp) => steps.findIndex((step) => pattern.test(String(field(step, "run"))));
+    const save = (key: string) => steps.findIndex((step) => saves.test(stepName(step)) && String(field(field(step, "with"), "key")).startsWith(key));
+    const inOrder = (...places: readonly number[]) => places.every((place, index) => place > (places[index - 1] ?? 0));
+    const firstTest = command(/check:|e2e:|cargo (?:test|clippy|build)/u);
+    expect(inOrder(command(/^bun install /u), save("bun-"), firstTest)).toBe(true);
+    expect(inOrder(command(/^cargo fetch --locked /u), save("cargo-"), firstTest)).toBe(true);
   });
 
   test("have the names that the verdict and both questions know", async () => {

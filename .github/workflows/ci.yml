@@ -12,6 +12,9 @@ on:
       request:
         type: number
         default: 1
+      caches:
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.run_attempt == 1 && (github.event.pull_request.number || github.event_name == 'push' && github.sha) || github.run_id }}-${{ inputs.request }}
@@ -785,12 +788,12 @@ jobs:
       - &compiled
         name: Describe the inputs of the compiled debug dependencies
         id: compiled
-        if: env.TAKES_THE_SUITES != 'true'
+        if: env.TAKES_THE_SUITES != 'true' || inputs.caches
         run: bun scripts/cargo-inputs.ts
       - &compiled-cache
         name: Restore the compiled debug dependencies
         id: compiled-cache
-        if: env.TAKES_THE_SUITES != 'true'
+        if: env.TAKES_THE_SUITES != 'true' || inputs.caches
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/desktop/target/debug
@@ -827,7 +830,7 @@ jobs:
     name: platform macos-latest
     if: inputs.platform
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     permissions:
       actions: read
       contents: read
@@ -869,6 +872,11 @@ jobs:
       - name: Take the browser suites
         if: env.TAKES_THE_SUITES == 'true'
         run: echo "::notice::This Mac runs the browser suites alone. The first Mac runs everything else."
+      - name: Leave every test to the train
+        if: inputs.caches
+        run: |
+          echo "::notice::A train has tested this tree. This Mac fills the caches alone."
+          printf '%s\n' TAKES_THE_SUITES=true LEFT_THE_SUITES=true LEFT_THE_TEST=true >> "$GITHUB_ENV"
       - *checkout
       - *verify
       - *hold-the-chrome-build
@@ -879,6 +887,12 @@ jobs:
       - *restore-bun
       - *restore-cargo
       - *install
+      - *save-bun
+      - name: Fetch the crates of the lockfile
+        if: github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true'
+        working-directory: apps/desktop
+        run: cargo fetch --locked --target "$(rustc --print host-tuple)"
+      - *save-cargo
       - *sqlcipher
       - *sqlcipher-cache
       - *build-or-verify-the-sqlcipher-addon
@@ -944,8 +958,14 @@ jobs:
       - *test-the-page-reader-against-the
       - *compare-the-chrome-build
       - *test-one-chrome-per-account-against
-      - *save-bun
-      - *save-cargo
+      - name: Compile the debug dependencies for the cache
+        if: inputs.caches && steps.compiled-cache.outputs.cache-hit != 'true'
+        working-directory: apps/desktop
+        run: |
+          bun run build
+          cargo clippy --locked --workspace --all-targets
+          cargo test --locked --workspace --no-run
+          cargo build --locked -p ownmcp --features custom-protocol
       - *drop-workspace-crates
       - *save-compiled
       - name: Ask main to fill the caches
