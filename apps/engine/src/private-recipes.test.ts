@@ -828,6 +828,17 @@ describe("a tool that sends what the person turned off", () => {
     await engine.withdraw();
     expect({ off: await offIn(engine), answer: await engine.call(account, "own_post", { with: "bo" }) }).toEqual({ off: ["own_post"], answer: "GrantDenied" });
   });
+
+  test("is off in a version before that takes over by itself", async () => {
+    const { registry, engine, account } = await connectedDevice("before-takes-over");
+    const perDay = (most: number) => ({ "limits.accountPerDay": most });
+    await engine.release(basedOn({ ...posting("own_post"), ...perDay(100) }));
+    await engine.release(basedOn({ ...posting("own_post_v2"), ...perDay(300) }));
+    await engine.turn("own_post_v2", false);
+    registry.publish([entryOf("1.1.0", perDay(200))]);
+    await engine.refresh();
+    expect({ states: await engine.states(), off: await offIn(engine), answer: await engine.call(account, "own_post", { with: "bo" }) }).toEqual({ states: ["whole", ["before", "1.0.0", "1.1.0"]], off: ["own_post"], answer: "GrantDenied" });
+  });
 });
 
 test("a private version whose base was withdrawn is refused with that reason, at a release, at a change back and at a step back, and the public one runs on", async () => {
