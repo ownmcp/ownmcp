@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect";
 import type { Apart, Bare, Given, World } from "./binding.ts";
 import { markerOf, type Marks, withMarks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
+import { observing } from "./observation.ts";
 import type { Kept, Lookalike, Places } from "./place.ts";
 import { isProtectedFields, isProtectedText, protectedMark } from "./protected.ts";
 import type { Taught } from "./taught.ts";
@@ -61,6 +62,7 @@ export const makeRedacted = ({ required, custodians, marks, taught }: Redaction)
     const entered = taught.entered.hides(typedText([typed], undefined));
     const last = (copy: string) => withMarks(entered.inText(copy) ?? typedMark, marks) ?? withheld;
     const part = kept((written) => (storing._tag === "Unavailable" || learnt === undefined ? Effect.succeed(withheld) : isProtectedText(written) ? Effect.succeed(protectedMark) : Effect.match(redact(written, storing, credentialNames, marker), { onFailure: () => withheld, onSuccess: last })));
+    const ofRequest = storing._tag === "Unavailable" || learnt === undefined ? undefined : observing({ comparison: storing, marker, marks, typed: entered, cookies: { sentWith: () => undefined, values: () => undefined } });
     const attributes = kept((written) => {
       const pairs = Pairs(written);
       const given = pairs.flatMap(([name, value]) => (value === null ? [] : [[name, value] as const]));
@@ -134,6 +136,7 @@ export const makeRedacted = ({ required, custodians, marks, taught }: Redaction)
       part: (written: string | null, isProtected: boolean) => (written === null ? Effect.succeed(withheld) : written.trim() === "" ? Effect.succeed(written) : isProtected ? Effect.succeed(protectedMark) : part(written)),
       attributes: (pairs: ReadonlyArray<readonly [string, string | null]>, isProtected: boolean) =>
         isProtected ? Effect.succeed({ isProtected, attributes: Object.fromEntries(pairs.map(([name]) => [name, protectedMark])) }) : attributes(JSON.stringify(pairs)),
+      address: (written: string | null) => (written === null || ofRequest === undefined ? Effect.succeed(withheld) : Effect.orElseSucceed(ofRequest.address(written), () => withheld)),
       across,
     };
   });

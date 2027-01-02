@@ -11,7 +11,7 @@ import { layerZones } from "../../core/schedule.ts";
 import { always, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
 import { makeOrigin } from "../../core/test/origin.ts";
 import { focusing } from "../authoring/actions.ts";
-import { bind, worldOf } from "../authoring/binding.ts";
+import { bind, type World, worldOf } from "../authoring/binding.ts";
 import { copyLimits, copyOf, type PageCopy, readCopy } from "../authoring/copy.ts";
 import { makeMarks } from "../authoring/marks.ts";
 import type { PathFor } from "../authoring/path.ts";
@@ -101,13 +101,13 @@ const works = ["delivered", "sent", "complete"];
 
 const closedOf = (entries: ReadonlyArray<{ readonly kind: string; readonly detail: unknown }>) => Reflect.get(Object(entries.find(({ kind }) => kind === "observed")?.detail), "closed");
 
-const copied = (tab: Tab, teaches: (taught: Taught) => void = () => undefined) =>
+const copied = (tab: Tab, teaches: (taught: Taught) => void = () => undefined, around: (world: World) => World = (world) => world) =>
   Effect.scoped(
     Effect.gen(function* () {
       const bound = yield* bind(tab);
       const world = yield* worldOf(bound);
       const taught = makeTaught();
-      const read = yield* readCopy({ bound, world });
+      const read = yield* readCopy({ bound, world: around(world) });
       teaches(taught);
       const { copy } = yield* copyOf(read, yield* makeRedacted({ required: ["session"], custodians: Effect.succeed([memoryCustodian("session", [{ value: secret, identified: true }])]), marks: makeMarks(), taught }));
       return copy;
@@ -1297,6 +1297,88 @@ describe("an author action in Chrome", () => {
     expect(seen.marks).toEqual([["near", "frame", own], ["far", "frame", other], ["shut", "closed", undefined], ["card", "closed", undefined], ["spacer", undefined, undefined], ["plain", undefined, undefined], ["blank", "frame", own]]);
     expect(seen.framed).toEqual([own, other, "[protected]", own]);
     expect(seen.said).toBe(false);
+  });
+
+  test("copies the address in the bar after the page changed it without a request, and no credential in it", async () => {
+    const typed = "harbour lights";
+    const word = ["Zebra", "crossing", "north"].join("-");
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, tab, site, desk } = yield* at();
+        const next = `/jobs/view/17?q=${encodeURIComponent(typed)}&page=2&access_token=${word}&state=${secret}#api_key=${word}`;
+        yield* page.evaluate(`document.body.innerHTML = '<button id="go">Next</button>'; go.onclick = () => history.pushState({}, "", ${JSON.stringify(next)}); 1`);
+        const before = yield* copied(tab);
+        const requests = yield* desk(({ act, session: own, entries }) => Effect.gen(function* () {
+          const receipt = yield* act(click(own, "#go"));
+          return pathsIn(yield* entries(receipt.capture.id), site.origin);
+        }));
+        const after = yield* copied(tab, (taught) => taught.types(typed));
+        yield* page.evaluate(`history.pushState({}, "", "/story/9?view_once=true&title=Sunset"); 1`);
+        return { before: before.address.replace(site.origin, ""), requests, after, once: (yield* copied(tab)).address.replace(site.origin, ""), origin: site.origin };
+      }),
+    );
+    expect([seen.before, seen.requests, seen.once]).toEqual(["/controls", [], "/story/9?[protected]"]);
+    expect(seen.after.address.replace(seen.origin, "")).toMatch(/^\/jobs\/view\/17\?q=\[[^\]&]+\]&page=2&access_token=\[redacted[^\]&]*\]&state=\[redacted[^\]&]*\]#api_key=\[redacted[^\]&]*\]$/u);
+    expect([typed, encodeURIComponent(typed), word, secret].filter((text) => JSON.stringify(seen.after).includes(text))).toEqual([]);
+  });
+
+  test.each([
+    ["once, and copies it again", 1, { address: "/controls?at=1", text: "Page 1" }],
+    ["each time, and says so", Infinity, { address: "/controls?at=4", text: "Page 4", addressChanged: true }],
+  ] as const)("notices that the address of a page changed while it was copied %s", async (_, most, copy) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, tab, site } = yield* at();
+        yield* page.evaluate(`document.body.innerHTML = "<p>Page 0</p>"; 1`);
+        let changes = 0;
+        const moves = Effect.suspend(() => (changes < most ? page.evaluate(`history.pushState({}, "", "?at=${(changes += 1)}"); document.querySelector("p").textContent = "Page ${changes}"; 1`) : Effect.void));
+        const { address, addressChanged, nodes } = yield* copied(tab, undefined, (world) => ({ ...world, ask: (...asked) => Effect.tap(world.ask(...asked), () => Effect.orDie(moves)) }));
+        const text = nodes.flatMap((node) => ("text" in node && node.text.startsWith("Page") ? [node.text] : [])).join();
+        return { address: address.replace(site.origin, ""), text, ...(addressChanged === undefined ? {} : { addressChanged }) };
+      }),
+    );
+    expect(seen).toEqual(copy);
+  });
+
+  test.each([
+    ["the page itself", "", { root: ["auto", 250] }],
+    ["a page whose body names the scrollbar", "body { overflow-y: scroll; height: 100vh }", { root: ["scroll", 250] }],
+    ["a page that a dialog holds in place", "body { overflow: hidden }", {}],
+  ] as const)("says in the copy which elements scroll, how high their content is and where they stand: %s", async (_, style, root) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, tab } = yield* at();
+        const tall = (height: number) => `<div style="height:${height}px"></div>`;
+        const body = `<style>html, body, form { margin: 0 } form, #on, #fits, #clipped, textarea, #chat { height: 100px } ${style}</style><form id="list" style="overflow:auto"><input name="scrollHeight"><input name="scrollTop"><input name="clientHeight">${tall(900)}</form><div id="on" style="overflow-y:scroll">${tall(300)}</div><div id="fits" style="overflow-y:scroll">${tall(50)}</div><div id="clipped" style="overflow:hidden">${tall(700)}</div><div id="chat" style="overflow:auto;display:flex;flex-direction:column-reverse"><div style="flex:none;height:500px"></div></div><textarea id="letter">${"line\\n".repeat(40)}</textarea>${tall(5000)}`;
+        yield* page.evaluate(`document.documentElement.id = "root"; document.body.innerHTML = ${JSON.stringify(body)}; on.scrollTop = 40; clipped.scrollTop = 30; chat.scrollTop = -60; letter.scrollTop = 20; Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop").set.call(list, 120); scrollTo(0, 250); 1`);
+        const { nodes } = yield* copied(tab);
+        const heights = JSON.parse(String(yield* page.evaluate(`JSON.stringify([document.documentElement.scrollHeight, Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight").get.call(list)])`))) as ReadonlyArray<number>;
+        return { heights, scrolls: Object.fromEntries(nodes.flatMap((node) => ("tag" in node && node.scrolls !== undefined ? [[node.attributes["id"] ?? node.tag, node.scrolls]] : []))) };
+      }),
+    );
+    const [page = 0, list = 0] = seen.heights;
+    const own = Object.fromEntries(Object.entries(root).map(([id, [overflowY, top]]) => [id, { overflowY, height: page, top }]));
+    expect(seen.scrolls).toEqual({ ...own, list: { overflowY: "auto", height: list, top: 120 }, on: { overflowY: "scroll", height: 300, top: 40 }, chat: { overflowY: "auto", height: 500, top: -60 } });
+    expect(list).toBeGreaterThan(900);
+  });
+
+  test("keeps each row of a list in its place when the page empties the rows that left the screen", async () => {
+    const rows = 600;
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, tab } = yield* at();
+        yield* page.evaluate(`document.body.innerHTML = '<div id="list" style="height:200px;overflow-y:auto;overflow-anchor:none">' + Array.from({ length: ${rows} }, (_, at) => '<div class="row" data-at="' + at + '" style="height:50px"></div>').join("") + "</div>"; window.fill = () => { for (const row of document.querySelectorAll(".row")) { const top = row.dataset.at * 50 - list.scrollTop; row.innerHTML = top > -50 && top < 200 ? "<p>Row " + row.dataset.at + "</p>" : ""; } }; fill(); 1`);
+        const before = yield* copied(tab);
+        yield* page.evaluate(`list.scrollTop = 1000; fill(); 1`);
+        return [before, yield* copied(tab)].map(({ nodes, cut }) => {
+          const places = nodes.flatMap((node, index) => ("tag" in node && node.attributes["class"] === "row" ? [{ at: node.attributes["data-at"], height: node.height, text: nodes.slice(index + 1, index + 3).flatMap((inner) => ("text" in inner && inner.depth === node.depth + 2 ? [inner.text] : [])).join() }] : []));
+          return { cut, top: nodes.flatMap((node) => ("tag" in node && node.attributes["id"] === "list" ? [node.scrolls?.top] : []))[0], places: places.map(({ at, height }) => [at, height]), filled: places.flatMap(({ at, text }) => (text === "" ? [] : [[at, text]])) };
+        });
+      }),
+    );
+    const places = Array.from({ length: rows }, (_, at) => [String(at), 50]);
+    const filled = (from: number) => [0, 1, 2, 3].map((at) => [String(from + at), `Row ${from + at}`]);
+    expect(seen).toEqual([{ cut: false, top: 0, places, filled: filled(0) }, { cut: false, top: 1000, places, filled: filled(20) }]);
   });
 
   test("ends the copy of a page at 20,000 elements and texts and says so", async () => {

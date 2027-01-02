@@ -3,15 +3,18 @@ import { Effect, Schema } from "effect";
 import type { Bare, Bound, World } from "./binding.ts";
 import type { Redacted } from "./snapshot.ts";
 
-export const copyLimits = { bytes: 2 * 1024 * 1024, text: 65_536, nodes: 20_000, hosts: 200 } as const;
+export const copyLimits = { bytes: 2 * 1024 * 1024, text: 65_536, nodes: 20_000, hosts: 2000, readings: 3 } as const;
 
 const Style = Schema.Struct({ display: Schema.String, visibility: Schema.String, textTransform: Schema.String, whiteSpace: Schema.String });
 
-const shape = { depth: Schema.Number, tag: Schema.String, style: Schema.Number, width: Schema.Number, height: Schema.Number, without: Schema.optionalKey(Schema.Literals(["entered", "code", "frame", "closed"])), origin: Schema.optionalKey(Schema.String) };
+const Scrolls = Schema.Struct({ overflowY: Schema.String, height: Schema.Number, top: Schema.Number });
+
+const shape = { depth: Schema.Number, tag: Schema.String, style: Schema.Number, width: Schema.Number, height: Schema.Number, without: Schema.optionalKey(Schema.Literals(["entered", "code", "frame", "closed"])), origin: Schema.optionalKey(Schema.String), scrolls: Schema.optionalKey(Scrolls) };
 
 const Text = Schema.Struct({ depth: Schema.Number, text: Schema.NullOr(Schema.String) });
 
 const Read = Schema.Struct({
+  address: Schema.NullOr(Schema.String),
   styles: Schema.Array(Style),
   nodes: Schema.Array(Schema.Union([Text, Schema.Struct({ ...shape, attributes: Schema.Array(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)])) })])),
   hosts: Schema.Array(Schema.Number),
@@ -25,6 +28,8 @@ const Described = Schema.decodeUnknownEffect(Schema.Struct({ node: Schema.Struct
 type CopiedElement = Omit<Extract<(typeof Read.Type)["nodes"][number], { readonly tag: string }>, "attributes"> & { readonly attributes: Readonly<Record<string, string>> };
 
 export type PageCopy = {
+  readonly address: string;
+  readonly addressChanged?: true;
   readonly styles: ReadonlyArray<typeof Style.Type>;
   readonly nodes: ReadonlyArray<CopiedElement | { readonly depth: number; readonly text: string }>;
   readonly cut: boolean;
@@ -44,12 +49,16 @@ interface PageNode {
   readonly contentWindow?: { readonly origin: string } | null;
   readonly contentDocument?: object | null;
   readonly src?: string;
+  readonly scrollHeight: number;
+  readonly clientHeight: number;
+  readonly scrollTop: number;
 }
 
-declare const document: { readonly documentElement: PageNode | null; readonly baseURI: string };
-declare const getComputedStyle: (node: PageNode) => typeof Style.Type;
+declare const document: { readonly documentElement: PageNode | null; readonly scrollingElement: PageNode | null; readonly body: PageNode | null; readonly baseURI: string };
+declare const location: { readonly href: string };
+declare const getComputedStyle: (node: PageNode) => typeof Style.Type & { readonly overflowY: string };
 
-function copyInPage(this: { readonly bare: Bare; hosts: ReadonlyArray<PageNode> }, limits: typeof copyLimits): string {
+function copyInPage(this: { readonly bare: Bare; hosts: ReadonlyArray<PageNode>; address: string }, limits: typeof copyLimits): string {
   const codes = new Set(["script", "style", "noscript", "template"]);
   const drawing = new Set(["src", "srcset", "href", "xlink:href", "poster", "data", "d", "points", "values", "style"]);
   const framed = new Set(["iframe", "frame", "embed", "object", "fencedframe"]);
@@ -86,7 +95,15 @@ function copyInPage(this: { readonly bare: Bare; hosts: ReadonlyArray<PageNode> 
     const address = src ?? data ?? "";
     return address !== "" && URL.canParse(address, document.baseURI) ? new URL(address, document.baseURI).origin : undefined;
   };
+  const overflowOf = (node: PageNode | null) => (node === null ? "visible" : getComputedStyle(node).overflowY);
+  const window = overflowOf(document.documentElement) === "visible" ? document.body : document.documentElement;
+  const scrollsOf = (node: PageNode, { scrollHeight, clientHeight, scrollTop }: PageNode, own: string) => {
+    const overflowY = node === document.scrollingElement ? overflowOf(window).replace("visible", "auto") : node === window ? "visible" : own;
+    return (overflowY === "auto" || overflowY === "scroll") && scrollHeight > clientHeight + 1 ? { scrolls: { overflowY, height: scrollHeight, top: Math.round(scrollTop) } } : {};
+  };
   const isEmpty = (element: PageNode) => [...element.childNodes].every((node) => (node.nodeType === 1 ? this.bare(node).getClientRects().length === 0 : node.nodeType !== 3 || (node.data ?? "").trim() === ""));
+  this.address = location.href;
+  const address = kept(this.address);
   const open: ReturnType<typeof inside> = document.documentElement === null ? [] : [{ depth: 0, node: document.documentElement }];
   for (let next = open.pop(); next !== undefined; next = open.pop()) {
     const { depth } = next;
@@ -96,7 +113,7 @@ function copyInPage(this: { readonly bare: Bare; hosts: ReadonlyArray<PageNode> 
       break;
     }
     const element = this.bare(next.node);
-    const { display, visibility, textTransform, whiteSpace } = getComputedStyle(next.node);
+    const { display, visibility, textTransform, whiteSpace, overflowY } = getComputedStyle(next.node);
     const key = `${display},${visibility},${textTransform},${whiteSpace}`;
     const style = styles.get(key) ?? { at: styles.size, display, visibility, textTransform, whiteSpace };
     styles.set(key, style);
@@ -110,7 +127,7 @@ function copyInPage(this: { readonly bare: Bare; hosts: ReadonlyArray<PageNode> 
     const isFrame = framed.has(localName) && (localName !== "object" || element.contentWindow != null);
     const origin = isFrame ? originOf(element) : undefined;
     const without = isFrame ? { without: "frame" as const, ...(origin === undefined ? {} : { origin }) } : isEntered ? { without: "entered" as const } : isCode ? { without: "code" as const } : {};
-    if (!show({ depth, tag: localName, style: style.at, width: Math.round(width), height: Math.round(height), ...without, attributes }, length)) break;
+    if (!show({ depth, tag: localName, style: style.at, width: Math.round(width), height: Math.round(height), ...without, ...(isEntered ? {} : scrollsOf(next.node, element, overflowY)), attributes }, length)) break;
     if (isEntered || isCode || isFrame) continue;
     if (element.shadowRoot === null && width > 0 && height > 0 && (localName.includes("-") || (hosting.has(localName) && isEmpty(element)))) {
       if (hosts.length < limits.hosts) hosts.push({ at: nodes.length - 1, node: next.node });
@@ -125,14 +142,23 @@ function copyInPage(this: { readonly bare: Bare; hosts: ReadonlyArray<PageNode> 
     }
   }
   this.hosts = hosts.map(({ node }) => node);
-  return JSON.stringify({ hosts: hosts.map(({ at }) => at), styles: [...styles.values()].map(({ at: _, ...style }) => style), nodes, cut } satisfies typeof Read.Type);
+  return JSON.stringify({ address, hosts: hosts.map(({ at }) => at), styles: [...styles.values()].map(({ at: _, ...style }) => style), nodes, cut } satisfies typeof Read.Type);
+}
+
+function isSameInPage(this: { readonly address: string }): boolean {
+  return this.address === location.href;
 }
 
 const sizeOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value)) + 1;
 
-export type CopyRead = typeof Read.Type;
+export type CopyRead = typeof Read.Type & Pick<PageCopy, "addressChanged">;
 
-export const readCopy = ({ bound, world }: { readonly bound: Pick<Bound, "call">; readonly world: World }) =>
+interface Reading {
+  readonly bound: Pick<Bound, "call">;
+  readonly world: World;
+}
+
+const readOnce = ({ bound, world }: Reading) =>
   Effect.gen(function* () {
     const read = yield* world.ask(copyInPage, Schema.fromJsonString(Read), [{ value: copyLimits }]);
     if (read.hosts.length === 0) return read;
@@ -152,6 +178,15 @@ export const readCopy = ({ bound, world }: { readonly bound: Pick<Bound, "call">
     return { ...read, nodes: read.nodes.map((node, at) => (isClosed.has(at) && "tag" in node ? { ...node, without: "closed" as const } : node)) };
   });
 
+export const readCopy = (reading: Reading) =>
+  Effect.gen(function* () {
+    for (let count = 1; ; count += 1) {
+      const read: CopyRead = yield* readOnce(reading);
+      if (yield* reading.world.ask(isSameInPage, Schema.Boolean)) return read;
+      if (count === copyLimits.readings) return { ...read, addressChanged: true as const };
+    }
+  });
+
 export const copyOf = (read: CopyRead, redacted: Redacted) =>
   Effect.gen(function* () {
     const parted = yield* redacted.across(read.nodes.map((node) => ("text" in node ? (node.text ?? "") : "")));
@@ -167,14 +202,15 @@ export const copyOf = (read: CopyRead, redacted: Redacted) =>
       if (isProtected) protectedFrom = Math.min(protectedFrom, node.depth);
       copies.push({ ...node, ...(node.origin === undefined ? {} : { origin: yield* redacted.part(node.origin, protectedFrom < Infinity) }), attributes });
     }
-    let left = copyLimits.bytes - sizeOf({ styles: read.styles, nodes: [], cut: false });
+    const about = { address: yield* redacted.address(read.address), ...(read.addressChanged === undefined ? {} : { addressChanged: read.addressChanged }), styles: read.styles };
+    let left = copyLimits.bytes - sizeOf({ ...about, nodes: [], cut: false });
     const nodes: Array<PageCopy["nodes"][number]> = [];
     for (const node of copies) {
       left -= sizeOf(node);
       if (left < 0) break;
       nodes.push(node);
     }
-    const copy: PageCopy = { styles: read.styles, nodes, cut: read.cut || nodes.length < copies.length };
+    const copy: PageCopy = { ...about, nodes, cut: read.cut || nodes.length < copies.length };
     const stored: Schema.Json = copy;
     return { copy, stored: stored as RedactedJson };
   });
