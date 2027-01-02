@@ -94,7 +94,7 @@ type Common = Pick<Admission, "operation" | "origin" | "class" | "route" | "weig
 
 export type SendFailure = ExecutorFailure | DecodeFailure | CallRefused;
 
-export type ReadFailure = SendFailure | Withdrawn | Stalled;
+export type ReadFailure = TargetMismatch | WrongLanguage | SendFailure | Withdrawn | Stalled;
 
 export type PrepareFailure = TargetMismatch | WrongLanguage | Ended | SendFailure;
 

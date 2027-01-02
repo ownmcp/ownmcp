@@ -20,7 +20,6 @@
     "./json": "./json.ts",
     "./outcome": "./outcome.ts",
     "./page": "./page.ts",
-    "./parts": "./parts.ts",
     "./profile": "./profile.ts",
     "./registry": "./registry.ts",
     "./replay": "./replay.ts",

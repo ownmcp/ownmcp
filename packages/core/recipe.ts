@@ -13,7 +13,6 @@ import { buildRequest, sameJson } from "@ownmcp.dev/format/request";
 import { type Body, bodyOf, compileSelector, evaluate, readBody, select } from "@ownmcp.dev/format/selector";
 import type { Json } from "@ownmcp.dev/format/source";
 import { matchedOutcomes } from "@ownmcp.dev/format/outcome";
-import { type Part, partsOf } from "@ownmcp.dev/format/parts";
 import { toolSchemasOf } from "@ownmcp.dev/format/tool-schema";
 import { lookupValueOf, operandValueOf, slotValueOf } from "@ownmcp.dev/format/values";
 import { askedPages, askedSections, hasNextPage, linkAddress, pageAnswer, pageOfSubject, sectionsAnswer, visitAddress, wantedEntries } from "@ownmcp.dev/format/visit";
@@ -22,7 +21,7 @@ import { type SummaryFailure, summarizeTask, type ToolSummary } from "@ownmcp.de
 import { Effect, Option, Result, Schema } from "effect";
 import { type Binding, cooldownUntil, isWrite, type Limits, type LiveWriteBinding, type PressBinding, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
 import type { Unique } from "./change-task.ts";
-import { type PressSeen, type PressThenProve, type PressVisit, pressTimesOf } from "./page-press.ts";
+import { type PressRole, type PressSeen, type PressVisit, pressTimesOf } from "./page-press.ts";
 import type { MirrorRule } from "./mirror-answers.ts";
 import type { Paged, PageRule } from "./mirror-pages.ts";
 import type { PagesRead } from "./page-read.ts";
@@ -65,7 +64,6 @@ export type CompileFailure =
   | { readonly _tag: "OriginsMixed"; readonly tool: string; readonly origins: ReadonlyArray<string> }
   | { readonly _tag: "RoleUnthreaded"; readonly tool: string; readonly role: RoleName; readonly from: RoleName }
   | { readonly _tag: "ConditionMissing"; readonly pointers: readonly [string, ...Array<string>] }
-  | { readonly _tag: "PartMissing"; readonly parts: readonly [Part, ...Array<Part>] }
   | { readonly _tag: "ProbeUnbuilt"; readonly origin: string; readonly operation: string }
   | { readonly _tag: "ShapeRefused"; readonly tool: string; readonly refusals: Refusals };
 
@@ -113,8 +111,6 @@ const refusalOf = (refused: Refused): ToolResultError =>
 
 const unreadable = (error: "InputInvalid" | "CursorExpired"): ToolResultError => (error === "InputInvalid" ? refusalOf(error) : { _tag: error });
 
-const builtParts: ReadonlySet<Part["name"]> = new Set(["page", "sections", "write", "press", "exclusive_session", "unique", "refused", "empty", "repeatable", "furtherClasses", "apartSeconds", "notFound"] as const);
-
 const made = { uuid: () => crypto.randomUUID(), bytes: () => String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))) } as const;
 
 const pagesInTurn = { kind: "cursor", next: "#", slot: "page" } as const;
@@ -129,8 +125,6 @@ const withoutContinuation = (raw: Json) => {
 
 export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, policy: unknown = {}): Result.Result<CompiledTools, CompileFailure> => {
   const { document } = recipe;
-  const [missing, ...furtherMissing] = partsOf(document).filter(({ name }) => !builtParts.has(name));
-  if (missing !== undefined) return Result.fail({ _tag: "PartMissing", parts: [missing, ...furtherMissing] });
 
   const operationOf = (id: string): CompiledOperation => {
     const operation = recipe.operations.get(id);
@@ -330,10 +324,10 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     return cache === undefined || Result.isFailure(address) ? [] : [{ page: page.id, entity: cache.entity, key: textOf(own(input, cache.key) ?? null), address: address.success, digest: pageDigest(page), maxAgeMs: cache.maxAge * 1_000 }];
   };
 
-  const pressSeen = ({ id, declaration }: CompiledPress) => (seen: PressSeen, visit: PressVisit): ReturnType<PressThenProve<Json>["decode"]> => {
+  const pressSeen = ({ id, declaration }: CompiledPress) => (seen: PressSeen, visit: PressVisit): ReturnType<PressRole<Json>["decode"]> => {
     switch (seen.kind) {
       case "did":
-        return seen.did.state === "done" ? Effect.void : Effect.fail(new Ended({ value: { state: seen.did.state } }));
+        return Effect.succeed(seen.did);
       case "reply":
         return pageRefused({ id }, visit, seen.reply);
       case "differs":
@@ -791,8 +785,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       case "press": {
         const press = declaredPress(task.press);
         const { declaration } = press;
-        const { compare = [], invalidates, proof, repeatable, request, row } = declaration;
-        if (declaration.effect === "read" || proof === undefined) return Result.fail({ _tag: "PartMissing", parts: [{ name: "form", pointer: pointerOf(["presses", press.id, "form"]) }] });
+        const { compare = [], form, invalidates, proof, repeatable, request, row } = declaration;
         const rowAt = ({ select, link }: NonNullable<typeof row>, input: JsonObject) =>
           Result.mapBoth(linkAddress(link, press.origin, input), { onFailure: () => refusalOf("InputInvalid"), onSuccess: (url) => ({ select, path: new URL(url).pathname }) });
         const placed = (raw: Json) =>
@@ -801,31 +794,47 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
               input: Result.succeed(input),
               url: addressAt(press, input),
               row: row === undefined ? Result.succeed(undefined) : rowAt(row, input),
-              proof: Result.all({
+              proof: proof === undefined ? Result.succeed(undefined) : Result.all({
                 url: addressAt({ declaration: { path: proof.path, request: { ...(proof.query === undefined ? {} : { query: proof.query }), ...(request?.slots === undefined ? {} : { slots: request.slots }) } }, origin: press.origin }, input),
                 shows: "row" in proof.shows ? Result.map(rowAt(proof.shows.row, input), (found) => ({ row: found })) : Result.succeed(proof.shows),
               }),
             }),
           );
+        const answersIn = (input: JsonObject): PressVisit["answers"] => {
+          const given = form?.answers === undefined ? undefined : own(input, form.answers);
+          return given !== undefined && isObject(given) ? Object.fromEntries(Object.entries(given).map(([label, text]) => [label, textOf(text)])) : undefined;
+        };
+        const boxes = form?.dialogs.flatMap(({ uncheck }) => uncheck ?? []) ?? [];
+        const role: PressRole<Json> = {
+          visit: (raw, begun) => {
+            const { input, url, row: found, proof: proven } = sure(placed(raw), "the press");
+            const answers = answersIn(input);
+            return {
+              account: context.account,
+              operation: press.id,
+              url,
+              press: declaration,
+              ...pressTimesOf(begun),
+              compare: compare.map(({ select, input: field }) => ({ select, value: textOf(own(input, field) ?? "") })),
+              ...(proven === undefined ? {} : { proof: proven }),
+              ...(found === undefined ? {} : { row: found }),
+              ...(answers === undefined ? {} : { answers }),
+              ...(boxes.length > 0 && boxes.every(({ unless }) => own(input, unless) === true) ? { keepsBox: true } : {}),
+            };
+          },
+          decode: pressSeen(press),
+        };
+        const undoing = task.undo === undefined ? {} : { undo: task.undo };
+        if (declaration.effect === "read") {
+          const reading: PressRole<Json, Json> = { ...role, decode: (seen, visit) => Effect.map(role.decode(seen, visit), (did) => ({ ...did, ...(did.state === "done" ? undoing : {}) })) };
+          return Result.succeed<Binding>({ ...keysOf(press), task: { kind: "form", form: reading }, screen: (raw) => Result.map(placed(raw), () => undefined) });
+        }
         const binding: PressBinding = {
           ...keysOf(press),
           task: {
             kind: "press",
-            visit: (raw, begun) => {
-              const { input, url, row: found, proof: proven } = sure(placed(raw), "the press");
-              return {
-                account: context.account,
-                operation: press.id,
-                url,
-                press: declaration,
-                ...pressTimesOf(begun),
-                compare: compare.map(({ select, input: field }) => ({ select, value: textOf(own(input, field) ?? "") })),
-                proof: proven,
-                ...(found === undefined ? {} : { row: found }),
-              };
-            },
-            decode: pressSeen(press),
-            done: { state: "done", ...(task.undo === undefined ? {} : { undo: task.undo }) },
+            ...role,
+            done: { state: "done", ...undoing },
             ...(repeatable === true ? {} : { content: ({ operation, url, row: at }) => ({ press: operation, page: url, ...(at === undefined ? {} : { row: at.path }) }) }),
           },
           screen: (raw) => Result.map(placed(raw), () => undefined),
