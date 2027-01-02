@@ -126,6 +126,34 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("an unstead
     expect(seen).toEqual({ asked: ["/unsteady/sign-in"], address: start, step: "Step 2", session: 200 });
   });
 
+  test("asks for a person while the visitor stays signed in, until a press in any window, and goes on at the same step", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* at("/unsteady/check", true);
+        const check = yield* site.stall("check");
+        const shown = `fetch("/session").then(({ status }) => [document.querySelector("h1").textContent, document.querySelector("#place button").textContent, status].join())`;
+        const next = (step: number) => Effect.andThen(page.evaluate(`document.querySelector("#next").click()`), page.until(`document.querySelector("#step").textContent === "${step}"`));
+        yield* next(2);
+        yield* check.release;
+        yield* page.until(`document.querySelector("#person") !== null`);
+        const asked = yield* page.evaluate(shown);
+        const second = yield* opened(browser, site.origin);
+        yield* second.evaluate(`location.href = ${JSON.stringify(yield* page.evaluate("location.href"))}`);
+        yield* second.until(`document.querySelector("#person") !== null`);
+        yield* second.evaluate(`document.querySelector("#person").click()`);
+        const passed = yield* second.evaluate(shown);
+        const again = yield* site.stall("check");
+        yield* page.evaluate("location.reload()");
+        yield* reached(again);
+        yield* page.until(`document.querySelector("#next") !== null`);
+        const after = yield* page.evaluate(shown);
+        yield* next(3);
+        return { asked, passed, after };
+      }),
+    );
+    expect(seen).toEqual({ asked: "Step 2,I am a person,200", passed: "Step 2,Next step,200", after: "Step 2,Next step,200" });
+  });
+
   test("sends a one-time code in a header whose name and value stand nowhere in the page", async () => {
     const seen = await run(
       Effect.gen(function* () {

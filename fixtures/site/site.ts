@@ -40,7 +40,7 @@ import {
 } from "./state.ts";
 import { openStream } from "./stream.ts";
 import { lacksVersion, mixedId, siteVersion, strictType, versionHeader } from "./strict.ts";
-import { askedTooOften, codeButton, codeHeader, lateSignIn, morePosts, movingButton, newTabLink, oneTimeCode, postList, signInElsewhere } from "./unsteady.ts";
+import { askedTooOften, checkCookie, codeButton, codeHeader, lateSignIn, morePosts, movingButton, newTabLink, oneTimeCode, personCheck, postList, signInElsewhere } from "./unsteady.ts";
 
 export type { FeedEvent, Gap, LiveConnection, LiveRoute, NewEvent, Place } from "./feed.ts";
 export { botTokens, gatewayEvent } from "./gateway.ts";
@@ -657,6 +657,7 @@ const routes = (state: State, csrf: CsrfOptions, strict: boolean, secondOrigin: 
     HttpRouter.route("GET", "/unsteady/button", counted(state, "page", () => Effect.succeed(document("Moving button", movingButton)))),
     HttpRouter.route("GET", "/unsteady/sign-in", counted(state, "page", (request) => Effect.map(state.session(request.cookies[sessionCookie]), (session) => document("Late sign-in", lateSignIn(stepIn(request), Option.isSome(session), located(request).searchParams.get("at") === "second" ? secondOrigin : undefined))))),
     HttpRouter.route("GET", "/unsteady/new-tab", counted(state, "page", () => Effect.succeed(document("New tab", newTabLink)))),
+    HttpRouter.route("GET", "/unsteady/check", counted(state, "page", (request) => Effect.succeed(document("Person check", personCheck(stepIn(request), request.cookies[checkCookie] === "asked"))))),
     HttpRouter.route("GET", "/unsteady/code", counted(state, "page", () => Effect.succeed(document("One-time code", codeButton)))),
     HttpRouter.route("POST", "/unsteady/code", counted(state, "controls", ({ headers }) => Effect.succeed(headers[codeHeader] === oneTimeCode ? HttpServerResponse.jsonUnsafe({ confirmed: true }, { headers: uncached }) : failure(403, "code")))),
     HttpRouter.route("GET", "/unsteady/posts", counted(state, "page", () => postsPage(state))),
