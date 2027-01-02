@@ -562,15 +562,15 @@ describe("a request in a recording", () => {
               return { requests: taken.requests, held: yield* recorder.held };
             }),
           );
-          return { received: requests[0]?.received, held, asked: feed.calls.flatMap(({ method }) => (/streamResourceContent|getResponseBody/u.test(method) ? [method.replace("Network.", "")] : [])) };
+          return { received: requests[0]?.received, streamed: requests[0]?.streamed, held, asked: feed.calls.flatMap(({ method }) => (/streamResourceContent|getResponseBody/u.test(method) ? [method.replace("Network.", "")] : [])) };
         }),
       );
 
     test("is whole, and a known value across two pieces is masked", async () => {
       const text = JSON.stringify({ name: "Zoë", filler: "plain ".repeat(40), token: mixed });
       const whole = bytes(text);
-      const { received: body, held, asked } = await arriving("application/json", whole, [120, whole.length - 10], { setup: { ...narrow, holds: [mixed] } });
-      expect([body?.state, held, asked]).toEqual(["complete", 0, ["streamResourceContent"]]);
+      const { received: body, streamed, held, asked } = await arriving("application/json", whole, [120, whole.length - 10], { setup: { ...narrow, holds: [mixed] } });
+      expect([body?.state, streamed, held, asked]).toEqual(["complete", true, 0, ["streamResourceContent"]]);
       expect(JSON.parse(String(body && textOf(body)))).toEqual({ name: "Zoë", filler: "plain ".repeat(40), token: expect.stringMatching(/^\[/u) });
       expect(JSON.stringify(body)).not.toContain(mixed.slice(0, 8));
     });
@@ -579,7 +579,7 @@ describe("a request in a recording", () => {
       const body = JSON.stringify({ items: "plain ".repeat(40) });
       const short = await arriving("application/json", bytes(body), [120], { early: Effect.succeed({ bufferedData: "" }), body });
       const refused = await arriving("application/json", bytes(body), [120], { early: Effect.fail(new Refused({ method: "Network.streamResourceContent", detail: "already finished loading" })), body });
-      for (const { received, asked } of [short, refused]) expect([received, asked]).toEqual([{ state: "complete", text: body }, ["streamResourceContent", "getResponseBody"]] as never);
+      for (const { received, streamed, asked } of [short, refused]) expect([received, streamed, asked]).toEqual([{ state: "complete", text: body }, undefined, ["streamResourceContent", "getResponseBody"]] as never);
     });
 
     test("is left to Chrome when its text has another encoding", async () => {
@@ -602,8 +602,8 @@ describe("a request in a recording", () => {
     ])("keeps the whole messages of a %s that still runs at the end", async (type, messages, unfinished) => {
       const whole = bytes(`${messages}${unfinished}é`).slice(0, -1);
       const inside = bytes(messages).indexOf(0xc3) + 1;
-      const { received: body, held } = await arriving(type, whole, [inside, whole.length - 4], { until: "answered" });
-      expect([body, held]).toEqual([{ state: "cut", text: messages }, 0] as never);
+      const { received: body, streamed, held } = await arriving(type, whole, [inside, whole.length - 4], { until: "answered" });
+      expect([body, streamed, held]).toEqual([{ state: "cut", text: messages }, true, 0] as never);
     });
 
     test("stays incomplete while it runs when it has no messages", async () => {
@@ -727,6 +727,95 @@ describe("a request in a recording", () => {
       ),
     );
     expect([before, after, hops]).toEqual([true, 0, 0]);
+  });
+});
+
+describe("a WebSocket in a recording", () => {
+  const event = (name: string, params: object): Event => ({ method: `Network.webSocket${name}`, params: { requestId: "w", ...params }, sessionId: tab.session });
+  const address = "wss://shop.example/live?room=7";
+  const opening = (url = address, headers: Readonly<Record<string, string>> = {}) => [
+    event("Created", { url }),
+    event("WillSendHandshakeRequest", { timestamp: 1000, wallTime: 5, request: { headers } }),
+    event("HandshakeResponseReceived", { timestamp: 1000.04, response: { status: 101, headers: { Upgrade: "websocket" } } }),
+  ];
+  const carried = (direction: "Sent" | "Received", payloadData: string | Uint8Array, seconds = 0, opcode = typeof payloadData === "string" ? 1 : 2) =>
+    event(`Frame${direction}`, { timestamp: 1000 + seconds, response: { opcode, mask: false, payloadData: typeof payloadData === "string" ? payloadData : Buffer.from(payloadData).toString("base64") } });
+  const closed = event("Closed", { timestamp: 1002 });
+  const bytes = (text: string) => new TextEncoder().encode(text);
+
+  test("has its address, its times and each message with its direction and its content", async () => {
+    const { requests, messages, receipt } = await recorded({}, [...opening(), carried("Sent", `{"join":"room"}`, 0.1), carried("Received", "hello Zoë", 0.25), closed]);
+    expect(requests as ReadonlyArray<unknown>).toEqual([
+      { reference: 1, at: 5_000, until: 7_000, kind: "WebSocket", evidence: "unlinked", method: "GET", address, status: 101, headers: { sent: {}, received: { Upgrade: "[redacted:header]" } }, sent: { state: "absent" }, received: { state: "absent" } },
+    ]);
+    expect(messages as ReadonlyArray<unknown>).toEqual([
+      { socket: 1, at: 5_100, sent: { state: "complete", text: `{"join":"room"}` } },
+      { socket: 1, at: 5_250, received: { state: "complete", text: "hello Zoë" } },
+    ]);
+    expect([receipt.hops, receipt.candidates]).toEqual([1, []]);
+  });
+
+  test("holds no credential in its address or a message, whichever way it came first", async () => {
+    const { requests, messages } = await recorded({ holds: [slashed] }, [
+      { id: "a", headers: { authorization: `Bearer ${mixed}` } },
+      ...opening(`wss://shop.example/live?access_token=${mixed}`, { Cookie: `sid=${mixed}` }),
+      carried("Sent", JSON.stringify({ text: `see ${slashed}`, token: mixed })),
+      carried("Received", `42["told","${mixed}"]`),
+      carried("Received", bytes(`{"session_token":"correct horse battery"}`)),
+      { id: "b", url: `${site}/find?q=${encodeURIComponent("correct horse battery")}` },
+    ]);
+    const stored = JSON.stringify([requests, messages]);
+    for (const value of [mixed, slashed, encodeURIComponent(slashed), "correct horse", encodeURIComponent("correct horse")]) expect(stored).not.toContain(value);
+    expect(messages.map(({ sent, received }) => (sent ?? received)?.state)).toEqual(["complete", "complete", "complete"]);
+  });
+
+  test("holds no typed text and no protected message", async () => {
+    const { messages } = await recorded({ typed: ["hello world"] }, [...opening(), carried("Sent", `{"text":"hello world"}`), carried("Received", JSON.stringify({ message: { text: "two", viewOnce: true } }))]);
+    expect(messages.map(({ sent, received }) => textOf(sent ?? received))).toEqual([`{"text":"[typed:1]"}`, `{"message":"[protected]"}`]);
+  });
+
+  test("names why the content of a message is not there", async () => {
+    const { messages } = await recorded({}, [
+      ...opening(),
+      carried("Received", new Uint8Array([0x22, 0xff, 0x22])),
+      carried("Received", bytes("a\u0000b")),
+      carried("Received", "", 0, 9),
+      carried("Sent", ""),
+      carried("Sent", new Uint8Array()),
+      event("FrameReceived", {}),
+      carried("Received", "x".repeat(8 * mebibyte + 1)),
+    ]);
+    expect(messages.map(({ sent, received, size }): unknown => [(sent ?? received)?.state, size])).toEqual([["unsupported", 3], ["unsupported", 3], ["absent", undefined], ["absent", undefined], ["unavailable", undefined], ["unavailable", undefined], ["overLimit", 8 * mebibyte + 1]]);
+  });
+
+  test("that was open before has no address, and its messages are there", async () => {
+    const { requests, messages } = await recorded({}, [carried("Received", "one"), carried("Received", "two", 0.5), closed]);
+    expect(requests).toMatchObject([{ kind: "WebSocket", address: null, status: null, headers: null }]);
+    expect(messages.map(({ socket, received }) => [socket, textOf(received)])).toEqual([[1, "one"], [1, "two"]]);
+    expect((messages[1]?.at ?? 0) - (messages[0]?.at ?? 0)).toBe(500);
+  });
+
+  test("that fails names the error of Chrome alone", async () => {
+    const { requests } = await recorded({}, [event("Created", { url: address }), event("FrameError", { timestamp: 1001, errorMessage: `WebSocket connection to '${mixed}' failed: net::ERR_CONNECTION_REFUSED` }), closed]);
+    expect(requests).toMatchObject([{ address, status: null, failed: { error: "net::ERR_CONNECTION_REFUSED" } }]);
+    expect(JSON.stringify(requests)).not.toContain(mixed);
+  });
+
+  test("keeps only the names of its messages when the recording missed something, and nothing without the saved secrets", async () => {
+    const steps = [...opening(), carried("Sent", `{"note":"a plain word"}`)];
+    const lost = await recorded({}, [...steps, skipped(tab.session)]);
+    expect(lost.receipt.closed).toBe("lost");
+    expect(textOf(lost.messages[0]?.sent)).toContain("note");
+    expect(JSON.stringify([lost.messages, lost.requests])).not.toMatch(/plain|live|room=7/u);
+    const unread = await recorded({ required: ["never"] }, steps);
+    expect(unread.messages).toMatchObject([{ sent: { state: "unavailable" } }]);
+    expect(unread.requests).toMatchObject([{ address: null, headers: null }]);
+  });
+
+  test("counts each message that has no room", async () => {
+    const ping = carried("Received", "", 0, 9);
+    const { messages, receipt } = await recorded({}, [...opening(), ...Array.from({ length: 66_000 }, () => ping)]);
+    expect([messages.length + receipt.excluded, receipt.excluded > 0, receipt.sockets.received]).toEqual([66_000, true, 66_000]);
   });
 });
 
@@ -2697,7 +2786,7 @@ describe("the reply to an action", () => {
   test("counts sent and received socket messages apart from the requests", async () => {
     const frame = (method: string, sessionId: string = tab.session) => ({ method: `Network.${method}`, params: { requestId: "ws" }, sessionId });
     const { receipt, observed } = await recorded({}, [frame("webSocketFrameSent"), frame("webSocketFrameSent"), frame("webSocketFrameReceived"), frame("webSocketFrameSent", "other")]);
-    expect([receipt.hops, receipt.sockets, observed?.sockets]).toEqual([0, { sent: 2, received: 1 }, { sent: 2, received: 1 }]);
+    expect([receipt.hops, receipt.candidates, receipt.sockets, observed?.sockets]).toEqual([1, [], { sent: 2, received: 1 }, { sent: 2, received: 1 }]);
   });
 
   const opened = { id: "start", type: "Document", url: `${site}/next?a=1&a=2`, loader: "l2", answered: { "content-type": "text/html" }, body: "<p>" } as const;

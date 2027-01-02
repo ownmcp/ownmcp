@@ -37,7 +37,7 @@ describe("what counts as a value", () => {
     const [values, compared] = [openValues(), makeCompared()];
     values.learn({ [name]: value });
     compared.learn({ method: name === "Cookie" ? "Network.requestWillBeSentExtraInfo" : "Network.responseReceivedExtraInfo", params: { headers: { [name]: value } }, sessionId: "session" });
-    const onDesktop = ((await Effect.runPromise(compared.credentials([])))?.credentials ?? []).map((credential) => credential.value);
+    const onDesktop = ((await Effect.runPromise(compared.credentials([], [])))?.credentials ?? []).map((credential) => credential.value);
     expect(new Set(values.list())).toEqual(new Set([...onDesktop, ...onDesktop.map(withoutQuotes)]));
   });
 

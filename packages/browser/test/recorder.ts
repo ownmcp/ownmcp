@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { memoryCustodian } from "@ownmcp.dev/core/redact";
 import { FixtureSite } from "@ownmcp.dev/fixture-site";
 import { Duration, Effect, Schema } from "effect";
-import { type ActionSeen, type CookieObservation, makeMarks, type Observation, type Receipt, record, type RecorderOptions } from "../authoring/recorder.ts";
+import { type ActionSeen, type CookieObservation, makeMarks, type MessageObservation, type Observation, type Receipt, record, type RecorderOptions } from "../authoring/recorder.ts";
 import type { Generation } from "../supervisor.ts";
 import { data, hiddenOpened, opened, printSamplesAtTheEnd, run, signIn, started, waitFor } from "./chrome.ts";
 import { mixed } from "./feed.ts";
@@ -20,6 +20,7 @@ const recording = <A>(browser: Generation, page: Pick<Page, "targetId">, options
     Effect.gen(function* () {
       const requests: Array<Observation> = [];
       const cookies: Array<CookieObservation> = [];
+      const messages: Array<MessageObservation> = [];
       const recorder = yield* record<never>({
         generation: browser,
         target: page.targetId,
@@ -30,11 +31,11 @@ const recording = <A>(browser: Generation, page: Pick<Page, "targetId">, options
         custodians: Effect.succeed([memoryCustodian("accounts", [])]),
         marks: makeMarks("s"),
         ...options,
-        sink: { request: (request) => Effect.sync(() => void requests.push(request)), cookie: (cookie) => Effect.sync(() => void cookies.push(cookie)), observed: () => Effect.void, stopped: Effect.never },
+        sink: { request: (request) => Effect.sync(() => void requests.push(request)), cookie: (cookie) => Effect.sync(() => void cookies.push(cookie)), message: (message) => Effect.sync(() => void messages.push(message)), observed: () => Effect.void, stopped: Effect.never },
       });
       const startedAt = Date.now();
       const seen = yield* during;
-      return { requests, cookies, receipt: yield* recorder.end({ startedAt, listeners: [], ...action(seen) }), seen };
+      return { requests, cookies, messages, receipt: yield* recorder.end({ startedAt, listeners: [], ...action(seen) }), seen };
     }),
   );
 
@@ -291,6 +292,75 @@ describe("a recording in Chrome", () => {
     );
     const keepsCookies = process.platform === "darwin";
     expect(seen).toEqual({ compared: "compared", cookies: keepsCookies ? [] : [["browser", "deleted", "short", ["LastWindowClosed"]]], left: keepsCookies ? "short=1; dated=1" : "dated=1" });
+  });
+
+  test("keeps a large reply, a stream that still runs and the messages of a WebSocket, without a credential", async () => {
+    const large = (size: number) => JSON.stringify({ items: Array.from({ length: size / 32 }, (_, index) => `item ${index} "é" of the shop`), access_token: mixed });
+    const told = [`data: {"n":1}\n\n`, `data: {"access_token":"${mixed}"}\n\n`, "data: half"];
+    const bodies = { "/plain": large(5 * mebibyte), "/packed": large(4 * mebibyte) };
+    const answer = (path: string) => {
+      const type = { "content-type": "application/json", "cache-control": "no-store" };
+      if (path === "/plain") return new Response(bodies[path], { headers: type });
+      if (path === "/packed") return new Response(Bun.gzipSync(bodies[path]), { headers: { ...type, "content-encoding": "gzip" } });
+      if (path !== "/events") return new Response("<h1>Shop</h1>", { headers: { "content-type": "text/html" } });
+      const stream = new ReadableStream({
+        start: async (out) => {
+          for (const part of told) {
+            out.enqueue(new TextEncoder().encode(part));
+            await Bun.sleep(50);
+          }
+        },
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    };
+    const { requests, messages, receipt, origin } = await run(
+      Effect.gen(function* () {
+        const server = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            Bun.serve({
+              port: 0,
+              hostname: "127.0.0.1",
+              idleTimeout: 60,
+              websocket: { message: (socket, message) => void socket.send(typeof message === "string" ? JSON.stringify({ said: message, access_token: mixed }) : message) },
+              fetch: (request, running) => (running.upgrade(request) ? undefined : answer(new URL(request.url).pathname)),
+            }),
+          ),
+          (running) => Effect.promise(() => running.stop(true)),
+        );
+        const { origin } = server.url;
+        const browser = yield* started(yield* data);
+        const tab = yield* opened(browser, origin);
+        const seen = yield* recording(
+          browser,
+          tab,
+          {},
+          tab.evaluate(`(async () => {
+            await (await fetch("/plain")).text();
+            await (await fetch("/packed")).text();
+            const reader = (await fetch("/events")).body.getReader();
+            for (let text = ""; !text.includes("half");) text += new TextDecoder().decode((await reader.read()).value);
+            const socket = globalThis.socket = new WebSocket("/live?room=7");
+            socket.binaryType = "arraybuffer";
+            const next = () => new Promise((resolve) => { socket.onmessage = resolve; });
+            await new Promise((resolve) => { socket.onopen = resolve; });
+            for (const message of ["hello", new Uint8Array([1, 255])]) { const answered = next(); socket.send(message); await answered; }
+          })()`),
+        );
+        return { ...seen, origin };
+      }),
+    );
+    expect(receipt.closed).toBe("ended");
+    const shown = withoutIcon(requests, origin).map(({ address, kind, status, received }): ReadonlyArray<unknown> => [address?.replace(/^\w+:\/\/[^/]+/u, ""), kind, status, received.state]);
+    expect(shown).toEqual([["/plain", "Fetch", 200, "complete"], ["/packed", "Fetch", 200, "complete"], ["/events", "Fetch", 200, "cut"], ["/live?room=7", "WebSocket", 101, "absent"]]);
+    const [plain, packed, events, socket] = withoutIcon(requests, origin);
+    for (const [request, body] of [[plain, bodies["/plain"]], [packed, bodies["/packed"]]] as const) {
+      const kept = JSON.parse(request !== undefined && "text" in request.received ? request.received.text : "{}");
+      expect(kept.items).toEqual(JSON.parse(body).items);
+    }
+    expect(events !== undefined && "text" in events.received && events.received.text.split("\n\n").length).toBe(3);
+    expect(messages.map(({ socket: of, sent, received }): unknown => [of === socket?.reference, sent?.state, received?.state])).toEqual([[true, "complete", undefined], [true, undefined, "complete"], [true, "unsupported", undefined], [true, undefined, "unsupported"]]);
+    expect(messages[1]).toMatchObject({ received: { text: expect.stringContaining(`{"said":"hello","access_token":"[`) } });
+    expect(JSON.stringify([requests, messages]).includes(mixed)).toBe(false);
   });
 
   test("holds nothing of the typed text of a field that asks after each key", async () => {

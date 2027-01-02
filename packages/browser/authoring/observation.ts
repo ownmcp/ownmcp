@@ -24,6 +24,7 @@ export interface Observation {
   readonly until?: number;
   readonly kind?: string;
   readonly size?: number;
+  readonly streamed?: true;
   readonly redirectedFrom?: number;
   readonly failed?: Failure;
   readonly evidence: Evidence;
@@ -108,6 +109,7 @@ export const bareOf = (hop: Hop, evidence: Evidence): Observation => ({
   ...(hop.ended === undefined ? {} : { until: Math.round(hop.ended) }),
   ...(/^[A-Za-z]{1,32}$/u.test(hop.type) ? { kind: hop.type } : {}),
   ...sizeOf(hop, bareBody(hop.received)),
+  ...(hop.streamed === undefined ? {} : { streamed: hop.streamed }),
   ...(hop.redirectedFrom === undefined ? {} : { redirectedFrom: hop.redirectedFrom }),
   ...(hop.failure === undefined ? {} : { failed: hop.failure }),
   evidence,

@@ -46,6 +46,7 @@ export interface Hop {
   failure: Failure | undefined;
   ended: number | undefined;
   size: number | undefined;
+  streamed?: true;
 }
 
 export interface Hops {

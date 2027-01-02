@@ -30,7 +30,7 @@ const contentOf = (opcode: number, payload: string): Pick<Frame, "text" | "size"
   if (opcode !== 2) return { text: undefined, size: 0, state: "absent" };
   const bytes = Buffer.from(payload, "base64");
   const text = textOfBytes(bytes);
-  if (bytes.length === 0) return { text: undefined, size: 0, state: "absent" };
+  if (bytes.length === 0) return { text: undefined, size: 0, state: "unavailable" };
   return text === undefined || binary.test(text) ? { text: undefined, size: bytes.length, state: "unsupported" } : { text, size: bytes.length, state: "text" };
 };
 

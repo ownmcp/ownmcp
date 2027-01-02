@@ -239,6 +239,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         const reply = streamed === undefined ? Option.getOrUndefined(Body(yield* generation.call("Network.getResponseBody", { requestId: hop.request }, hop.session))) : undefined;
         if ((streamed === undefined && reply === undefined) || hops.list()[hop.reference - 1] !== hop) return;
         const text = reply === undefined ? streamed && textOfBytes(streamed) : textIn(reply.body, reply.base64Encoded);
+        if (streamed !== undefined) hop.streamed = true;
         if (text === undefined) hop.received = { state: kindOf(typeOf(hop.answered)) === "bytes" ? "unsupported" : "invalid" };
         else if (text !== "") hop.received = heldIn(bodies, text);
         else if (!declaresBody(hop.answered)) hop.received = { state: "absent" };
@@ -304,7 +305,10 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       for (const hop of hops.list()) {
         const bytes = hop.received.state === "incomplete" ? streams.soFar(hop.session, hop.request) : undefined;
         const text = bytes === undefined ? undefined : messagesIn(bytes, typeOf(hop.answered));
-        if (text !== undefined && text !== "") hop.received = { ...heldIn(bodies, text), isPart: true };
+        if (text === undefined || text === "") continue;
+        const held = heldIn(bodies, text);
+        hop.streamed = true;
+        hop.received = held.state === "held" ? { ...held, isPart: true } : held;
       }
     };
 
