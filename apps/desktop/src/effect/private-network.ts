@@ -15,6 +15,7 @@ export const networkCopy = {
   title: "Private network",
   intro: `Assistants on your other computers reach ${device} over Tailscale.`,
   route,
+  reach: `While this is on, anyone with a user account on ${device} can also reach your connected accounts.`,
   address: "Address",
   noAddress: "Shows up here when it is ready",
   signIn: "Sign-in",

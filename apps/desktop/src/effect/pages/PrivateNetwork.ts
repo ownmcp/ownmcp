@@ -95,6 +95,8 @@ const stateId = "route-state";
 
 const switchId = "tailscale-https";
 
+const reachId = "tailscale-https-reach";
+
 const guideId = "network-guide";
 
 const card = "bg-background divide-y overflow-hidden rounded-[10px] border";
@@ -187,12 +189,12 @@ export const PrivateNetworkNoDeps = Html.component({
       quietLine(h, networkCopy.intro),
       h.div.key("route").class(card).children(
         h.div.key("switch").class(`${row} gap-3 py-2`).children(
-          h.div.class("flex min-w-0 grow flex-col").children(Label(h, { class: title }).attr("for", switchId).children(networkCopy.route)),
+          h.div.class("flex min-w-0 grow flex-col").children(Label(h, { class: title }).attr("for", switchId).children(networkCopy.route), h.p.attr("id", reachId).class(`${line} max-w-prose`).children(networkCopy.reach)),
           Switch(h, {
             props: { checked: pending?.on ?? shown.on, disabled: shown.state === "unmeasured", readOnly: waits },
             onToggle: ({ checked }) => NetworkMessage.Pressed({ on: checked, button: null }),
             class: "data-readonly:cursor-not-allowed data-readonly:opacity-50",
-          }).attrs({ id: switchId, "aria-describedby": stateId }),
+          }).attrs({ id: switchId, "aria-describedby": `${reachId} ${stateId}` }),
         ),
         h.div.key("state").ref(StateRow).attr("tabindex", "-1").class(`${row} gap-4 py-2.5 outline-none`).children(
           h.div.class("flex min-w-0 grow flex-col").children(
