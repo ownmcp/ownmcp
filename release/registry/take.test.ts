@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { RecipeVersion } from "../../packages/format/registry.ts";
 import { fixtureOf } from "../../scripts/check-boundaries-licences.ts";
+import { stateIn } from "./bytes.ts";
 import { type Ask, differences, take as takeVersion } from "./take.ts";
 
 const root = path.join(import.meta.dir, "..", "..");
@@ -61,6 +62,13 @@ describe("taking a recipe", () => {
       same: [true, true, true, true],
       entries: [other, { id, version: "1.0.0", source, sameId: [] }],
     });
+  });
+
+  test("leaves a registry that the release reads with the README", async () => {
+    const registry = await registryWith([]);
+    await take(hostOf(), registry, source, "1.0.0");
+    const state = await stateIn(registry);
+    expect(state?.recipes.get(id)?.readme).toEqual(new TextEncoder().encode(held["recipe/README.md"]));
   });
 
   test("keeps the place and the known sign-in requests of an entry, and drops a reason to wait and the files that are gone", async () => {

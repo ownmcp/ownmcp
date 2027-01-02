@@ -241,6 +241,7 @@ Running releases in `ownmcp-integrations/registry` needs the real root.
 ### Release rules
 
 - Name, origin, sign-in request, and version-step rules apply against `HEAD^1` and against the newest signed state (the host or `served`, including a signed release not yet deployed). Withdrawing the served version lifts those checks for the served version only.
+- A new origin for the sign-in of a recipe is refused (`OriginAdded`), and an app with an account keeps the old version. Such a recipe needs a decision of its own.
 - `accountsWait` needs a new plain-text reason each time the sign-in request changes again (`AccountsWaitRepeated` otherwise).
 - `roots/1.root.json` must equal `release/registry/root.json` at `OWNMCP_SHA` byte for byte.
 - `check.yml` and the `build` job of `publish.yml` refuse an `OWNMCP_SHA` that does not follow the one before this change (`HEAD^1`) on `main` of `ownmcp/ownmcp`. To undo a bad version of the tools, repair it on `main` of `ownmcp/ownmcp` and set `OWNMCP_SHA` to the newer commit.
