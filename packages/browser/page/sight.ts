@@ -19,7 +19,7 @@ export interface Found extends Pick<Root, "querySelectorAll"> {
   readonly shadowRoot: Root | null;
   readonly getAttribute: (name: string) => string | null;
   readonly getBoundingClientRect: () => Box;
-  readonly checkVisibility: (options: { readonly visibilityProperty: true; readonly opacityProperty: true }) => boolean;
+  readonly checkVisibility: (options?: { readonly visibilityProperty: true; readonly opacityProperty: true }) => boolean;
   readonly scrollIntoView: (options: { readonly block: "center"; readonly behavior: "instant" }) => void;
   readonly contains: (other: Found) => boolean;
   readonly matches?: (selector: string) => boolean;

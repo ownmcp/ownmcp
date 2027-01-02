@@ -12,6 +12,10 @@ interface Pressing {
 
 export type Verdict = "none" | "begun" | "clicked" | "stopped" | "cut" | "missed" | "gone";
 
+interface Labelling extends Found {
+  readonly control?: Found | null;
+}
+
 interface Armed {
   verdict: Verdict;
   readonly holds: (event: Pressing) => boolean;
@@ -103,9 +107,10 @@ const look = ({ around, collapsed, fits, hitAt, isSeen, rootsIn, seenIn }: Sight
   };
   const submits = [...course.submits, ...course.dialogs.map(({ submit }) => submit)];
   const isFilling = wanted?.as === "fills" || wanted?.as === "picks" || wanted?.as === "unchecks";
+  const fieldOf = (element: Labelling) => element.control ?? [...element.querySelectorAll(`input[type="radio"], input[type="checkbox"]`)][0];
   const hits = (path: ReadonlyArray<Found>, element: Found) => {
     const inner = path.slice(0, path.indexOf(element));
-    return path.includes(element) && !(isFilling && inner.some((part) => part.matches?.(`a[href], button, [role="link"], [role="button"]`)));
+    return path.includes(element) && !(isFilling && inner.some((part) => part.matches?.(`a[href], button, [role="link"], [role="button"]`) === true || (part.matches?.("input, select, textarea") === true && part !== fieldOf(element))));
   };
   const submitsAt = (path: ReadonlyArray<Found>) => wanted?.as !== "submits" && wanted?.as !== "sends" && path.some((part) => submits.some((submit) => fits(part, submit)));
   const places = [[0.5, 0.5], ...[0.25, 0.75, 0.05, 0.95].flatMap((across) => [0.5, 0.2, 0.8].map((down) => [across, down] as const))] as ReadonlyArray<readonly [number, number]>;

@@ -47,9 +47,14 @@ const isSame = ({ kind, value }: FieldSeen, answer: string) => {
   return folded(value ?? "") === folded(answer);
 };
 
-const bare = (text: string) => text.normalize("NFKC").replaceAll(/\s+/gu, "").toLowerCase();
+const bare = (text: string) => text.normalize("NFC").replaceAll(/\s+/gu, "").toLowerCase();
 
-const stands = (field: FieldSeen, answer: string) => (field.kind === "text" ? bare(field.value ?? "") === bare(answer) : isSame(field, answer));
+const isStartOf = (value: string, entry: string) => value !== "" && entry.startsWith(value) && !/^[\p{L}\p{M}\p{N}]/u.test(entry.slice(value.length));
+
+const stands = (field: FieldSeen, answer: string) => {
+  if (field.kind === "text") return bare(field.value ?? "") === bare(answer);
+  return isSame(field, answer) || (field.kind === "suggestion" && isStartOf(folded(field.value ?? ""), folded(answer)));
+};
 
 const shownAs = ({ label, kind, required, value, options }: Known): FormField => ({ label, kind: kind === "list" ? "choice" : kind, required, ...(value === undefined ? {} : { value }), ...(options === undefined ? {} : { options }) });
 
@@ -138,7 +143,7 @@ export const walked = <E>({ changed, several, look, settled, pressed, typed, cho
         if (answer === undefined) return { ...shown, ...problemOf(field, undefined) };
         if (problem !== undefined) return { ...shown, ...problem };
         if (!stands(field, answer)) return { ...shown, problem: field.value === undefined ? "missing" : "not_named" };
-        if (field.kind === "text" && !isSame(field, answer)) rewritten.push(shown);
+        if (!isSame(field, answer)) rewritten.push(shown);
         return field.kind === "checkbox" ? { ...shown, value: field.value ?? "no" } : shown;
       });
       return { fields, form: after };

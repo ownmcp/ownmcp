@@ -82,11 +82,11 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
   };
   const textOf = (element: Found | undefined) => (element === undefined ? "" : collapsed(wordsIn(element as Found & Written, (part) => part.matches?.(`[aria-hidden="true"], select, textarea`) === true)));
   const isHidden = ({ display, visibility, opacity }: Style) => display === "none" || visibility !== "visible" || opacity === "0";
-  const hasStar = (text: string) => /^\s*\*|\*\s*$/u.test(text);
+  const hasStar = (text: string) => /^\s*\*|\s\*+(?=\s)|\*[^\p{L}\p{N}]*$/u.test(text.replaceAll(/\(\s*(\**)\s*\)|\([^()]*\)/gu, "$1 "));
   const drawsStar = (element: Found): boolean =>
     !isHidden(getComputedStyle(element)) &&
     (/^\s*\*+\s*$/u.test(element.textContent ?? "") ||
-      (["::before", "::after"] as const).map((side) => getComputedStyle(element, side)).some((style) => !isHidden(style) && /^"\s*\*|\*\s*"$/u.test(style.content)) ||
+      (["::before", "::after"] as const).map((side) => getComputedStyle(element, side)).some((style) => !isHidden(style) && hasStar(style.content.replaceAll('"', ""))) ||
       [...element.querySelectorAll(":scope > *")].some(drawsStar));
   const isStarred = (element: Found) => hasStar(wordsIn(element as Found & Written, (part) => part.matches?.("select, textarea") === true || isHidden(getComputedStyle(part)))) || drawsStar(element);
   const shownIn = (node: Written, isPassing = false): string => {
@@ -100,7 +100,11 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
     const words = [...children].map((child) => (child.nodeType === 1 ? shownIn(child, isQuiet) : child.nodeType === 3 && !isQuiet && visibility === "visible" ? (child.data ?? "") : "")).join("");
     return display.startsWith("inline") ? words : ` ${words} `;
   };
-  const isPresent = (element: Found | null): boolean => element !== null && (isSeen(element) || (element.matches !== undefined && getComputedStyle(element).display === "contents" && isPresent(element.parentNode ?? element.host ?? null)));
+  const parentOf = (element: Found) => around(element).slice(1).find(({ matches }) => matches !== undefined);
+  const isContents = (element: Found) => getComputedStyle(element).display === "contents";
+  const isRendered = (element: Found | undefined): boolean => element !== undefined && (element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || (isContents(element) && isRendered(parentOf(element))));
+  const holdsSeen = (element: Found) => [element, ...[element.shadowRoot].flatMap((root) => root ?? [])].some((root) => [...root.querySelectorAll("*")].some(isSeen));
+  const isPresent = (element: Found | undefined): boolean => element !== undefined && (isSeen(element) || (isContents(element) && isPresent(parentOf(element))) || (isRendered(element) && ((element.shadowRoot === null && (element as Control).localName.includes("-")) || holdsSeen(element))));
   const titled = (elements: ReadonlyArray<Found>): Title => ({ text: collapsed(elements.map(textOf).join(" ")), isStarred: elements.some(isStarred) });
   const attribute = (element: Found | undefined, name: string) => collapsed(element?.getAttribute(name));
 
@@ -159,13 +163,21 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
       if (!written.has(control.type)) return "unknown";
       return closest(control, `[role="combobox"], [aria-autocomplete="list"], [aria-autocomplete="both"]`) === undefined ? "text" : "suggestion";
     };
+    const isShownBy = (question: Found, { members }: Group) =>
+      members.some((member) =>
+        handlesOf(member).some((handle) => {
+          const path = around(handle);
+          const inner = path.slice(0, path.indexOf(question)).filter(({ matches }) => matches !== undefined).map((part) => getComputedStyle(part));
+          return question.contains(handle) && !inner.some(({ display, opacity }) => display === "none" || opacity === "0") && (inner[0]?.visibility ?? "visible") === getComputedStyle(question).visibility;
+        }),
+      );
     const titleOf = (group: Group): Title => {
       const { members, place, question } = group;
       const [control] = members;
       if (control === undefined) return said("");
       const isMany = kindOf(group) === "choice" || kindOf(group) === "choices";
-      const isAlone = (groups.includes(group) ? groups : [...groups, ...unseenGroups]).filter((one) => one.question === question).length === 1;
-      const inQuestion = question === undefined || !isAlone ? [] : (dialog.label ?? []).flatMap((select) => [...question.querySelectorAll(select)]).filter((element) => !(isMany && members.some((member) => areaOf(group, member)?.contains(element) === true)) && !all.some((other) => !members.includes(other) && labelsOf(other).some((label) => label.contains(element))));
+      const isAlone = question !== undefined && !(groups.includes(group) ? groups : [...groups, ...unseenGroups]).some((one) => one !== group && one.question === question && (groups.includes(one) || isShownBy(question, one)));
+      const inQuestion = !isAlone ? [] : (dialog.label ?? []).flatMap((select) => [...question.querySelectorAll(select)]).filter((element) => !(isMany && members.some((member) => areaOf(group, member)?.contains(element) === true)) && !all.some((other) => !members.includes(other) && labelsOf(other).some((label) => label.contains(element))));
       const own = isMany ? [() => said(isShared(group) ? attribute(control, "aria-label") : "")] : [...labelsOf(control).map((label) => () => titled([label])), ...[control, wrapperOf(control)].flatMap((part) => [() => said(attribute(part, "aria-label")), () => named(part)])];
       const outer = [() => said(attribute(place, "aria-label")), () => named(place), () => titled([...(place?.querySelectorAll("legend") ?? [])].slice(0, 1))];
       return [...inQuestion.map((element) => () => titled([element])), ...own, ...outer].reduce((title, next) => (title.text === "" ? next() : title), said(""));
@@ -212,21 +224,29 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
     const owners = new Set([around(form).find((part) => part.matches?.("form")), ...form.querySelectorAll("form"), ...[...all, ...submits].map((control) => (control as Control).form)].flatMap((owner) => owner ?? []));
     const isOwnButton = (element: Control) => {
       if (element.matches?.(`[role="button"], [type="submit"], [type="button"], [type="reset"]`) === true || [dialog.submit, dialog.next].some((known) => fits(element, known))) return true;
-      const inner = [...(element.shadowRoot?.querySelectorAll(`button, a[href], ${fields}, ${drawn}`) ?? [])];
-      return element.localName.endsWith("-button") && inner.length === 1 && inner[0]?.matches?.(`button:not(${drawn}), a[href]:not(${drawn})`) === true;
+      if (element.shadowRoot === null || attribute(element, "name") !== "" || !/(?<!check|radio|switch|toggle)-button$/u.test(element.localName)) return false;
+      const inner = [...element.shadowRoot.querySelectorAll(`button, a[href], ${fields}, ${drawn}`)];
+      return inner.length <= 1 && inner.every((part) => part.matches?.(`button:not(${drawn}), a[href]:not(${drawn})`) === true);
     };
-    const isOwnField = (element: Control) => element.localName.includes("-") && !isOwnButton(element) && isPresent(element) && !all.some((control) => element.contains(control));
+    const isOwnField = (element: Control) => element.localName.includes("-") && !isOwnButton(element) && isPresent(element) && (attribute(element, "name") !== "" || !all.some((control) => element.contains(control)));
+    const isInnerField = (control: Control, host: Found | undefined) => !buttons.has(control.type) && isPresent(host) && (isFilled(control) || control.checkVisibility());
+    const isUntold = (control: Control) => {
+      const question = questionOf(control);
+      const isToldBy = (one: Control) => questionOf(one) === question && ((control.name !== "" && one.name === control.name) || ((!ticked.has(one.type) || one.checked === true) && one.value.trim() === control.value.trim()));
+      return !isOff(control) && control.value.trim() !== "" && isPresent(question) && !shownOnes.some(isToldBy);
+    };
     const ticks = ([...form.querySelectorAll(`input[type="checkbox"]`)] as unknown as ReadonlyArray<Control>).filter(isBox).flatMap((control) => [...within(control), ...handlesOf(control)]);
     const strays = uncheck === undefined ? [] : [...form.querySelectorAll(uncheck.select)].filter((element) => !ticks.includes(element));
     const foreign = [
       ...all.filter(isOpenFile),
       ...unseenOnes.filter((control) => labelsOf(control).some(isSeen)),
       ...[...form.querySelectorAll(dialog.question)].filter(isUnanswerable),
-      ...[...form.querySelectorAll(drawn), ...chosenLists(form).filter((list) => !offered.includes(list))].filter(isForeign),
+      ...([...form.querySelectorAll(`input[type="hidden"]`)] as unknown as ReadonlyArray<Control>).filter(isUntold),
+      ...[...form.querySelectorAll(drawn), ...chosenLists(form).filter((list) => !offered.includes(list) || attribute(list, "aria-multiselectable") === "true")].filter(isForeign),
       ...[...owners].flatMap((owner) => [...((owner as Control["form"] & object).elements ?? [])].filter(isOwnField)),
       ...strays.filter(isPresent),
       ...rootsIn(form).slice(1).flatMap((inner) => [
-        ...([...inner.querySelectorAll(fields)] as unknown as ReadonlyArray<Control>).filter(({ type }) => !buttons.has(type) && isPresent((inner as Root).host ?? null)),
+        ...([...inner.querySelectorAll(fields)] as unknown as ReadonlyArray<Control>).filter((control) => isInnerField(control, (inner as Root).host)),
         ...[...inner.querySelectorAll(drawn), ...chosenLists(inner)].filter(isSeen),
       ]),
     ];

@@ -3,12 +3,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { FixtureSite } from "@ownmcp.dev/fixture-site";
 import type { Dialog, Element, FormField, Press } from "@ownmcp.dev/format/change";
-import { Data, Deferred, Duration, Effect, Exit, Fiber, Option } from "effect";
+import { Data, Deferred, Duration, Effect, Exit, Fiber, Option, Schema } from "effect";
 import { attach } from "../cdp.ts";
 import { type HandOver, type Pressed, pagePresser, type PressVisit } from "../page/press.ts";
 import type { Answers } from "../page/walk.ts";
 import type { Generation } from "../supervisor.ts";
-import { account, data, printSamplesAtTheEnd, run, started } from "./chrome.ts";
+import { account, data, printSamplesAtTheEnd, run, started, waitFor } from "./chrome.ts";
 import { after, blank, browser, prepared, readsInOneChrome, servedBy } from "./page-support.ts";
 
 printSamplesAtTheEnd();
@@ -342,6 +342,12 @@ const own = (tag: string, inner: string, { mode = "open", isInForm = false } = {
 
 const name = `<label>Name<input id="n"></label>`;
 
+const share = (style: string) => `<label style="${style}"><input type="checkbox" checked> Share my profile</label>`;
+
+const inForm = (tag: string, inner: string, { mode = "open", more = "", slot = "" } = {}) => `<form>${name}<${tag}${more}>${slot}</${tag}></form>${own(tag, inner, { mode, isInForm: true })}`;
+
+const inQuestion = (title: string, inner: string) => `<div data-question><p>${title}</p>${inner}</div>`;
+
 const inPage = (targetId: string, expression: string) => Effect.orDie(Effect.flatMap(attach(browser, targetId), ({ id }) => browser.call("Runtime.evaluate", { expression }, id)));
 
 const small = `<style>.bare { position: absolute; width: 0; height: 0; opacity: 0; } .bare + label { display: inline-block; width: 24px; height: 20px; background: #888; }</style>`;
@@ -363,11 +369,17 @@ describe("a form of another make", () => {
     ["a star that only its style draws", `<style>.must::after { content: " *" }</style><label for="c" class="must">City</label><input id="c">`, { label: "City", kind: "text", required: true }],
     ["a field that nobody can change", `<label>Salary<input value="30000" disabled></label>`, { label: "Salary", kind: "text", required: false, value: "30000" }],
     ["a star inside its name", `<label>Hotel class (3* to 5*)<input></label>`, { label: "Hotel class (3* to 5*)", kind: "text", required: false }],
+    ["a star before a note in brackets", `<label>Salary (* before taxes)<input></label>`, { label: "Salary (* before taxes)", kind: "text", required: false }],
     ["a star that its style hides", `<style>label::after { content: " *"; display: none }</style><label for="c">City</label><input id="c">`, { label: "City", kind: "text", required: false }],
     ["a star of its own inside its name", `<label>City <b>*</b> of birth<input></label>`, { label: "City * of birth", kind: "text", required: true }],
     ["a file field that nobody sees and nothing names", `${name}<input type="file" style="display:none">`, { label: "Name", kind: "text", required: false }],
     ["a button that the site makes itself", `<form>${name}<own-button></own-button></form>${own("own-button", "<button>Cancel</button>", { isInForm: true })}`, { label: "Name", kind: "text", required: false }],
     ["an open list of places for its field", `<label>City<input role="combobox" aria-controls="places" value="Oslo"></label><ul id="places" role="listbox"><li role="option" aria-selected="true">Oslo</li></ul>`, { label: "City", kind: "suggestion", required: false, value: "Oslo" }],
+    ...["Email*:", "Email *:", "Email* (work)", "Email (*)", "Email * of the office"].map((label) => [`the star of ${label}`, `<label>${label}<input></label>`, { label, kind: "text", required: true }] as const),
+    ["a button that the site makes itself, without one inside", inForm("own-plain-button", "<slot></slot>"), { label: "Name", kind: "text", required: false }],
+    ["a card that keeps an empty field hidden", `${name}<own-card></own-card>${own("own-card", "<p>Ada Brook</p><div hidden><input></div>")}`, { label: "Name", kind: "text", required: false }],
+    ["a hidden field with the value that stands there", inQuestion("City", `<input value="Oslo"><input type="hidden" name="city" value="Oslo">`), { label: "City", kind: "text", required: false, value: "Oslo" }],
+    ["a hidden field with the name of its box", inQuestion("Alerts", `<input type="hidden" name="alerts" value="0"><input type="checkbox" name="alerts" value="1" aria-label="Alerts">`), { label: "Alerts", kind: "checkbox", required: false }],
     ["files beside a button for another one", `<div data-question><p>Resume</p><label><input type="radio" name="r" checked>ada.pdf</label><label>Upload<input type="file"></label></div>`, { label: "Resume", kind: "choice", required: false, value: "ada.pdf", options: ["ada.pdf"] }],
   ] as const)("is read if it has %s", async (_, fields, field) => {
     expect(await shownForm(fields, reads)).toEqual({ label: "done", fields: [field as FormField], sent: [] });
@@ -385,6 +397,15 @@ describe("a form of another make", () => {
     ["a box that nobody sees inside a part of its own", `${name}<own-box>Share my profile</own-box>${own("own-box", `<label><input type="checkbox" checked style="opacity:0"><slot></slot></label>`)}`],
     ["a field that the site makes itself", `<form>${name}<own-stars></own-stars></form>${own("own-stars", "&#9733;&#9733;&#9733;", { mode: "closed", isInForm: true })}`],
     ["a drawn list with a picked entry", `${name}<p>Language</p><ul role="listbox"><li role="option" aria-selected="true">Skerric</li></ul>`],
+    ["a drawn list whose value a hidden field holds", name + inQuestion("Country", `<div>Germany</div><input role="combobox" aria-autocomplete="list"><input type="hidden" name="country" value="de">`)],
+    ["picked entries under a field that filters them", name + inQuestion("Skills", `<input role="combobox" aria-controls="skills"><ul id="skills" role="listbox" aria-multiselectable="true"><li role="option" aria-selected="true">Welding</li></ul>`)],
+    ["a box that floats inside a part of its own", inForm("own-box", share("float:left"))],
+    ["a box that floats inside a closed part of its own", inForm("own-box", share("float:left"), { mode: "closed" })],
+    ["a box that its page places inside a part of its own", `${name}<own-box></own-box>${own("own-box", share("position:absolute"))}`],
+    ["a part of its own that has no box", inForm("own-box", share(""), { more: ` style="display:contents"` })],
+    ["a choice that the site makes itself around a field", inForm("own-choice", "<b>A friend</b> Other: <slot></slot>", { more: ` name="source"`, slot: `<input aria-label="Other">` })],
+    ["a button that the site makes itself and that has a name", inForm("own-share-button", `<button type="button">Share my profile</button>`, { more: ` name="share"` })],
+    ["a switch that the site calls a button", inForm("own-toggle-button", `<button type="button">Share my profile</button>`)],
     ["a hidden file field that must be filled", `${name}<input type="file" style="display:none" required>`],
     ["a hidden file field in a part with a text", `${name}<div><span>Drop your resume here</span><input type="file" style="display:none"></div>`],
     ["an option without a name", `<fieldset><legend>Boat</legend><div><input type="radio" name="b"></div><div><input type="radio" name="b">Yes</div></fieldset>`],
@@ -431,6 +452,19 @@ describe("a form of another make", () => {
   }, 60_000);
 
   const postcode = `<label>Postcode<input id="p" oninput="this.value = this.value.toUpperCase().replace(' ', '')"></label>`;
+
+  const places = (writes: string) => `<label>City<input id="c" role="combobox" aria-autocomplete="list" aria-controls="places" oninput="document.querySelector('#places').hidden = false"></label><ul id="places" role="listbox" hidden onclick="this.hidden = true; document.querySelector('#c').value = '${writes}'"><li role="option">Oslo, Norway</li><li role="option">Oslo, Minnesota</li></ul>`;
+
+  test("is sent with a place that the page writes shorter than its entry, and names it", async () => {
+    expect(await shownForm(places("Oslo"), applies, { answers: { City: "Oslo, Norway" } })).toEqual({ label: "done", fields: [{ label: "City", kind: "suggestion", required: false, value: "Oslo" }], sent: ["?c=Oslo"] });
+  }, 60_000);
+
+  test.each([
+    ["ends inside a word of its entry", places("Osl"), { City: "Oslo, Norway" }, { label: "City", kind: "suggestion", required: false, value: "Osl", problem: "not_named" }],
+    ["has another number", `<label>Area<input id="a" onchange="this.value = this.value.normalize('NFKC')"></label>`, { Area: "10\u00B2" }, { label: "Area", kind: "text", required: false, value: "102", problem: "not_named" }],
+  ] as const)("asks for another answer if what the page writes %s", async (_, fields, sent, field) => {
+    expect(await shownForm(fields, applies, { answers: sent })).toEqual({ label: "needs_answers", fields: [field as FormField], sent: [] });
+  }, 60_000);
 
   test("is sent with an answer that the page writes in its own way, and names that one alone", async () => {
     expect(await shownForm(name + postcode, applies, { answers: { Name: "Ada", Postcode: "sw1a 1aa" } })).toEqual({ label: "done", fields: [{ label: "Postcode", kind: "text", required: false, value: "SW1A1AA" }], sent: ["?n=Ada&p=SW1A1AA"] });
@@ -494,8 +528,17 @@ describe("a form of another make", () => {
   const steps = (more = "", first = name) =>
     `<style>dialog:has(#two[hidden]) .submit { display: none }</style><div id="one">${first}</div><div id="two" hidden><label>Level<select id="l"><option value="1">One</option></select></label></div><footer><button class="next" onclick="document.querySelector('#one').hidden = true; document.querySelector('#two').hidden = false; this.remove(); ${more}">Next</button></footer>`;
 
-  test.each([["a label", name], ["a paragraph", `<div data-question><p>Name</p><input id="n"></div>`]])("is sent with the answers of a step that it hides, named by %s", async (_, first) => {
-    expect(await shownForm(steps("", first), applies, { answers: { Name: "Ada", Level: "One" } })).toEqual({ label: "done", fields: [], sent: ["?n=Ada&l=1"] });
+  test("is sent with an option whose label holds a field", async () => {
+    const source = `<fieldset><legend>Source</legend>${["Fair", "Other"].map((text) => `<label style="display:block"><input type="radio" name="source" id="${text}" value="yes" style="position:absolute;width:1px;height:1px;clip:rect(0,0,0,0)">${text}${text === "Fair" ? "" : ` <input id="which" aria-label="Which one" style="width:90%">`}</label>`).join("")}</fieldset>`;
+    expect(await shownForm(source, applies, { answers: { Source: "Other" } })).toEqual({ label: "done", fields: [], sent: ["?Other=yes&which="] });
+  }, 60_000);
+
+  test.each([
+    ["a label", name, "?n=Ada&l=1"],
+    ["a paragraph", inQuestion("Name", `<input id="n">`), "?n=Ada&l=1"],
+    ["a paragraph beside a field hidden before", inQuestion("Name", `<div hidden><input id="why" aria-label="Why"></div><input id="n">`), "?why=&n=Ada&l=1"],
+  ])("is sent with the answers of a step that it hides, named by %s", async (_, first, sent) => {
+    expect(await shownForm(steps("", first), applies, { answers: { Name: "Ada", Level: "One" } })).toEqual({ label: "done", fields: [], sent: [sent] });
   }, 60_000);
 
   test("is never sent if it changes an answer of a step that it hides", async () => {
@@ -534,6 +577,19 @@ describe("a form of another make", () => {
     expect(await shownForm(name + script, applies, { answers: { Name: "Ada" } }, { routes: checks })).toEqual({ label: "changed", fields: [], sent: [] });
   }, 60_000);
 
+  test("is never sent if it asks more 600 ms after a reply that came during the handover", async () => {
+    const asked = `fetch("/check").then(() => setTimeout(() => ${more}, 600))`;
+    const seen = await shownForm(name, applies, { answers: { Name: "Ada" } }, { routes: { "/check": () => ({ body: "" }) }, handOver: (submit, targetId) => Effect.andThen(Effect.andThen(inPage(targetId, asked), Effect.sleep(300)), submit(late())) });
+    expect(seen).toEqual({ label: "changed", fields: [], sent: [] });
+  }, 60_000);
+
+  test("is never sent while it asks an address that its site holds open since before the form", async () => {
+    const script = `<script>const ask = (text) => fetch("/ask", { method: "POST", body: text }); ask(""); addEventListener("DOMContentLoaded", () => document.querySelector("#n").addEventListener("change", () => ask("check").then(() => ${more})));</script>`;
+    let asked = 0;
+    const ask = () => after((asked += 1) === 1 ? 6_000 : 1_500, () => ({ body: "" }))();
+    expect(await shownForm(name + script, { ...applies, needed: ["/content"] }, { answers: { Name: "Ada" } }, { routes: { "/ask": ask } })).toEqual({ label: "changed", fields: [], sent: [] });
+  }, 60_000);
+
   test("is never sent if the time of its handover ends before such a reply", async () => {
     const seen = await shownForm(name, applies, { answers: { Name: "Ada" } }, { routes: { "/check": after(6_000, () => ({ body: "" })) }, handOver: (submit, targetId) => Effect.andThen(inPage(targetId, "fetch('/check')"), Effect.suspend(() => submit(Date.now() + 2_000))) });
     expect(seen).toEqual({ label: "late", fields: [], sent: [] });
@@ -554,8 +610,19 @@ describe("a form of another make", () => {
     ["done if the site shows the proof", "done", { select: "#state span", text: ["Applied"] }],
     ["unknown if it does not", "ReplyLost", { select: "#state span", text: ["Archived"] }],
   ] as const)("that the browser itself posts is sent once, and its outcome is %s", async (_, label, shows) => {
-    for (let round = 0; round < 3; round += 1) expect(await shownForm(name, applies, { answers: { Name: "Ada" } }, { isPosted: true, shows })).toEqual({ label, fields: [], sent: [""] });
-  }, 90_000);
+    const isThere = Schema.is(Schema.Struct({ result: Schema.Struct({ value: Schema.Literal(true) }) }));
+    let releases = 0;
+    const chrome = (same: Generation): Generation => ({
+      ...same,
+      call: (method, params, sessionId, within) => {
+        const sent = same.call(method, params, sessionId, within);
+        const isReleased = method === "Input.dispatchMouseEvent" && params !== undefined && "type" in params && params.type === "mouseReleased";
+        const asked = Effect.option(same.call("Runtime.evaluate", { expression: `location.pathname === "/sent" && document.readyState === "complete"` }, sessionId));
+        return isReleased && (releases += 1) === 3 ? Effect.tap(sent, () => Effect.orDie(waitFor("the answer of the site", asked, Option.exists(isThere)))) : sent;
+      },
+    });
+    expect(await shownForm(name, applies, { answers: { Name: "Ada" } }, { chrome, isPosted: true, shows })).toEqual({ label, fields: [], sent: [""] });
+  }, 60_000);
 
   test.each([
     ["for longer than 15 seconds", "unread", "GET", 17_500, applies],
