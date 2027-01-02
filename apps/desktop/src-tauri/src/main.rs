@@ -394,8 +394,32 @@ fn phase_name(phase: Phase) -> &'static str {
     }
 }
 
+#[cfg(windows)]
+fn present_page(window: &WebviewWindow, visible: bool) {
+    let page: &tauri::Webview = window.as_ref();
+    if visible {
+        let _ = page.show();
+    } else if window.is_visible().unwrap_or(false) {
+        let _ = page.hide();
+    }
+}
+
+#[cfg(windows)]
+fn page_follows_minimizing(window: &tauri::Window) {
+    static MINIMIZED: AtomicBool = AtomicBool::new(false);
+    let minimized = window.is_minimized().unwrap_or(false);
+    if MINIMIZED.swap(minimized, Ordering::SeqCst) == minimized {
+        return;
+    }
+    if let Some(window) = window.app_handle().get_webview_window(WINDOW) {
+        present_page(&window, !minimized);
+    }
+}
+
 impl activity::Surface for WebviewWindow {
     fn present(&self, visible: bool) {
+        #[cfg(windows)]
+        present_page(self, visible);
         let _ = if visible { self.show() } else { self.hide() };
     }
 
@@ -1690,6 +1714,8 @@ fn main() {
                 window.state::<Background>().0.store(true, Ordering::SeqCst);
                 present(window.app_handle(), false);
             }
+            #[cfg(windows)]
+            WindowEvent::Resized(_) => page_follows_minimizing(window),
             WindowEvent::Focused(true) if window.state::<need::Question>().comes_to_front() => ask(),
             _ => {}
         })

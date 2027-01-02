@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -182,18 +182,24 @@ impl Drop for Shell {
     }
 }
 
+fn app(home: &Path) -> Command {
+    let mut command = Command::new(SHELL);
+    command
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("OWNMCP_PROBE_MODE", "driver");
+    command
+}
+
 impl Shell {
     fn start() -> Shell {
         let home = std::env::temp_dir().join(format!("ownmcp-launch-{}-{}", std::process::id(), STARTED.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
-        let mut child = Command::new(SHELL)
-            .env("HOME", &home)
-            .env("XDG_DATA_HOME", home.join("data"))
-            .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
-            .env("XDG_CONFIG_HOME", home.join("config"))
-            .env("XDG_CACHE_HOME", home.join("cache"))
-            .env("OWNMCP_PROBE_MODE", "driver")
+        let mut child = app(&home)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -316,4 +322,27 @@ fn the_page_learns_when_nobody_can_see_its_window_and_when_somebody_can_again() 
         shell.send(returns);
         shell.page_learns("visible", returns);
     }
+    shell.send("focus");
+    shell.page_learns("visible", "a window opened twice");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_second_start_shows_the_page_of_a_hidden_window() {
+    let _alone = ALONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut shell = Shell::rendered();
+    shell.page_learns("visible", "the first window");
+    shell.send("hide");
+    shell.page_learns("hidden", "hide");
+    let mut second = app(&shell.home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap_or_else(|error| panic!("the second start fails: {error}"));
+    shell.page_learns("visible", "a second start");
+    let state = shell.state();
+    assert!(state.shown(), "the second start leaves the window hidden: {state:?}");
+    let ended = second.wait().unwrap_or_else(|error| panic!("the second start has no end: {error}"));
+    assert!(ended.success(), "the second start ends with {ended}");
 }
