@@ -335,7 +335,7 @@ const readAtStart = (installation: OwnInstallation) =>
 
 const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: OwnInstallation, stopping: Deferred.Deferred<void>, cutting: Deferred.Deferred<void>) =>
   Effect.gen(function* () {
-    const { catalog, dispatcher, desktopControl, provider, reads } = yield* toolbox;
+    const { catalog, dispatcher, desktopControl, provider, reads, isWithdrawn } = yield* toolbox;
     const profiles = yield* Profiles;
     const registrations = yield* Registrations;
     const accounts = yield* Accounts;
@@ -343,7 +343,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
     const sessions = yield* SessionTransport;
     const { during } = yield* Occupied;
     const services = yield* Effect.context<LocalServices>();
-    const front = { identity: { name: "ownmcp", version, instructions }, catalog };
+    const front = { identity: { name: "ownmcp", version, instructions }, catalog, isWithdrawn };
     const mirror = yield* Mirror;
     const feeds = yield* Feeds;
     const updatesOnStdio = yield* FeedUpdatesOnStdio;

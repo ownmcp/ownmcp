@@ -14,6 +14,7 @@ import { Command } from "effect/cli";
 import { recorded } from "../../../packages/core/test/recorded.ts";
 import type { Enrolled } from "../src/accounts.ts";
 import type { Endpoint } from "../src/endpoint.ts";
+import { generationOf } from "../src/offered.ts";
 import { refusalLine } from "../src/recipes.ts";
 import { callerOver } from "../src/rpc.ts";
 import { connect } from "../src/transport.ts";
@@ -50,17 +51,17 @@ export const notReachable = "not reachable in the engine, https://github.com/own
 
 export const reachable = ({ binding, then = [] }: ReplayCase) => [binding, ...then.map((step) => step.binding)].every((bound) => (bound?.generation ?? 0) === 0);
 
-const rebound = (binding: Binding | undefined, account: string): Binding => ({ ...binding, account, device });
+const rebound = (binding: Binding | undefined, account: string, generation: number): Binding => ({ ...binding, account, device, generation });
 
 const reissued = (continuation: string, from: Binding | undefined, to: Binding) => {
   const [operation = "", , payload = ""] = continuation.split(":");
   const state: Json = JSON.parse(decodeURIComponent(payload));
-  if (!isObject(state) || state["account"] !== (from?.account ?? "") || state["device"] !== (from?.device ?? "")) return continuation;
-  return continuationOf(operation, JSON.stringify({ ...state, account: to.account, device: to.device }));
+  if (!isObject(state) || state["account"] !== (from?.account ?? "") || state["device"] !== (from?.device ?? "") || state["generation"] !== (from?.generation ?? 0)) return continuation;
+  return continuationOf(operation, JSON.stringify({ ...state, account: to.account, device: to.device, generation: to.generation }));
 };
 
-const boundTo = (replayCase: ReplayCase, account: string): ReplayCase => {
-  const binding = rebound(replayCase.binding, account);
+const boundTo = (recipe: CompiledRecipe, replayCase: ReplayCase, account: string): ReplayCase => {
+  const binding = rebound(replayCase.binding, account, generationOf(recipe));
   const { continuation } = replayCase;
   return { ...replayCase, binding, ...(continuation === undefined ? {} : { continuation: reissued(continuation, replayCase.binding, binding) }) };
 };
@@ -143,7 +144,7 @@ const commandAt = (target: Endpoint, inputs: string): Caller => {
 export const runThroughEngine = async (recipe: CompiledRecipe, cases: ReadonlyArray<ReplayCase>, made: () => string) => {
   const [root, inputs] = [made(), made()];
   const integration = recipe.document.id;
-  const planned = cases.flatMap((replayCase, index) => faces.map((face) => ({ face, name: nameOf(replayCase), bound: boundTo(replayCase, `${face}-${index}`), account: `${face}-${index}` })));
+  const planned = cases.flatMap((replayCase, index) => faces.map((face) => ({ face, name: nameOf(replayCase), bound: boundTo(recipe, replayCase, `${face}-${index}`), account: `${face}-${index}` })));
   const sites = new Map(planned.map(({ account, bound }) => [account, recorded(bound)]));
   const accounts = [...sites.keys()];
   await seedAccounts(root, accounts);
