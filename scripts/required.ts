@@ -1,20 +1,19 @@
 import { appendFile } from "node:fs/promises";
 import { client, field, type Get, GitHubError, isObject, pages, type Post, readEvent, workflowText } from "./github.ts";
-import { macRecorder, testedOnce } from "./mac-requests.ts";
+import { testedOnce } from "./mac-requests.ts";
 import { inRepository, isMember, isTrain, type Members, readMembers } from "./train-merges.ts";
 
 export type Check = { readonly workflow: string; readonly jobs: readonly string[] };
 
-const macos = "platform macos-latest";
-const recorderMacos = "recorder macos-latest";
-const recorder: readonly string[] = ["recorder ubuntu-latest", "recorder windows-latest", recorderMacos];
+const macos: readonly string[] = ["platform macos-latest", "recorder macos-latest"];
 
 export const ci: Check = {
   workflow: ".github/workflows/ci.yml",
-  jobs: ["check ubuntu-latest", "browser ubuntu-latest", "desktop ubuntu-latest", macos, "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint", "test:bridge-conformance"],
+  jobs: ["check ubuntu-latest", "browser ubuntu-latest", "desktop ubuntu-latest", "recorder ubuntu-latest", ...macos, "check windows-latest", "browser windows-latest", "desktop windows-latest", "recorder windows-latest", "desktop sessions ubuntu-24.04", "workflow lint", "test:bridge-conformance"],
 };
-const inPlatform = `platform / ${macos}`;
-export const platform: Check = { workflow: ".github/workflows/platform.yml", jobs: ["tested tree", inPlatform] };
+const inPlatform = ({ jobs }: Check): readonly string[] => macos.filter((name) => jobs.includes(name)).map((name) => `platform / ${name}`);
+const platformFor = (check: Check): Check => ({ workflow: ".github/workflows/platform.yml", jobs: ["tested tree", ...inPlatform(check)] });
+export const platform = platformFor(ci);
 export const dependencyReview: Check = { workflow: ".github/workflows/dependency-review.yml", jobs: ["dependency review"] };
 const macosPackages: readonly string[] = ["package macos-latest", "update drill macos-latest"];
 export const packages: Check = {
@@ -24,11 +23,6 @@ export const packages: Check = {
 
 export type Job = { readonly name: string; readonly conclusion: string | null };
 export type State = "success" | "failure" | "pending";
-
-const hasRecorder = (jobs: readonly Job[]): boolean => jobs.some(({ name }) => recorder.includes(name));
-const expectedIn = (jobs: readonly Job[]): { readonly ci: Check; readonly platform: Check } =>
-  hasRecorder(jobs) ? { ci: { ...ci, jobs: [...ci.jobs, ...recorder] }, platform: { ...platform, jobs: [...platform.jobs, macRecorder] } } : { ci, platform };
-
 export type Verdict = { readonly state: State; readonly summary: string; readonly url?: string };
 
 export const verdict = ({ workflow, jobs: required }: Check, jobs: readonly Job[]): Verdict => {
@@ -87,7 +81,7 @@ const annotationsOf = (get: Get, repo: string, job: number): Promise<readonly un
   });
 
 const skipped = ({ conclusion }: Job): boolean => conclusion === "skipped";
-const skippedMacos = (job: Job): boolean => (job.name === macos || job.name === recorderMacos) && skipped(job);
+const skippedMacos = (job: Job): boolean => macos.includes(job.name) && skipped(job);
 
 const superseded = async (get: Get, repo: string, run: Run): Promise<boolean> => {
   if (run.conclusion !== "cancelled") return false;
@@ -121,9 +115,10 @@ const besidesPlatform = (job: Job, { jobs }: Check): boolean => /^platform( [23]
 
 const passedOn = (job: Job): Job => ({ ...job, conclusion: "success" });
 
-const evaluatePlatform = async (get: Get, repo: string, head: string, event: "pull_request" | "push", expected: Check): Promise<Verdict> => {
+const evaluatePlatform = async (get: Get, repo: string, head: string, event: "pull_request" | "push", check: Check): Promise<Verdict> => {
+  const expected = platformFor(check);
   const run = await latestRun(get, repo, head, expected, event);
-  const called = expected.jobs.filter((name) => name.startsWith("platform / ")).map((name) => ({ name, conclusion: "success" }));
+  const called = inPlatform(check).map((name) => ({ name, conclusion: "success" }));
   const jobs = (await completedJobs(get, repo, run)).filter((job) => !besidesPlatform(job, expected)).flatMap((job) => (event === "push" && skipped(job) && job.name === "platform" ? called : [job]));
   return evaluateRun(expected.workflow, run, () => verdict(expected, jobs));
 };
@@ -173,11 +168,10 @@ const wasPullRequestHead = async (get: Get, repo: string, commit: string): Promi
 const evaluateTrain = async ({ get, repo, members }: Source, head: string): Promise<Verdict> => {
   const ciRun = await latestRun(get, repo, head, ci);
   const ciJobs = await completedJobs(get, repo, ciRun);
-  const expected = expectedIn(ciJobs);
-  const tested = evaluateRun(ci.workflow, ciRun, () => verdict(expected.ci, ciJobs.map((job) => (skippedMacos(job) ? passedOn(job) : job))));
+  const tested = evaluateRun(ci.workflow, ciRun, () => verdict(ci, ciJobs.map((job) => (skippedMacos(job) ? passedOn(job) : job))));
   if (tested.state !== "success") return tested;
   if (ciJobs.some(skippedMacos)) {
-    const apart = await evaluatePlatform(get, repo, head, "pull_request", expected.platform);
+    const apart = await evaluatePlatform(get, repo, head, "pull_request", ci);
     if (apart.state !== "success") return apart;
   }
   const review = await evaluateCheck(get, repo, head, dependencyReview);
@@ -197,15 +191,14 @@ export const evaluateOwn = async (source: Source, head: string): Promise<{ reado
   const pull = ciRun?.event === "pull_request";
   if (pull && isTrain(repo, ciRun.branch, ciRun.repository)) return { verdict: await evaluateTrain(source, head), waits: false };
   const pushed = ciRun?.event === "push" && ciRun.branch === defaultBranch && ciRun.repository === repo && (await landed(get, repo, head, defaultBranch));
+  const check = pushed ? await committed(get, repo, ci, head) : ci;
   const jobs = await completedJobs(get, repo, ciRun);
-  const expected = expectedIn(jobs);
-  const check = pushed ? await committed(get, repo, ci, head) : expected.ci;
   const left = pull && isMember(repo, ciRun.branch, ciRun.repository) && jobs.every(skipped) ? skipped : skippedMacos;
   const waits = pull && jobs.some(left);
   const apart = pushed && jobs.some(skippedMacos);
   const ciVerdict = evaluateRun(ci.workflow, ciRun, () => verdict(check, waits || apart ? jobs.map((job) => (left(job) ? passedOn(job) : job)) : jobs));
   if (ciVerdict.state === "success" && apart) {
-    const mac = await evaluatePlatform(get, repo, head, "push", expected.platform);
+    const mac = await evaluatePlatform(get, repo, head, "push", check);
     return { verdict: mac.state === "success" ? ciVerdict : mac, waits: false };
   }
   if (ciVerdict.state !== "success" || !pull) return { verdict: ciVerdict, waits: false };
