@@ -205,7 +205,7 @@ fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
         Step::Click(target) => page(
             app,
             &format!(
-                "(function press(left) {{ const target = document.querySelector('{}'); if (target !== null && !target.disabled) target.click(); else if (left > 0) setTimeout(() => press(left - 1), 50); }})(200)",
+                "(function press(left) {{ const target = document.querySelector('{}'); if (target !== null && !target.disabled && target.ariaDisabled !== 'true') target.click(); else if (left > 0) setTimeout(() => press(left - 1), 50); }})(200)",
                 target.selector()
             ),
         ),
