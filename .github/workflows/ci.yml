@@ -409,6 +409,15 @@ jobs:
           else
             bun run e2e:sign-in
           fi
+      - &test-the-presses-against-the
+        name: Test the presses against the fixture site
+        timeout-minutes: 15
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash .github/with-openbox.sh bun run e2e:press
+          else
+            bun run e2e:press
+          fi
       - *record
 
   desktop_windows:
@@ -740,6 +749,7 @@ jobs:
       - *test-the-recorder-against-the-fixture
       - *test-the-chrome-executor-against-the
       - *test-the-sign-in-window-against-a
+      - *test-the-presses-against-the
       - *record
 
   desktop_linux:
@@ -954,7 +964,7 @@ jobs:
     name: recorder macos-latest
     if: inputs.platform && inputs.request == 1
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - *checkout
       - *verify
@@ -980,6 +990,8 @@ jobs:
       - *test-the-chrome-executor-against-the
       - *compare-the-chrome-build
       - *test-the-sign-in-window-against-a
+      - *compare-the-chrome-build
+      - *test-the-presses-against-the
       - *compare-the-chrome-build
       - *record
 

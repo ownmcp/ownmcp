@@ -120,7 +120,7 @@ test("a new push replaces the run of a pull request, and no other run replaces t
   expect(of("pull_request", 1, 440, 1, 2)).toBe(of("pull_request", 2, 440, 1, 2));
 });
 
-const chromeSteps = /chrome-stable\.sh offline|e2e:(?:browser|executor|reader|runner|recorder|sign-in|fixture)|coherence\/coherence\.ts/gu;
+const chromeSteps = /chrome-stable\.sh offline|e2e:(?:browser|executor|reader|runner|recorder|sign-in|press|fixture)|coherence\/coherence\.ts/gu;
 
 test("a macOS job keeps Chrome off the internet before its Chrome suites, and never for the comparison with an ordinary Chrome", async () => {
   const names = (await readdir(workflows)).filter((name) => name.endsWith(".yml")).sort();
@@ -137,17 +137,17 @@ test("a macOS job keeps Chrome off the internet before its Chrome suites, and ne
   );
   expect(found.flat()).toEqual([
     { name: "platform macos-latest", chrome: ["chrome-stable.sh offline", "e2e:browser", "e2e:reader", "e2e:fixture"] },
-    { name: "recorder macos-latest", chrome: ["chrome-stable.sh offline", "e2e:runner", "e2e:recorder", "e2e:executor", "e2e:sign-in"] },
+    { name: "recorder macos-latest", chrome: ["chrome-stable.sh offline", "e2e:runner", "e2e:recorder", "e2e:executor", "e2e:sign-in", "e2e:press"] },
     { name: "coherence macos-latest", chrome: ["coherence/coherence.ts"] },
   ]);
 });
 
-test.each(["recorder ubuntu-latest", "recorder windows-latest", "recorder macos-latest"])("the job %s runs the tests of the runner, of the recorder, of the executor and of the sign-in window", async (name) => {
+test.each(["recorder ubuntu-latest", "recorder windows-latest", "recorder macos-latest"])("the job %s runs the tests of the runner, of the recorder, of the executor, of the sign-in window and of the presses", async (name) => {
   const jobs = field(Bun.YAML.parse(await Bun.file(new URL("ci.yml", workflows)).text()), "jobs");
   const steps = field(Object.values(isObject(jobs) ? jobs : {}).find((job) => field(job, "name") === name), "steps");
   const suites = (Array.isArray(steps) ? steps : []).filter((step) => String(field(step, "run")).includes("bun run e2e:"));
   const scripts = (step: unknown) => [...new Set([...String(field(step, "run")).matchAll(/bun run (e2e:[a-z-]+)/gu)].map(([, script]) => script))];
-  expect(suites.map((step) => [scripts(step), field(step, "if"), field(step, "continue-on-error")])).toEqual(["e2e:runner", "e2e:recorder", "e2e:executor", "e2e:sign-in"].map((suite) => [[suite], undefined, undefined]));
+  expect(suites.map((step) => [scripts(step), field(step, "if"), field(step, "continue-on-error")])).toEqual(["e2e:runner", "e2e:recorder", "e2e:executor", "e2e:sign-in", "e2e:press"].map((suite) => [[suite], undefined, undefined]));
 });
 
 test("each file with browser tests for a suite of its own runs in exactly one suite", async () => {
