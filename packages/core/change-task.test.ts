@@ -208,6 +208,19 @@ describe("a message with the same recipient and text", () => {
     expect(seen).toEqual({ first: ["OutcomeUnknown", "AttemptOpen"], last: ["sent"], sent: 2 });
   });
 
+  test("goes out again for the same yes after each refusal of the site, names it each time, and uses up the limit", async () => {
+    const seen = await withAssistants(({ site, first }) => Effect.gen(function* () {
+      site.replies.push("arrives unseen", "is refused", "is refused");
+      const outcomes = [yield* first("send_message", hello)];
+      yield* advance(61 * second);
+      outcomes.push(yield* first("send_message", hello));
+      const repeatOf = namedIn(outcomes[1]);
+      for (let calls = 0; calls < 3; calls += 1) outcomes.push(yield* first("send_message", { ...hello, repeatOf }));
+      return { outcomes: outcomes.map(tagOf), sent: site.sent.length };
+    }), [["limits", "classes", "changes"], { window: "utcDay", recommended: 3, maximum: 3 }]);
+    expect(seen).toEqual({ outcomes: ["OutcomeUnknown", "AttemptOpen", "UpstreamChanged", "UpstreamChanged", "RateLimited"], sent: 3 });
+  });
+
   test("tells an assistant within 60 s of a lost reply to look, to ask, and when to call again", async () => {
     const { outcomes } = await played([{ reply: "arrives unseen" }, { wait: 30 * second }]);
     const attempt = namedIn(outcomes[1]);
