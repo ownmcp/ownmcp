@@ -21,7 +21,8 @@ export type SourceEnd =
 
 export type StepAnswer =
   | { readonly _tag: "Values"; readonly values: Readonly<Record<string, Redacted.Redacted<string>>> }
-  | { readonly _tag: "Address"; readonly address: Redacted.Redacted<string> };
+  | { readonly _tag: "Address"; readonly address: Redacted.Redacted<string> }
+  | { readonly _tag: "Way"; readonly way: string };
 
 export type RunningSignIn = {
   readonly next: (handled?: StepNews) => Effect.Effect<StepNews | SourceEnd>;

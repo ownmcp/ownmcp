@@ -26,15 +26,23 @@ export const StepPlace = Schema.Struct({
 
 export type StepPlace = typeof StepPlace.Type;
 
-export const StepField = Schema.Struct({ name: Words, label: Schema.String, secret: Schema.Boolean }).annotate({ identifier: "StepField" });
+export const PhoneNumber = Schema.String.check(Schema.isPattern(/^\+[0-9]+$/, { expected: "a phone number such as +14155550132" })).annotate({ identifier: "PhoneNumber" });
+
+export const FieldKind = Schema.Union([Schema.Literal("phone"), Schema.NonEmptyString]).annotate({ identifier: "FieldKind" });
+
+export const StepField = Schema.Struct({ name: Words, label: Schema.String, secret: Schema.Boolean, kind: Schema.optionalKey(FieldKind) }).annotate({ identifier: "StepField" });
 
 export type StepField = typeof StepField.Type;
+
+export const StepWay = Schema.Struct({ id: StepId, label: Words }).annotate({ identifier: "StepWay" });
+
+export type StepWay = typeof StepWay.Type;
 
 export const SignInStepKind = Schema.Literals(["input", "unlock", "display", "browser"]);
 
 export type SignInStepKind = typeof SignInStepKind.Type;
 
-const shown = { id: StepId, place: StepPlace };
+const shown = { id: StepId, place: StepPlace, ways: Schema.optionalKey(Schema.NonEmptyArray(StepWay)) };
 
 const asked = { ...shown, fields: Schema.NonEmptyArray(StepField), refused: Schema.optionalKey(Schema.Literal(true)) };
 

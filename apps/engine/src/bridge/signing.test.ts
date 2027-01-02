@@ -8,7 +8,7 @@ import { Clock, Deferred, Duration, Effect, Fiber, Logger, Redacted, Scope } fro
 import { appOf, isAlive, linesOf, outcomeOf, placeOf, programWith, settled } from "../../test/bridge/worker.ts";
 import { canaries } from "../../test/bridge/signing-bridge.ts";
 import { scratch } from "../../test/harness.ts";
-import type { RunningSignIn, SourceEnd, StepNews } from "../sign-in-steps.ts";
+import type { RunningSignIn, SourceEnd, StepNews, StepOffer } from "../sign-in-steps.ts";
 import { limits } from "./limits.ts";
 import { memoryKeeper } from "./session.ts";
 import { makeSigning } from "./signing.ts";
@@ -160,6 +160,28 @@ describe("a sign-in in a worker of its own", () => {
     expect({ ...seen, notes: notes() }).toEqual({ offer: 1, interrupted: "None", isSame: true, end: { _tag: "WaitEnded", cause: "expired" }, notes: ["signs in renews", "first ended replaced"] });
   }, 60_000);
 
+  test("goes from one way to the other and back as often as the person picks it", async () => {
+    const { run, start, saved, notes } = await placed();
+    const seen = await run(Effect.gen(function* () {
+      const signIn = yield* start("two-ways");
+      const steps = [offered(yield* signIn.next())];
+      for (const answer of [{ _tag: "Way", way: "number" }, { _tag: "Way", way: "code" }, { _tag: "Way", way: "number" }] as const) {
+        const open = steps.at(-1) as StepOffer;
+        yield* signIn.answer(open.offer, answer);
+        steps.push(offered(yield* signIn.next(open)));
+      }
+      const last = steps.at(-1) as StepOffer;
+      yield* signIn.answer(last.offer, { _tag: "Values", values: { number: Redacted.make("canary-number") } });
+      return { steps: steps.map(({ offer, step }) => [offer, Redacted.value(step)._tag]), end: yield* signIn.next(last) };
+    }));
+    expect({ ...seen, saved: saved(), notes: notes() }).toEqual({
+      steps: [[0, "Display"], [1, "Input"], [2, "Display"], [3, "Input"]],
+      end: proven,
+      saved: "canary-number",
+      notes: ["signs in two-ways", "number", "code", "number"],
+    });
+  }, 60_000);
+
   test("says when the bridge takes its offer back, and goes on", async () => {
     const { run, start } = await placed();
     const seen = await run(Effect.gen(function* () {
@@ -173,7 +195,7 @@ describe("a sign-in in a worker of its own", () => {
   }, 60_000);
 
   test("ends for an answer of the wrong kind or with other names", async () => {
-    const answers = [address("key=x"), { _tag: "Values" as const, values: { user: Redacted.make("person") } }];
+    const answers = [address("key=x"), { _tag: "Values" as const, values: { user: Redacted.make("person") } }, { _tag: "Way" as const, way: "number" }];
     const ended = await Promise.all(answers.map(async (answer) => {
       const { run, start } = await placed();
       return run(Effect.gen(function* () {
@@ -183,7 +205,7 @@ describe("a sign-in in a worker of its own", () => {
         return yield* signIn.next(first);
       }));
     }));
-    expect(ended).toEqual([{ _tag: "Stopped" }, { _tag: "Stopped" }]);
+    expect(ended).toEqual([{ _tag: "Stopped" }, { _tag: "Stopped" }, { _tag: "Stopped" }]);
   }, 60_000);
 
   test.each(["shows", "loops"])("is gone with its process once the person cancels it while it %s", async (script) => {

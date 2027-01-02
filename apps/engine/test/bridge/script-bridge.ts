@@ -30,7 +30,7 @@ const isAsked = (word: string): word is keyof typeof asked => Object.hasOwn(aske
 
 const isShown = (word: string): word is keyof typeof shown => Object.hasOwn(shown, word);
 
-const asksScript: Extract<OfferedStep, { readonly _tag: "Input" }> = { _tag: "Input", place, fields: [{ name: "script", label: "Script", secret: false }] };
+const asksScript = { _tag: "Input", place, fields: [{ name: "script", label: "Script", secret: false }] } satisfies OfferedStep;
 
 export const scriptBridge = (mark: string): Bridge => ({
   ...probeBridge(mark),

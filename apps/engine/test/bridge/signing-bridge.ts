@@ -1,6 +1,6 @@
 import { type Bridge, SiteAnswer } from "@ownmcp.dev/bridge-sdk";
-import type { OfferedStep, StepPlace } from "@ownmcp.dev/bridge-sdk/attempt";
-import { Duration, Effect, Fiber, Option, Redacted } from "effect";
+import { ChosenWay, type OfferedStep, type StepPlace } from "@ownmcp.dev/bridge-sdk/attempt";
+import { Duration, Effect, Fiber, Option, Redacted, Schema } from "effect";
 import { ChatError } from "effect/chat";
 import { appendFileSync } from "node:fs";
 import { probeBridge } from "./probe-bridge.ts";
@@ -8,7 +8,7 @@ import { probeBridge } from "./probe-bridge.ts";
 export const canaries = { code: "canary-code", link: "https://pages.invented.example/canary-link", value: "canary-value", key: "canary-key", detail: "canary-detail" } as const;
 
 const place: StepPlace = { device: "this_device", destination: "d", action: "a", outcome: "o" };
-const code: Extract<OfferedStep, { readonly _tag: "Display" }> = { _tag: "Display", place, code: { qr: canaries.code }, open: canaries.link };
+const code = { _tag: "Display", place, code: { qr: canaries.code }, open: canaries.link } satisfies OfferedStep;
 const identity = { authority: "space-1", subject: "person-1" };
 const failed = (reason: ChatError.ChatErrorReason) => Effect.fail(new ChatError.ChatError({ platform: "probe", op: "sign_in", reason }));
 
@@ -43,6 +43,18 @@ export const signingBridge = (mark: string): Bridge => {
             const values = yield* offer({ _tag: "Input", place, fields: [{ name: "user", label: "User", secret: false }, { name: "password", label: "Password", secret: true }] });
             yield* save(Object.values(values).map(Redacted.value).join(" "));
             return identity;
+          }
+          case "two-ways": {
+            for (;;) {
+              noted((yield* offer({ ...code, ways: [{ id: "number", label: "Use a phone number instead" }] })).id);
+              const answer = yield* offer({ _tag: "Input", place, fields: [{ name: "number", label: "Phone number", secret: false }], ways: [{ id: "code", label: "Scan a code instead" }] });
+              if (Schema.is(ChosenWay)(answer)) {
+                noted(answer.id);
+                continue;
+              }
+              yield* save(Object.values(answer).map(Redacted.value).join(" "));
+              return identity;
+            }
           }
           case "opens": {
             const key = yield* offer({ _tag: "Browser", place, address: canaries.link, scheme: "site" }, (address) => {

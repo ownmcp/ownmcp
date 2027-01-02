@@ -8,7 +8,7 @@ import { probeBridge } from "./probe-bridge.ts";
 
 const place = { device: "this_device", destination: "d", action: "a", outcome: "o" } as const;
 
-const asks: OfferedStep = { _tag: "Input", place, fields: [{ name: "person", label: "Person", secret: false }, { name: "token", label: "Token", secret: true }] };
+const asks = { _tag: "Input", place, fields: [{ name: "person", label: "Person", secret: false }, { name: "token", label: "Token", secret: true }] } satisfies OfferedStep;
 
 export const ownFile = "own";
 

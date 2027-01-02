@@ -5307,6 +5307,37 @@
             ],
             "additionalProperties": false
           },
+          "StepWay": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/StepId"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          "FieldKind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "phone"
+                ]
+              },
+              {
+                "type": "string",
+                "minLength": 1
+              }
+            ]
+          },
           "StepField": {
             "type": "object",
             "properties": {
@@ -5319,6 +5350,9 @@
               },
               "secret": {
                 "type": "boolean"
+              },
+              "kind": {
+                "$ref": "#/$defs/FieldKind"
               }
             },
             "required": [
@@ -5344,6 +5378,18 @@
                   },
                   "place": {
                     "$ref": "#/$defs/StepPlace"
+                  },
+                  "ways": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "$ref": "#/$defs/StepWay"
+                      }
+                    ],
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/StepWay"
+                    }
                   },
                   "fields": {
                     "type": "array",
@@ -5387,6 +5433,18 @@
                   "place": {
                     "$ref": "#/$defs/StepPlace"
                   },
+                  "ways": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "$ref": "#/$defs/StepWay"
+                      }
+                    ],
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/StepWay"
+                    }
+                  },
                   "fields": {
                     "type": "array",
                     "prefixItems": [
@@ -5428,6 +5486,18 @@
                   },
                   "place": {
                     "$ref": "#/$defs/StepPlace"
+                  },
+                  "ways": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "$ref": "#/$defs/StepWay"
+                      }
+                    ],
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/StepWay"
+                    }
                   }
                 },
                 "required": [
@@ -5451,6 +5521,18 @@
                   },
                   "place": {
                     "$ref": "#/$defs/StepPlace"
+                  },
+                  "ways": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "$ref": "#/$defs/StepWay"
+                      }
+                    ],
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/StepWay"
+                    }
                   },
                   "host": {
                     "type": "string",
