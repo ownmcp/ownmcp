@@ -38,7 +38,7 @@ export const siteProfiles = (data: string, table: ProcessTable) => {
 
   const stays = (folder: string, origin: string) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
-      Effect.sync(() => {
+      Effect.try(() => {
         const file = fileOf(folder);
         mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
         writeFileSync(`${file}.next`, JSON.stringify({ origin, usedAt: now }), { mode: 0o600 });
@@ -64,5 +64,7 @@ export const siteProfiles = (data: string, table: ProcessTable) => {
       }),
     );
 
-  return { isKept, stays, goes, swept };
+  const isLeftOver = (folder: string) => Effect.map(isKept(folder), (kept) => !kept && existsSync(accountLayout(data, folder).root));
+
+  return { isKept, isLeftOver, stays, goes, swept };
 };

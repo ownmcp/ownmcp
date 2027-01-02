@@ -14,7 +14,6 @@ const store = () => {
         const row = held.find((each) => each.id === id && each.account === account && each.scope === scope && each.ended === undefined);
         if (row !== undefined) row.ended = ended;
       }),
-    unended: Effect.sync(() => held.filter(({ ended }) => ended === undefined).map(({ id, account, scope, begunAt }) => ({ id, account, scope, seenAt: begunAt }))),
   };
   return { held, rows };
 };
@@ -180,24 +179,19 @@ describe("the ends of a recording", () => {
     expect(seen).toEqual({ open: [], reason: "Recording was turned off for this assistant." });
   });
 
-  test("a stop closes the tab at once, and the next start writes that OwnMCP stopped", async () => {
+  test("a stop of the engine closes the tab at once and leaves the end to the next start", async () => {
     const seen = await played(
       Effect.gen(function* () {
         const { held, rows } = store();
         const closed: Array<string> = [];
         const engine = yield* Scope.make();
         const recordings = yield* Scope.provide(makeRecordings<string, never>(rows), engine);
-        yield* minute(1);
-        const id = yield* recordings.start(at("a"), Effect.as(Effect.addFinalizer(() => Effect.sync(() => closed.push("a"))), "a"));
+        yield* recordings.start(at("a"), Effect.as(Effect.addFinalizer(() => Effect.sync(() => closed.push("a"))), "a"));
         yield* Scope.close(engine, Exit.void);
-        const stopped = { closed: [...closed], ended: held[0]?.ended };
-        yield* minute(60);
-        const next = yield* makeRecordings<string, never>(rows);
-        const call = yield* Effect.flip(next.within("claude", id, () => Effect.void));
-        return { stopped, ended: held[0]?.ended, call: call._tag };
+        return { closed, ended: held[0]?.ended };
       }),
     );
-    expect(seen).toEqual({ stopped: { closed: ["a"], ended: undefined }, ended: { state: "interrupted", reason: "OwnMCP stopped.", at: 60_000 }, call: "RecordingUnknown" });
+    expect(seen).toEqual({ closed: ["a"], ended: undefined });
   });
 });
 

@@ -105,7 +105,6 @@ const inEngine = <A, E>(use: (given: Given) => Effect.Effect<A, E>, more: More =
                 rows: {
                   begin: ({ account, scope }) => journal.openSession({ account, scope }),
                   end: (owner, id) => journal.endSession(owner, id),
-                  unended: Effect.succeed([]),
                 },
                 store: { openIn: (held, _, opening) => Effect.tap(captures.open(held.account === account ? owner : { _tag: "Site", site: new URL(held.account.slice("site:".length)).hostname }, opening), ({ id }) => Effect.sync(() => opened.push(id))), step: () => Effect.void },
                 lease,
@@ -128,7 +127,7 @@ const inEngine = <A, E>(use: (given: Given) => Effect.Effect<A, E>, more: More =
                   const held = signedIn ?? siteAccount(new URL(address).origin);
                   const given = { ...rights, accounts: [{ kind: "account" as const, account: held, integration: "fixture" }] };
                   const chain = yield* chainOf(journal, { ...session, account: held, authorities: fencedBy(Effect.succeed(given)) });
-                  const as: Author = { scope, chain, allows: () => Effect.succeed(true), sees: () => Effect.succeed(true), waits: () => Effect.undefined };
+                  const as: Author = { scope, rightsIn: () => Effect.succeed({ chain, allows: Effect.succeed(true) }), sees: () => Effect.succeed(true), waits: () => Effect.undefined };
                   const id = yield* author.start({ author: as, ...(signedIn === undefined ? {} : { account: signedIn }), address, tasks: ["Save a note"] });
                   return {
                     id,
@@ -229,7 +228,7 @@ describe("a recording of an account", () => {
             const first = yield* act({ action: "navigate", after: id, address: `${site.origin}/home` });
             yield* show;
             const during = yield* act({ action: "snapshot" });
-            yield* signsIn(started[1], person);
+            yield* signsIn(started.at(-1), person);
             const before = (yield* site.count("page")).requests;
             const next = yield* act({ action: "navigate", after: idOf(first), address: `${site.origin}/next` });
             const nextPages = (yield* site.count("page")).requests - before;
@@ -285,7 +284,7 @@ describe("a recording of a website without an account", () => {
         const one = yield* begin({ address: `${site.origin}/home` });
         const first = yield* one.act({ action: "navigate", after: one.id, address: `${site.secondOrigin}/landing` });
         yield* one.show;
-        yield* signsIn(started[1], "a");
+        yield* signsIn(started.at(-1), "a");
         const closed = yield* one.act({ action: "navigate", after: idOf(first), address: `${site.secondOrigin}/landing` });
         yield* one.end;
         const again = yield* begin({ address: `${site.origin}/home` });

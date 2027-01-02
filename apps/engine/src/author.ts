@@ -1,13 +1,12 @@
 import type { AuthorCause, AuthorFailure, AuthorInput, AuthorNext, AuthorReceipt, CaptureCause, ChangingAction } from "@ownmcp.dev/contracts/authoring";
 import { makeMarks, type Marks } from "@ownmcp.dev/browser/authoring/recorder";
-import { makeRunner, type OpenRecording, type Opening, type Runner } from "@ownmcp.dev/browser/authoring/runner";
+import { makeRunner, type OpenRecording, type Opening, type Runner, type RunnerOptions } from "@ownmcp.dev/browser/authoring/runner";
 import { makeRedacted } from "@ownmcp.dev/browser/authoring/snapshot";
-import type { AuthorChain } from "@ownmcp.dev/core/dispatcher";
-import type { Cooldown, LeaseFailure } from "@ownmcp.dev/core/executor";
+import type { AccountPaused, Cooldown, LeaseFailure, RecipeWithdrawn } from "@ownmcp.dev/core/executor";
+import type { GrantDenied } from "@ownmcp.dev/core/grant";
 import type { Custodian, RedactedText } from "@ownmcp.dev/core/redact";
 import { publicOrigin } from "@ownmcp.dev/format/document";
-import { Clock, DateTime, Effect, Exit, Schema, Scope } from "effect";
-import type { SqlError } from "effect/sql";
+import { Clock, Context, DateTime, Effect, Exit, Schema, Scope } from "effect";
 import type { AccountLease, RecordingLease, RecordingTab, WindowFailure } from "./dispatch.ts";
 import { type Ended, makeRecordings, type RecordingOwner, type RecordingRows } from "./recordings.ts";
 import type { Reports } from "./sign-in-finding.ts";
@@ -17,15 +16,27 @@ export class AddressClosed extends Schema.TaggedError<AddressClosed>()("AddressC
 
 export class AccountNeeded extends Schema.TaggedError<AccountNeeded>()("AccountNeeded", { accounts: Schema.Array(Schema.String) }) {}
 
-export interface RecordingStore {
+interface StoreError {
+  readonly _tag: "SqlError";
+}
+
+interface RecordingStoreShape {
+  readonly begin: (owner: RecordingOwner, recording: { readonly id: string; readonly website: string; readonly tasks: ReadonlyArray<string> }) => Effect.Effect<void, { readonly cause: CaptureCause }>;
+  readonly end: (owner: RecordingOwner, recording: string, ended: Ended) => Effect.Effect<void, { readonly cause: CaptureCause }>;
   readonly openIn: (owner: RecordingOwner, recording: string, opening: Opening) => Effect.Effect<OpenRecording, { readonly cause: CaptureCause }, Scope.Scope>;
   readonly step: (owner: RecordingOwner, recording: string, told: { readonly step: RedactedText; readonly answer: RedactedText }) => Effect.Effect<void>;
 }
 
+export class RecordingStore extends Context.Service<RecordingStore, RecordingStoreShape>()("ownmcp/engine/RecordingStore") {}
+
+export interface Rights {
+  readonly chain: RunnerOptions["chain"];
+  readonly allows: Effect.Effect<boolean>;
+}
+
 export interface Author {
   readonly scope: string;
-  readonly chain: AuthorChain;
-  readonly allows: (action: AuthorInput["action"]) => Effect.Effect<boolean>;
+  readonly rightsIn: (place: { readonly account: string; readonly isSite: boolean }) => Effect.Effect<Rights, GrantDenied | AccountPaused | RecipeWithdrawn, Scope.Scope>;
   readonly sees: (account: string) => Effect.Effect<boolean>;
   readonly waits: (account: string) => Effect.Effect<Cooldown | undefined>;
 }
@@ -39,7 +50,7 @@ export type Recognized = "own" | "other" | "unknown";
 
 export interface AuthorParts<E> {
   readonly rows: RecordingRows<E>;
-  readonly store: RecordingStore;
+  readonly store: Pick<RecordingStoreShape, "openIn" | "step">;
   readonly lease: Pick<AccountLease["Service"], "recording" | "siteRecording">;
   readonly accounts: Effect.Effect<ReadonlyArray<AccountSite>>;
   readonly named: Effect.Effect<ReadonlySet<string>>;
@@ -47,8 +58,8 @@ export interface AuthorParts<E> {
   readonly required: ReadonlyArray<string>;
   readonly custodiansOf: (account: string) => Effect.Effect<ReadonlyArray<Custodian>>;
   readonly offered: ReadonlySet<ChangingAction>;
-  readonly isOpen: (owner: RecordingOwner, recording: string) => Effect.Effect<boolean, SqlError.SqlError>;
-  readonly cools: (account: string, cooldown: Cooldown) => Effect.Effect<void, SqlError.SqlError>;
+  readonly isOpen: (owner: RecordingOwner, recording: string) => Effect.Effect<boolean, StoreError>;
+  readonly cools: (account: string, cooldown: Cooldown) => Effect.Effect<void, StoreError>;
 }
 
 export interface Told {
@@ -70,11 +81,17 @@ interface WebsiteReach {
   readonly isSealed: () => boolean;
 }
 
-const withoutWww = (origin: string) => origin.replace(/^https:\/\/www\./u, "https://");
+const hostOf = ({ hostname }: URL) => hostname.replace(/\.$/u, "").replace(/^www\./u, "");
+
+const withoutWww = (origin: string) => {
+  const url = new URL(origin);
+  return url.protocol === "https:" ? `https://${hostOf(url)}:${url.port}` : origin;
+};
 
 const isWithin = (origin: string, website: string) => {
-  const [inner, outer] = [withoutWww(origin), withoutWww(website)];
-  return inner === outer || (outer.startsWith("https://") && inner.startsWith("https://") && inner.endsWith(`.${outer.slice("https://".length)}`));
+  const [inner, outer] = [new URL(origin), new URL(website)];
+  if (inner.protocol !== "https:" || outer.protocol !== "https:") return inner.origin === outer.origin;
+  return hostOf(inner) === hostOf(outer) || hostOf(inner).endsWith(`.${hostOf(outer)}`);
 };
 
 export const opensInAccount = ({ origins, named }: AccountReach) => {
@@ -104,6 +121,7 @@ interface Seat {
 
 interface Held {
   readonly author: Author;
+  readonly rights: Rights;
   readonly account: string;
   readonly isSite: boolean;
   readonly start: string;
@@ -160,16 +178,16 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, named: nam
       });
 
     const runnerFor = (held: Held, id: string, tab: RecordingTab, origin: string) => {
-      const { author, account, marks } = held;
+      const { author, rights, account, marks } = held;
       const owner = { account, scope: author.scope };
       return makeRunner({
-        chain: author.chain,
+        chain: rights.chain,
         session: id,
         tab: { generation: tab.generation, current: tab.current, target: tab.target, origin },
         offered,
         toolOf,
         invalidates: () => [],
-        allows: author.allows,
+        allows: () => rights.allows,
         standing: tab.standing,
         open: (opening) => store.openIn(owner, id, opening),
         required,
@@ -311,9 +329,10 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, named: nam
         const account = signedIn ?? siteAccount(website);
         const make = Effect.gen(function* () {
           const scope = yield* Effect.scope;
+          const rights = yield* author.rightsIn({ account, isSite: signedIn === undefined });
           const lease = yield* signedIn === undefined ? leases.siteRecording(site) : leases.recording(signedIn);
           const opens = signedIn === undefined ? opensOnWebsite({ start: address, named: registered, ofAccounts: () => held.ofAccounts, isSealed: () => held.isSealed }) : opensInAccount({ origins, named: registered });
-          const held: Held = { author, account, isSite: signedIn === undefined, scope, lease, marks: makeMarks(), named: registered, opens, start: address, address, line: 0, seat: undefined, raises: undefined, asks: false, isSealed: yield* lease.holdsSignIn, ofAccounts: yield* originsOfAccounts };
+          const held: Held = { author, rights, account, isSite: signedIn === undefined, scope, lease, marks: makeMarks(), named: registered, opens, start: address, address, line: 0, seat: undefined, raises: undefined, asks: false, isSealed: yield* lease.holdsSignIn, ofAccounts: yield* originsOfAccounts };
           return held;
         });
         return yield* recordings.start({ account, profile: signedIn ?? siteFolder(site), scope: author.scope, website, tasks }, make);
@@ -325,10 +344,9 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, named: nam
           Effect.gen(function* () {
             if (held.raises !== undefined) return { address: held.address, ended: undefined, raises: held.raises };
             if (held.seat !== undefined) yield* closes(held, held.seat);
-            const wasSealed = held.isSealed;
             held.isSealed = true;
             if (!held.opens(held.address)) held.address = held.start;
-            const window = yield* Effect.onError(Scope.provide(held.lease.show(held.address), held.scope), () => Effect.sync(() => void (held.isSealed = wasSealed)));
+            const window = yield* Scope.provide(held.lease.show(held.address), held.scope);
             held.asks = true;
             held.raises = window.raise;
             return { address: held.address, ended: Effect.ensuring(window.ended, Effect.sync(() => void (held.raises = undefined))), raises: window.raise };
@@ -343,7 +361,5 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, named: nam
   });
 
 type RecordingRefusal = Effect.Error<ReturnType<Effect.Success<ReturnType<typeof makeRecordings<Held, never>>>["end"]>>;
-
-export type Authoring = Effect.Success<ReturnType<typeof makeAuthor<never>>>;
 
 export type { Ended };

@@ -44,7 +44,7 @@ describe("the addresses a recording without an account may open", () => {
     expect([local("http://127.0.0.1:8787/next"), local("http://127.0.0.1:8788/"), local("http://127.0.0.1:9000/")]).toEqual([true, false, false]);
   });
 
-  test.each(["https://www.linkedin.com/feed", "https://linkedin.com/", "https://de.linkedin.com/"])("a website where the person has an account stays closed, with and without www: %s", (address) => {
-    expect([website(false, "https://shop.example/", new Set(["https://www.linkedin.com"]))(address), website(false)(address)]).toEqual([false, true]);
+  test.each(["https://www.linkedin.com/feed", "https://linkedin.com/", "https://de.linkedin.com/", "https://linkedin.com:8443/", "https://www.linkedin.com./"])("a website where the person has an account stays closed, with and without www: %s", (address) => {
+    expect([website(false, "https://shop.example/", new Set(["https://www.linkedin.com"]))(address), website(true, "https://www.linkedin.com/")(address)]).toEqual([false, true]);
   });
 });

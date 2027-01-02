@@ -797,13 +797,15 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             () =>
               Effect.gen(function* () {
                 yield* retire(folder);
-                yield* (yield* profiles.isKept(folder)) ? profiles.stays(folder, site.origin) : profiles.goes(folder);
+                yield* (yield* profiles.isKept(folder)) ? Effect.ignore(profiles.stays(folder, site.origin)) : profiles.goes(folder);
                 sites.delete(folder);
               }),
           );
           yield* profiles.swept((held) => held !== folder && sites.has(held));
+          const unavailable = new SessionUnavailable({ account: folder });
+          if (yield* profiles.isLeftOver(folder)) return yield* unavailable;
           const lease = yield* recording(folder);
-          return { ...lease, show: (address: string) => Effect.tap(lease.show(address), () => profiles.stays(folder, site.origin)), holdsSignIn: profiles.isKept(folder) };
+          return { ...lease, show: (address: string) => Effect.andThen(Effect.mapError(profiles.stays(folder, site.origin), () => unavailable), lease.show(address)), holdsSignIn: profiles.isKept(folder) };
         });
 
       const countedOn = (account: string, opened: (since: number) => Effect.Effect<Chrome, LeaseFailure>) =>

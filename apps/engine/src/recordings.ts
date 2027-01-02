@@ -23,7 +23,6 @@ export class RecordingsFull extends Schema.TaggedError<RecordingsFull>()("Record
 const sentences = {
   done: "Task done.",
   quiet: "The assistant took no step for 5 minutes.",
-  stopped: "OwnMCP stopped.",
   switchedOff: "Recording was turned off for this assistant.",
   accessLowered: "The access of this assistant to the account was lowered.",
   accountPaused: "The account was paused.",
@@ -48,7 +47,6 @@ export interface Place extends RecordingOwner {
 export interface RecordingRows<E> {
   readonly begin: (place: Place) => Effect.Effect<string, E>;
   readonly end: (owner: RecordingOwner, id: string, ended: Ended) => Effect.Effect<void, E>;
-  readonly unended: Effect.Effect<ReadonlyArray<RecordingOwner & { readonly id: string; readonly seenAt: number }>, E>;
 }
 
 const takenBy = (taken: Taken) => ({ state: "interrupted", reason: sentences[taken] }) as const;
@@ -80,8 +78,6 @@ export const makeRecordings = <Held, E>(rows: RecordingRows<E>) =>
     const open = new Map<string, Recording<Held>>();
     const over = new Map<string, { readonly scope: string; readonly ended: Ended }>();
     const starting = yield* Semaphore.make(1);
-
-    yield* Effect.forEach(yield* rows.unended, ({ id, account, scope, seenAt }) => rows.end({ account, scope }, id, { state: "interrupted", reason: sentences.stopped, at: seenAt }), { discard: true });
 
     const finish = (one: Recording<Held>, asked: Pick<Ended, "state" | "reason">) =>
       Effect.uninterruptible(
