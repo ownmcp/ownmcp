@@ -5,14 +5,21 @@ import type { Apart, Bare, Given, World } from "./binding.ts";
 import { markerOf, type Marks, withMarks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import type { Kept, Lookalike, Places } from "./place.ts";
-import { isProtectedText, protectedMark } from "./protected.ts";
+import { isProtectedFields, isProtectedText, protectedMark } from "./protected.ts";
 import type { Taught } from "./taught.ts";
+import { typedMark, typedText } from "./typed.ts";
 
 export type Copied = (text: string) => Effect.Effect<string | undefined>;
 
 const own = "action";
 
 const withheld = "[withheld]";
+
+const typedFloor = 8;
+
+const labelWithin = 40;
+
+const single = /^\S{3,512}$/u;
 
 const comparing = (required: ReadonlyArray<string>, custodians: ReadonlyArray<Custodian>, known: ReadonlyArray<Credential> = []) => establish([own, ...required], [memoryCustodian(own, known), ...custodians]);
 
@@ -25,27 +32,113 @@ export interface Redaction {
   readonly taught: Taught;
 }
 
+const kept = <A>(read: (key: string) => Effect.Effect<A>) => {
+  const known = new Map<string, A>();
+  return (key: string) => {
+    const before = known.get(key);
+    return before === undefined ? Effect.tap(read(key), (found) => Effect.sync(() => void known.set(key, found))) : Effect.succeed(before);
+  };
+};
+
+const Pairs = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]))));
+
+const labels = ["name", "property", "itemprop", "http-equiv"];
+
 export const makeRedacted = ({ required, custodians, marks, taught }: Redaction) =>
   Effect.gen(function* () {
     const learnt = taught.learnt();
     const comparison = yield* comparing(required, yield* custodians, learnt?.credentials);
     const marker = markerOf(marks, learnt?.isNamed ?? (() => false));
+    const typed = taught.typed();
+    const typedValues = typed.map((text) => text.trim()).filter(({ length }) => length >= typedFloor).map((value) => ({ value, identified: true }));
+    const storing = typedValues.length === 0 ? comparison : yield* comparing(required, yield* custodians, [...(learnt?.credentials ?? []), ...typedValues]);
     const nothing = Effect.flatMap(empty, (bare) => Effect.orDie(redact(withheld, bare, credentialNames, marker)));
     const page: Copied = (text) => {
       if (comparison._tag === "Unavailable" || learnt === undefined) return Effect.succeed(undefined);
       if (isProtectedText(text)) return Effect.succeed(protectedMark);
       return Effect.match(redact(text, comparison, credentialNames, marker), { onFailure: () => undefined, onSuccess: (copy) => withMarks(copy, marks) });
     };
+    const entered = taught.entered.hides(typedText([typed], undefined));
+    const last = (copy: string) => withMarks(entered.inText(copy) ?? typedMark, marks) ?? withheld;
+    const part = kept((written) => (storing._tag === "Unavailable" || learnt === undefined ? Effect.succeed(withheld) : isProtectedText(written) ? Effect.succeed(protectedMark) : Effect.match(redact(written, storing, credentialNames, marker), { onFailure: () => withheld, onSuccess: last })));
+    const attributes = kept((written) => {
+      const pairs = Pairs(written);
+      const given = pairs.flatMap(([name, value]) => (value === null ? [] : [[name, value] as const]));
+      if (storing._tag === "Unavailable" || learnt === undefined) return Effect.succeed({ isProtected: false, attributes: Object.fromEntries(pairs.map(([name]) => [name, withheld])) });
+      if (isProtectedFields(given)) return Effect.succeed({ isProtected: true, attributes: Object.fromEntries(pairs.map(([name]) => [name, protectedMark])) });
+      const label = labels.flatMap((name) => given.find(([of]) => of === name)?.[1] ?? [])[0];
+      const content = given.find(([name]) => name === "content")?.[1];
+      return Effect.match(
+        Effect.all([redact(Object.fromEntries(pairs.map(([name, value]) => [name, value ?? withheld])), storing, credentialNames, marker), label === undefined || content === undefined ? Effect.succeed({}) : redact({ name: label, value: content }, storing, credentialNames, marker)]),
+        {
+          onFailure: () => ({ isProtected: false, attributes: Object.fromEntries(pairs.map(([name]) => [name, withheld])) }),
+          onSuccess: ([copy, labelled]) => {
+            const value = Reflect.get(Object(labelled), "value");
+            const named = { ...(copy as Readonly<Record<string, string>>), ...(typeof value === "string" ? { content: value } : {}) };
+            return { isProtected: false, attributes: Object.fromEntries(Object.entries(named).map(([name, own]) => [name, own === withheld ? own : last(own)])) };
+          },
+        },
+      );
+    });
+    const isNamedBy = kept((written) => {
+      const [label = "", value = ""] = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.String)))(written);
+      return storing._tag === "Unavailable" ? Effect.succeed(true) : Effect.match(redact({ [label]: value }, storing, credentialNames, marker), { onFailure: () => true, onSuccess: (copy) => Reflect.get(Object(copy), label) !== value });
+    });
+    const codes = [...new Set((learnt?.credentials ?? []).flatMap(({ value, isCode }) => (isCode === true ? [value.replace(/\s+/gu, "")] : [])))];
+    const across = (texts: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        const parted = new Set<number>();
+        if (storing._tag === "Unavailable" || learnt === undefined) return parted;
+        const spoken = texts.flatMap((written, index) => (written.trim() === "" ? [] : [{ index, text: written.trim() }]));
+        for (const [at, { index, text }] of spoken.entries()) {
+          const label = spoken[at - 1]?.text.slice(-labelWithin).replace(/[\s:=]+$/u, "") ?? "";
+          if (label !== "" && single.test(text) && (yield* isNamedBy(JSON.stringify([label, text])))) parted.add(index);
+          for (const code of codes) {
+            let [length, next] = [0, at];
+            for (let piece = spoken[next]; length < code.length && piece !== undefined && code.startsWith(piece.text.replace(/\s+/gu, ""), length); piece = spoken[next]) {
+              length += piece.text.replace(/\s+/gu, "").length;
+              next += 1;
+            }
+            if (length === code.length) for (const { index: part } of spoken.slice(at, next)) parted.add(part);
+          }
+        }
+        for (const pieces of [texts, texts.map((written) => written.trim())]) {
+          const starts: Array<number> = [];
+          let length = 0;
+          for (const piece of pieces) {
+            starts.push(length);
+            length += piece.length;
+          }
+          for (const { start, end } of yield* storing.find(pieces.join(""))) {
+            let [from, to] = [0, starts.length];
+            while (from < to) {
+              const middle = (from + to) >> 1;
+              if ((starts[middle] ?? 0) + (pieces[middle]?.length ?? 0) <= start) from = middle + 1;
+              else to = middle;
+            }
+            const touched: Array<number> = [];
+            for (let index = from; (starts[index] ?? end) < end; index += 1) if (pieces[index]?.trim() !== "") touched.push(index);
+            if (touched.length > 1) for (const index of touched) parted.add(index);
+          }
+        }
+        return parted;
+      }).pipe(Effect.orElseSucceed(() => new Set(texts.keys())));
     const text = (written: string) => Effect.flatMap(page(written), (copy) => (copy === undefined ? nothing : Effect.succeed(copy as RedactedText)));
     return {
       text,
       fields: (fields: Readonly<Record<string, string>>, around: Readonly<Record<string, string>> = {}) => {
-        const copies = Object.entries({ ...around, ...fields }).map(([name, value]) => [name, name in fields ? text(value) : Effect.map(text(value), shortened)] as const);
+        const copies = Object.entries({ ...around, ...fields }).map(([name, value]) => [name, name in fields ? text(value) : Effect.map(part(value), shortened)] as const);
         return Effect.map(Effect.all(Object.fromEntries(copies)), (copied: Schema.Json) => copied as RedactedJson);
       },
       page,
+      part: (written: string | null, isProtected: boolean) => (written === null ? Effect.succeed(withheld) : written.trim() === "" ? Effect.succeed(written) : isProtected ? Effect.succeed(protectedMark) : part(written)),
+      attributes: (pairs: ReadonlyArray<readonly [string, string | null]>, isProtected: boolean) =>
+        isProtected ? Effect.succeed({ isProtected, attributes: Object.fromEntries(pairs.map(([name]) => [name, protectedMark])) }) : attributes(JSON.stringify(pairs)),
+      across,
     };
   });
+
+export type Redacted = Effect.Success<ReturnType<typeof makeRedacted>>;
 
 export interface WalkLimits {
   readonly elements: number;

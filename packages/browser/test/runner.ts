@@ -3,6 +3,7 @@ import { BunServices } from "@effect/platform-bun";
 import type { AuthorInput, AuthorNext, AuthorTarget, PageDialog, PageStructure } from "@ownmcp.dev/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp.dev/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
+import { memoryCustodian } from "@ownmcp.dev/core/redact";
 import { FixtureSite, type Hold } from "@ownmcp.dev/fixture-site";
 import { Context, Deferred, Duration, Effect, Fiber, Layer, ManagedRuntime, Option, PubSub, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
@@ -10,7 +11,12 @@ import { layerZones } from "../../core/schedule.ts";
 import { always, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
 import { makeOrigin } from "../../core/test/origin.ts";
 import { focusing } from "../authoring/actions.ts";
+import { bind, worldOf } from "../authoring/binding.ts";
+import { copyLimits, copyOf, type PageCopy, readCopy } from "../authoring/copy.ts";
+import { makeMarks } from "../authoring/marks.ts";
 import type { Runner, Tab } from "../authoring/runner.ts";
+import { makeRedacted } from "../authoring/snapshot.ts";
+import { makeTaught, type Taught } from "../authoring/taught.ts";
 import type { Generation } from "../supervisor.ts";
 import { type Desk, makeKeys, noRoom, type Post, refusing, seated, secret, told } from "./author.ts";
 import { after as heardAfter, data, opened, printSamplesAtTheEnd, run, started, waitFor } from "./chrome.ts";
@@ -92,6 +98,33 @@ const brief = (answer: object) => {
 const works = ["delivered", "sent", "complete"];
 
 const closedOf = (entries: ReadonlyArray<{ readonly kind: string; readonly detail: unknown }>) => Reflect.get(Object(entries.find(({ kind }) => kind === "observed")?.detail), "closed");
+
+const copied = (tab: Tab, teaches: (taught: Taught) => void = () => undefined) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const world = yield* worldOf(yield* bind(tab));
+      const taught = makeTaught();
+      const read = yield* readCopy(world);
+      teaches(taught);
+      const { copy } = yield* copyOf(read, yield* makeRedacted({ required: ["session"], custodians: Effect.succeed([memoryCustodian("session", [{ value: secret, identified: true }])]), marks: makeMarks(), taught }));
+      return copy;
+    }),
+  );
+
+const rebuilt = (copy: Pick<PageCopy, "nodes" | "styles">) => `(() => {
+  const { nodes, styles } = ${JSON.stringify(copy)};
+  const html = document.createElement("html");
+  const above = [html];
+  for (const { depth, text, tag, style, attributes } of nodes) {
+    const node = text !== undefined ? document.createTextNode(text) : depth === 0 ? html : document.createElement(tag);
+    if (text === undefined) for (const [name, value] of Object.entries(attributes)) if (name !== "style" && !name.startsWith("on")) node.setAttribute(name, value);
+    if (text === undefined) Object.assign(node.style, styles[style]);
+    if (depth > 0) above[depth - 1].append(node);
+    above[depth] = node;
+  }
+  document.documentElement.replaceWith(html);
+  return document.body.innerText;
+})()`;
 
 const isSettled = (act: Runner) => Effect.map(act({ action: "snapshot" }), ({ settled }) => settled);
 
@@ -482,25 +515,26 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual(reached === "" ? { reached: "", cause: "TargetMissing", dispatch: "not-started", hasList: true, isStored: false } : { reached: `mousedown ${reached},click ${reached}`, cause: undefined, dispatch: "sent", hasList: false, isStored: false });
   });
 
-  test("records the surroundings of a pressed element without a part of a credential, without the words of an editor and without hidden text", async () => {
+  test("records the surroundings of a pressed element without a part of a credential, a text that an action typed, the words of an editor and hidden text", async () => {
     const detail = await run(
       Effect.gen(function* () {
         const { page, desk } = yield* at();
         const long = (length: number) => "word ".repeat(length / 5);
         const extra = `<div contenteditable>Draft for Eve</div><textarea>Letter to Eve</textarea><i hidden>Unseen one</i><i style="visibility:hidden">Unseen two</i>`;
-        const html = `<h1>${long(1990)}${secret}</h1><h2>Shown <span contenteditable>Title by hand</span><i hidden>Unseen three</i></h2><section aria-labelledby="by"><p id="by">Region <span contenteditable>Named by hand</span></p><ul><li>First ${long(185)}${secret} ${extra} <button>Copy</button></li><li>Second <button>Copy</button></li></ul></section>`;
+        const html = `<h1>${long(1990)}${secret}</h1><h2>Shown <span contenteditable>Title by hand</span><i hidden>Unseen three</i></h2><section aria-labelledby="by"><p id="by">Region <span contenteditable>Named by hand</span></p><ul><li>First ${long(190)}${secret} <b>harbour lights</b> ${extra} <button>Copy</button></li><li>Second <button>Copy</button></li></ul></section><input id="search">`;
         yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(html)}; 1`);
         return yield* desk(({ act, session: own, entries }) =>
           Effect.gen(function* () {
+            const { id } = yield* act({ action: "type", after: own, target: { selector: "#search" }, text: "harbour lights" });
             const ref = (yield* act({ action: "snapshot" })).structure?.elements.find(({ name }) => name === "Copy")?.ref ?? "none";
-            const clicked = yield* act({ action: "click", after: own, target: { ref } });
+            const clicked = yield* act({ action: "click", after: id, target: { ref } });
             return (yield* entries(clicked.capture.id)).find(({ kind }) => kind === "click")?.detail;
           }),
         );
       }),
     );
     const said = JSON.stringify(detail);
-    expect([secret.slice(0, 5), "Eve", "by hand", "Unseen"].filter((text) => said.includes(text))).toEqual([]);
+    expect([secret.slice(0, 4), "harbour", "Eve", "by hand", "Unseen"].filter((text) => said.includes(text))).toEqual([]);
     expect([Reflect.get(Object(detail), "region"), said.includes("First word"), said.includes("[redacted"), said.includes("Shown")]).toEqual(["region Region", true, true, true]);
   });
 
@@ -1128,6 +1162,76 @@ describe("an author action in Chrome", () => {
       }),
     );
     expect(seen).toEqual({ outcomes: [Array.from({ length: 8 }, () => "elapsed"), ["found", "found", "found"]], clicked: works });
+  });
+
+  test("copies a page whose copy reads as the page itself, with each name of an attribute and no value of a field", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, tab, browser, site } = yield* at();
+        const body = `<style>.loud { text-transform: uppercase } .gone { display: none } .pale { visibility: hidden }</style><main><h1 class="loud">Jobs in town</h1><p>One   two<br>three <b>four</b> <i>five</i></p><p class="gone">Nobody reads this</p><p class="pale">Nor this <em style="visibility:visible">but this</em></p><pre>a  b\n  c</pre><table><tr><td>Left</td><td>Right</td></tr></table><div style="white-space:pre-line">first\nsecond   third</div><div style="display:flex"><span>x</span><span>y</span></div><ul><li data-kind="row" aria-label="Row one">Item</li></ul><select><option>Red</option><option selected>Blue</option></select></main><form><input name="city" value="Written before"><textarea>Draft of a letter</textarea><x-field value="Kept by a part" aria-valuetext="Said by a part"></x-field><button value="press">Go</button><div contenteditable>Words of a person</div></form>`;
+        yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(body)}; document.querySelector("input").value = "Written by hand"; 1`);
+        const copy = yield* copied(tab);
+        const names = yield* page.evaluate(`JSON.stringify([...document.querySelectorAll("*")].map((element) => element.getAttributeNames()))`);
+        const before = yield* page.evaluate(`document.querySelector("form").remove(); document.body.innerText`);
+        const other = yield* opened(browser, site.origin);
+        const { styles, nodes } = copy;
+        const from = nodes.findIndex((node) => "tag" in node && node.tag === "form");
+        const until = nodes.findIndex(({ depth }, index) => index > from && depth <= (nodes[from]?.depth ?? 0));
+        const after = yield* other.evaluate(rebuilt({ styles, nodes: nodes.filter((_, index) => index < from || (until > 0 && index >= until)) }));
+        return { copy, names, before, after };
+      }),
+    );
+    const said = JSON.stringify(seen.copy);
+    expect(seen.after).toEqual(seen.before);
+    expect(JSON.stringify(seen.copy.nodes.flatMap((node) => ("tag" in node ? [Object.keys(node.attributes)] : [])))).toEqual(String(seen.names));
+    expect(said.includes(`"value":"press"`)).toBe(true);
+    expect([String(seen.before).includes("JOBS IN TOWN"), String(seen.before).includes("Nobody"), said.includes("Nobody reads this"), seen.copy.cut]).toEqual([true, false, true, false]);
+    expect(["Written before", "Written by hand", "Kept by a part", "Said by a part", "Draft of a letter", "Words of a person"].filter((text) => said.includes(text))).toEqual([]);
+  });
+
+  test("copies no credential of the page, also one that its tags part or its names alone give away, and no text that an action typed", async () => {
+    const named = ["Zebra", "crossing", "north"].join("-");
+    const code = ["48", "12", "93"].join("");
+    const card = [7, 3, 7].join("");
+    const late = ["k9Wq", "73LmZx", "0pTb"].join("");
+    const said = await run(
+      Effect.gen(function* () {
+        const { page, tab } = yield* at();
+        const middle = Math.floor(secret.length / 2);
+        const body = `<p title="${secret}">Key ${secret}</p><p>Learnt ${late}</p><p>Your code ${[...code].map((digit) => `<b>${digit}</b>`).join(" ")} is right</p><p>Again<b>${code.slice(0, 3)}</b><b>${code.slice(3)}</b>now</p><p>api_key: <b>${named}x</b></p><p>CVV <b>${card}</b></p><dl><dt>Password</dt><dd>${named}y</dd></dl><p><b>${secret.slice(0, middle)}</b> <b>${secret.slice(middle)}</b></p><meta name="csrf-token" content="${named}"><i data-csrf="${named}"></i><p>api_key: <!-- -->${named}</p><p>api_key: ${named.slice(0, 6)}<!-- -->${named.slice(6)}z of mine</p><p>${secret.slice(0, 14)}<b>${secret.slice(14)}</b></p><p>Results for harbour lights</p><p>Back to har<b>bour lights</b></p><div data-state='{"viewOnce":true,"pad":"${"word ".repeat(14_000)}"}'><p>Seen much later</p></div><div data-view-once="true"><p>Seen one time</p></div><div id="open"></div>`;
+        yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(body)}; document.querySelector("#open").attachShadow({ mode: "open" }).innerHTML = ${JSON.stringify(`<p>Inside ${secret}</p>`)}; 1`);
+        return JSON.stringify(yield* copied(tab, (taught) => {
+          taught.types("harbour lights");
+          taught.add({ credentials: [{ value: late, identified: true }, { value: code, identified: true, isCode: true }], isNamed: () => false });
+        }));
+      }),
+    );
+    const middle = Math.floor(secret.length / 2);
+    expect([secret, late, secret.slice(0, middle), secret.slice(middle), secret.slice(0, 14), secret.slice(14), named, named.slice(6), "harbour lights", "bour lights", "Seen one time", "Seen much later", ...[...code].map((digit) => `"text":"${digit}"`), `"text":"${card}"`, `"${code.slice(0, 3)}"`, `"${code.slice(3)}"`].filter((text) => said.includes(text))).toEqual([]);
+    expect(["Key [redacted", "Learnt [redacted", "Results for [redacted:known]", "Inside [redacted", "#shadow-root", "data-csrf", "is right", "Password"].filter((text) => !said.includes(text))).toEqual([]);
+  });
+
+  test("ends the copy of a page at 20,000 elements and texts and says so", async () => {
+    const copy = await run(
+      Effect.gen(function* () {
+        const { page, tab } = yield* at();
+        yield* page.evaluate(`document.body.innerHTML = "<i>x</i>".repeat(11_000); 1`);
+        return yield* copied(tab);
+      }),
+    );
+    expect([copy.cut, copy.nodes.length]).toEqual([true, copyLimits.nodes]);
+  });
+
+  test("ends the copy of a page at 2 MiB and says so", async () => {
+    const copy = await run(
+      Effect.gen(function* () {
+        const { page, tab } = yield* at();
+        yield* page.evaluate(`document.body.innerHTML = Array.from({ length: 3000 }, (_, index) => "<p>" + ("ü word " + index + " ").repeat(100) + "</p>").join(""); 1`);
+        return yield* copied(tab);
+      }),
+    );
+    const size = Buffer.byteLength(JSON.stringify(copy));
+    expect([copy.cut, size <= copyLimits.bytes, size > copyLimits.bytes * 0.9]).toEqual([true, true, true]);
   });
 
   test("shows no text that the page hides, and a page without a root as an empty one", async () => {
