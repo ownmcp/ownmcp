@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { profileOf, scopeOf } from "@ownmcp.dev/core/grant";
 import { type Context, Effect, Logger, Result } from "effect";
+import { fixedPorts } from "../../../fixtures/site/ports.ts";
 import { authoringIn, storedOf } from "../test/authoring-engine.ts";
 import { scratch } from "../test/harness.ts";
 import { integration, scriptedLease } from "../test/platform-engine.ts";
@@ -18,7 +19,7 @@ import { EventAuthority } from "./events/authority.ts";
 import { DispatchJournal } from "./platform.ts";
 import { actingAs, owner, Principal, Profiles, stdio } from "./profiles.ts";
 
-const origin = "http://127.0.0.1:8787";
+const origin = `http://127.0.0.1:${fixedPorts.origin}`;
 const website = "https://shop.example/";
 
 const empty: RecordingLease = {
