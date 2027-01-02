@@ -11,6 +11,8 @@ const own = <V>(record: { readonly [name: string]: V }, name: string): V | undef
 
 export const pageValueOf = ({ first, step = 1 }: Extract<PagePaging, { readonly kind: "pageNumber" }>, ordinal: number) => first + (ordinal - 1) * step;
 
+export const linkAddress = (link: string, origin: string, input: JsonObject): Result.Result<string, BuildFailure> => Result.map(buildRequest({ method: "GET", path: link }, origin, (name) => own(input, name)), ({ url }) => url);
+
 export const visitAddress = (
   { path, request, paging }: Pick<PageOperation, "path" | "request" | "paging">,
   origin: string,

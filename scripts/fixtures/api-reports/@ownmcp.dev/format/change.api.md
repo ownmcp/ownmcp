@@ -51,6 +51,7 @@ export const Press: Schema.Struct<{
     readonly route: Schema.String;
     readonly language: Schema.String;
     readonly effect: Schema.Literals<readonly ["read", "write"]>;
+    readonly needed: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
     readonly repeatable: Schema.optionalKey<Schema.Literal<true>>;
     readonly row: Schema.optionalKey<Schema.Struct<{
         readonly select: Schema.NonEmptyString;
@@ -176,6 +177,7 @@ export const pressStates: (input: Press) => ReadonlyArray<string>;
 export const PressTask: Schema.Struct<{
     readonly kind: Schema.Literal<"press">;
     readonly press: Schema.String;
+    readonly read: Schema.optionalKey<Schema.String>;
     readonly undo: Schema.optionalKey<Schema.NonEmptyString>;
 }>;
 

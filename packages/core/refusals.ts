@@ -1,9 +1,9 @@
 import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { DateTime } from "effect";
 import type { ExecutorFailure } from "./executor.ts";
-import type { CoolingDown, IntentConflict, LimitReached, Outcome, RepeatInvalid, RepeatOpen, ShareExpired } from "./journal.ts";
+import type { AttemptHeld, CoolingDown, IntentConflict, LimitReached, Outcome, RepeatInvalid, RepeatOpen, ShareExpired } from "./journal.ts";
 
-export type JournalRefusal = LimitReached | ShareExpired | CoolingDown | IntentConflict | RepeatInvalid | RepeatOpen;
+export type JournalRefusal = LimitReached | ShareExpired | CoolingDown | IntentConflict | RepeatInvalid | RepeatOpen | AttemptHeld;
 
 const instant = (millis: number) => DateTime.makeUnsafe(millis);
 
@@ -21,6 +21,10 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
       return { _tag: "InputInvalid", details: [{ origin: "core", text: "The repeated call names no earlier write of this account and action with the same content." }] };
     case "RepeatOpen":
       return { _tag: "AttemptOpen", attempt: failure.repeatOf };
+    case "AttemptHeld": {
+      const { attempt, reason, at, until, another } = failure;
+      return { _tag: "AttemptHeld", attempt, reason, ...(at === undefined ? {} : { at: instant(at) }), ...(until === undefined ? {} : { until: instant(until) }), ...(another ? { another: true } : {}) };
+    }
     case "ReplyLost":
       return { _tag: "OutcomeUnknown" };
     case "SessionChanged":

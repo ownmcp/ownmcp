@@ -72,6 +72,12 @@ describe("the text of an error", () => {
     expect(mayHaveArrived({ _tag: "RequestTooLarge" })).toBe(false);
   });
 
+  test("a page in another language names the one that works and counts as not sent", () => {
+    const refused: CatalogError = { _tag: "LanguageUnsupported", language: "en" };
+    expect(mayHaveArrived(refused)).toBe(false);
+    expect(failureText(refused, places.runTool)).toBe('This tool did not finish running. This tool works only while the site shows your account in English, so OwnMCP changed nothing. Change the language in your settings on the site. You can select "Run" to try again.');
+  });
+
   test("names the shown fields that the tool refused, and no other part of the refusal", () => {
     const paths = ["/input/text", "/input/tag~1name/0", "/input/hidden"];
     const refused: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "Expected a string" }, { origin: "caller", text: "acct-7" }], paths };
