@@ -72,6 +72,8 @@ enum Step {
     Tray,
     Windows,
     Quit,
+    NewestVersion,
+    Updated,
     Gate(String),
     Need(Vec<(String, String)>, bool),
     Arrive(String, String),
@@ -126,6 +128,8 @@ fn step(line: &[u8]) -> Option<Step> {
         b"tray" => Some(Step::Tray),
         b"windows" => Some(Step::Windows),
         b"quit" => Some(Step::Quit),
+        b"newest-version" => Some(Step::NewestVersion),
+        b"updated" => Some(Step::Updated),
         b"connected" => Some(Step::Need(Vec::new(), true)),
         _ => {
             if let Some(name) = line.strip_prefix(b"gate ") {
@@ -239,6 +243,11 @@ fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
         Step::Settings => crate::go_to(app, crate::links::Place::Settings),
         Step::Windows => eprintln!("driver windows {}", app.webview_windows().len()),
         Step::Quit => app.exit(0),
+        Step::NewestVersion => page(app, "void window.__TAURI_INTERNALS__.invoke('place_open', { place: 'newestVersion' })"),
+        Step::Updated => {
+            let app = app.clone();
+            std::thread::spawn(move || crate::update::restart(&app));
+        }
         Step::Need(needs, connected) => crate::take_needs(
             app,
             needs

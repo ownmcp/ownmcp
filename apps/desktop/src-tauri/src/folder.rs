@@ -117,6 +117,15 @@ pub mod system {
         USERS.get_or_init(|| names.iter().map(|name| (*name, std::env::var_os(name))).collect());
     }
 
+    pub fn give_back() {
+        for (name, value) in USERS.get().into_iter().flatten() {
+            match value {
+                Some(value) => unsafe { std::env::set_var(name, value) },
+                None => unsafe { std::env::remove_var(name) },
+            }
+        }
+    }
+
     pub fn open(folder: &Path, until: Instant) -> bool {
         Builder::session().is_ok_and(|bus| open_over(bus, folder, until))
     }

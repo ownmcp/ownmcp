@@ -1100,6 +1100,8 @@ fn start_new(app: &AppHandle, links: Vec<String>) -> ! {
     let mut env = app.env();
     env.args_os.truncate(1);
     env.args_os.extend(links.into_iter().map(Into::into));
+    #[cfg(target_os = "linux")]
+    folder::system::give_back();
     tauri::process::restart(&env)
 }
 
@@ -1386,6 +1388,7 @@ fn start_again_if_the_running_app_ended(error: &str, started_again: bool) {
         && !started_again
         && let Ok(program) = std::env::current_exe()
     {
+        folder::system::give_back();
         let _error = std::process::Command::new(program)
             .args(std::env::args_os().skip(1))
             .env(STARTED_AGAIN, "1")

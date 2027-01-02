@@ -13,6 +13,7 @@ use zbus::names::BusName;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 mod home;
+mod opener;
 
 use home::Home;
 
@@ -425,6 +426,11 @@ fn desk() -> Desk {
 }
 
 fn desk_of(folder: Home, program: &Path) -> Desk {
+    let launch = shell_in(folder.path(), program);
+    desk_from(folder, launch)
+}
+
+fn desk_from(folder: Home, mut launch: Command) -> Desk {
     let screen = SCREEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let home = folder.path();
     let rc = home.join("rc.xml");
@@ -454,7 +460,7 @@ fn desk_of(folder: Home, program: &Path) -> Desk {
             .lines()
             .find_map(|id| id.trim().parse().ok())
     });
-    let mut child = shell_in(home, program)
+    let mut child = launch
         .arg("--background")
         .env("OWNMCP_PROBE_MODE", "driver")
         .env("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
@@ -1131,10 +1137,16 @@ impl Drop for Stopping {
 
 impl Stopping {
     fn begin(name: &str) -> Stopping {
+        Stopping::begin_with(name, |_, _| {})
+    }
+
+    fn begin_with(name: &str, prepare: impl FnOnce(&Path, &mut Command)) -> Stopping {
         let folder = home::home(name);
         let script = format!("#!/bin/sh\n'{ENGINE}' \"$@\"\nwhile [ ! -e \"$HOME/ended\" ] && [ -e \"$HOME/ownmcp\" ]; do sleep 0.05; done\n");
         let program = placed(&folder, &script);
-        let desk = desk_of(folder, &program);
+        let mut launch = shell_in(folder.path(), &program);
+        prepare(folder.path(), &mut launch);
+        let desk = desk_from(folder, launch);
         let connection = zbus::blocking::connection::Builder::session()
             .and_then(|builder| builder.method_timeout(Duration::from_secs(5)).build())
             .unwrap_or_else(|error| panic!("the test has no session bus: {error}"));
@@ -1258,4 +1270,50 @@ fn quit_after_a_start_and_a_background_start_during_the_stop_leave_the_app_close
         "the app opened again after Quit: {:?}",
         stopping.desk.seen()
     );
+}
+
+fn with_a_browser(home: &Path, launch: &mut Command) {
+    opener::opens_with(home, "x-scheme-handler/https", launch);
+}
+
+fn browser_of_the_app_after(desk: &mut Desk, before: usize) -> String {
+    desk.line(COLD_START, before, |line| line.starts_with("shown "));
+    desk.commands = 0;
+    desk.drive("newest-version");
+    until(FOCUS, "the browser", || opener::opened(desk.home.path()))
+}
+
+#[test]
+fn the_app_that_opened_again_during_the_stop_starts_the_browser_as_the_user_started_ownmcp() {
+    let mut stopping = Stopping::begin_with("closing-page", with_a_browser);
+
+    stopping.open(None);
+    stopping.end_the_engine();
+    let again = stopping.desk.line(FOCUS, 0, opens_again);
+    let browser = browser_of_the_app_after(&mut stopping.desk, again);
+    stopping.desk.drive("quit");
+    stopping.stays_closed();
+    opener::opened_as_the_user_started_ownmcp(&browser, "https://ownmcp.dev/");
+}
+
+#[test]
+fn the_app_that_restarted_after_an_update_starts_the_browser_as_the_user_started_ownmcp() {
+    let folder = home::home("updated-page");
+    let mut launch = shell_in(folder.path(), Path::new(SHELL));
+    with_a_browser(folder.path(), &mut launch);
+    let mut desk = desk_from(folder, launch);
+    desk.line(COLD_START, 0, |line| line.starts_with("shown "));
+
+    desk.drive("updated");
+    let status = until(COLD_START, "end of the app before the update", || desk.shell.child.try_wait().ok().flatten());
+    assert_eq!(status.code(), Some(0), "the app before the update ended with {status:?}");
+    let before = desk
+        .seen()
+        .iter()
+        .rposition(|line| line.starts_with("engine retired"))
+        .expect("the engine ended");
+    let browser = browser_of_the_app_after(&mut desk, before);
+    desk.drive("quit");
+    desk.line(FOCUS, before + 1, |line| line.starts_with("engine retired"));
+    opener::opened_as_the_user_started_ownmcp(&browser, "https://ownmcp.dev/");
 }
