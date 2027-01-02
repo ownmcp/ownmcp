@@ -396,6 +396,9 @@ fn phase_name(phase: Phase) -> &'static str {
 
 #[cfg(windows)]
 fn present_page(window: &WebviewWindow, visible: bool) {
+    if std::env::var("OWNMCP_SIGHT").is_ok_and(|variant| variant == "today") {
+        return;
+    }
     let page: &tauri::Webview = window.as_ref();
     if visible {
         let _ = page.show();
