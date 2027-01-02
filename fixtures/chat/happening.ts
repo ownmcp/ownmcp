@@ -33,6 +33,7 @@ const repeatable = { event: Schema.optionalKey(Id), place: Schema.optionalKey(Id
 
 export const Happening = Schema.TaggedUnion({
   CodeShown: { scan: Schema.optionalKey(Id), type: Schema.optionalKey(Id), until: Schema.optionalKey(At) },
+  CodeUsed: {},
   SecretAsked: { secret: Id, accepts: Schema.String, unlocks: Schema.optionalKey(Schema.Literal(true)) },
   SignedIn: { space: Id, who: Id, name: Schema.optionalKey(Schema.String), token: Id },
   SignInRefused: { why: Id },

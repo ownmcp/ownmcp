@@ -124,7 +124,7 @@ describe("a bridge without a library", () => {
 
 describe("a broken frame from the engine", () => {
   const start = (size: number) =>
-    engineFrame({ _tag: "Start", id: bridge, root: "/", placements: [], binding: { account: "a", route: RouteId.make("r"), generation: 1 }, folders: { directory: "/", assets: "/" }, lockMillis: 0, wasm: [{ placement: "node_modules/app", member: "a.wasm", size }] });
+    engineFrame({ _tag: "Start", id: bridge, root: "/", placements: [], purpose: { _tag: "Connect", binding: { account: "a", route: RouteId.make("r"), generation: 1 }, folders: { directory: "/", assets: "/" }, lockMillis: 0 }, wasm: [{ placement: "node_modules/app", member: "a.wasm", size }] });
   const cases: readonly (readonly [string, readonly Uint8Array[]])[] = [
     ["a text", [Buffer.from(canary)]],
     ["an end before the start", [engineFrame({ _tag: "End" })]],
