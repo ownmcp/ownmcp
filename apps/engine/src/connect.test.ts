@@ -1276,6 +1276,17 @@ describe("the request of account connect", () => {
   });
 });
 
+test("a start with a label that shows nothing or reads in another order opens no window and no attempt", async () => {
+  const root = scratch("connect-label");
+  const browser = scriptedBrowser(root);
+  const engine = await startedOn(root, browser);
+  const refused = [];
+  for (const label of ["\u200b", "Ann\u202e krow ta"]) refused.push(Result.match(await actionOver(engine.target, "account connect", { integration, label }), { onFailure: (error) => error, onSuccess: () => "started" }));
+  await connectedAs(engine, browser, "Ann of the site", "Ann at work");
+  const labels = (await engine.list()).accounts.map((account) => account.label);
+  expect({ refused, windows: browser.windows.length, labels }).toMatchObject({ refused: [{ _tag: "InputInvalid", paths: ["/label"] }, { _tag: "InputInvalid", paths: ["/label"] }], windows: 1, labels: ["Ann at work"] });
+});
+
 describe("what is private", () => {
   test("the subject, the folder and the label stand in no log line, reply, error or byte of the registry, except the label in account list", async () => {
     const root = scratch("connect-private");

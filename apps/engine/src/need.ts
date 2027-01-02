@@ -2,6 +2,7 @@ import type { AccountInNeed, AccountNeeds } from "@ownmcp.dev/actions/control";
 import { accountLink } from "@ownmcp.dev/contracts/errors";
 import { needsPerson, needWords } from "@ownmcp.dev/contracts/need";
 import { Effect, Layer, Stream } from "effect";
+import { AccountData } from "./account-data.ts";
 import { AccountRegistry, Installed, Recipes } from "./accounts.ts";
 import { byNumber, labelOf, siteOf } from "./catalog-actions.ts";
 import { FenceStore } from "./platform.ts";
@@ -26,6 +27,7 @@ const tellShell = Effect.gen(function* () {
   const registry = yield* AccountRegistry;
   const recipes = yield* Recipes;
   const { opened } = yield* FenceStore;
+  const { relabelled } = yield* AccountData;
   let told: string | undefined;
   const tell = Effect.gen(function* () {
     const needs = yield* accountNeeds;
@@ -34,7 +36,7 @@ const tellShell = Effect.gen(function* () {
     yield* need(needs);
     told = next;
   });
-  yield* Stream.runForEach(Stream.merge(Stream.merge(registry.changes, recipes.changes), Stream.fromEffect(opened)), () => Effect.ignore(tell));
+  yield* Stream.runForEach(Stream.merge(Stream.merge(registry.changes, recipes.changes), Stream.merge(relabelled, Stream.fromEffect(opened))), () => Effect.ignore(tell));
 });
 
 export const layerNeeds = Layer.effectDiscard(Effect.forkScoped(tellShell));

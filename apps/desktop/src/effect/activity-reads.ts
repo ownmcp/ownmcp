@@ -165,6 +165,7 @@ const deviceKinds: { readonly [A in ListedAttempt["action"]]: Kind } = {
   "account pause": "pause",
   "account resume": "resume",
   "account disconnect": "account",
+  "account label": "account",
   "account connect": "account",
   "account delete-data": "account",
   "account delete": "account",
@@ -180,6 +181,7 @@ const accountIn = (attempt: ListedAttempt) => {
     case "account pause":
     case "account resume":
     case "account disconnect":
+    case "account label":
     case "account delete-data":
     case "account delete":
     case "capture delete":

@@ -344,6 +344,9 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
 export type AccountConnectState = typeof AccountConnectState.Type;
 
 // @public (undocumented)
+export const AccountLabel: Schema.decodeTo<Schema.String, Schema.String, never, never>;
+
+// @public (undocumented)
 export const AccountSelector: Schema.String;
 
 // @public (undocumented)
