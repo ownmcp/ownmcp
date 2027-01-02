@@ -55,6 +55,20 @@ test.describe("T15 the stopped-engine row", () => {
     await expect(shell.restart).toBeEnabled();
   });
 
+  test("a restart keeps the focus while it waits and after a refusal, and takes no second press", async ({ page }) => {
+    const shell = await settings(page);
+    await shell.phase(state("stopped", 3));
+    await shell.restart.focus();
+    await page.keyboard.press("Enter");
+    await expect(shell.restart).toBeDisabled();
+    await page.keyboard.press("Enter");
+    await expect(shell.restart).toBeFocused();
+    expect(await shell.restarts()).toEqual([3]);
+    await shell.answer(0, false);
+    await expect(shell.restart).toBeEnabled();
+    await expect(shell.restart).toBeFocused();
+  });
+
   test("a pause disables the restart and says why", async ({ page }) => {
     const shell = await settings(page);
     await shell.phase(state("paused"));

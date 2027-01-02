@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { heldReplies, release, set } from "./accounts.ts";
-import { expect, running, test } from "./fixture.ts";
+import { expect, running, settle, test } from "./fixture.ts";
 
 const open = async (page: Page, settings = { autostart: true, updates: true }) => {
   await page.goto("/settings");
@@ -58,18 +58,48 @@ test("both switches can change at the same time, each waits only for its own ans
   const { autostart, updates, changes } = await open(page);
   await set(page, { holding: ["settings set"] });
   await updates.click();
-  await expect(updates).toBeDisabled();
-  await expect(autostart).toBeEnabled();
+  await expect(updates).toHaveAttribute("aria-readonly", "true");
+  await expect(autostart).not.toHaveAttribute("aria-readonly");
   await autostart.click();
-  await expect(autostart).toBeDisabled();
+  await expect(autostart).toHaveAttribute("aria-readonly", "true");
   await expect.poll(() => heldReplies(page)).toBe(2);
   await release(page);
-  await expect(updates).toBeEnabled();
-  await expect(autostart).toBeEnabled();
+  await expect(updates).not.toHaveAttribute("aria-readonly");
+  await expect(autostart).not.toHaveAttribute("aria-readonly");
   await expect(updates).not.toBeChecked();
   await expect(autostart).not.toBeChecked();
   expect(await changes()).toEqual([{ updates: false }, { autostart: false }]);
 });
+
+for (const [setting, name] of [
+  ["autostart", "Open at login"],
+  ["updates", "Update automatically"],
+] as const)
+  for (const [way, press] of [
+    ["Space", (page: Page) => page.keyboard.press("Space")],
+    ["a click", (page: Page) => page.getByRole("switch", { name }).click()],
+  ] as const)
+    test(`"${name}" keeps the focus after ${way} and takes no second press until the change is saved`, async ({ page }) => {
+      const shown = await open(page);
+      const { [setting]: changed, changes } = shown;
+      await set(page, { holding: ["settings set"] });
+      await changed.focus();
+      await press(page);
+      await expect.poll(() => heldReplies(page)).toBe(1);
+      await settle(page);
+      await expect(changed).toBeFocused();
+      await expect(changed).toHaveAttribute("aria-readonly", "true");
+      await press(page);
+      await settle(page);
+      expect(await heldReplies(page)).toBe(1);
+      await release(page);
+      await expect(changed).not.toHaveAttribute("aria-readonly");
+      await expect(changed).not.toBeChecked();
+      await expect(changed).toBeFocused();
+      expect(await changes()).toEqual([{ [setting]: false }]);
+      await page.keyboard.press("Space");
+      await expect(changed).toBeChecked();
+    });
 
 test("the switches wait while the engine is stopped", async ({ page }) => {
   const { autostart, updates } = await open(page);

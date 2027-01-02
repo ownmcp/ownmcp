@@ -688,6 +688,29 @@ test("an edit of a field, a pick of another account and an edit during the run e
   expect((await writes(page)).map(({ account }) => account)).toEqual(["alex-morgan", "alex-morgan", "alex-morgan-consulting"]);
 });
 
+test("Run keeps the focus and takes no second press while the tool runs", async ({ page }) => {
+  await openSend(page);
+  await hold(page);
+  await run(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(run(page)).toBeDisabled();
+  await page.keyboard.press("Enter");
+  await expect(run(page)).toBeFocused();
+  await textField(page).press("Enter");
+  await run(page).focus();
+  await settle(page);
+  await page.evaluate(() => {
+    window.ownmcpShell.holding = [];
+  });
+  await release(page);
+  await expect(run(page)).toBeEnabled();
+  await expect(run(page)).toBeFocused();
+  await textField(page).fill("hi again");
+  await textField(page).press("Enter");
+  await expect.poll(async () => (await sent(page)).at(-1)?.input["text"]).toBe("hi again");
+  expect((await sent(page)).map(({ input }) => input["text"])).toEqual(["hi", "hi again"]);
+});
+
 test("a result with the fields of a receipt is shown as a result, for a first write and for a read", async ({ page }) => {
   const shaped = { duplicateOf: "c-0", outcome: "committed" };
   await openSend(page);
