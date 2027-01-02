@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { standardLimits } from "@ownmcp.dev/format/limits";
 import { RecipeVersion } from "@ownmcp.dev/format/registry";
 import { Effect, Schema } from "effect";
 import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, scriptedBrowser } from "../test/connect-engine.ts";
@@ -289,6 +290,22 @@ describe("a private recipe", () => {
     ]);
   });
 
+  test("is refused with a limit above the public version, and the one before runs on", async () => {
+    const { engine, account } = await connectedDevice("limits");
+    await engine.release(ownWith(["first"]));
+    const raised = { ...ownWith(["second"]), recipe: siteTextWith({ id: integration, ...withTool("second"), "limits.accountPerDay": 2_001 }) };
+    const lowered = { ...ownWith(["third"]), recipe: siteTextWith({ id: integration, ...withTool("third"), "limits.accountPerDay": 10 }) };
+    const tools = ["first", "second", "third"];
+    const refused = await engine.release(raised).catch((error: unknown) => Reflect.get(Object(error), "paths"));
+    const before = await answersOf(engine, account, tools);
+    await engine.release(lowered);
+    expect({ refused, before, after: await answersOf(engine, account, tools) }).toEqual({
+      refused: ["/recipe/limits/accountPerDay"],
+      before: { first: true, second: false, third: false },
+      after: { first: false, second: false, third: true },
+    });
+  });
+
   test("is the old one as a whole or the new one as a whole when the engine ends between the file and the change of the running engine", async () => {
     const { root, start, engine, account } = await connectedDevice("killed");
     await engine.release(ownWith(["first"]));
@@ -334,7 +351,8 @@ test("a private recipe of a site without a public one connects, answers, and is 
   const { browser, start } = deviceOf("alone");
   const engine = await start({ shell: absentShell });
   const { base: _, ...own } = ownWith(["own_tool"]);
-  await engine.release(own);
+  const limits = { ...standardLimits, routes: { api: { perMinute: 20 }, send: { perMinute: 20 } } };
+  await engine.release({ ...own, recipe: siteTextWith({ id: integration, ...withTool("own_tool"), limits, "operations.sendMessage.class": "change", "operations.transportWrite.class": "change" }) });
   const account = await connectedAs(engine, browser, "ann");
   const answer = await engine.call(account, "own_tool");
   await engine.use("public");

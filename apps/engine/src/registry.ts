@@ -113,6 +113,8 @@ export const ownOf = (held: Pick<Held, "compiled" | "own">, integration: string)
 
 export const isBaseOff = ({ withdrawn }: Pick<Held, "withdrawn">, id: string, { base }: PrivateVersion) => base !== undefined && withdrawnBy({ withdrawn }, { id, version: base.version }) !== undefined;
 
+export const installedOf = ({ copy, compiled }: Pick<Held, "copy" | "compiled">, integration: string) => Option.flatMap(Option.fromUndefinedOr(siteOf(copy, integration)), ({ held }) => Result.getSuccess(compiled(held.entry)));
+
 export const publicOf = ({ copy, line, compiled, withdrawn }: Held, integration: string) => {
   const site = siteOf(copy, integration);
   return site === undefined || !isOn(copy, line, site) || withdrawnBy({ withdrawn }, site.held.entry) !== undefined ? Option.none() : Result.getSuccess(compiled(site.held.entry));

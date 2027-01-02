@@ -1,12 +1,13 @@
-import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import { type CatalogError, pointerOf } from "@ownmcp.dev/contracts/errors";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
+import { limitsAbove } from "@ownmcp.dev/format/limits";
 import { compareVersions, type RecipeVersion } from "@ownmcp.dev/format/registry";
 import { Context, Effect, Fiber, Layer, Option, Queue, Result, Semaphore } from "effect";
 import { AccountRegistry, type Integration, Recipes, toolsOf } from "./accounts.ts";
 import { sharesChrome } from "./chrome-parts.ts";
 import { type PrivateKept, type PrivateRecipe, type PrivateVersion, writePrivate } from "./private-recipe-file.ts";
 import { RecipeChanges } from "./recipe-changes.ts";
-import { chosenOf, isBaseOff, ownOf, publicOf, RecipeRegistry, unmarkedIn } from "./registry.ts";
+import { chosenOf, installedOf, isBaseOff, ownOf, publicOf, RecipeRegistry, unmarkedIn } from "./registry.ts";
 
 export type PrivateState = { readonly integration: string; readonly name: string; readonly runs: "current" | "before" | "public" | "nothing" | "off"; readonly base?: RecipeVersion; readonly newer?: RecipeVersion; readonly rests?: true; readonly off: ReadonlyArray<string> };
 
@@ -86,9 +87,15 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
 
     const noPrivate = Result.fail(refusedAt("/integration", "This integration has no private version."));
 
+    const admitted = (integration: string, version: PrivateVersion) =>
+      Result.flatMap(Result.mapError(held.compiled({ id: integration, ...version, isPrivate: true }), (reason) => refusedAt("/recipe", reason)), (made) => {
+        const [above] = limitsAbove(made.recipe.document.limits, Option.getOrUndefined(installedOf(held, integration))?.recipe.document.limits);
+        return above === undefined ? Result.succeed(made) : Result.fail(refusedAt(pointerOf(["recipe", "limits", ...above]), "This limit allows more than the public version, or than a new integration gets. Lower it."));
+      });
+
     const release: PrivateRecipes["release"] = (integration, version) => {
       const saved = swapped(integration, (former) =>
-        Result.map(Result.mapError(held.compiled({ id: integration, ...version, isPrivate: true }), (reason) => refusedAt("/recipe", reason)), (made) => {
+        Result.map(admitted(integration, version), (made) => {
           const ran = former && chosenOf(held, former);
           const before = ran === undefined || Bun.deepEquals(ran.version, version) ? former?.before : ran.version;
           const tools = { ...former?.tools, ...Object.fromEntries(toolsOf(integration, made.recipe).map(({ name, effect }) => [name, effect])) };
