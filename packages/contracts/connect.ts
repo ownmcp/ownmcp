@@ -1,5 +1,6 @@
 import { Schema, SchemaTransformation } from "effect";
 import { Origin } from "./errors.ts";
+import { isVisible, readsAsWritten } from "./shown-text.ts";
 
 const absent = Schema.optionalKey(Schema.Never);
 
@@ -9,7 +10,12 @@ export const ConnectAttemptId = Schema.String.check(Schema.isUUID(7));
 
 const Integration = Schema.String.check(Schema.isMaxCodePoints(64));
 
-export const AccountLabel = Schema.String.check(Schema.isPattern(/^\s*\S(?:[\s\S]{0,58}\S)?\s*$/u, { expected: "a label of 1 to 60 characters" })).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.trim()));
+const ShownLabel = Schema.String.check(
+  Schema.makeFilter((label) => readsAsWritten(label.trim()), { expected: "a label without control characters, marks that turn the writing direction and halves of an emoji" }),
+  Schema.makeFilter(isVisible, { expected: "a label with a visible character" }),
+);
+
+export const AccountLabel = Schema.String.check(Schema.isPattern(/^\s*\S(?:[\s\S]{0,58}\S)?\s*$/u, { expected: "a label of 1 to 60 characters" })).pipe(Schema.decodeTo(ShownLabel, SchemaTransformation.trim()));
 
 export const ConnectPhase = Schema.Literals(["opening", "waiting", "checking"]);
 

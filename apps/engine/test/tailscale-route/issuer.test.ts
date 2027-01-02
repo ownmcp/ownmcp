@@ -170,11 +170,13 @@ describe("registration", () => {
 
   test("refuses other metadata and a name that a terminal or a line could misread, and keeps the joiner of an emoji", async () => {
     const { registering, inRow } = await signInAt();
-    const characters = [0x00, 0x1b, 0x0a, 0x85, 0x2028, 0x2029, 0x202a, 0x202e, 0x2066, 0x2069, 0x200e, 0x200f, 0x061c].map((point) => String.fromCodePoint(point));
+    const characters = [0x00, 0x1b, 0x0a, 0x85, 0x2028, 0x2029, 0x202a, 0x202e, 0x2066, 0x2069, 0x200e, 0x200f, 0x061c, 0xd83d].map((point) => String.fromCodePoint(point));
     await inRow(characters, async (character) => expect([character, ...refusalOf(await registering({ client_name: `Name${character}` }))]).toEqual([character, 400, "invalid_client_metadata"]));
     for (const fields of [{ token_endpoint_auth_method: "client_secret_basic" }, { response_types: ["token"] }, { grant_types: ["implicit"] }, { client_name: 7 }]) expect(refusalOf(await registering(fields))).toEqual([400, "invalid_client_metadata"]);
     const family = [0x1f468, 0x200d, 0x1f469].map((point) => String.fromCodePoint(point)).join("");
-    expect([(await registering({ client_name: family })).body.client_name, (await registering({ client_name: undefined })).body.client_name]).toEqual([family, "An assistant"]);
+    const named = [];
+    for (const client_name of [family, undefined, " ", "\u200b", "\u3164"]) named.push((await registering({ client_name })).body.client_name);
+    expect(named).toEqual([family, "An assistant", "An assistant", "An assistant", "An assistant"]);
   });
 
   test("answers another method, another content type and a body that is too large without a look at the store", async () => {

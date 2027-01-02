@@ -1,3 +1,4 @@
+import { isVisible, readsAsWritten } from "@ownmcp.dev/contracts/shown-text";
 import { Clock, Effect, Option, Schema } from "effect";
 import { HttpServerResponse } from "effect/http";
 import { scope } from "../checks.ts";
@@ -28,15 +29,13 @@ const maxRedirectBytes = 2048;
 
 export const unnamed = "An assistant";
 
-const unreadable = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/u;
-
 const invalid = (reason: string) => asJson(badRequest("invalid_client_metadata", reason));
 
 const invalidRedirect = asJson(badRequest("invalid_redirect_uri", "Each redirect is an http address on 127.0.0.1, [::1] or localhost without a user name and a fragment."));
 
 const refusalOf = ({ client_name = "", redirect_uris = [], response_types = responseTypes, grant_types = grantTypes, token_endpoint_auth_method = "none" }: typeof Metadata.Type) => {
   if (Buffer.byteLength(client_name) > maxNameBytes) return invalid(`client_name exceeds ${maxNameBytes} bytes.`);
-  if (unreadable.test(client_name)) return invalid("client_name holds a control character or one that turns the writing direction.");
+  if (!readsAsWritten(client_name)) return invalid("client_name holds a control character, one that turns the writing direction or half of an emoji.");
   if (redirect_uris.length > maxRedirects) return invalid(`redirect_uris holds more than ${maxRedirects} addresses.`);
   if (redirect_uris.some((redirect) => Buffer.byteLength(redirect) > maxRedirectBytes)) return invalid(`An address in redirect_uris exceeds ${maxRedirectBytes} bytes.`);
   if (!response_types.includes("code")) return invalid("response_types has to hold code.");
@@ -52,7 +51,7 @@ export const registerWith = (issuer: Issuer, binding: OwnerBinding, random: Rand
     const refusal = refusalOf(metadata.value);
     if (refusal !== undefined) return refusal;
     const { redirect_uris: redirects = [], client_name } = metadata.value;
-    const name = client_name === undefined || client_name.trim() === "" ? unnamed : client_name;
+    const name = client_name === undefined || !isVisible(client_name) ? unnamed : client_name;
     yield* issuer.provisioned;
     const clientId = yield* clientIdFrom(random, (id) => Option.isSome(issuer.held({ issuer: binding.issuer, clientId: id })));
     yield* issuer.register({ clientId, name, redirects });
