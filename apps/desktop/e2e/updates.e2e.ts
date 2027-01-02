@@ -1,6 +1,6 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { Update } from "../src/lib/shell.ts";
-import { clipboard, copiedTexts, expect, running, settle, test } from "./fixture.ts";
+import { clipboard, copiedTexts, expect, placesOpened, running, settle, test } from "./fixture.ts";
 
 const version = "0.1.1";
 
@@ -74,15 +74,61 @@ for (const [works, label, text] of [
   [true, "Copied", "Paste the link in your browser."],
   [false, "Copy link", "Copying did not work. Type ownmcp.dev in your browser."],
 ] as const) {
-  test(`Copy link ${works ? "copies the address of the new version" : "names the address when copying fails"}`, async ({ page }) => {
+  test(`a page that does not open gives the link of the new version, ${works ? "which is copied" : "and its address when copying fails"}`, async ({ page }) => {
     const { row, button } = await settings(page, { kind: "byHand", version });
+    await page.evaluate(() => (window.ownmcpShell.opensPlaces = false));
     await clipboard(page, works);
+    await button("Open page").click();
+    await expect(row).toContainText("Your browser did not open. Copy the link instead.");
     await button("Copy link").click();
     await expect(row).toContainText(text);
     await expect(button(label)).toBeVisible();
     expect(await copiedTexts(page)).toEqual(works ? ["https://ownmcp.dev"] : []);
+    expect(await placesOpened(page)).toEqual(["newestVersion"]);
   });
 }
+
+for (const [how, press] of [
+  [
+    "a double click",
+    async (button: Locator) => {
+      await button.click();
+      await expect(button.page().locator("[data-part=version]")).toContainText("Your browser did not open.");
+      await button.page().mouse.down({ clickCount: 2 });
+      await button.page().mouse.up({ clickCount: 2 });
+    },
+  ],
+  [
+    "a held Enter",
+    async (button: Locator) => {
+      await button.focus();
+      for (const _ of [1, 2, 3]) {
+        await button.page().keyboard.down("Enter");
+        await settle(button.page());
+      }
+      await button.page().keyboard.up("Enter");
+    },
+  ],
+] as const)
+  test(`${how} on Open page copies nothing when the page does not open`, async ({ page }) => {
+    const { row, button } = await settings(page, { kind: "byHand", version });
+    await page.evaluate(() => (window.ownmcpShell.opensPlaces = false));
+    await clipboard(page, true);
+    await press(button("Open page"));
+    await expect(row).toContainText("Your browser did not open. Copy the link instead.");
+    await settle(page);
+    await expect(button("Copy link")).toBeEnabled();
+    expect(await copiedTexts(page)).toEqual([]);
+    expect(await placesOpened(page)).toEqual(["newestVersion"]);
+  });
+
+test("Open page opens the page of the new version and keeps its words", async ({ page }) => {
+  const { row, button } = await settings(page, { kind: "byHand", version });
+  await button("Open page").click();
+  await expect.poll(() => placesOpened(page)).toEqual(["newestVersion"]);
+  await expect(row).toContainText("Get it at ownmcp.dev and install it over this version.");
+  await expect(button("Open page")).toBeVisible();
+});
 
 test("a click without internet says so and offers the button again in the same place", async ({ page }) => {
   const { row, show, button } = await settings(page, { kind: "ready", version, unreached: false });

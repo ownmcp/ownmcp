@@ -150,6 +150,8 @@ export type MockedShell = {
   readonly undoRequests: (typeof UndoRequest.Type)[];
   readonly removals: string[];
   opensClaude: boolean;
+  opensPlaces: boolean;
+  placesOpened: string[];
   readonly bundleCalls: string[];
   readonly resumes: string[];
   readonly pauses: string[];
@@ -873,6 +875,8 @@ window.ownmcpShell = {
   undoRequests: [],
   removals: [],
   opensClaude: true,
+  opensPlaces: true,
+  placesOpened: [],
   bundleCalls: [],
   resumes: [],
   pauses: [],
@@ -956,6 +960,12 @@ mockIPC((command, payload) => {
     case "claude_show":
       window.ownmcpShell.bundleCalls.push(command);
       return window.ownmcpShell.opensClaude;
+    case "place_open":
+      window.ownmcpShell.placesOpened.push((payload as { readonly place: string }).place);
+      if (!window.ownmcpShell.holding.includes(command)) return window.ownmcpShell.opensPlaces;
+      return new Promise<boolean>((resolve) => {
+        held = [...held, { tag: command, send: () => resolve(window.ownmcpShell.opensPlaces) }];
+      });
     case "rpc_close":
       connections.delete(Number(channelOf(payload, "id")));
       return null;
