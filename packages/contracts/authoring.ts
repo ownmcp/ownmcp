@@ -83,7 +83,17 @@ export const PageStructure = Schema.Struct({
 
 export type PageStructure = typeof PageStructure.Type;
 
-export const AuthorFailure = Schema.TaggedStruct("AuthorFailure", { dispatch: DispatchState, cause: AuthorCause, structure: Schema.optionalKey(PageStructure), next: AuthorNext });
+export const AuthorStanding = Schema.Literals(["signedIn", "signedOut", "unknown", "none"]);
+
+export type AuthorStanding = typeof AuthorStanding.Type;
+
+export const AskedWait = Schema.Struct({ status: Schema.Int, retryAfter: Schema.optionalKey(Schema.String) });
+
+export type AskedWait = typeof AskedWait.Type;
+
+const site = { standing: Schema.optionalKey(AuthorStanding), status: Schema.optionalKey(Schema.Int), wait: Schema.optionalKey(AskedWait) };
+
+export const AuthorFailure = Schema.TaggedStruct("AuthorFailure", { dispatch: DispatchState, cause: AuthorCause, structure: Schema.optionalKey(PageStructure), ...site, next: AuthorNext });
 
 export type AuthorFailure = typeof AuthorFailure.Type;
 
@@ -127,6 +137,7 @@ export const AuthorReceipt = Schema.Struct({
   change: Schema.optionalKey(PageChange),
   settled: Schema.optionalKey(Schema.Boolean),
   structure: Schema.optionalKey(PageStructure),
+  ...site,
   next: AuthorNext,
 });
 
