@@ -28,7 +28,7 @@ import { periodWindow } from "./windows.ts";
 
 type Json = Schema.Json;
 const isRecord = (value: Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
-type Operation = { readonly request?: { readonly headers?: object; readonly slots?: object }; readonly [name: string]: unknown };
+type Operation = { readonly request?: { readonly query?: ReadonlyArray<object>; readonly body?: object; readonly headers?: object; readonly slots?: object }; readonly [name: string]: unknown };
 type Source = { readonly auth: object; readonly limits: { readonly routes: object; readonly accountPerDay: number }; readonly operations: { readonly [id: string]: Operation }; readonly tools: { readonly [name: string]: object } };
 
 const site = new URL("../../fixtures/site/recipe/", import.meta.url);
@@ -797,6 +797,69 @@ describe("cursor continuations", () => {
       { outcome: { error: "CursorExpired" }, sent: 0, claims: [] },
       { outcome: { error: "InputInvalid" }, sent: 0, claims: [] },
     ]);
+  });
+});
+
+describe("lists with numbered pages", () => {
+  const { listConversations } = source.operations;
+  if (listConversations === undefined) throw new Error("The fixture site lists conversations.");
+  const { evidence, ...listed } = listConversations;
+  const byOffset = { kind: "offsetCount", offset: "start", count: "count", size: 4, advance: "rows" } as const;
+  const byPage = (first: 0 | 1) => ({ kind: "pageNumber", page: "page", first }) as const;
+  const numbered = (paging: NonNullable<typeof listed.paging>, request: NonNullable<typeof listed.request>, extra: Partial<typeof listConversations> = {}) =>
+    validated({ ...source, operations: { ...source.operations, listConversations: { ...listed, input: { type: "object" }, paging, request, ...extra } } });
+  const inAddress = { query: [{ name: "start", value: "{start}" }, { name: "count", value: "{count}" }] };
+  const withPage = { query: [{ name: "page", value: "{page}" }] };
+  const rows = (...ids: ReadonlyArray<string>) => ids.map((id) => ({ id, title: id }));
+  const paged = (pages: ReadonlyArray<readonly [string, ReadonlyArray<string>, boolean?]>): ReplayCase => ({
+    id: "numbered",
+    tool: "list_conversations",
+    input: {},
+    binding: { account: "a", subject: "a" },
+    expect: { result: {} },
+    then: pages.slice(1).map(() => ({ follow: true as const, expect: { result: {} } })),
+    exchanges: pages.map(([query, ids, end = false]) => ({ request: { method: "GET" as const, url: `http://127.0.0.1:8787/api/conversations?${query}` }, reply: { status: 200, json: { account: { id: "a" }, items: rows(...ids), end, epoch: 1 } } })),
+  });
+  const readBy = async (recipeOf: typeof recipe, replayCase: ReplayCase) => {
+    const [format, core] = [await Effect.runPromise(runCase(recipeOf, replayCase)), await coreCalls(replayCase, recipeOf)];
+    const shown = (calls: ReadonlyArray<CallVerdict>) => calls.map(({ outcome }) => (outcome._tag === "error" ? outcome.error : { ids: ((outcome.value as { readonly items: ReadonlyArray<{ readonly id: string }> }).items).map(({ id }) => id), more: isRecord(outcome.value) && "continuation" in outcome.value }));
+    expect({ calls: shown(core.calls), strays: core.strays, sent: core.exchanges }).toEqual({ calls: shown(format.calls), strays: [], sent: format.attempts });
+    return shown(format.calls);
+  };
+  const three = [{ ids: ["c-1", "c-2"], more: true }, { ids: ["c-3", "c-4"], more: true }, { ids: [], more: false }];
+
+  test("a website that sends half of the size asked for gives every row, and the empty page ends the list", async () => {
+    expect(await readBy(numbered(byOffset, inAddress), paged([["start=0&count=4", ["c-1", "c-2"]], ["start=2&count=4", ["c-3", "c-4"]], ["start=4&count=4", []]]))).toEqual(three);
+  });
+
+  test("a website that counts hidden rows is asked for the next page by the size, and the empty page ends the list", async () => {
+    expect(await readBy(numbered({ ...byOffset, advance: "size" }, inAddress), paged([["start=0&count=4", ["c-1", "c-2"]], ["start=4&count=4", ["c-3", "c-4"]], ["start=8&count=4", []]]))).toEqual(three);
+  });
+
+  test.each([0, 1] as const)("the page after number %i is the next one, and the empty page ends the list", async (first) => {
+    expect(await readBy(numbered(byPage(first), withPage), paged([[`page=${first}`, ["c-1", "c-2"]], [`page=${first + 1}`, ["c-3", "c-4"]], [`page=${first + 2}`, []]]))).toEqual(three);
+  });
+
+  test.each([
+    ["offsets", byOffset, inAddress, ["start=0&count=4", "start=1&count=4"]],
+    ["page numbers", byPage(1), withPage, ["page=1", "page=2"]],
+  ] as const)("the end that the website names closes a list by %s without an empty page", async (_, paging, request, [one, two]) => {
+    const ending = numbered(paging, request, evidence === undefined ? {} : { evidence });
+    expect(await readBy(ending, paged([[one, ["c-1"]], [two, ["c-2"], true]]))).toEqual([{ ids: ["c-1"], more: true }, { ids: ["c-2"], more: false }]);
+  });
+
+  test("a body takes the number of the page as a number", async () => {
+    const reading = numbered(byOffset, { body: { kind: "json", value: { from: "{start}", size: "{count}" } } }, { method: "POST" });
+    const [page] = paged([["", ["c-1"]]]).exchanges;
+    if (page === undefined || !("request" in page)) throw new Error("The case holds a request.");
+    const exchanges = [{ ...page, request: { method: "POST" as const, url: "http://127.0.0.1:8787/api/conversations", body: { kind: "json" as const, value: { from: 0, size: 4 } } } }];
+    expect(await readBy(reading, { ...paged([]), exchanges })).toEqual([{ ids: ["c-1"], more: true }]);
+  });
+
+  test.each(["-1", "1.5", "two", "9999999999999999"])("a continuation with the number %s is InputInvalid before any request", async (cursor) => {
+    const tools = Result.getOrThrow(compileRecipe(numbered(byPage(1), withPage), context));
+    const continuation = Result.getOrThrow(pageCodec.issue("listConversations", cursorPaging, context, {}, { next: cursor, request: { url: "http://127.0.0.1:8787/api/conversations" } }));
+    expect(await replayed(paged([["page=1", []]]), { continuation: continuation ?? "" }, tools)).toEqual({ outcome: { error: "InputInvalid" }, sent: 0, claims: [] });
   });
 });
 

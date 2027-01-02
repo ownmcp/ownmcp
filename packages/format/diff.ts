@@ -339,10 +339,6 @@ const callerObservations = (tool: string, released: CompiledRecipe, candidate: C
       const { passed, failures } = Effect.runSync(runCase(candidate, replayCase));
       if (passed) return [];
       const at = toolPath(tool);
-      const unsupported = failures.find((failure) => failure.kind === "unsupported");
-      if (unsupported?.kind === "unsupported") {
-        return [{ _tag: "Change", change: { level: "major", direction: "caller", path: at, reason: `the candidate cannot replay the released case ${replayCase.id}: ${unsupported.reason}; the comparison is inconclusive`, witness: replayCase.id, inconclusive: true } }];
-      }
       const unrecorded = failures.find(({ kind }) => kind === "mismatch" || kind === "extraAttempt");
       if (unrecorded !== undefined) return [{ _tag: "Note", note: { path: at, case: replayCase.id, reason: `the candidate sends a request the released case ${replayCase.id} has no recording for (${unrecorded.kind}), so its behaviour is not established` } }];
       const outcome = failures.find((failure) => failure.kind === "outcome");

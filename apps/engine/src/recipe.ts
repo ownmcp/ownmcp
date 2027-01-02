@@ -23,8 +23,6 @@ const failureLine = (failure: CaseFailure) => {
       return `exchange ${failure.occurrence} was never requested: expected ${failure.expected}`;
     case "outcome":
       return `expected ${failure.expected}, observed ${failure.observed}`;
-    case "unsupported":
-      return failure.reason;
   }
 };
 

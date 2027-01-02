@@ -259,6 +259,7 @@ export const Operation: Schema.Struct<{
         readonly offset: Schema.String;
         readonly count: Schema.String;
         readonly size: Schema.Int;
+        readonly advance: Schema.Literals<readonly ["rows", "size"]>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"pageNumber">;
         readonly page: Schema.String;
@@ -350,6 +351,7 @@ export const Paging: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
     readonly offset: Schema.String;
     readonly count: Schema.String;
     readonly size: Schema.Int;
+    readonly advance: Schema.Literals<readonly ["rows", "size"]>;
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"pageNumber">;
     readonly page: Schema.String;
@@ -468,6 +470,7 @@ export const RecipeDocument: Schema.Struct<{
             readonly offset: Schema.String;
             readonly count: Schema.String;
             readonly size: Schema.Int;
+            readonly advance: Schema.Literals<readonly ["rows", "size"]>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"pageNumber">;
             readonly page: Schema.String;

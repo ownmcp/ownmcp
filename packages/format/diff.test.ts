@@ -394,13 +394,9 @@ describe("diffRecipes", () => {
     expect({ first: first.level, refuted: first.refuted, bundled: first.paths.length > 0, same: second }).toEqual({ first: "minor", refuted: 0, bundled: true, same: first });
   });
 
-  test("requires an inconclusive major when the candidate cannot replay a released case", () => {
+  test("requires a major when a list turns its pages in another way, and names the released cases without a recording for it", () => {
     const paged = compare(unchanged, (document) => void (at(document, "operations", "listConversations").paging = { kind: "pageNumber", page: "cursor", first: 1 }));
-    expect({ level: paged.level, callers: paged.changes.filter(({ direction }) => direction === "caller").map(({ witness, inconclusive }) => ({ witness, inconclusive })), notes: paged.notes }).toEqual({
-      level: "major",
-      callers: listCases.map((witness) => ({ witness, inconclusive: true })),
-      notes: [],
-    });
+    expect({ level: paged.level, callers: paged.changes.filter(({ direction }) => direction === "caller").map(({ witness }) => witness), notes: paged.notes.map((note) => note.case) }).toEqual({ level: "major", callers: ["second-page"], notes: ["two-details", ...listCases.filter((name) => name !== "second-page" && name !== "end-only")] });
   });
 
   test("requires a major when a retained paging tool switches its continuation identity", () => {

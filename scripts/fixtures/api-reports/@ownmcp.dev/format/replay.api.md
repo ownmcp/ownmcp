@@ -38,9 +38,6 @@ export type CaseFailure = {
     readonly kind: "outcome";
     readonly expected: string;
     readonly observed: string;
-} | {
-    readonly kind: "unsupported";
-    readonly reason: string;
 };
 
 // @public (undocumented)
@@ -71,11 +68,6 @@ export interface CaseVerdict {
 export const continuationOf: (operation: string, envelope: string) => string;
 
 // @public (undocumented)
-export type ContinuedPaging = Extract<Paging, {
-    readonly kind: "cursor" | "nextLink";
-}>;
-
-// @public (undocumented)
 export type Outcome = {
     readonly _tag: "result";
     readonly value: Json;
@@ -96,10 +88,14 @@ export interface PageBinding {
 
 // @public (undocumented)
 export const pageCodec: {
-    readonly select: (body: Body | undefined, fragment: string) => Result.Result<string | undefined, "UpstreamChanged">;
+    readonly value: (paging: Paging | undefined, name: string, position: PagePosition | undefined) => Json | undefined;
+    readonly next: (input: Pick<Operation, "paging" | "evidence">, position: PagePosition | undefined, input2: {
+        readonly body: Body | undefined;
+        readonly value: Json;
+    }) => Result.Result<string | undefined, "UpstreamChanged">;
     readonly append: (request: Pick<ConcreteRequest, "url">, position: PagePosition | undefined) => URL;
-    readonly read: (operation: string, continuation: string | undefined, paging: ContinuedPaging, binding: PageBinding, input: Json) => Result.Result<PagePosition | undefined, "InputInvalid" | "CursorExpired">;
-    readonly issue: (operation: string, paging: ContinuedPaging, binding: PageBinding, input: Json, called: {
+    readonly read: (operation: string, continuation: string | undefined, paging: Paging, binding: PageBinding, input: Json) => Result.Result<PagePosition | undefined, "InputInvalid" | "CursorExpired">;
+    readonly issue: (operation: string, paging: Paging, binding: PageBinding, input: Json, called: {
         readonly next: string | undefined;
         readonly request: Pick<ConcreteRequest, "url">;
     }) => Result.Result<string | undefined, "UpstreamChanged" | "OriginDenied">;

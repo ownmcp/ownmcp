@@ -86,7 +86,7 @@ const Request = Schema.Struct({
 
 export const Paging = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("cursor"), next: Schema.String, slot: Name }),
-  Schema.Struct({ kind: Schema.Literal("offsetCount"), offset: Name, count: Name, size: Positive }),
+  Schema.Struct({ kind: Schema.Literal("offsetCount"), offset: Name, count: Name, size: Positive, advance: Schema.Literals(["rows", "size"]).annotate({ description: "What the next offset grows by: the rows that came, or the size asked for, on a website that counts hidden rows too." }) }),
   Schema.Struct({ kind: Schema.Literal("pageNumber"), page: Name, first: Schema.Literals([0, 1]) }),
   Schema.Struct({ kind: Schema.Literal("nextLink"), next: Schema.String, values: Schema.NonEmptyArray(Schema.NonEmptyString) }),
 ]).pipe(Schema.toTaggedUnion("kind"));
@@ -699,6 +699,10 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     }
     for (const name of paged) if (!placed.has(name)) refuse(at("paging"), `the paging slot ${name} stands in no template`);
     if (operation.paging?.kind === "cursor" || operation.paging?.kind === "nextLink") selectorAt(at("paging", "next"), operation.paging.next);
+    if (operation.paging?.kind === "offsetCount" || operation.paging?.kind === "pageNumber") {
+      if (!(isObject(operation.output.schema) && operation.output.schema["type"] === "array")) refuse(at("paging"), "a list with numbered pages returns an array of rows, because an empty page ends it");
+      if (operation.evidence !== undefined && operation.evidence.epoch === undefined) refuse(at("evidence"), "read evidence of a list with numbered pages names its epoch, because a row that goes away between two pages moves the next rows up and one is skipped");
+    }
     if (operation.paging?.kind === "nextLink") {
       operation.paging.values.forEach((value, index, values) => {
         if (values.indexOf(value) !== index) refuse(at("paging", "values", index), `the paging value ${value} repeats an earlier name`);

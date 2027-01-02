@@ -712,6 +712,26 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["operations", "listMessages", "paging", "next"], "next"])).toEqual(["/operations/listMessages/paging/next"]);
   });
 
+  test.each([
+    { kind: "offsetCount", offset: "cursor", count: "limit", size: 10, advance: "rows" },
+    { kind: "pageNumber", page: "cursor", first: 1 },
+  ])("refuse the numbered pages $kind for a result without rows", (paging) => {
+    const at = ["operations", "listConversations"];
+    const counted = (projection: unknown, schema: unknown) =>
+      pointersOf(edited([[...at, "paging"], paging], [[...at, "evidence"], undefined], [[...at, "projection"], projection], [[...at, "output"], { schema }]));
+    expect(counted({ items: "#/items" }, { type: "object", properties: { items: { type: "array", items: { type: "object" } } } })).toContain("/operations/listConversations/paging");
+    expect(counted("#/items", { type: "array", items: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } })).toEqual([]);
+  });
+
+  test.each([
+    { kind: "offsetCount", offset: "cursor", count: "limit", size: 10, advance: "rows" },
+    { kind: "pageNumber", page: "cursor", first: 1 },
+  ])("refuse read evidence without an epoch for the numbered pages $kind", (paging) => {
+    const at = ["operations", "listConversations"];
+    expect(pointersOf(edited([[...at, "paging"], paging]))).toEqual([]);
+    expect(pointersOf(edited([[...at, "paging"], paging], [[...at, "evidence", "epoch"], undefined]))).toEqual(["/operations/listConversations/evidence"]);
+  });
+
   test("translate a tool alias to an input field, and refuse an alias named like a call control or a field", () => {
     const alias = (name: string, field: string) => withMechanisms([["tools", "list_messages", "aliases"], { [name]: field }]);
     expect(alias("intentId", "conversation")).toEqual(["/tools/list_messages/aliases/intentId"]);

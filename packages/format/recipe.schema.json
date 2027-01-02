@@ -431,13 +431,22 @@
                           "type": "integer",
                           "minimum": 1,
                           "maximum": 9007199254740991
+                        },
+                        "advance": {
+                          "type": "string",
+                          "enum": [
+                            "rows",
+                            "size"
+                          ],
+                          "description": "What the next offset grows by: the rows that came, or the size asked for, on a website that counts hidden rows too."
                         }
                       },
                       "required": [
                         "kind",
                         "offset",
                         "count",
-                        "size"
+                        "size",
+                        "advance"
                       ],
                       "additionalProperties": false
                     },

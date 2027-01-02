@@ -8,7 +8,7 @@ import { chosenTask, toolInputOf } from "@ownmcp.dev/format/input";
 import { canonicalJson } from "@ownmcp.dev/format/json";
 import type { AuthorSchema } from "@ownmcp.dev/format/profile";
 import { answerDigest, pageDigest } from "@ownmcp.dev/format/registry";
-import { pageCodec } from "@ownmcp.dev/format/replay";
+import { pageCodec, type PagePosition } from "@ownmcp.dev/format/replay";
 import { buildRequest, sameJson } from "@ownmcp.dev/format/request";
 import { type Body, bodyOf, compileSelector, evaluate, readBody, select } from "@ownmcp.dev/format/selector";
 import type { Json } from "@ownmcp.dev/format/source";
@@ -157,7 +157,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     operation: CompiledOperation,
     input: JsonObject,
     roles: ReadonlyMap<RoleName, Json>,
-    cursor?: string,
+    position?: PagePosition,
     subject: string | undefined = context.subject,
     unique: Unique = {},
   ): Result.Result<SessionRequest, "InputInvalid" | "OriginDenied"> => {
@@ -174,7 +174,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     }
     const valueOf = (name: string): Json | undefined => {
       const slot = own(slots, name);
-      if (slot === undefined) return declaration.paging?.kind === "cursor" && declaration.paging.slot === name ? cursor : undefined;
+      if (slot === undefined) return pageCodec.value(declaration.paging, name, position);
       switch (slot.from) {
         case "input":
           return slotValueOf(slot, input);
@@ -546,7 +546,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         const operation = operationOf(task.list);
         const { paging } = operation.declaration;
         const positionOf = (raw: Json) => {
-          if (paging?.kind !== "cursor" && paging?.kind !== "nextLink") return Result.fail(refusalOf("InputInvalid"));
+          if (paging === undefined) return Result.fail(refusalOf("InputInvalid"));
           return Result.flatMap(withoutContinuation(raw), ({ continuation, rest }) =>
             Result.flatMap(Result.mapError(inputFor(rest), refusalOf), (input) =>
               Result.map(Result.mapError(pageCodec.read(operation.id, continuation, paging, context, input), unreadable), (position) => ({ input, paging, position, consumed: continuation })),
@@ -555,10 +555,11 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         };
         const pageAt = (raw: Json, subject = context.subject) =>
           Result.flatMap(positionOf(raw), ({ input, paging: declared, position, consumed }) =>
-            Result.map(Result.mapError(requestOf(operation, input, none, position?.cursor, subject), refusalOf), (built) => ({
+            Result.map(Result.mapError(requestOf(operation, input, none, position, subject), refusalOf), (built) => ({
               input,
               consumed,
               paging: declared,
+              position,
               request: position?.values === undefined ? built : { ...built, url: pageCodec.append(built, position).href },
             })),
           );
@@ -568,9 +569,9 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           request: (raw) => sure(pageAt(raw), "the current page").request,
           decode: (reply, raw) =>
             Effect.flatMap(decodeRead(operation)(reply), (items): Effect.Effect<Paged, UpstreamChanged | OriginDenied> => {
-              const { input, consumed, paging: declared, request } = sure(pageAt(raw), "the current page");
+              const { input, consumed, paging: declared, position, request } = sure(pageAt(raw), "the current page");
               const body = readBody(reply.body);
-              const next = pageCodec.select(body, declared.next);
+              const next = pageCodec.next(operation.declaration, position, { body, value: items });
               if (Result.isFailure(next)) return Effect.fail(unchanged(operation));
               const issued = pageCodec.issue(operation.id, declared, context, input, { request, next: next.success });
               if (Result.isFailure(issued)) return Effect.fail(issued.failure === "OriginDenied" ? new OriginDenied({ operation: operation.id }) : unchanged(operation));
