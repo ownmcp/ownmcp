@@ -9,10 +9,11 @@ import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Schedule, Schema } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";
-import { claudeOn, configuratorIn, definition, destinationIn, installationOf, installExtension, installVendor, type Options, prepareDirectory, readOnlySettingsIn, reconcileIn, type Root, rootIn, undoIn, vendorCalls } from "../test/configurator-fixture.ts";
+import { claudeOn, configuratorIn, definition, destinationIn, installationOf, installExtension, installVendor, type Options, prepareDirectory, readOnlySettingsIn, type Root, rootIn, undoIn, vendorCalls } from "../test/configurator-fixture.ts";
 import { noEdit } from "../test/grants.ts";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
+import { driveAt } from "../test/silent-drive.ts";
 import { windowsPlacesHere } from "../test/windows-places.ts";
 import { layerActionsFor } from "./actions.ts";
 import { bundleIn } from "./clients/bundle.ts";
@@ -264,6 +265,19 @@ describe("client connect", () => {
       expect(seen).toEqual({ otherEntries: [{ client: "claude-code", entry: "changed" }], kept: text });
     });
 
+    test("still names the assistant of a profile of its own after the disconnect", async () => {
+      const { where } = shared("shared-named", ["codex-cli"]);
+      const named = await onDevice(where, (client) =>
+        Effect.gen(function* () {
+          yield* onWork(client, ["codex-cli"]);
+          yield* client["client undo"]({ client: "codex-cli" });
+          const { profiles } = yield* client["client list"]({});
+          return profiles.flatMap(({ id, disconnected, programs }) => (id === "work" ? [{ disconnected, programs }] : []));
+        }),
+      );
+      expect(named).toEqual([{ disconnected: true, programs: ["codex-cli"] }]);
+    });
+
     test.each([
       ["no longer has an entry", "", []],
       ["still has its entry", "startup_timeout_sec = 30\n", ["codex-cli"]],
@@ -279,7 +293,7 @@ describe("client connect", () => {
           return { again: Result.isFailure(again) ? again.failure : again.success.state, programs: profiles.find(({ id }) => id === "work")?.programs };
         }),
       );
-      expect(seen).toEqual(returning.length === 0 ? { again: "applied", programs: ["claude-code"] } : { again: expect.objectContaining({ profile: { id: "work", returning, unread: [] } }), programs: ["codex-cli"] });
+      expect(seen).toEqual(returning.length === 0 ? { again: "applied", programs: ["claude-code"] } : { again: expect.objectContaining({ profile: { id: "work", returning, unread: [] } }), programs: ["claude-code", "codex-cli"] });
     });
 
     test("ends the access of an assistant that got it back with its old entry, also when nobody can read its settings", async () => {
@@ -424,7 +438,75 @@ describe("client connect", () => {
       }
     });
 
-    test("names the entry at the new place after a disconnect that a crash stopped at the old one", async () => {
+    test("closes the access of the chosen assistant alone while its folder does not answer, and leaves the entry of another profile there", async () => {
+      const where = rootIn("undo-silent");
+      const [codex, claude] = ["codex-cli", "claude-code"] as const;
+      for (const id of [codex, claude]) prepareDirectory(where, definition(id));
+      installVendor(where, codex);
+      const file = destinationIn(where, definition(codex));
+      const drive = driveAt(path.dirname(file));
+      const closed = (client: Client) => Effect.map(client["client list"]({ profilesOnly: true }), ({ profiles }) => profiles.filter(({ disconnected }) => disconnected === true).map(({ id }) => id));
+      const seen = await onDevice(
+        where,
+        (client) =>
+          Effect.gen(function* () {
+            for (const id of [codex, claude]) yield* client["client connect"]({ client: id });
+            fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(`"${codex}"`, `"${claude}"`));
+            yield* drive.stop;
+            const undo = yield* client["client undo"]({ client: codex });
+            const during = yield* closed(client);
+            yield* drive.answer;
+            const { registration } = yield* client["client setup"]({}).pipe(
+              Effect.flatMap(({ clients }) => Effect.fromNullishOr(clients.find((one) => one.client === codex))),
+              Effect.repeat({ until: ({ registration: { state } }) => state !== "not_answering", schedule: Schedule.spaced("10 millis") }),
+            );
+            return { undo, during, then: yield* closed(client), registration };
+          }),
+        undefined,
+        { reach: drive.reach() },
+      );
+      expect(seen).toEqual({ undo: { state: "entry_left", reason: "unreadable" }, during: [codex], then: [codex], registration: { state: "valid", profile: claude } });
+    });
+
+    test.each([
+      ["for the first time", { before: false, access: [], state: "changed" }],
+      ["again after a disconnect", { before: true, access: ["closed"], state: "valid" }],
+    ] as const)("a connect %s that a silent folder stops opens no access, and the next one connects the assistant", async (_, { before, access, state }) => {
+      const where = rootIn("connect-silent");
+      const codex = "codex-cli";
+      prepareDirectory(where, definition(codex));
+      const drive = driveAt(path.dirname(destinationIn(where, definition(codex))));
+      let stops = false;
+      const shown = (client: Client) =>
+        Effect.gen(function* () {
+          const { profiles } = yield* client["client list"]({ profilesOnly: true });
+          const { clients } = yield* client["client setup"]({});
+          return { access: profiles.flatMap(({ id, disconnected }) => (id === codex ? [disconnected === true ? "closed" : "open"] : [])), state: clients.find((one) => one.client === codex)?.registration.state };
+        });
+      const seen = await onDevice(
+        where,
+        (client) =>
+          Effect.gen(function* () {
+            if (before) {
+              yield* client["client connect"]({ client: codex });
+              yield* client["client undo"]({ client: codex });
+            }
+            stops = true;
+            const { _tag } = yield* Effect.flip(client["client connect"]({ client: codex }));
+            stops = false;
+            const during = yield* shown(client);
+            yield* drive.answer;
+            const after = yield* shown(client).pipe(Effect.repeat({ until: ({ state }) => state !== "not_answering", schedule: Schedule.spaced("10 millis") }));
+            const again = yield* client["client connect"]({ client: codex });
+            return { _tag, during, after, again: again.state, then: yield* shown(client) };
+          }),
+        undefined,
+        { reach: drive.reach(), reached: (point) => (stops && point === "connect:linked" ? drive.stop : Effect.void) },
+      );
+      expect(seen).toEqual({ _tag: "ConfigUnreadable", during: { access: [...access], state: "not_answering" }, after: { access: [...access], state }, again: "already_registered", then: { access: ["open"], state: "valid" } });
+    });
+
+    test("ends at the old place after a crash, and names the entry at the new one", async () => {
       const { where, fileOf } = shared("shared-crash", ["claude-code"]);
       await onDevice(where, (client) => onWork(client, ["claude-code"]));
       const later = movedTo(where, "CLAUDE_CONFIG_DIR");
@@ -432,9 +514,8 @@ describe("client connect", () => {
       fs.copyFileSync(fileOf("claude-code"), file);
       const crash = (point: Point) => (point === "undo:intent" ? Effect.die(new Error("crash")) : Effect.void);
       await expect(undoIn(later, "claude-code", { reached: crash })).rejects.toThrow("crash");
-      await reconcileIn(later);
-      const answer = await onDevice(later, (client) => client["client undo"]({ client: "claude-code" }));
-      expect(answer).toEqual(expect.objectContaining({ state: "unresolved", destination: fileOf("claude-code"), step: { kind: "remove", key: "mcpServers.ownmcp", after: expect.any(String) }, alsoThere: [expect.objectContaining({ destination: file })] }));
+      const answer = await Effect.runPromise(Effect.scoped(Effect.flatMap(configuratorIn(later), ({ reconcile, undo }) => Effect.andThen(reconcile, undo({ client: definition("claude-code") })))));
+      expect({ answer, old: textIn(fileOf("claude-code")) }).toEqual({ answer: expect.objectContaining({ state: "client_managed", destination: file }), old: null });
     });
 
     test("names our entry at the new place beside a changed one at the old place", async () => {

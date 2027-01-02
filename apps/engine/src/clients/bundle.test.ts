@@ -201,15 +201,14 @@ describe("the extension of OwnMCP in the Claude app", () => {
   });
 
   test.each([
-    ["changed", JSON.stringify({ server: { mcp_config: { command: "other" } } })],
-    ["unreadable", "{"],
-  ])("that is %s is in the first answer after a disconnect that a crash stopped", async (alsoLeft, manifest) => {
+    ["changed", "ClientRegistrationChanged", JSON.stringify({ server: { mcp_config: { command: "other" } } })],
+    ["unreadable", "ConfigUnreadable", "{"],
+  ])("that is %s is in the first answer after a disconnect that a crash stopped", async (_, error, manifest) => {
     const where = rootIn("crash-beside");
     install(where, manifest);
     const crash = (point: Point) => (point === "undo:intent" ? Effect.die(new Error("crash")) : Effect.void);
     await expect(undoIn(where, "claude-desktop", { ...options, reached: crash })).rejects.toThrow("crash");
-    await reconcileIn(where, options);
-    expect(await undo(where)).toEqual({ ok: expect.objectContaining({ state: "unresolved", observed: "absent", alsoLeft }) });
+    expect(outcomeOf(await using(where, (configurator) => Effect.andThen(configurator.reconcile, configurator.undo({ client: claude })), options))).toEqual({ error: expect.objectContaining({ _tag: error }) });
   });
 });
 
