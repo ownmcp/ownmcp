@@ -41,7 +41,7 @@ const floor = 8;
 
 const longest = 4096;
 
-const own = /^\[(?:(?:redacted|value):[a-z]+(?::[a-z]+)?(?::\d+)*|typed|protected)\]$/u;
+const own = /^\[(?:(?:redacted|value):[a-z]+(?::[a-z]+)?(?::\d+)*|typed(?::\d+)?|protected)\]$/u;
 
 const readOf = (written: string) => {
   const read = decodings(written) ?? [];
@@ -55,6 +55,8 @@ export const markerOf = (marks: Marks, isNamed: (value: string) => boolean): Mar
   const value = /^".*"$/su.test(read) ? read.slice(1, -1) : read;
   return value.length < floor || (rule === "known" && !isNamed(value)) ? `[redacted:${rule}]` : `[redacted:${rule}:${marks.of(value)}]`;
 };
+
+export const valueMark = (marks: Marks, value: string) => (value.length < floor ? "[value:short]" : `[value:${marks.of(value)}]`);
 
 const nameFloor = 16;
 
