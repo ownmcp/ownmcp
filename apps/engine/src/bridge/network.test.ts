@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { NotConnected, RequestRefused } from "@ownmcp.dev/bridge-sdk";
 import type { DeclaredRequest } from "@ownmcp.dev/bridge-sdk/capabilities";
-import { networkOf, type Reach } from "./network.ts";
+import { networkOf } from "./network.ts";
+import type { Reach } from "./reach.ts";
 
 const home = "https://chat.invented.example";
 const requests: readonly DeclaredRequest[] = [...(["GET", "POST", "PUT"] as const).map((method) => ({ purpose: "test", method, destination: home })), { purpose: "test", method: "GET", destination: "wss://chat.invented.example" }];
