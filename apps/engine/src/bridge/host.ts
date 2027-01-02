@@ -9,6 +9,7 @@ import { type Cooldown, type ExecutorFailure, type ExecutorLease, type Host, Ori
 import { Admitted } from "@ownmcp.dev/core/journal";
 import { Cause, Clock, Context, Effect, Option, Schema, type Scope } from "effect";
 import { deniedBeforeCall, type Health, readFailureOf, writtenOf } from "./outcomes.ts";
+import { type Reconciled, reconciled } from "./reconcile.ts";
 
 export type BridgeConnections = {
   readonly connection: (account: string) => Effect.Effect<Connection, SessionUnavailable, Scope.Scope>;
@@ -20,7 +21,7 @@ export const noConnections: BridgeConnections = { connection: (account) => Effec
 
 export const BridgeConnections = Context.Reference<BridgeConnections>("ownmcp/engine/BridgeConnections", { defaultValue: () => noConnections });
 
-const chatEffects = { history: "read", fetchMessage: "read", getThread: "read", post: "write", edit: "write", delete: "write" } as const satisfies Partial<Record<ChatOperation, "read" | "write">>;
+const chatEffects = { history: "read", fetchMessage: "read", getThread: "read", findPost: "read", post: "write", edit: "write", delete: "write" } as const satisfies Partial<Record<ChatOperation, "read" | "write">>;
 
 type ToolOperation = keyof typeof chatEffects;
 
@@ -43,6 +44,7 @@ const Inputs = {
   history: Schema.Struct({ ...inThread, direction: Direction, from: Schema.optionalKey(Schema.Union([Position, KnownMessage])), limit: Schema.Int.check(Schema.isGreaterThan(0)) }),
   fetchMessage: Schema.Struct({ ...inThread, messageId: MessageId }),
   getThread: Schema.Struct(inThread),
+  findPost: Schema.Struct({ request: WriteRequestId }),
   post: Schema.Struct({ ...inThread, content: Content }),
   edit: Schema.Struct({ ...inThread, messageId: MessageId, content: Content }),
   delete: Schema.Struct({ ...inThread, messageId: MessageId, authorId: Schema.NullOr(PersonId), isSelf: Schema.NullOr(Schema.Boolean), scope: Schema.Literals(["self", "everyone"]) }),
@@ -64,9 +66,20 @@ const isJson = Schema.is(Schema.Json);
 
 const isHistory = Schema.is(HistoryAnswer);
 
+const foundIn = (answer: Reconciled): Effect.Effect<Schema.Json, unknown> => {
+  switch (answer._tag) {
+    case "Found":
+      return Effect.succeed(answer.value);
+    case "NotFound":
+      return Effect.succeed(null);
+    case "Failed":
+      return Effect.fail(answer.error);
+  }
+};
+
 type AddressOf = (thread: ThreadId) => ThreadAddress;
 
-type Reading = (connection: Connection, addressOf: AddressOf) => Effect.Effect<unknown, unknown> | undefined;
+type Reading = (connection: Connection, addressOf: AddressOf, account: string) => Effect.Effect<unknown, unknown> | undefined;
 
 type Writing = (connection: Connection, addressOf: AddressOf, id: WriteRequestId) => Effect.Effect<WriteOutcome> | undefined;
 
@@ -87,6 +100,8 @@ const readingOf = (operation: string, input: Schema.Json): Option.Option<Reading
       return Option.map(decoded(Inputs.fetchMessage, input), ({ thread, messageId }) => (connection, addressOf) => connection.fetchMessage?.(addressOf(thread), messageId).pipe(Effect.flatMap(jsonOf(Message))));
     case "getThread":
       return Option.map(decoded(Inputs.getThread, input), ({ thread }) => (connection, addressOf) => connection.getThread?.(addressOf(thread)).pipe(Effect.flatMap(jsonOf(ThreadInfo))));
+    case "findPost":
+      return Option.map(decoded(Inputs.findPost, input), ({ request }) => (connection, _, account) => connection.findPost?.(request).pipe(Effect.result, Effect.flatMap((answer) => foundIn(reconciled({ request, account }, answer)))));
     default:
       return Option.some((connection) => {
         const own = ownIn(connection, operation);
@@ -122,7 +137,7 @@ export const bridgeHost = ({ capabilities }: Pick<Bridge, "capabilities">, healt
         const reading = callable(operation, "read", readingOf(operation, input));
         if (Option.isNone(reading)) return yield* new ProofFailed({ failure: deniedBeforeCall(operation) });
         yield* unpaused;
-        return yield* Effect.suspend(() => reading.value(connection, addressIn(account)) ?? Effect.succeed(undefined)).pipe(
+        return yield* Effect.suspend(() => reading.value(connection, addressIn(account), account) ?? Effect.succeed(undefined)).pipe(
           Effect.filterOrFail(isJson, () => "unreadable"),
           Effect.catchCause((cause) => Effect.flatMap(Clock.currentTimeMillis, (now): Effect.Effect<never, ExecutorFailure> => Effect.fail(readFailureOf(errorIn(cause), { operation, account, now })))),
         );
