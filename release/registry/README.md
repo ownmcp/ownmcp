@@ -57,7 +57,7 @@ A release rebuilds `served` from the metadata and target files verified by the n
 
 | Path | Contents |
 | --- | --- |
-| `main`: `registry.json` | `recipes` entries (`id`, `version`, `source.repository`, `source.commit`, `sameId` items with `digest` and `read`, optional `accountsWait`) `withdrawn` entries (`id`, `from`, `through`, `reason`), and optional `retired` entries (`id`, `reason`). |
+| `main`: `registry.json` | `recipes` entries (`id`, `version`, `source.repository`, `source.commit`, `sameId` items with `digest` and `read`, optional `accountsWait`), `withdrawn` entries (`id`, `from`, `through`, `reason`), and optional `retired` entries (`id`, `reason`). |
 | `main`: `recipes/<id>/` | `recipe.json`, `icon.svg`, and optional `cases.json` and `README.md`. |
 | `main`: `recipes/LICENSE` | The reviewed text of `Elastic-2.0`, the licence of every recipe. |
 | `main`: `NOTICE.md` | One table row for each logo: `` `recipes/<id>/icon.svg` `` in the first column, its licence in the last. |
