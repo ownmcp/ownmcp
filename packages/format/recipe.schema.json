@@ -2226,7 +2226,7 @@
                   "items": {
                     "type": "string"
                   },
-                  "description": "The paths of the requests to the page's own origin that bring what is pressed, * for one whole segment. A redirected request counts by its first address. Only these hold the press and its proof, besides scripts until loaded. Without them, all fetches of the page's own origin count."
+                  "description": "The paths of the requests to the page's own origin that bring what is pressed, * for one whole segment. A redirected request counts by its first address. Only these hold the press and its proof, besides scripts until loaded. A change that still runs holds the proof too. Without them, all fetches of the page's own origin count."
                 },
                 "repeatable": {
                   "type": "boolean",

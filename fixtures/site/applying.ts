@@ -2,7 +2,7 @@ import { Effect, Option, Schema } from "effect";
 import { HttpServerResponse } from "effect/http";
 import { formScript, trackerScript } from "./applying-page.ts";
 import { entries } from "./entries.ts";
-import { escaped } from "./reading.ts";
+import { escaped, streaming } from "./reading.ts";
 import type { OriginName, State } from "./state.ts";
 
 interface Question {
@@ -72,9 +72,9 @@ const notFound = json({ error: "not-found" }, 404);
 
 const inScript = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
 
-const shown = (lang: string, title: string, text: string) =>
+const shown = (lang: string, title: string, text: string, query: URLSearchParams) =>
   HttpServerResponse.html(
-    `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${escaped(title)}</title><style>.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }</style></head><body>${text}</body></html>`,
+    `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${escaped(title)}</title><style>.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }</style></head><body>${text}${query.has("streams") ? `${streaming("text")}<script>fetch("/reading/beat?holds=answer");</script>` : ""}</body></html>`,
   ).pipe(HttpServerResponse.setHeaders(uncached));
 
 const languageIn = (query: URLSearchParams) => {
@@ -131,6 +131,7 @@ const jobPage = (job: string, query: URLSearchParams, isApplied: boolean, second
     entry.name,
     `<div id="root"><main><h1>${escaped(entry.name)}</h1><p>${escaped(entry.headline)}</p><div id="state">${isApplied ? `<span>${words.sent}</span>` : opener(form, job, words.open, secondOrigin)}</div></main></div><div id="outlet"></div>
 <script type="application/json" id="applying">${inScript(given)}</script>${formScript}`,
+    query,
   );
 };
 
@@ -142,7 +143,7 @@ const trackerPage = (query: URLSearchParams, jobs: readonly string[]) => {
   };
   const title = (job: string) => jobAt(query.has("twins") ? "4100000001" : job)?.name ?? "";
   const rows = jobs.map((job) => `<li data-job="${job}"><h3><a href="/applying/jobs/${job}/">${escaped(title(job))}</a></h3><p>${escaped(jobAt(job)?.headline ?? "")}</p>${menus(job)}</li>`);
-  return shown(lang, "Job tracker", `<main><h1>Job tracker</h1><ul>${rows.join("")}</ul></main><script type="application/json" id="tracker">${inScript({ words: { archived: words.archive, removed: words.remove }, second: query.get("second-entry"), onMove: query.get("on-move"), onMenu: query.get("on-menu"), isQuiet: query.has("quiet") })}</script>${trackerScript}`);
+  return shown(lang, "Job tracker", `<main><h1>Job tracker</h1><ul>${rows.join("")}</ul></main><script type="application/json" id="tracker">${inScript({ words: { archived: words.archive, removed: words.remove }, second: query.get("second-entry"), onMove: query.get("on-move"), onMenu: query.get("on-menu"), isQuiet: query.has("quiet") })}</script>${trackerScript}`, query);
 };
 
 export interface Visit {

@@ -1,27 +1,15 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { FixtureSite } from "@ownmcp.dev/fixture-site";
 import type { Press } from "@ownmcp.dev/format/change";
-import { Data, Duration, Effect, Exit, Fiber, Option, Schedule, Schema, Scope } from "effect";
+import { Data, Duration, Effect, Exit, Fiber, Option, Schema } from "effect";
 import { attach } from "../cdp.ts";
 import { type HandOver, type Pressed, pagePresser, type PressVisit } from "../page/press.ts";
 import type { Generation } from "../supervisor.ts";
 import { account, data, printSamplesAtTheEnd, run, started } from "./chrome.ts";
+import { blank, browser, prepared, readsInOneChrome } from "./page-support.ts";
 
 printSamplesAtTheEnd();
-
-const Created = Schema.Struct({ targetId: Schema.String });
-
-const place: { readonly background: true; readonly hidden?: true; readonly newWindow?: true } = process.platform === "darwin" ? { background: true, hidden: true } : { background: true, newWindow: true };
-
-const blank = (browser: Generation) =>
-  browser.call("Target.createTarget", { url: "about:blank", ...place }).pipe(
-    Effect.retry({ while: ({ _tag }) => _tag === "Refused", schedule: Schedule.spaced(Duration.millis(25)), times: 200 }),
-    Effect.flatMap((created) => Effect.orDie(Schema.decodeUnknownEffect(Created)(created))),
-    Effect.map(({ targetId }) => targetId),
-  );
-
-const prepared = (browser: Generation) => (sessionId: string) =>
-  Effect.andThen(browser.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId), place.hidden === undefined ? Effect.void : browser.call("Emulation.setVisibleSize", { width: 1280, height: 720 }, sessionId));
+readsInOneChrome();
 
 const presserAt = (browser: Generation, origin: string) => pagePresser(browser, { account, origin, create: blank(browser), prepare: prepared(browser) });
 
@@ -69,16 +57,6 @@ const planner = "4100000001";
 const welder = "4100000002";
 
 const rowOf = (job: string) => ({ select: "main li", path: `/applying/jobs/${job}/` });
-
-const scope = Scope.makeUnsafe();
-let browser: Generation;
-
-beforeAll(async () => {
-  browser = await run(Scope.provide(Effect.flatMap(data, (directory) => started(directory)), scope));
-  await Effect.runPromise(blank(browser));
-}, 90_000);
-
-afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)), 60_000);
 
 type Case = {
   readonly job?: string;
@@ -163,6 +141,12 @@ describe("a tracked job that is archived", () => {
   ] as const)("is left alone without a press if it %s", async (_, label, query, options) => {
     expect(await archived(query, options)).toEqual({ label, presses: [], handed: 0, ...nothingSent });
   }, 60_000);
+
+  test("is archived at once if it needs no reply that stays open", async () => {
+    const begun = Date.now();
+    const seen = await archived("streams", { visit: { press: { ...archives, needed: ["/applying/jobs/*/archived"] } } });
+    expect([seen.label, seen.archived, Date.now() - begun < 15_000]).toEqual(["done", [planner], true]);
+  }, 120_000);
 
   test.each([
     ["gets another title once its menu is open", "on-menu=title"],
@@ -355,9 +339,9 @@ describe("a page with a row", () => {
     expect(await served({})).toEqual(["unread", []]);
   }, 60_000);
 
-  test("is looked at again only after the change has reached another site", async () => {
+  test.each([["", archives], [", which its format does not name", { ...archives, needed: ["/menu"] }]] as const)("is looked at again only after the change has reached another site%s", async (_, press) => {
     const slow = `fetch("http://localhost:" + location.port + "/slow", { method: "POST", mode: "no-cors" })`;
-    expect(await served({ "/": tracker().replace(`fetch("/archived", { method: "POST" })`, slow) })).toEqual(["done", ["/menu", "/slow", "/kept"]]);
+    expect(await served({ "/": tracker().replace(`fetch("/archived", { method: "POST" })`, slow) }, { press })).toEqual(["done", ["/menu", "/slow", "/kept"]]);
   }, 60_000);
 
   test("hears nothing of a press that is stopped, not even where it listens first", async () => {

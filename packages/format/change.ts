@@ -71,7 +71,7 @@ export const Press = Schema.Struct({
     description: "The language of the texts that are pressed, such as en. It takes a page in en and in each kind of it, such as en-US. On a page in another language the call ends before the first press.",
   }),
   effect: Schema.Literals(["read", "write"]),
-  needed: Schema.optionalKey(Schema.NonEmptyArray(Schema.String).annotate({ description: "The paths of the requests to the page's own origin that bring what is pressed, * for one whole segment. A redirected request counts by its first address. Only these hold the press and its proof, besides scripts until loaded. Without them, all fetches of the page's own origin count." })),
+  needed: Schema.optionalKey(Schema.NonEmptyArray(Schema.String).annotate({ description: "The paths of the requests to the page's own origin that bring what is pressed, * for one whole segment. A redirected request counts by its first address. Only these hold the press and its proof, besides scripts until loaded. A change that still runs holds the proof too. Without them, all fetches of the page's own origin count." })),
   repeatable: Schema.optionalKey(Schema.Literal(true)),
   row: Schema.optionalKey(Row),
   compare: Schema.optionalKey(Schema.NonEmptyArray(Schema.Struct({ select: Css, input: Schema.String }))),
