@@ -12,7 +12,7 @@ const later = until(new Date(2099, 11, 24, 14, 5));
 describe("the sentence of a view after a failed call", () => {
   test("tells a person their next step", () => {
     const told: ReadonlyArray<readonly [ToolResultError, string]> = [
-      [{ _tag: "GrantDenied" }, 'OwnMCP refused this. Either this assistant is not allowed to do it, or the account is no longer on this device. Check the pages "Assistants" and "Accounts" in OwnMCP.'],
+      [{ _tag: "GrantDenied" }, 'OwnMCP refused this. Either this assistant is not allowed to do it, or the account is no longer on this device. Check the pages "Assistants" and "Integrations" in OwnMCP.'],
       [{ _tag: "SignedOut" }, "Your account is signed out in OwnMCP. Sign in again in OwnMCP, because a sign-in in your own browser does not help."],
       [{ _tag: "AccountPaused" }, "Your account is paused in OwnMCP. This works again after you resume it there."],
       [{ _tag: "AccountDisconnected", accounts: ["hidden"] }, "Your account is disconnected in OwnMCP. Connect it again there."],

@@ -30,7 +30,7 @@ test("a person removes an account: a message on its way arrives, then no assista
   expect(await send(ben)).toMatchObject(refusedAs("AccountDisconnected"));
   expect(await send(ada)).toMatchObject({ structuredContent: { id: "c-1-m3" } });
 
-  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Accounts" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Integrations" }).click();
   await expect(page.getByRole("listitem").filter({ hasText: "Ben" }).locator("[data-slot=badge]")).toHaveText("Disconnected");
 
   await page.goto("/settings/storage");
