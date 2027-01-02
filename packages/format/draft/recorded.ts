@@ -1,9 +1,11 @@
-export type HeldText = { readonly state: "complete" | "cut"; readonly text: string } | { readonly state: "absent" | "overLimit" | "unsupported" | "invalid" | "unavailable" | "incomplete" };
+export type HeldText = { readonly state: "complete" | "cut"; readonly text: string } | { readonly state: "absent" | "overLimit" | "unsupported" | "invalid" | "unavailable" | "incomplete" | "outline" };
 
 export interface RecordedHop {
   readonly method: string;
   readonly address: string;
   readonly status: number | null;
+  readonly at?: number;
+  readonly until?: number;
   readonly headers: Readonly<Record<string, string>>;
   readonly sent: HeldText;
   readonly received: HeldText;
@@ -13,16 +15,33 @@ export type RecordedAction = { readonly kind: "navigate"; readonly address: stri
 
 export interface RecordedCapture {
   readonly action: RecordedAction;
+  readonly at?: number;
   readonly requests: ReadonlyArray<RecordedHop>;
+}
+
+export type StateKind = "offline" | "asleep" | "loading" | "slow" | "failed" | "waiting" | "person" | "rateLimited" | "gone";
+
+export interface RecordedState {
+  readonly kind: StateKind;
+  readonly from: number;
+  readonly until?: number;
+  readonly reason?: string;
+}
+
+export interface PageLook {
+  readonly icon?: string;
+  readonly themeColor?: string;
 }
 
 export interface TaskRecording {
   readonly id: string;
-  readonly isDone: boolean;
+  readonly end: "done" | "failed" | "interrupted";
+  readonly look?: PageLook;
   readonly captures: ReadonlyArray<RecordedCapture>;
+  readonly states?: ReadonlyArray<RecordedState>;
 }
 
-const marked = /\[(?:(?:value|redacted):[a-z]+(?::[a-z]+)?(?::\d+)*|typed(?::\d+)?|protected|cookie:[^\]\s]+:(?:raw|unquote))\]/gu;
+const marked = /\[(?:(?:value|redacted):[a-z]+(?::[a-z]+)?(?::\d+)*|typed(?::\d+)?|protected|cookie:[^\]\s]+:(?:raw|unquote|decode))\]/gu;
 
 export const marksIn = (text: string): ReadonlyArray<string> => text.match(marked) ?? [];
 
@@ -30,13 +49,32 @@ export const isMasked = (text: string) => marksIn(text).length > 0;
 
 export const isComparable = (mark: string) => /:\d+\]$/u.test(mark) || mark.startsWith("[cookie:");
 
-export const isTyped = (text: string) => /^\[typed(?::\d+)?\]$/u.test(text);
+export const headerMark = "[redacted:header]";
 
-export type DerivedCookie = { readonly cookie: string; readonly transform: "raw" | "unquote" };
+export const missesText = ({ state }: HeldText) => state !== "complete" && state !== "absent";
+
+export interface Around {
+  readonly before: string;
+  readonly after: string;
+}
+
+const only = (text: string) => {
+  const marks = marksIn(text);
+  const [mark = ""] = marks;
+  return marks.length === 1 ? { mark, before: text.slice(0, text.indexOf(mark)), after: text.slice(text.indexOf(mark) + mark.length) } : undefined;
+};
+
+export const typedIn = (text: string): Around | undefined => {
+  const found = only(text);
+  return found === undefined || !/^\[typed(?::\d+)?\]$/u.test(found.mark) ? undefined : { before: found.before, after: found.after };
+};
+
+export type DerivedCookie = { readonly cookie: string; readonly transform: "raw" | "unquote" | "decode" } & Around;
 
 export const cookieIn = (text: string): DerivedCookie | undefined => {
-  const [, cookie, transform] = /^\[cookie:(.+):(raw|unquote)\]$/u.exec(text) ?? [];
-  return cookie === undefined || (transform !== "raw" && transform !== "unquote") ? undefined : { cookie, transform };
+  const found = only(text);
+  const [, cookie, transform] = /^\[cookie:(.+):(raw|unquote|decode)\]$/u.exec(found?.mark ?? "") ?? [];
+  return found === undefined || cookie === undefined || (transform !== "raw" && transform !== "unquote" && transform !== "decode") ? undefined : { cookie, transform, before: found.before, after: found.after };
 };
 
 export interface StandIns {

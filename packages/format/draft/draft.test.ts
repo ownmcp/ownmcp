@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Effect, Result } from "effect";
+import { checkLogo } from "../brand.ts";
 import type { RecipeDocument } from "../document.ts";
 import type { Json } from "../source.ts";
 import { draftOf, type OperationParts, type ToolParts } from "./draft.ts";
 import { outlineOf } from "./outline.ts";
 import type { RecordedHop, TaskRecording } from "./recorded.ts";
+import { probesIn, startedRecipe } from "./started.ts";
 import { ownAccountIn, testedDraft } from "./tested.ts";
+import { timelineOf, unevenIn } from "./timed.ts";
 
 const site = "http://127.0.0.1:8787";
 const recipe = JSON.parse(readFileSync(new URL("../../../fixtures/site/recipe/recipe.json", import.meta.url), "utf8")) as RecipeDocument;
@@ -20,7 +23,7 @@ const answered = (address: string, reply: Json, { status = 200, method = "GET", 
   received: { state: "complete", text: JSON.stringify(reply) },
 });
 
-const visited = (id: string, address: string, requests: ReadonlyArray<RecordedHop>, isDone = true): TaskRecording => ({ id, isDone, captures: [{ action: { kind: "navigate", address }, requests }] });
+const visited = (id: string, address: string, requests: ReadonlyArray<RecordedHop>, end: TaskRecording["end"] = "done"): TaskRecording => ({ id, end, captures: [{ action: { kind: "navigate", address }, requests }] });
 
 const messages = (conversation: string, first: number, count: number, isAnonymous: boolean): ReadonlyArray<Json> =>
   Array.from({ length: count }, (_, index) => first + index).map((number) => ({
@@ -39,7 +42,7 @@ const threadOf = (conversation: string, isAnonymous = false) => [
 
 const first = visited("first", `${site}/inbox/c-1`, threadOf("c-1"));
 const second = visited("second", `${site}/inbox/c-3`, threadOf("c-3", true));
-const signedOut = visited("signed-out", `${site}/inbox/c-1`, [answered(`${site}/api/conversations/c-1/messages`, { error: "signed-out" }, { status: 401 })], false);
+const signedOut = visited("signed-out", `${site}/inbox/c-1`, [answered(`${site}/api/conversations/c-1/messages`, { error: "signed-out" }, { status: 401 })], "failed");
 
 const { listMessages, ...otherOperations } = recipe.operations;
 const { list_messages: listTool, ...otherTools } = recipe.tools;
@@ -98,8 +101,20 @@ describe("the message list of the test site", () => {
     expect(tested.recordings.map(({ state }) => state)).toEqual(["passed", "failed"]);
   });
 
+  test("takes material from an interrupted recording and demands no case of it", async () => {
+    const cut = visited("cut", `${site}/inbox/c-3`, [{ ...answered(`${site}/api/conversations/c-3/messages`, null), status: null, received: { state: "incomplete" } }], "interrupted");
+    const empty = visited("empty", `${site}/inbox`, [], "interrupted");
+    const { draft, tested } = await testedWith([first, cut, empty], parts());
+    expect(draft.document.operations["listMessages"]?.path).toBe("/api/conversations/{conversation}/messages");
+    expect(tested.recordings.slice(1)).toEqual([
+      { recording: "cut", state: "interrupted", reasons: ["The recording lacks the full reply to listMessages."] },
+      { recording: "empty", state: "interrupted", reasons: [] },
+    ]);
+    expect(tested.cases.map(({ id }) => id)).toEqual(["first-1"]);
+  });
+
   test("names a status that the recipe leaves without an error", async () => {
-    const missing = visited("missing", `${site}/inbox/c-9`, [answered(`${site}/api/conversations/c-9/messages`, { error: "not-found" }, { status: 404 })], false);
+    const missing = visited("missing", `${site}/inbox/c-9`, [answered(`${site}/api/conversations/c-9/messages`, { error: "not-found" }, { status: 404 })], "failed");
     const { tested } = await testedWith([first, second, missing], parts());
     expect(tested.recordings.at(-1)).toEqual({ recording: "missing", state: "failed", reasons: ["The website answered with status 404, and the recipe names no error for it."] });
   });
@@ -171,6 +186,13 @@ describe("a request with a cookie header and nested values", () => {
     expect(tested.cases[0]).toMatchObject({ input: { person: "person-31" }, cookies: { session: '"standin1"' } });
   });
 
+  test("marks every request but a GET as changing, whatever the parts declare", () => {
+    const saved = visited("saved", `${origin}/home`, [answered(`${origin}/api/likes`, {}, { method: "POST", sent: { post: "post-9" } })]);
+    const given: ToolParts = { ...listing(), operations: { posts: { request: `POST ${origin}/api/likes`, set: { projection: "#", class: "read", route: "api", effect: "read" } } } };
+    expect(draftOf(people, outlineOf([saved]), given).changing).toEqual(["posts"]);
+    expect(draftOf(people, outlineOf(recordings), listing()).changing).toEqual([]);
+  });
+
   test("fails without the cookie header", async () => {
     const { draft } = await testedWith(recordings, listing(), people, "me-77");
     const request = draft.document.operations["posts"]?.request;
@@ -188,6 +210,25 @@ describe("a request with a cookie header and nested values", () => {
     ]);
   });
 
+  test("keeps the word before a cookie and names what a recipe has no form for", () => {
+    const sentWith = (sent: Readonly<Record<string, string>>) => {
+      const given: ToolParts = { ...listing(), operations: { posts: { request: `GET ${origin}/api/posts`, set: { projection: "#", class: "read", route: "api" } } } };
+      const { document, open } = draftOf(people, outlineOf([visited("one", `${origin}/home`, [answered(`${origin}/api/posts`, {}, { headers: sent })])]), given);
+      return { headers: document.operations["posts"]?.request?.headers, open };
+    };
+    expect(sentWith({ authorization: "Bearer [cookie:sid:raw]" })).toEqual({ headers: { authorization: "Bearer {authorization}" }, open: [] });
+    expect(sentWith({ "x-token": "[cookie:sid:decode]" }).open).toEqual(["xToken of posts is the cookie sid with its percent signs decoded. A recipe has no form for that."]);
+    expect(sentWith({ "x-device": "[redacted:header]" })).toEqual({ headers: undefined, open: ["The header x-device of posts is masked, so the test cannot tell whether the website needs it."] });
+  });
+
+  test("names a reply that the recording holds in part", async () => {
+    const [full, cut] = recordings;
+    if (full === undefined || cut === undefined) throw new Error("There are two recordings.");
+    const partly: TaskRecording = { ...cut, captures: cut.captures.map((capture) => ({ ...capture, requests: capture.requests.map((hop) => ({ ...hop, received: { state: "outline" } })) })) };
+    const { tested } = await testedWith([full, partly], listing(), people, "me-77");
+    expect(tested.recordings).toEqual([{ recording: "one", state: "passed", cases: ["one-1"] }, { recording: "two", state: "failed", reasons: ["The recording lacks the full reply to posts."] }]);
+  });
+
   test("drafts a value that is new in every form as a fresh id", () => {
     const ids = ["0f8fad5b-d9cb-469f-a165-70867728950e", "7c9e6679-7425-40de-944b-e07fc1f90ae7"];
     const saved = ids.map((id, index): TaskRecording =>
@@ -197,16 +238,34 @@ describe("a request with a cookie header and nested values", () => {
     expect(draftOf(people, outlineOf(saved), given).document.operations["save"]?.request).toEqual({ body: { kind: "form", fields: { kind: "post", request: "{request}" } }, slots: { request: { from: "unique", as: "uuid" } } });
   });
 
+  test("drafts typed text inside a longer value as an input", () => {
+    const searched = ["[typed:1]", "[typed:2]"].map((typed, index) => visited(`search-${index}`, `${origin}/home`, [answered(`${origin}/api/search?q=title:${typed}`, {})]));
+    const given: ToolParts = { ...listing(), operations: { search: { request: `GET ${origin}/api/search`, set: { projection: "#", class: "read", route: "api" } } } };
+    expect(draftOf(people, outlineOf(searched), given).document.operations["search"]?.request).toEqual({ query: [{ name: "q", value: "title:{q}" }], slots: { q: { from: "input", field: "q" } } });
+  });
+
   test("names a masked value that is equal in every recording", () => {
     const masked = (person: string, id: string) => visited(id, `${origin}/people/${person}`, [answered(`${origin}/api/posts?person=${person}&layout=[value:qwrtz:4]`, {})]);
     const given: ToolParts = { ...listing(), operations: { posts: { request: `GET ${origin}/api/posts`, set: { projection: "#", class: "read", route: "api" } } } };
     expect(draftOf(people, outlineOf([masked("person-31", "one"), masked("person-45", "two")]), given).open).toEqual(["layout of posts is masked and equal in every recording. Allow this field in the app and record once more."]);
   });
 
+  test.each([
+    ["an address", "sam@people.example", "user:sam@people.example", ""],
+    ["a number", "4711", 4711, ""],
+    ["a name of a field", "me-77", { "urn:me-77": true }, ".urn:me-77"],
+    ["a name with its account", "urn:li:person:me-77", "(urn:li:person:me-77,1)", ""],
+    ["an encoded id", "sam@people.example", "sam%40people.example", ""],
+    ["the second place", "me-77", "xme-77,me-77", ""],
+  ])("finds the own id that is %s", (_, subject, value, below) => {
+    const given: ToolParts = { ...listing(), operations: { posts: { request: `GET ${origin}/api/graphql`, set: { projection: "#", class: "read", route: "api", request: { body: { kind: "json", value: { author: value } } } } } } };
+    expect(ownAccountIn(draftOf(people, outlineOf(recordings), given), subject)).toEqual([`posts carries the id of the recording account as a constant in request.body.value.author${below}.`]);
+  });
+
   test("finds the id of the recording account in a constant", () => {
     const own = [visited("own", `${origin}/home`, [answered(`${origin}/api/posts?author=urn:li:person:me-77`, { items: [] })])];
     const given: ToolParts = { ...listing(), operations: { posts: { request: `GET ${origin}/api/posts`, choose: { author: "constant" }, set: { projection: "#/items", class: "read", route: "api" } } } };
-    expect(ownAccountIn(draftOf(people, outlineOf(own, "me-77"), given, "me-77"), "me-77")).toEqual(["posts carries the id of the recording account as a constant in query.0.value."]);
+    expect(ownAccountIn(draftOf(people, outlineOf(own, "me-77"), given, "me-77"), "me-77")).toEqual(["posts carries the id of the recording account as a constant in request.query.0.value."]);
     const bound: ToolParts = { ...given, operations: { posts: { request: `GET ${origin}/api/posts`, set: { projection: "#/items", class: "read", route: "api" } } } };
     expect(ownAccountIn(draftOf(people, outlineOf(own, "me-77"), bound, "me-77"), "me-77")).toEqual([]);
   });
@@ -221,7 +280,7 @@ describe("the sent message of the test site", () => {
   const { projection, outcomes, condition, input, invalidates } = sendMessage;
   const sent = (token: string, headers: Readonly<Record<string, string>>): TaskRecording => ({
     id: "sent",
-    isDone: true,
+    end: "done",
     captures: [
       { action: { kind: "navigate", address: `${site}/inbox/c-1` }, requests: [answered(`${site}/api/conversations/c-1`, { account: "a", conversation: { id: "c-1", title: "Pat and Ada", messages: messages("c-1", 1, 2, false) } })] },
       { action: { kind: "type" }, requests: [answered(`${site}/api/compose?conversation=c-1`, { account: "a", token: "t-1" })] },
@@ -258,5 +317,99 @@ describe("the sent message of the test site", () => {
     expect(draft.open).toEqual([]);
     const other = draftOf(without, outlineOf([sent("[value:qwrtz:9]", headers)], "a"), given, "a");
     expect(other.open).toEqual(["token of sendMessage is masked and equal in every recording. Allow this field in the app and record once more."]);
+  });
+});
+
+describe("the times of a recording", () => {
+  const read = (id: string, conversation: string, at: number, requests: ReadonlyArray<RecordedHop>, states: NonNullable<TaskRecording["states"]> = []): TaskRecording => ({
+    id,
+    end: "done",
+    captures: [{ at, action: { kind: "navigate", address: `${site}/inbox/${conversation}` }, requests }],
+    states,
+  });
+  const thread = (conversation: string) => answered(`${site}/api/conversations/${conversation}/messages`, { account: "a", messages: messages(conversation, 1, 2, false), next: null, end: true });
+  const quick = read("quick", "c-1", 1_000, [{ ...thread("c-1"), at: 1_200, until: 2_000 }]);
+  const lost: RecordedHop = { ...thread("c-3"), status: null, received: { state: "unavailable" }, at: 10_200, until: 10_300 };
+  const late = { ...thread("c-3"), at: 130_500, until: 131_000 };
+  const offline = { kind: "offline", from: 10_250, until: 130_250 } as const;
+  const given = parts({ paging: { kind: "nextLink", next: "#/next", values: ["after"] } });
+
+  test("name two minutes without internet and leave them out of the recipe", async () => {
+    const recordings = [quick, read("outage", "c-3", 10_000, [lost, late], [offline])];
+    const { draft, tested } = await testedWith(recordings, given);
+    expect(unevenIn(draft, recordings)).toEqual(["listMessages took 1 s in quick and 121 s in outage. The internet was gone for 120 s of it."]);
+    expect(tested.recordings.map(({ state }) => state)).toEqual(["passed", "passed"]);
+    const steady = await testedWith([quick, read("outage", "c-3", 10_000, [{ ...thread("c-3"), at: 10_200, until: 11_000 }])], given);
+    expect(draft.document).toEqual(steady.draft.document);
+  });
+
+  test("say that nothing explains a slow answer", async () => {
+    const recordings = [quick, read("late", "c-3", 10_000, [late], [{ kind: "offline", from: 1_000, until: 2_000 }])];
+    expect(unevenIn((await testedWith(recordings, given)).draft, recordings)).toEqual(["listMessages took 1 s in quick and 121 s in late. Nothing in the recording explains it."]);
+  });
+
+  test.each([
+    ["the share alone", 300, 1_500],
+    ["the seconds alone", 10_000, 13_000],
+  ])("stay out while only %s is large", async (_, short, long) => {
+    const recordings = [read("one", "c-1", 0, [{ ...thread("c-1"), at: 0, until: short }]), read("two", "c-3", 0, [{ ...thread("c-3"), at: 0, until: long }])];
+    expect(unevenIn((await testedWith(recordings, given)).draft, recordings)).toEqual([]);
+  });
+
+  test("keep a lost change as a request that nobody may repeat", async () => {
+    const sent = answered(`${site}/api/likes`, { ok: true }, { method: "POST", sent: { post: "post-9" } });
+    const liking: ToolParts = { name: "like", tool: { description: "Likes a post.", task: { kind: "single", operation: "like" } }, operations: { like: { request: `POST ${site}/api/likes`, set: { projection: "#", class: "read", route: "api", effect: "read" } } } };
+    const { tested } = await testedWith([read("twice", "c-1", 0, [{ ...sent, status: null, received: { state: "unavailable" } }, sent])], liking);
+    expect(tested.recordings.map(({ state }) => state)).toEqual(["failed"]);
+  });
+
+  test("show steps and states in one order", () => {
+    expect(timelineOf(read("outage", "c-3", 10_000, [lost, late], [{ kind: "waiting", from: 131_500, until: 140_000, reason: "The list fills slowly." }, offline]))).toEqual([
+      { from: 10_000, until: 131_000, step: "navigate" },
+      { from: 10_250, until: 130_250, state: "offline" },
+      { from: 131_500, until: 140_000, state: "waiting", reason: "The list fills slowly." },
+    ]);
+  });
+});
+
+describe("a website without a recipe", () => {
+  const origin = "https://trains.example";
+  const station = (id: string, name: string) => visited(id, `${origin}/stations/${name}`, [answered(`${origin}/api/me`, { user: { id: "rider-5" } }, { headers: { "x-csrf": "[cookie:sid:raw]" } }), answered(`${origin}/api/notices`, { notices: [] }), answered(`${origin}/api/stations/${name}/trains`, { trains: [{ line: "S1" }] })]);
+  const recordings = [station("one", "north-1"), station("two", "south-2")];
+  const given: ToolParts = {
+    name: "trains_list",
+    tool: { description: "Lists the next trains of a station.", task: { kind: "single", operation: "trains" } },
+    operations: { trains: { request: `GET ${origin}/api/stations/*/trains`, set: { projection: { trains: "#/trains" }, class: "read", route: "api" } } },
+  };
+  const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 4h16v16H4Z"/></svg>';
+  const me = `GET ${origin}/api/me`;
+
+  test("starts with the request that names the account and with the look of its page", async () => {
+    const outline = outlineOf(recordings, "rider-5");
+    expect(probesIn(outline, "rider-5")).toEqual([me]);
+    const started = startedRecipe(outline, { id: "trains", name: "Trains", probe: me, look: { icon, themeColor: "#123ABC" } }, "rider-5");
+    if (started === undefined) throw new Error("The recipe starts.");
+    expect(started).toMatchObject({ logo: icon, document: { brandColor: "#123ABC", auth: { kind: "browserSession", derived: { sid: { cookie: "sid", transform: "raw" } } }, operations: { probe: { subject: "#/user/id" } } } });
+    const { tested } = await testedWith(recordings, given, started.document, "rider-5");
+    expect(tested.recordings.map(({ state }) => state)).toEqual(["passed", "passed"]);
+  });
+
+  test("starts without an account and with a neutral look", async () => {
+    const status = (id: string, name: string): TaskRecording => visited(id, `${origin}/stations/${name}`, [answered(`${origin}/api/status`, { open: true }), answered(`${origin}/api/stations/${name}/trains`, { trains: [{ line: "S1" }] })]);
+    const open = [status("one", "north-1"), status("two", "south-2")];
+    const outline = outlineOf(open);
+    expect(probesIn(outline)).toEqual([`GET ${origin}/api/status`]);
+    const started = startedRecipe(outline, { id: "trains", name: "Trains", probe: `GET ${origin}/api/status`, look: { icon: '<svg onload="x()"/>', themeColor: "red" } });
+    if (started === undefined) throw new Error("The recipe starts.");
+    expect(started.document.auth).toEqual({ kind: "anonymous", probe: "probe" });
+    expect(started.document.brandColor).toMatch(/^#[0-9A-F]{6}$/u);
+    expect(checkLogo(new TextEncoder().encode(started.logo))).toEqual([]);
+    const draft = draftOf(started.document, outline, given);
+    const tested = await Effect.runPromise(testedDraft(draft, given, open));
+    expect(Result.isSuccess(tested) ? tested.success.recordings.map(({ state }) => state) : tested.failure).toEqual(["passed", "passed"]);
+  });
+
+  test("takes no request that differs between the recordings as the one that names the account", () => {
+    expect(startedRecipe(outlineOf(recordings, "rider-5"), { id: "trains", name: "Trains", probe: `GET ${origin}/api/stations/*/trains` }, "rider-5")).toBeUndefined();
   });
 });

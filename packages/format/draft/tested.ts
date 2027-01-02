@@ -5,13 +5,13 @@ import { type CaseFailure, runCase } from "../replay.ts";
 import type { Json } from "../source.ts";
 import { isObject } from "../values.ts";
 import { type Draft, type DraftedOperation, inputAt, type ToolParts } from "./draft.ts";
-import type { Occurrence, OutlinedRequest } from "./outline.ts";
+import { holds, type Occurrence, type OutlinedRequest } from "./outline.ts";
 import { formIn, jsonIn, leavesOf, placesOf } from "./places.ts";
-import { type StandIns, standIns, type TaskRecording } from "./recorded.ts";
+import { missesText, type StandIns, standIns, type TaskRecording } from "./recorded.ts";
 
 export type RecordingCheck =
   | { readonly recording: string; readonly state: "passed"; readonly cases: ReadonlyArray<string> }
-  | { readonly recording: string; readonly state: "failed"; readonly reasons: ReadonlyArray<string> }
+  | { readonly recording: string; readonly state: "failed" | "interrupted"; readonly reasons: ReadonlyArray<string> }
   | { readonly recording: string; readonly state: "unused" };
 
 export interface Tested {
@@ -31,11 +31,15 @@ interface Run {
   readonly steps: readonly [Step, ...Step[]];
 }
 
+const sameSent = ({ hop: left }: Occurrence, { hop: right }: Occurrence) => left.address === right.address && JSON.stringify(left.sent) === JSON.stringify(right.sent);
+
+const cameAgain = (occurrence: Occurrence, all: ReadonlyArray<Occurrence>) => occurrence.hop.method === "GET" && occurrence.hop.status === null && all.some((other) => other.recording === occurrence.recording && other.order > occurrence.order && sameSent(occurrence, other));
+
 const runsIn = (draft: Draft, roles: ReadonlyArray<string>, recording: string): ReadonlyArray<Run> => {
   const steps = roles
     .flatMap((operation) => {
       const drafted = draft.operations.get(operation);
-      return drafted === undefined ? [] : drafted.request.occurrences.filter((occurrence) => occurrence.recording === recording).map((occurrence): Step => ({ operation, drafted, occurrence }));
+      return drafted === undefined ? [] : drafted.request.occurrences.filter((occurrence, _, all) => occurrence.recording === recording && !cameAgain(occurrence, all)).map((occurrence): Step => ({ operation, drafted, occurrence }));
     })
     .toSorted((left, right) => left.occurrence.order - right.occurrence.order);
   const runs: Array<{ readonly recording: string; readonly steps: [Step, ...Step[]] }> = [];
@@ -125,9 +129,13 @@ const reasonOf = (failure: CaseFailure) => {
 
 const isRefusal = (status: number | null) => status !== null && (status < 200 || status >= 300);
 
+const partlyKept = ({ steps }: Run): ReadonlyArray<string> =>
+  steps.flatMap(({ operation, occurrence: { hop } }) => [...(missesText(hop.sent) ? [`The recording lacks the full request of ${operation}.`] : []), ...(missesText(hop.received) ? [`The recording lacks the full reply to ${operation}.`] : [])]);
+
 const ran = (recipe: CompiledRecipe, run: Run, at: number, parts: ToolParts, subject: string | undefined) =>
   Effect.map(runCase(recipe, caseOf(run, at, parts, subject)), (verdict) => {
     const given = caseOf(run, at, parts, subject);
+    const missing = partlyKept(run);
     const last = run.steps.at(-1)?.occurrence.hop.status ?? null;
     const expectations = verdict.calls.map(({ outcome, write }) => ({ ...(outcome._tag === "result" ? { result: outcome.value } : { error: outcome.error satisfies typeof ErrorClass.Type }), ...(write === undefined ? {} : { write }) }));
     const unnamed = verdict.calls.flatMap(({ outcome }) => {
@@ -137,7 +145,7 @@ const ran = (recipe: CompiledRecipe, run: Run, at: number, parts: ToolParts, sub
     });
     const [first = given.expect, ...rest] = expectations;
     return {
-      reasons: [...verdict.failures.flatMap((failure) => reasonOf(failure) ?? []), ...unnamed],
+      reasons: missing.length > 0 ? missing : [...verdict.failures.flatMap((failure) => reasonOf(failure) ?? []), ...unnamed],
       replayCase: { ...given, expect: first, ...(given.then === undefined ? {} : { then: given.then.map((call, index) => ({ ...call, expect: rest[index] ?? call.expect })) }) } satisfies ReplayCase,
     };
   });
@@ -168,11 +176,13 @@ export const testedDraft = (draft: Draft, parts: ToolParts, recordings: Readonly
   return Effect.gen(function* () {
     const cases: Array<ReplayCase> = [];
     const checks: Array<RecordingCheck> = [];
-    for (const { id } of recordings) {
+    for (const { id, end } of recordings) {
       const results = yield* Effect.forEach(isCovered(id, requests) ? runsIn(draft, roles, id) : [], (run, at) => ran(compiled.success, run, at, parts, subject));
-      const reasons = results.flatMap((result) => result.reasons);
+      const reasons = [...new Set(results.flatMap((result) => result.reasons))];
       cases.push(...results.flatMap((result) => (result.reasons.length === 0 ? [result.replayCase] : [])));
-      checks.push(results.length === 0 ? { recording: id, state: "unused" } : reasons.length === 0 ? { recording: id, state: "passed", cases: results.map(({ replayCase }) => replayCase.id) } : { recording: id, state: "failed", reasons });
+      if (results.length > 0 && reasons.length === 0) checks.push({ recording: id, state: "passed", cases: results.map(({ replayCase }) => replayCase.id) });
+      else if (end === "interrupted") checks.push({ recording: id, state: "interrupted", reasons });
+      else checks.push(results.length === 0 ? { recording: id, state: "unused" } : { recording: id, state: "failed", reasons });
     }
     return Result.succeed({ recordings: checks, cases, unshown: [...draft.operations].flatMap(([name, drafted]) => unshownIn(name, drafted, parts.errors)) });
   });
@@ -180,8 +190,6 @@ export const testedDraft = (draft: Draft, parts: ToolParts, recordings: Readonly
 
 export const ownAccountIn = (draft: Draft, subject: string): ReadonlyArray<string> =>
   [...draft.operations].flatMap(([name, { operation }]) => {
-    const { query, headers, body } = operation.request ?? {};
-    return leavesOf({ path: operation.path, query: JSON.parse(JSON.stringify(query ?? null)) as Json, headers: headers ?? null, body: JSON.parse(JSON.stringify(body ?? null)) as Json }).flatMap(({ at, value }) =>
-      typeof value === "string" && value.split(/[^\p{L}\p{N}_-]+/u).includes(subject) ? [`${name} carries the id of the recording account as a constant in ${at.join(".")}.`] : [],
-    );
+    const { origin, path, request = null, outcomes = null } = operation;
+    return leavesOf(JSON.parse(JSON.stringify({ origin, path, request, outcomes })) as Json).flatMap(({ at, value }) => ([value, ...at].some((part) => holds(part, subject)) ? [`${name} carries the id of the recording account as a constant in ${at.join(".")}.`] : []));
   });

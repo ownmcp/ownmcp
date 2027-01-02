@@ -1,15 +1,10 @@
 import { pointerOf } from "@ownmcp.dev/contracts/errors";
 import type { Json } from "../source.ts";
-import { jsonIn, keyOf, type Leaf, leavesOf, originOf, type Place, placesOf, queryOf, segmentsOf, type Steps } from "./places.ts";
-import { cookieIn, type DerivedCookie, isMasked, isTyped, type RecordedHop, type TaskRecording } from "./recorded.ts";
-
-interface Around {
-  readonly before: string;
-  readonly after: string;
-}
+import { decoded, jsonIn, keyOf, type Leaf, leavesOf, originOf, type Place, placesOf, queryOf, segmentsOf, type Steps } from "./places.ts";
+import { type Around, cookieIn, type DerivedCookie, isMasked, type RecordedHop, type TaskRecording, typedIn } from "./recorded.ts";
 
 export type Source =
-  | ({ readonly from: "cookie" } & DerivedCookie)
+  | ({ readonly from: "cookie"; readonly transform: "raw" | "unquote" } & Omit<DerivedCookie, "transform">)
   | ({ readonly from: "typed" | "address" | "account" } & Around)
   | ({ readonly from: "earlier"; readonly request: string; readonly pointer: string } & Around)
   | { readonly from: "constant"; readonly value: Json }
@@ -58,12 +53,21 @@ const textOf = (value: Json) => (typeof value === "string" ? value : typeof valu
 
 const isDelimiter = (mark: string | undefined) => mark === undefined || /[^\p{L}\p{N}_-]/u.test(mark);
 
+const placesIn = (value: string, part: string): ReadonlyArray<number> => {
+  const found: Array<number> = [];
+  for (let at = part === "" ? -1 : value.indexOf(part); at >= 0; at = value.indexOf(part, at + 1)) if (isDelimiter(value[at - 1]) && isDelimiter(value[at + part.length])) found.push(at);
+  return found;
+};
+
+export const holds = (value: Json, part: string) => {
+  const text = textOf(value);
+  return text !== undefined && [text, decoded(text)].some((read) => placesIn(read, part).length > 0);
+};
+
 const within = (value: string, part: string): Around | undefined => {
   if (value === part) return { before: "", after: "" };
-  if (part.length < shortest) return undefined;
-  const at = value.indexOf(part);
-  const end = at + part.length;
-  return at < 0 || !isDelimiter(value[at - 1]) || !isDelimiter(value[end]) ? undefined : { before: value.slice(0, at), after: value.slice(end) };
+  const [at] = part.length < shortest ? [] : placesIn(value, part);
+  return at === undefined ? undefined : { before: value.slice(0, at), after: value.slice(at + part.length) };
 };
 
 const addressParts = (address: string): ReadonlyArray<string> => [...segmentsOf(address), ...queryOf(address).flatMap(({ value }) => leavesOf(value).flatMap((leaf) => textOf(leaf.value) ?? []))].filter((part) => part !== "");
@@ -142,8 +146,9 @@ const sourcesOf = (held: readonly [Held, ...Held[]], subject: string | undefined
   const [first] = held;
   const texts = held.map(({ value }) => textOf(value));
   const cookie = typeof first.value === "string" ? cookieIn(first.value) : undefined;
-  if (cookie !== undefined && texts.every((text) => text === first.value)) return [{ from: "cookie", ...cookie }];
-  if (texts.every((text) => text !== undefined && isTyped(text))) return [{ from: "typed", before: "", after: "" }];
+  if (cookie !== undefined && cookie.transform !== "decode" && texts.every((text) => text === first.value)) return [{ from: "cookie", ...cookie, transform: cookie.transform }];
+  const [typed] = shared(held.map(({ value }) => (typeof value === "string" ? [typedIn(value) ?? []].flat() : [])), sameAround);
+  if (typed !== undefined) return [{ from: "typed", ...typed }];
   const account = subject === undefined ? [] : shared(held.map(({ value }) => around(value, [subject])), sameAround).map((found) => ({ from: "account" as const, ...found }));
   const address = shared(held.map(({ seen, value }) => around(value, seen.addresses)), sameAround).map((found) => ({ from: "address" as const, ...found }));
   const replies = shared(

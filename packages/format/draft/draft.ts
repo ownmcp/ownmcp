@@ -1,11 +1,11 @@
 import { pointerOf } from "@ownmcp.dev/contracts/errors";
-import type { Entity, Operation, Paging, RecipeDocument, Tool } from "../document.ts";
+import { type Entity, type Operation, type Paging, type RecipeDocument, rolesOf, tasksOf, type Tool } from "../document.ts";
 import type { Json } from "../source.ts";
 import { type InputSlot, isObject, type JsonObject, type QueryEntry, type TupleValue } from "../values.ts";
 import { inferredOutput } from "./inferred.ts";
 import type { OutlinedRequest, OutlinedValue, Source } from "./outline.ts";
 import { jsonIn, leavesOf, type Place, type Steps } from "./places.ts";
-import { isComparable, marksIn } from "./recorded.ts";
+import { cookieIn, headerMark, isComparable, marksIn } from "./recorded.ts";
 
 export interface OperationParts {
   readonly request: string;
@@ -88,7 +88,7 @@ const pagingOf = ({ paging }: OutlinedRequest): Paging | undefined => {
   return { kind: "cursor", next: paging.next, slot: fieldName(paging.place, []) };
 };
 
-const subjectOf = ({ occurrences }: OutlinedRequest, subject: string | undefined) => {
+export const subjectOf = ({ occurrences }: OutlinedRequest, subject: string | undefined) => {
   const replies = occurrences.flatMap(({ hop }) => {
     const reply = hop.status !== null && hop.status < 300 ? jsonIn(hop.received) : undefined;
     return reply === undefined ? [] : [leavesOf(reply)];
@@ -151,15 +151,24 @@ export const draftedOperation = (request: OutlinedRequest, { fields = {}, choose
   return { operation, request, slots: filled, cookies: filled.flatMap(({ source }) => (source.from === "cookie" ? [source] : [])) };
 };
 
-export const openIn = (name: string, { request, slots }: DraftedOperation): ReadonlyArray<string> =>
+const maskedHeaders = ({ occurrences }: OutlinedRequest) => [...new Set(occurrences.flatMap(({ hop }) => Object.entries(hop.headers).flatMap(([name, value]) => (value === headerMark ? [name.toLowerCase()] : []))))];
+
+const openSlots = (name: string, { request, slots }: DraftedOperation): ReadonlyArray<string> =>
   slots.flatMap(({ slot, value, source }) => {
     const occurrences = value.seen.length;
+    const decoded = source.from === "constant" && typeof source.value === "string" ? cookieIn(source.value) : undefined;
+    if (decoded !== undefined) return [`${slot} of ${name} is the cookie ${decoded.cookie} with its percent signs decoded. A recipe has no form for that.`];
     if (source.from === "constant" && typeof source.value === "string" && marksIn(source.value).length > 0) {
       return [marksIn(source.value).every(isComparable) ? `${slot} of ${name} is masked and equal in every recording. Allow this field in the app and record once more.` : `${slot} of ${name} is masked without a number, so no recording can be compared. Allow this field in the app and record once more.`];
     }
     if (source.from === "different") return [`${slot} of ${name} differs between the recordings and appears in no address, typed text or earlier reply. It is drafted as an input.`];
     return source.from === "constant" && occurrences === 1 && request.occurrences.length === 1 && value.sources.length > 1 ? [`${slot} of ${name} is drafted as a constant, from one recording.`] : [];
   });
+
+export const openIn = (name: string, drafted: DraftedOperation): ReadonlyArray<string> => [
+  ...openSlots(name, drafted),
+  ...maskedHeaders(drafted.request).map((header) => `The header ${header} of ${name} is masked, so the test cannot tell whether the website needs it.`),
+];
 
 const inputSlots = ({ operation }: DraftedOperation) => Object.entries(operation.request?.slots ?? {}).flatMap(([name, slot]): ReadonlyArray<readonly [string, InputSlot]> => (slot.from === "input" ? [[name, slot]] : []));
 
@@ -189,7 +198,7 @@ const derivedWith = (derived: Readonly<Record<string, { readonly cookie: string;
   ...derived,
 });
 
-const withDerived = ({ auth, operations }: RecipeDocument, drafted: ReadonlyArray<DraftedOperation>): RecipeDocument["auth"] => {
+export const withDerived = ({ auth, operations }: RecipeDocument, drafted: ReadonlyArray<DraftedOperation>): RecipeDocument["auth"] => {
   const needing = drafted.filter(({ cookies }) => cookies.length > 0);
   const own = operations[auth.probe]?.origin;
   const main = needing.filter(({ request }) => request.origin === own);
@@ -207,7 +216,12 @@ export interface Draft {
   readonly document: RecipeDocument;
   readonly operations: ReadonlyMap<string, DraftedOperation>;
   readonly open: ReadonlyArray<string>;
+  readonly changing: ReadonlyArray<string>;
 }
+
+const changingIn = ({ operations }: RecipeDocument, tool: Tool): ReadonlyArray<string> => [
+  ...new Set(tasksOf(tool).flatMap((task) => (task.kind === "press" ? [task.press] : rolesOf(task).flatMap(([, name]) => (operations[name]?.method === "GET" ? [] : [name]))))),
+];
 
 export const draftOf = (base: RecipeDocument, outline: ReadonlyArray<OutlinedRequest>, parts: ToolParts, subject?: string): Draft => {
   const missing = Object.entries(parts.operations).filter(([, { request }]) => outline.every(({ id }) => id !== request));
@@ -228,6 +242,7 @@ export const draftOf = (base: RecipeDocument, outline: ReadonlyArray<OutlinedReq
       auth: { ...auth, ...(errors.length === 0 ? {} : { errors }) } as RecipeDocument["auth"],
     },
     operations,
+    changing: changingIn(document, parts.tool),
     open: [...missing.map(([name, { request }]) => `${name} names the request ${request}, and no recording holds it.`), ...[...operations].flatMap(([name, drafted]) => openIn(name, drafted))],
   };
 };

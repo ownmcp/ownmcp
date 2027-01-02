@@ -1,7 +1,7 @@
 import { Option, Schema } from "effect";
 import type { Json } from "../source.ts";
 import { isObject } from "../values.ts";
-import type { HeldText, RecordedHop } from "./recorded.ts";
+import { headerMark, type HeldText, type RecordedHop } from "./recorded.ts";
 
 export type Steps = ReadonlyArray<string | number>;
 
@@ -109,7 +109,7 @@ export const placesOf = ({ address, headers, sent }: RecordedHop): ReadonlyArray
   return [
     ...segmentsOf(address).map((value, at) => ({ place: { in: "path", at } as const, value })),
     ...named("query", queryOf(address)),
-    ...Object.entries(headers).flatMap(([name, value]) => (usualHeaders.has(name.toLowerCase()) || value === "[redacted:header]" ? [] : [{ place: { in: "header", name: name.toLowerCase() } as const, value }])),
+    ...Object.entries(headers).flatMap(([name, value]) => (usualHeaders.has(name.toLowerCase()) || value === headerMark ? [] : [{ place: { in: "header", name: name.toLowerCase() } as const, value }])),
     ...named("form", form ?? []),
     ...(body === undefined ? [] : leavesOf(body).map(({ at, value }) => ({ place: { in: "body", at } as const, value }))),
   ];
