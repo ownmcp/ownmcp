@@ -31,7 +31,9 @@ export type FlowFrame = typeof FlowFrame.Type;
 const Entries = Schema.Array(Schema.Struct({ key: Schema.String, size: Count }));
 export type Entries = typeof Entries.Type;
 
-const serves = { binding: Binding, folders: Folders, site: Schema.optionalKey(SiteAddress), lockMillis: Schema.Int };
+const Near = Schema.optionalKey(Schema.Literal(true));
+
+const serves = { binding: Binding, folders: Folders, site: Schema.optionalKey(SiteAddress), isNear: Near, lockMillis: Schema.Int };
 
 export const Purpose = Schema.TaggedUnion({ Connect: serves, SignIn: { ...serves, attempt: LoginAttemptId }, CheckSites: { assets: Name } });
 export type Purpose = typeof Purpose.Type;
@@ -74,7 +76,7 @@ export const FromEngine = Schema.TaggedUnion({
   Refused: { ask: Count, failure: SessionFailure },
   Answered: { offer: Count, answer: StepAnswer },
   WaitOver: { offer: Count, cause: WaitCause },
-  CheckSite: { site: SiteAddress },
+  CheckSite: { site: SiteAddress, isNear: Near },
   ...flow,
 });
 export type FromEngine = typeof FromEngine.Type;

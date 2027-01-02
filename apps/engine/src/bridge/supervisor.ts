@@ -30,7 +30,7 @@ export type ProcessOptions = {
   readonly limits?: Partial<WorkerLimits>;
 };
 
-type AccountOptions = ProcessOptions & { readonly binding: Binding; readonly folders: Folders; readonly site?: SiteAddress; readonly keeper: SessionKeeper };
+type AccountOptions = ProcessOptions & { readonly binding: Binding; readonly folders: Folders; readonly site?: SiteAddress; readonly isNear?: true; readonly keeper: SessionKeeper };
 
 export type WorkerOptions = AccountOptions & { readonly hears?: (health: Health) => void; readonly takes?: (news: BridgeNews) => Effect.Effect<void> };
 
@@ -174,7 +174,7 @@ const inOwnScope = <A, E, R>(starting: Effect.Effect<A, E, R>) =>
 
 const limitsOf = (options: ProcessOptions): WorkerLimits => ({ ...standard, ...options.limits });
 
-const serves = ({ binding, folders, site }: AccountOptions, { lockMillis }: WorkerLimits) => ({ binding, folders, ...(site === undefined ? {} : { site }), lockMillis });
+const serves = ({ binding, folders, site, isNear }: AccountOptions, { lockMillis }: WorkerLimits) => ({ binding, folders, ...(site === undefined ? {} : { site }), ...(isNear === undefined ? {} : { isNear }), lockMillis });
 
 export const startWorker = (options: WorkerOptions): Effect.Effect<RunningWorker, Incompatible | WorkerFailed, Scope.Scope> =>
   Effect.gen(function* () {
@@ -230,7 +230,7 @@ export const startSignIn = (options: SignInOptions): Effect.Effect<RunningSignIn
     } satisfies RunningSignIn;
   }).pipe(Effect.catch(() => Effect.succeed<RunningSignIn>({ next: () => Effect.succeed(stopped), answer: () => Effect.void, over: () => Effect.void })));
 
-export type RunningSiteCheck = { readonly ask: (site: SiteAddress) => Effect.Effect<SiteAnswer, SiteUnchecked | WorkerFailed> };
+export type RunningSiteCheck = { readonly ask: (site: SiteAddress, isNear?: true) => Effect.Effect<SiteAnswer, SiteUnchecked | WorkerFailed> };
 
 export const startSiteCheck = (options: SiteCheckOptions): Effect.Effect<RunningSiteCheck, Incompatible | WorkerFailed, Scope.Scope> =>
   Effect.gen(function* () {
@@ -256,10 +256,10 @@ export const startSiteCheck = (options: SiteCheckOptions): Effect.Effect<Running
     );
     const over = Effect.flatMap(end, (reason) => Effect.fail(failed(reason)));
     return {
-      ask: (site) =>
+      ask: (site, isNear) =>
         Effect.suspend(() => {
           const answer = (waiting = Deferred.makeUnsafe<SiteAnswer, SiteUnchecked>());
-          talk.post(() => engineFrame({ _tag: "CheckSite", site }));
+          talk.post(() => engineFrame({ _tag: "CheckSite", site, ...(isNear === undefined ? {} : { isNear }) }));
           const tooLate = Effect.andThen(Effect.sleep(Duration.millis(limits.siteMillis)), Effect.andThen(stop("too late"), over));
           return Effect.onInterrupt(Effect.raceAllFirst([over, Deferred.await(answer), tooLate]), () => stop("ended"));
         }).pipe(oneAtATime.withPermit),

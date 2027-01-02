@@ -173,15 +173,16 @@ describe("several addresses of a name", () => {
 
   test("the next one is tried 250 ms after a silent one, and one request goes out", async () => {
     const start = performance.now();
-    const text = await textOf(homeOf(known, to([silent, here]), connectBut()).fetch(at(known), { method: "POST", body: "a" }));
+    const text = await textOf(homeOf(known, to([silent, here]), connectBut()).fetch(at(known), { method: "POST", body: "a", signal: AbortSignal.timeout(2_000) }).catch(() => new Response("nothing")));
     const millis = performance.now() - start;
     expect({ text, seen: seen.map(({ method }) => method), isSoon: millis > 200 && millis < 2_000, tried }).toEqual({ text: "ok", seen: ["POST"], isSoon: true, tried: [silent, here] });
   });
 
   test("the next one is tried at once after a refusal", async () => {
     const connect = connectBut(() => [outside[0]]);
-    expect(await hostsOf(at("a.example"), { lookup: to([outside[0], outside[2]]), connect })).toBe(outside[2]);
-    expect(tried).toEqual([outside[0], outside[2]]);
+    const start = performance.now();
+    const host = await hostsOf(at("a.example"), { lookup: to([outside[0], outside[2]]), connect });
+    expect({ host, tried, isAtOnce: performance.now() - start < 200 }).toEqual({ host: outside[2], tried: [outside[0], outside[2]], isAtOnce: true });
   });
 
   test("none that opens ends the call with the reason of the first", async () => {
@@ -234,7 +235,7 @@ describe("a name server that stays silent", () => {
   test("ends a call by itself, and the next call asks again", async () => {
     let asked = 0;
     const reach = reachOf({ lookup: (name) => ((asked += 1), never(name)), waitMillis: 50 });
-    const call = () => outcomeOf(networkOf({ requests: [{ purpose: "test", method: "GET", destination: "https://a.example" }] }, undefined, reach).fetch("https://a.example"));
+    const call = () => outcomeOf(networkOf({ requests: [{ purpose: "test", method: "GET", destination: "https://a.example" }] }, undefined, reach).fetch("https://a.example", { signal: AbortSignal.timeout(2_000) }));
     expect({ first: await call(), second: await call(), asked, limit: limits.lookupMillis }).toEqual({ first: "not connected, TimeoutError", second: "not connected, TimeoutError", asked: 2, limit: 10_000 });
   });
 });
