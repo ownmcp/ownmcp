@@ -66,10 +66,11 @@ const scanned = async (page: Page) => {
     const context = canvas.getContext("2d");
     if (context === null) throw new Error("This browser draws no canvas.");
     context.drawImage(image, 0, 0);
-    return { data: [...context.getImageData(0, 0, image.width, image.height).data], width: image.width, height: image.height };
+    const bytes = context.getImageData(0, 0, image.width, image.height).data;
+    return { data: btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join("")), width: image.width, height: image.height };
   }, picture);
   await reader.close();
-  return jsQR(Uint8ClampedArray.from(data), width, height)?.data ?? null;
+  return jsQR(new Uint8ClampedArray(Buffer.from(data, "base64")), width, height)?.data ?? null;
 };
 
 const linking = async (page: Page) => {
@@ -156,7 +157,7 @@ test.describe("a code that runs out", () => {
     await move(page, { state: "expired", source: "provider" });
     await expect(dialog).toHaveAccessibleName("Sign-in to WhatsApp did not finish");
     await expect(dialog).toHaveAccessibleDescription(`The time for this sign-in ran out before you were signed in. ${hint}`);
-    await page.clock.runFor("08:00:00");
+    await page.clock.fastForward("08:00:00");
     expect((await calls(page)).starts).toHaveLength(6);
     await press("Try again").click();
     await begun(page, 7);
@@ -185,7 +186,7 @@ test.describe("a code that runs out", () => {
     await move(page, { state: "expired", source: "provider" });
     await expect(code).toHaveCount(0);
     await expect(dialog).toHaveAccessibleName("Scan with WhatsApp");
-    await page.clock.runFor("08:00:00");
+    await page.clock.fastForward("08:00:00");
     expect((await calls(page)).starts).toHaveLength(1);
     await inSight(page, true);
     await begun(page, 2);
