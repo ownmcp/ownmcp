@@ -28,7 +28,7 @@ export type Activity = {
   readonly busy: (loaderId: string, needed: Page["needed"]) => boolean;
   readonly asking: (loaderId: string, needed: Page["needed"], now: number) => boolean;
   readonly failed: (loaderId: string, needed: Page["needed"]) => boolean;
-  readonly unanswered: () => boolean;
+  readonly unanswered: (needed: Page["needed"]) => boolean;
   readonly refusal: (loaderId: string) => Refusal | undefined;
   readonly replies: (loaderId: string) => ReadonlyArray<string>;
 };
@@ -40,7 +40,7 @@ const addressOf = (url: string) => url.replace(/#.*$/su, "");
 export const activityOf = (sessionId: string, frameId: string, origin: string): Activity => {
   const documents = new Map<string, string>();
   const waiting = new Map<string, Request>();
-  const unanswered = new Set<string>();
+  const unanswered = new Map<string, Omit<Request, "loaderId">>();
   const refusals = new Map<string, Answer>();
   const own = new Map<string, string>();
   const counted = new Map<string, Request>();
@@ -49,7 +49,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
   const sourceOf = ({ loaderId, address }: Request) => `${loaderId} ${URL.parse(address)?.origin}`;
   const finished = new Set<string>();
   const answeredAt = new Map<string, number>();
-  const brings = ({ address }: Request, needed: NonNullable<Page["needed"]>) => landsOn({ landing: needed }, address, URL.parse(address)?.pathname ?? "");
+  const brings = ({ address }: Pick<Request, "address">, needed: NonNullable<Page["needed"]>) => landsOn({ landing: needed }, address, URL.parse(address)?.pathname ?? "");
   const holds = (loaderId: string, needed: Page["needed"]) => (request: Request) => request.loaderId === loaderId && (needed === undefined || request.type === "Script" || brings(request, needed));
   return {
     hears: ({ method, params, sessionId: from }, now) => {
@@ -63,7 +63,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
           counted.set(requestId, sent);
         }
         if (card) own.set(requestId, loaderId);
-        if (cards.has(type)) unanswered.add(requestId);
+        if (cards.has(type)) unanswered.set(requestId, unanswered.get(requestId) ?? { address: addressOf(request.url), isGet: request.method === "GET", type });
       }
       if (method === "Network.responseReceived" && isAnswered(params)) {
         const { requestId, loaderId, type, response } = params;
@@ -99,7 +99,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
     busy: (loaderId, needed) => [...waiting.values()].some(holds(loaderId, needed)),
     asking: (loaderId, needed, now) => [...waiting].some(([requestId, request]) => now - (answeredAt.get(requestId) ?? now) <= answersWithin && holds(loaderId, needed)(request)),
     failed: (loaderId, needed) => [...failures.values()].some((request) => request.loaderId === loaderId && (needed === undefined ? sameOrigin(request.address, origin) || delivered.has(sourceOf(request)) : request.type !== "Script" && brings(request, needed))),
-    unanswered: () => unanswered.size > 0,
+    unanswered: (needed) => [...unanswered.values()].some((request) => needed === undefined || !request.isGet || (sameOrigin(request.address, origin) && brings(request, needed))),
     refusal: (loaderId) => {
       const answer = refusals.get(loaderId);
       return answer === undefined ? undefined : { ...answer, landing: documents.get(loaderId) ?? "" };

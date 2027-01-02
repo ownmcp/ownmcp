@@ -121,7 +121,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
       const seen = yield* look(wanted);
       const now = yield* Clock.currentTimeMillis;
       const shape = JSON.stringify(seen);
-      if (seen === undefined || !seen.answer.loaded || activity.asking(seen.loaderId, undefined, now) || shape !== before || !isReady(seen.answer)) since = now;
+      if (seen === undefined || !seen.answer.loaded || activity.asking(seen.loaderId, press.needed, now) || shape !== before || !isReady(seen.answer)) since = now;
       before = shape;
       if (seen !== undefined && isAccepted) yield* onCourse(seen.loaderId, seen.answer.standing);
       yield* inTime(notAfter);
@@ -207,7 +207,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
     const shown: Course = { ...("row" in shows ? { row: shows.row, ends: [] } : { ends: [shows] }), compare: [], submits: [] };
     const started = yield* Clock.currentTimeMillis;
     for (let [now, since] = [started, started]; now - since < quietFor && now - started < answeredWithin && now < notAfter; now = yield* Clock.currentTimeMillis) {
-      if (activity.unanswered()) since = now;
+      if (activity.unanswered(press.needed)) since = now;
       yield* Effect.sleep(between);
     }
     if ((yield* navigated(tab, { operation, url: proof.url }, Duration.millis(quietWithin))) !== undefined) return yield* lost;
