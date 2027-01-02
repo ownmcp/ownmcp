@@ -34,7 +34,7 @@ jobs:
     name: check windows-latest
     if: &own-checks inputs.platform != true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'member/'))
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -245,6 +245,17 @@ jobs:
             xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash .github/with-openbox.sh bun run e2e:reader
           else
             bun run e2e:reader
+          fi
+      - &test-the-presses-against-the
+        name: Test the presses against the fixture site
+        if: env.LEFT_THE_SUITES != 'true'
+        timeout-minutes: 15
+        run: |
+          bash .github/chrome-stable.sh
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash .github/with-openbox.sh bun run e2e:press
+          else
+            bun run e2e:press
           fi
       - &compare-the-chrome-build
         name: Compare the Chrome build with the one at the job start
@@ -638,7 +649,7 @@ jobs:
     name: browser ubuntu-latest
     if: *own-checks
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - *checkout
       - *verify
@@ -669,6 +680,7 @@ jobs:
       - *test-the-chrome-executor-against-the
       - *test-the-browser-runner-against-the
       - *test-the-page-reader-against-the
+      - *test-the-presses-against-the
       - *test-one-chrome-per-account-against
       - *record
 
@@ -873,6 +885,8 @@ jobs:
       - *test-the-browser-runner-against-the
       - *compare-the-chrome-build
       - *test-the-page-reader-against-the
+      - *compare-the-chrome-build
+      - *test-the-presses-against-the
       - *compare-the-chrome-build
       - *test-one-chrome-per-account-against
       - *save-bun
