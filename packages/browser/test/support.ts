@@ -1,11 +1,12 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, PubSub } from "effect";
 import { holdersOf, processTable } from "../processes.ts";
 import { type Layout, legacyLayout } from "../profile.ts";
+import type { Event, Generation } from "../supervisor.ts";
 import { removeOnceReleased } from "./removal.ts";
 
 export const standIn = path.join(import.meta.dir, "stand-in.ts");
@@ -26,6 +27,7 @@ export const withData = async <A>(use: (data: string, layout: Layout) => Promise
 export const standInExecutable = (directory: string, mode: string) => {
   const file = path.join(directory, `chrome-${mode}`);
   if (process.platform === "win32") {
+    if (existsSync(`${file}.exe`)) return `${file}.exe`;
     const built = Bun.spawnSync([process.execPath, "build", "--compile", standIn, "--outfile", file], { stdout: "ignore", stderr: "pipe" });
     if (built.exitCode !== 0) throw new Error(`the stand-in did not compile: ${built.stderr.toString()}`);
     return `${file}.exe`;
@@ -84,3 +86,9 @@ export const withEnvironment = async <A>(values: Readonly<Record<string, string>
     }
   }
 };
+
+export const hearsAll = ({ events }: Pick<Generation, "events">, hears: (event: Event) => void) =>
+  Effect.gen(function* () {
+    const heard = yield* events;
+    yield* Effect.addFinalizer(() => Effect.map(PubSub.takeUpTo(heard, Number.POSITIVE_INFINITY), (all) => all.forEach(hears)));
+  });
