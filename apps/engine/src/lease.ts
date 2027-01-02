@@ -38,7 +38,7 @@ export type Instrument = (account: string, chrome: Generation) => Effect.Effect<
 
 type FirstTabs = { readonly executors: ReadonlyMap<string, AppChromeExecutor>; readonly reports: (pause: SignInPause) => Effect.Effect<ReadonlyMap<string, SignInReport>, SessionUnavailable>; readonly complete: boolean };
 
-type Chrome = { readonly generation: Generation; readonly firstTabs: Effect.Effect<FirstTabs, LeaseFailure>; readonly hasFirstTabs: () => boolean; readonly own: OwnPages; readonly beside: Beside; readonly settled: Effect.Effect<void>; readonly calls: RunningCalls; readonly idle: Effect.Effect<void>; readonly prepared: Effect.Effect<void>; readonly end: Effect.Effect<void> };
+type Chrome = { readonly generation: Generation; readonly firstTabs: Effect.Effect<FirstTabs, LeaseFailure>; readonly servesTools: () => boolean; readonly own: OwnPages; readonly beside: Beside; readonly settled: Effect.Effect<void>; readonly calls: RunningCalls; readonly idle: Effect.Effect<void>; readonly prepared: Effect.Effect<void>; readonly end: Effect.Effect<void> };
 
 const Created = Schema.Struct({ targetId: Schema.String });
 const Attached = Schema.Struct({ sessionId: Schema.String });
@@ -394,6 +394,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const chromes = new Map<string, Deferred.Deferred<Chrome, LeaseFailure>>();
       const live = new Map<string, Generation>();
       const windows = new Set<string>();
+      const closing = new Map<string, Effect.Effect<void>>();
       const recordings = new Set<string>();
       const sites = new Set<string>();
       const profiles = siteProfiles(data, table);
@@ -548,10 +549,12 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               }
               yield* settled;
               const reports: FirstTabs["reports"] = (pause) => running.withPermit(Effect.map(Effect.forEach(identities, ([origin, report]) => Effect.map(report(pause), (found) => [origin, found] as const)), (found) => new Map(found)));
-              return { executors, reports, complete: executors.size === identities.size } satisfies FirstTabs;
+              isPartial = executors.size !== identities.size;
+              return { executors, reports, complete: !isPartial } satisfies FirstTabs;
             });
             const first = yield* Deferred.make<FirstTabs, LeaseFailure>();
             let isAsked = false;
+            let isPartial = false;
             const firstTabs = Effect.suspend(() => {
               if (isAsked) return Deferred.await(first);
               isAsked = true;
@@ -561,7 +564,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             if (!records) yield* firstTabs;
             live.set(account, chrome);
             yield* Effect.forkIn(Effect.andThen(chrome.ended, end), beside);
-            return { generation: chrome, firstTabs, hasFirstTabs: () => isAsked, own, beside: place, settled, calls, idle: running.withPermits(requestsAtOnce)(Effect.void), prepared: preparing.withPermits(requestsAtOnce)(Effect.void), end } satisfies Chrome;
+            return { generation: chrome, firstTabs, servesTools: () => isAsked && !isPartial, own, beside: place, settled, calls, idle: running.withPermits(requestsAtOnce)(Effect.void), prepared: preparing.withPermits(requestsAtOnce)(Effect.void), end } satisfies Chrome;
           }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
         });
 
@@ -635,6 +638,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               held,
               Effect.suspend(() => {
                 windows.delete(account);
+                closing.delete(account);
                 closers.delete(account);
                 return Deferred.succeed(ended, reason ?? "chromeEnded");
               }),
@@ -659,6 +663,8 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             const shown = launchedIn(scope, account, layout, "userDesktop", false);
             const first = Effect.flatMap(Scope.fork(scope, "sequential"), (tried) => Effect.onError(launchedIn(tried, account, layout, "userDesktop", false, { firstAnswer }), () => Scope.close(tried, Exit.void)));
             const chrome = yield* tabPlace.place === "ownDesktop" ? shown : Effect.catchIf(first, isSilent, () => Effect.andThen(pause.over, shown));
+            const isOpen = Effect.suspend(() => (reason === undefined ? pipeOpen(chrome) : Effect.succeed(false)));
+            closing.set(account, Effect.flatMap(isOpen, (open) => (open ? Effect.void : Effect.asVoid(Deferred.await(ended)))));
             return yield* Scope.provide(pageIn(chrome, end), scope);
           }).pipe(
             Effect.mapError((failure) => (failure._tag === "ChromeMissing" || failure._tag === "SignInPaused" ? failure : unavailable)),
@@ -740,6 +746,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const recordingTab = (account: string, rules: Pick<GateRules, "opens" | "shows">) =>
         Effect.gen(function* () {
           const unavailable = new SessionUnavailable({ account });
+          yield* Effect.suspend(() => closing.get(account) ?? Effect.void);
           const chrome = yield* Effect.flatMap(Clock.currentTimeMillis, openChromeOf(account, { pause: noPause, records: true }));
           const { generation: held, own, beside: place } = chrome;
           const gate = yield* Effect.mapError(gateOf(held, { ...rules, isOwn: isOwnTab(own) }), () => unavailable);
@@ -750,7 +757,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               yield* Effect.ignore(held.call("Target.closeTarget", { targetId: made }, undefined, answerWithin));
               own.recorded.delete(made);
               own.ids.delete(made);
-              if (!chrome.hasFirstTabs() && own.recorded.size === 0) yield* Effect.flatMap(Effect.forkIn(chrome.end, scopeOf(account)), Fiber.join);
+              if (!chrome.servesTools() && own.recorded.size === 0) yield* Effect.flatMap(Effect.forkIn(chrome.end, scopeOf(account)), Fiber.join);
             }),
           );
           const session = yield* Effect.gen(function* () {
@@ -827,7 +834,11 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             ({ chrome }) =>
               Effect.flatMap(Effect.mapError(chrome.firstTabs, () => unavailable), ({ reports, complete }) => {
                 const ended = Effect.andThen(chrome.idle, chrome.end);
-                if (!complete) return Effect.ensuring(reports(pause), ended);
+                if (!complete)
+                  return Effect.ensuring(
+                    reports(pause),
+                    Effect.suspend(() => (chrome.own.recorded.size === 0 ? ended : Effect.void)),
+                  );
                 return reports(pause).pipe(
                   Effect.tapError(() => ended),
                   Effect.tap(() => Effect.forkIn(endedWhilePaused(account, chrome), lifetime)),

@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type { AuthorInput } from "@ownmcp.dev/contracts/authoring";
 import { firstConnection } from "@ownmcp.dev/core/account";
-import { profileOf, type Scope, scopeOf } from "@ownmcp.dev/core/grant";
+import { profileOf, scopeOf } from "@ownmcp.dev/core/grant";
 import { Cause, Context, Effect, Exit, Layer, Logger, Result } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
@@ -11,7 +11,7 @@ import type { Generation } from "../../../../packages/browser/supervisor.ts";
 import { every, makeKeys } from "../../../../packages/browser/test/author.ts";
 import { removeOnceReleased } from "../../../../packages/browser/test/removal.ts";
 import { chainOf, withStore } from "../../../../packages/core/test/author-chain.ts";
-import { fencedBy, grantedFor, session } from "../../../../packages/core/test/dispatch.ts";
+import { fencedBy, grantedFor, principal, session } from "../../../../packages/core/test/dispatch.ts";
 import { Carrier } from "../../../../packages/mirror/carrier.ts";
 import { Credentials } from "../../../../packages/mirror/credential.ts";
 import { carrier } from "../../../../packages/mirror/test/support.ts";
@@ -37,11 +37,16 @@ const rooted = () => {
 
 const account = "a";
 
-const another = scopeOf(Result.getOrThrow(profileOf("profile-2")));
+const another = Result.getOrThrow(profileOf("profile-2"));
+
+type Profile = typeof another;
 
 const siteAccount = (origin: string) => `website:${origin}`;
 
-const rights = { ...grantedFor(Object.fromEntries([...every].map((action) => [toolOf(action), "write" as const]))), accounts: [{ kind: "account" as const, account, integration: "fixture" }] };
+const rightsOf = (assistant: Profile, held: string) => {
+  const given = grantedFor(Object.fromEntries([...every].map((action) => [toolOf(action), "write" as const])));
+  return { ...given, principal: assistant, grant: { ...given.grant, principal: { entry: "stdio" as const, profile: assistant.profile } }, accounts: [{ kind: "account" as const, account: held, integration: "fixture" }] };
+};
 
 interface More {
   readonly signedOut?: boolean;
@@ -72,7 +77,7 @@ interface Given {
   readonly site: FixtureSite["Service"];
   readonly root: string;
   readonly started: ReadonlyArray<Generation>;
-  readonly begin: (place: { readonly account?: string; readonly address: string; readonly scope?: Scope }) => Effect.Effect<Started, unknown>;
+  readonly begin: (place: { readonly account?: string; readonly address: string; readonly assistant?: Profile }) => Effect.Effect<Started, unknown>;
   readonly captured: Effect.Effect<ReadonlyArray<string>, unknown>;
   readonly journalReopened: Effect.Effect<unknown, unknown>;
 }
@@ -109,11 +114,11 @@ const inEngine = <A, E>(use: (given: Given) => Effect.Effect<A, E>, more: More =
                 cools: (held, cooldown) => journal.coolDown(held, site.origin, cooldown),
               };
               const author = yield* makeAuthor(parts);
-              const begin: Given["begin"] = ({ account: signedIn, address, scope = session.scope }) =>
+              const begin: Given["begin"] = ({ account: signedIn, address, assistant = principal }) =>
                 Effect.gen(function* () {
                   const held = signedIn ?? siteAccount(new URL(address).origin);
-                  const given = { ...rights, accounts: [{ kind: "account" as const, account: held, integration: "fixture" }] };
-                  const chain = yield* chainOf(journal, { ...session, account: held, scope, authorities: fencedBy(Effect.succeed(given)) });
+                  const scope = scopeOf(assistant);
+                  const chain = yield* chainOf(journal, { ...session, account: held, scope, authorities: fencedBy(Effect.succeed(rightsOf(assistant, held))) });
                   const as: Author = { scope, rightsIn: () => Effect.succeed({ chain, allows: Effect.succeed(true) }), sees: () => Effect.succeed(true), waits: () => Effect.undefined };
                   const id = yield* author.start({ author: as, ...(signedIn === undefined ? {} : { account: signedIn }), address, tasks: ["Save a note"] });
                   return {
@@ -230,15 +235,20 @@ describe("a recording of an account", () => {
       const seen = await authored(
         ({ site, started, id, act, show, end }) =>
           Effect.gen(function* () {
+            const loads = Effect.map(site.count("page"), ({ requests }) => requests);
+            const begun = yield* loads;
             const first = yield* act({ action: "navigate", after: id, address: `${site.origin}/home` });
+            const before = yield* loads;
             yield* show;
             const during = yield* act({ action: "snapshot" });
             yield* signsIn(started.at(-1), person);
-            const before = (yield* site.count("page")).requests;
+            const signedIn = yield* loads;
             const next = yield* act({ action: "navigate", after: idOf(first), address: `${site.origin}/next` });
-            const nextPages = (yield* site.count("page")).requests - before;
+            const asked = yield* loads;
+            const last = yield* act({ action: "navigate", after: person === account ? idOf(next) : idOf(first), address: `${site.origin}/home` });
+            const pages = [before - begun, asked - signedIn, (yield* loads) - asked];
             yield* end;
-            return { answers: [first, during, next].map(seenIn), nextPages };
+            return { answers: [first, during, next, last].map(seenIn), pages };
           }),
         { signedOut: true },
       );
@@ -246,9 +256,11 @@ describe("a recording of an account", () => {
         answers: [
           { outcome: "navigated", standing: "signedOut", at: "/home", line: 1 },
           { cause: "SessionUnavailable", next: "navigate", line: 2 },
-          person === account ? { outcome: "navigated", standing: "signedIn", at: "/next", line: 3 } : { cause: "SessionChanged", next: "sign_in_again", line: 3 },
+          ...(person === account
+            ? [{ outcome: "navigated", standing: "signedIn", at: "/next", line: 3 }, { outcome: "navigated", standing: "signedIn", at: "/home", line: 4 }]
+            : [3, 4].map((line) => ({ cause: "SessionChanged", next: "sign_in_again", line }))),
         ],
-        nextPages: person === account ? 2 : 1,
+        pages: person === account ? [1, 2, 1] : [1, 1, 0],
       });
     }, 120_000);
 });
@@ -286,7 +298,7 @@ describe("a recording of a website without an account", () => {
         const closed = yield* one.act({ action: "navigate", after: idOf(first), address: `${site.secondOrigin}/landing` });
         yield* one.end;
         const again = yield* begin({ address: `${site.origin}/home` });
-        const stranger = yield* begin({ address: `${site.origin}/home`, scope: another });
+        const stranger = yield* begin({ address: `${site.origin}/home`, assistant: another });
         const mine = yield* again.act({ action: "navigate", after: again.id, address: `${site.origin}/home` });
         const still = yield* again.act({ action: "navigate", after: idOf(mine), address: `${site.secondOrigin}/landing` });
         const theirs = yield* stranger.act({ action: "navigate", after: stranger.id, address: `${site.secondOrigin}/landing` });

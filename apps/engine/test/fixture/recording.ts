@@ -38,5 +38,4 @@ export const closesWindow = (window: Generation | undefined) =>
     if (window === undefined) return yield* Effect.die(new Error("No window opened."));
     yield* Effect.ignore(window.call("Browser.close", {}));
     yield* Effect.exit(window.ended);
-    yield* Effect.sleep("500 millis");
   });

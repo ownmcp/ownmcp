@@ -2507,7 +2507,8 @@ describe("the tab of a recording", () => {
       const opened = (account: string) =>
         Effect.gen(function* () {
           const scope = yield* Scope.make();
-          const tab = yield* Scope.provide(Effect.flatMap(lease.recording(account), (recording) => recording.tab(every)), scope);
+          const recording = yield* Scope.provide(lease.recording(account), scope);
+          const tab = yield* Scope.provide(recording.tab(every), scope);
           const { sessionId } = yield* Effect.flatMap(tab.generation.call("Target.attachToTarget", { targetId: tab.target, flatten: true }), Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String })));
           const evaluated = (expression: string) => Effect.map(Effect.flatMap(tab.generation.call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true }, sessionId), Schema.decodeUnknownEffect(Value)), ({ result }) => result.value);
           const goes = (address: string) =>
@@ -2515,7 +2516,7 @@ describe("the tab of a recording", () => {
               yield* tab.generation.call("Page.navigate", { url: `${site.origin}${address}` }, sessionId);
               yield* Effect.repeat(Effect.orElseSucceed(evaluated(`document.readyState === "complete" && location.href === ${JSON.stringify(`${site.origin}${address}`)}`), () => false), { until: (isThere) => isThere === true, schedule: Schedule.spaced("50 millis") }).pipe(Effect.timeout("15 seconds"));
             });
-          return { tab, evaluated, goes, end: Scope.close(scope, Exit.void) };
+          return { tab, evaluated, goes, reports: recording.reports, end: Scope.close(scope, Exit.void) };
         });
       const targetsOf = (chrome: Generation) => Effect.map(Effect.flatMap(chrome.call("Target.getTargets", { filter: [{}] }), Schema.decodeUnknownEffect(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String })) }))), ({ targetInfos }) => targetInfos.flatMap(({ targetId, type }) => (type === "page" ? [targetId] : [])));
       return { lease, read, visits, running, loaded, opened, targetsOf, starts: () => started.length };
@@ -2580,6 +2581,23 @@ describe("the tab of a recording", () => {
       }),
     );
     expect(observed).toEqual({ reads: ["read", "read"], title: "Next" });
+  }, 120_000);
+
+  test("the question who is signed in leaves the tab of an account without a known person at one origin, and its Chrome ends with the recording", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const a = enrolled("a");
+        const { opened, running, starts } = yield* recordedOn(site, [{ ...a, bindings: a.bindings.filter(({ origin }) => origin === site.origin) }]);
+        const { reports, goes, evaluated, end } = yield* opened("a");
+        const found = (yield* reports).get(site.origin);
+        yield* goes("/next");
+        const seen = { found, title: yield* evaluated("document.title"), starts: starts(), during: running("a") };
+        yield* end;
+        return { ...seen, after: running("a") };
+      }),
+    );
+    expect(observed).toEqual({ found: { _tag: "Subject", subject: "a" }, title: "Next", starts: 1, during: 1, after: 0 });
   }, 120_000);
 
   test("a tab with unsaved text closes with its recording without a question, and the Chrome of its account answers on", async () => {
