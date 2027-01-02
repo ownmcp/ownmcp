@@ -95,13 +95,15 @@ describe("a declared name that leads to this device", () => {
     });
   }, 30_000);
 
-  test("is no symptom of an account that is ready", async () => {
-    const { use, shown, tried } = await reaching();
+  test("is no symptom of an account that is ready, also not after it has ended", async () => {
+    const { use, pool, shown, tried } = await reaching();
     await Effect.runPromise(use("a", ({ operations }) => {
       const reach = operations?.["reach"];
       return reach?.effect === "read" ? reach.run(null) : Effect.die("no such operation");
     }));
-    expect({ shown: await shown(), tried: tried() }).toEqual({ shown: { state: "ready", symptom: undefined }, tried: ["connect: refused, refused", "call: refused, refused"] });
+    const ready = await shown();
+    await Effect.runPromise(pool.retire("a"));
+    expect({ ready, later: await shown(), tried: tried() }).toEqual({ ready: { state: "ready", symptom: undefined }, later: { state: "disconnected", symptom: undefined }, tried: ["connect: refused, refused", "call: refused, refused"] });
   }, 30_000);
 
   test("is in the reason of a failed sign-in and of a failed check", async () => {

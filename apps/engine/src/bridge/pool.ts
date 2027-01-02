@@ -133,7 +133,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
           if (health.state === "ready") held.symptom = undefined;
         };
         const refused = () => {
-          held.symptom = "local_address";
+          if (held.health.state !== "ready") held.symptom = "local_address";
         };
         const verdictFor = (end: WorkerEnd) => {
           if (end === "shared name") held.symptom = "shared_name";
