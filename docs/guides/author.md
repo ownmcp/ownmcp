@@ -58,6 +58,8 @@ Call ownmcp_author_draft with all recordings of the task, also failed and interr
 
 OwnMCP cannot see that a GET changes something, or that a page's own script sends after loading, such as "mark as read".
 
+Declare `message` from the first version of a tool that sends a message. If an update adds it later, the new version does not know about an unclear send of the old one.
+
 Correct wrong proposals from a recording. Never guess an address or a value.
 
 If an open value is masked and the same everywhere, ask the person to allow this field in the app and record again. If it differs and nothing explains it, record the step where the website gets it.
