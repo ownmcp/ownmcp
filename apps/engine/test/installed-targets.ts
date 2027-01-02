@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { processTable } from "@ownmcp.dev/browser/processes";
+import { Effect } from "effect";
 import type { Target as Release } from "../src/version.ts";
 import { guides } from "./guides.ts";
 import { run, stopPid, tracked, until } from "./harness.ts";
@@ -63,6 +65,12 @@ export const processIds = async (file: string) => {
     const [, pid] = /^(?:"[^"]*",")?(\d+)/u.exec(line) ?? [];
     return pid === undefined ? [] : [Number(pid)];
   });
+};
+
+export const engineIds = async ({ engine }: Target) => {
+  const programs = await processIds(engine);
+  const parents = new Map((await Effect.runPromise(processTable())).map(({ pid, parent }) => [pid, parent]));
+  return programs.filter((pid) => !programs.some((other) => other === parents.get(pid)));
 };
 
 export const processCount = async (file: string) => (await processIds(file)).length;

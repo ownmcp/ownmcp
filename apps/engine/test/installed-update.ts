@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { onFinish, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict } from "./harness.ts";
-import { processIds, type Target, targets } from "./installed-targets.ts";
+import { engineIds, processIds, type Target, targets } from "./installed-targets.ts";
 import { unlockedKeyring } from "./login-keyring.ts";
 
 const port = Number(process.env["DRILL_PORT"] ?? "47811");
@@ -297,7 +297,7 @@ const overOpenApp = (target: Target, newer: Target, feed: ReturnType<typeof serv
     const setup = await setupRuns(newer.setup ?? "", closes ? undefined : target.shell);
     const opened = await reaches("The start of the new version", () => successor() !== undefined, minute);
     const alone = await reaches("The end of the old programs", async () => {
-      const [shells, engines] = [await processIds(target.shell), await processIds(target.engine)];
+      const [shells, engines] = [await processIds(target.shell), await engineIds(target)];
       return shells.length === 1 && shells[0] === successor()?.pid && engines.length === 1;
     }, minute);
     const read = await readsBack(target);

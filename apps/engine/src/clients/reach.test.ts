@@ -2,7 +2,8 @@ import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { Effect, Option } from "effect";
-import { scratch } from "../../test/harness.ts";
+import { processTable } from "@ownmcp.dev/browser/processes";
+import { scratch, until } from "../../test/harness.ts";
 import { childEnvironment, testEngine } from "../../test/platform-engine.ts";
 import { proof, reachMode } from "./reach-mode.ts";
 import { helperOf, makeReach, type StartHelper, type Told } from "./reach.ts";
@@ -252,6 +253,17 @@ describe("whether a path answers", () => {
   test("the engine program itself is the helper, and ends with its input", async () => {
     const helper = Bun.spawn([process.execPath, ...testEngine, reachMode], { env: childEnvironment(scratch("helper")), stdin: new TextEncoder().encode('1 ""\n'), stdout: "pipe", stderr: "ignore", timeout: 10_000 });
     expect({ said: await helper.stdout.text(), exit: await helper.exited }).toEqual({ said: "ready\n1\n", exit: 0 });
+  });
+
+  test("a helper ends when the program that started it is killed", async () => {
+    const parent = Bun.spawn([process.execPath, path.join(import.meta.dir, "..", "..", "test", "reach-parent.ts")], { stdin: "ignore", stdout: "pipe", stderr: "inherit", timeout: 30_000 });
+    await parent.stdout.getReader().read();
+    const started = (await run(Effect.orDie(processTable()))).filter((row) => row.parent === parent.pid).map(({ pid }) => pid);
+    parent.kill("SIGKILL");
+    await parent.exited;
+    const left = async () => (await run(Effect.orDie(processTable()))).filter(({ pid, zombie }) => started.includes(pid) && !zombie);
+    await until(async () => (await left()).length === 0, 5_000, "The end of the helper");
+    expect(started).toHaveLength(1);
   });
 
   test.skipIf(process.platform === "win32")("a healthy path answers while a hundred others hang in the helper, and each of those once its drive is back", async () => {

@@ -36,16 +36,16 @@ const alive = (pid: number) => {
   }
 };
 
-const processes = async (name: string) => {
-  const found = await run(["pgrep", "-x", name]);
+const processes = async (program: string, ...options: readonly string[]) => {
+  const found = await run(["pgrep", ...options, "-x", path.basename(program)]);
   if (found.exitCode > 1) throw new Error(`The process lookup failed: ${shown(found)}`);
   return found.stdout.split("\n").flatMap((line) => (line.trim() === "" ? [] : [Number(line.trim())]));
 };
 
-type Shell = { readonly child: Bun.Subprocess<"ignore", "ignore", "pipe">; readonly lines: readonly string[]; readonly engine: number };
+type Shell = { readonly child: Bun.Subprocess<"ignore", "ignore", "pipe">; readonly lines: readonly string[]; readonly engine: number; readonly helpers: () => Promise<readonly number[]>; readonly left: () => Promise<readonly number[]> };
 
 const launch = async (target: Target, ...options: readonly string[]): Promise<Shell> => {
-  const earlier = await processes(path.basename(target.engine));
+  const earlier = await processes(target.engine);
   const child = Bun.spawn([target.shell, ...options], { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
   tracked(child.pid);
   const lines: string[] = [];
@@ -59,11 +59,17 @@ const launch = async (target: Target, ...options: readonly string[]): Promise<Sh
   })();
   await until(async () => lines.includes("started"), 120_000, `The started line of the installed shell (stderr ${JSON.stringify(lines)})`);
   await until(async () => (await run([target.engine, "doctor"], { timeoutMs: 10_000 })).exitCode === 0, 60_000, "The answer of the installed engine");
-  const engines = (await processes(path.basename(target.engine))).filter((pid) => !earlier.includes(pid));
+  const engines = await processes(target.engine, "-P", String(child.pid));
   const [engine] = engines;
   if (engine === undefined || engines.length !== 1) throw new Error(`The shell started the engines ${JSON.stringify(engines)}, and the check needs exactly one.`);
   tracked(engine);
-  return { child, lines, engine };
+  return {
+    child,
+    lines,
+    engine,
+    helpers: () => processes(target.engine, "-P", String(engine)),
+    left: async () => (await processes(target.engine)).filter((pid) => !earlier.includes(pid)),
+  };
 };
 
 const ui = async (pid: number, query: string) => {
@@ -130,17 +136,18 @@ const quitFromTray = async (on: Screen, shell: Shell) => {
   throw new Error("Three clicks on the menu bar item drew no tray menu.");
 };
 
-type Receipt = { readonly exit: Shell["child"]["exitCode"]; readonly signal: Shell["child"]["signalCode"]; readonly retired: readonly string[]; readonly shell: boolean; readonly engine: boolean };
+type Receipt = { readonly exit: Shell["child"]["exitCode"]; readonly signal: Shell["child"]["signalCode"]; readonly retired: readonly string[]; readonly shell: boolean; readonly engine: boolean; readonly left: readonly number[] };
 
-const receipt = (shell: Shell): Receipt => ({
+const receipt = async (shell: Shell): Promise<Receipt> => ({
   exit: shell.child.exitCode,
   signal: shell.child.signalCode,
   retired: shell.lines.filter((line) => line.startsWith("engine retired ")),
   shell: alive(shell.child.pid),
   engine: alive(shell.engine),
+  left: await shell.left(),
 });
 
-const quitted = (shell: Shell, seen: Receipt) => seen.exit === 0 && seen.signal === null && !seen.shell && !seen.engine && seen.retired.length === 1 && seen.retired[0] === `engine retired ${shell.engine}`;
+const quitted = (shell: Shell, seen: Receipt) => seen.exit === 0 && seen.signal === null && !seen.shell && !seen.engine && seen.left.length === 0 && seen.retired.length === 1 && seen.retired[0] === `engine retired ${shell.engine}`;
 
 const listed = () => new Set(fs.existsSync(trash) ? fs.readdirSync(trash) : []);
 
@@ -194,14 +201,16 @@ const quitCase = async (target: Target, on: Screen) => {
   const [bundle = ""] = target.payload;
   const shell = await launch(target);
   await firstPage(shell);
+  await until(async () => (await shell.helpers()).length > 0, 30_000, "The file check of the engine");
+  const helpers = await shell.helpers();
   await quitFromTray(on, shell);
   await until(async () => shell.child.exitCode !== null || shell.child.signalCode !== null, 30_000, "The exit of the shell").catch(() => undefined);
-  await until(async () => !alive(shell.engine), 10_000, "The exit of the engine").catch(() => undefined);
-  const seen = receipt(shell);
-  await row("quit: a click on the menu bar item and on Quit ends the shell with exit 0 and no signal, and the shell retires its engine", async () =>
-    verdict(quitted(shell, seen), `${JSON.stringify(seen)}, engine pid ${shell.engine}`),
+  await until(async () => (await shell.left()).length === 0, 10_000, "The exit of the engine and its file check").catch(() => undefined);
+  const seen = await receipt(shell);
+  await row("quit: a click on the menu bar item and on Quit ends the shell with exit 0 and no signal, the shell retires its engine, and the file check of the engine ends", async () =>
+    verdict(quitted(shell, seen), `${JSON.stringify(seen)}, engine pid ${shell.engine}, file check before ${JSON.stringify(helpers)}`),
   );
-  const atMove = receipt(shell);
+  const atMove = await receipt(shell);
   const moved = await finderTrash(bundle);
   created.push(...moved.added);
   await row("quit: the bundle goes to the Trash only after the Quit receipt", async () =>
@@ -219,7 +228,7 @@ const liveCase = async (target: Target) => {
     verdict(moved.finder && !fs.existsSync(bundle), `Finder ${shown(moved.moved)}, reply ${JSON.stringify(moved.reply)}, bundle left ${fs.existsSync(bundle)}, new in the Trash ${JSON.stringify(moved.added)}`),
   );
   await Bun.sleep(5_000);
-  const seen = receipt(shell);
+  const seen = await receipt(shell);
   await row("live move: the moved app keeps its shell and engine and gives no exit receipt", async () =>
     verdict(seen.shell && seen.engine && seen.exit === null && seen.retired.length === 0, JSON.stringify(seen)),
   );

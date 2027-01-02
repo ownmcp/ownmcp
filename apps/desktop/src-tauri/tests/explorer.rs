@@ -215,7 +215,7 @@ fn a_start_that_the_running_app_does_not_answer_shows_one_message_box_and_a_back
     let mut running = Apps::arguments();
     running.sort();
     assert_eq!(running, ["--background", "--tell"]);
-    assert_eq!(powershell("@(Get-Process ownmcp-engine -ErrorAction SilentlyContinue).Count"), "1");
+    assert_eq!(engines(), "1");
 
     assert_ne!(unsafe { PostMessageW(message_box(), WM_CLOSE, 0, 0) }, 0, "the message box cannot be closed");
     wait_until("the end of the message box", || Apps::arguments() == ["--background"]);
@@ -371,7 +371,10 @@ fn start_whose_browser_holds_the_profile_and_hangs(limit: Duration) -> (Child, S
 }
 
 fn engines() -> String {
-    powershell("@(Get-Process ownmcp-engine -ErrorAction SilentlyContinue).Count")
+    powershell(
+        "$found = @(Get-CimInstance Win32_Process -Filter \"Name = 'ownmcp-engine.exe'\")
+        @($found | Where-Object { $_.ParentProcessId -notin $found.ProcessId }).Count",
+    )
 }
 
 fn new_start_after_its_browser_ends(limit: Duration, wait: Duration) -> Option<Duration> {
