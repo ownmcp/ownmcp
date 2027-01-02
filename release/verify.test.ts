@@ -63,12 +63,19 @@ describe("recorded 7z 23.01 listings of the unsigned packages from main", () => 
 });
 
 describe("the Windows setup", () => {
-  test("swaps every program and library of the release in both orders, and ends every program before a removal", async () => {
+  test("swaps every program and library of the release in both orders", async () => {
     const hooks = await Bun.file(path.join(import.meta.dir, "../apps/desktop/src-tauri/windows/hooks.nsh")).text();
     const macro = (name: string) => new RegExp(`!macro ${name}\\b[^]*?!macroend`, "u").exec(hooks)?.[0] ?? "";
     const swapped = (order: string) => [...macro(`EACH_PROGRAM_FILE_APP_${order}`).matchAll(/"([^"]+)"/gu)].map(([, name]) => name).sort();
-    const ended = /!insertmacro END_PROGRAMS "([^"]+)"/u.exec(macro("NSIS_HOOK_PREUNINSTALL"))?.[1]?.split("|").sort();
     const released = required["windows-x86_64"].map(({ member }) => path.posix.basename(member)).filter((name) => /\.(?:exe|dll|node|dat)$/u.test(name)).sort();
-    expect({ last: swapped("LAST"), first: swapped("FIRST"), ended }).toEqual({ last: released, first: released, ended: released.filter((name) => name.endsWith(".exe")).map((name) => name.slice(0, -4)).sort() });
+    expect({ last: swapped("LAST"), first: swapped("FIRST") }).toEqual({ last: released, first: released });
+  });
+
+  test("ends every program in the folder of the app, also one with two hyphens in its name, and no file of another name", async () => {
+    const hooks = await Bun.file(path.join(import.meta.dir, "../apps/desktop/src-tauri/windows/hooks.nsh")).text();
+    const names = new RegExp(`^${/\$ours = .*? \+ '(ownmcp.*)\$\$'/u.exec(hooks)?.[1]}$`, "iu");
+    const programs = required["windows-x86_64"].map(({ member }) => path.posix.basename(member)).filter((name) => name.endsWith(".exe"));
+    const ended = [...programs, "ownmcp-two-words.exe", "ownmcp-engine.exe.2.old"];
+    expect({ ended: ended.filter((name) => names.test(name)), left: ["uninstall.exe", "ownmcp_0.1.0_x64-setup.exe", "myownmcp.exe"].filter((name) => names.test(name)) }).toEqual({ ended, left: [] });
   });
 });
