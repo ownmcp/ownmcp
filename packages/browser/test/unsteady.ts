@@ -126,6 +126,22 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("an unstead
     expect(seen).toEqual({ asked: ["/unsteady/sign-in"], address: start, step: "Step 2", session: 200 });
   });
 
+  test("adds posts only after the time that the test sets for the answer", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page } = yield* at("/unsteady/posts");
+        yield* site.slowDown("700 millis");
+        return yield* page.evaluate(`new Promise((resolve) => {
+          const begun = performance.now();
+          const list = document.querySelector("#posts");
+          new MutationObserver(() => resolve([list.children.length > 3, performance.now() - begun > 690].join())).observe(list, { childList: true });
+          document.querySelector("#more").click();
+        })`);
+      }),
+    );
+    expect(seen).toBe("true,true");
+  });
+
   test("asks for a person while the visitor stays signed in, until a press in any window, and goes on at the same step", async () => {
     const seen = await run(
       Effect.gen(function* () {
