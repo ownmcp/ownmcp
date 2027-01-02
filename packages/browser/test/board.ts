@@ -151,8 +151,17 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("a page of 
         const { site, page, point } = yield* at("/messages");
         yield* page.until(`document.querySelectorAll("#conversations li").length === 4`);
         yield* page.evaluate(`window.first = document.querySelector("#older"); 1`);
+        yield* page.evaluate(`window.seen = []; for (const type of ["mousemove", "mousedown", "mouseup", "click"]) addEventListener(type, (event) => window.seen.push([type, event.target.id || event.target.nodeName, event.clientX, event.clientY, Math.round(performance.now())]), true); { const fetched = window.fetch; window.fetch = async (...given) => { const from = Math.round(performance.now()); try { const answer = await fetched(...given); window.seen.push(["fetch", String(given[0]), answer.status, from, Math.round(performance.now())]); return answer; } catch (error) { window.seen.push(["fetch", String(given[0]), String(error), from, Math.round(performance.now())]); throw error; } }; } 1`);
         yield* point(`document.querySelector("#more")`, "click");
-        yield* page.until(`document.querySelectorAll("#conversations li").length === 7`);
+        yield* page.until(`document.querySelectorAll("#conversations li").length === 7`).pipe(
+          Effect.tapCause(() =>
+            Effect.gen(function* () {
+              const state = yield* page.evaluate(`JSON.stringify({ seen: window.seen, rows: document.querySelectorAll("#conversations li").length, notice: document.querySelector("#notice").textContent, hidden: document.querySelector("#more").hidden, box: document.querySelector("#more").getBoundingClientRect(), innerHeight, scrollY, at: location.href, focus: document.hasFocus(), visibility: document.visibilityState, now: Math.round(performance.now()) })`);
+              const asked = (yield* site.requests).slice(-12);
+              yield* Effect.sync(() => console.log("LOST", state, JSON.stringify(asked)));
+            }),
+          ),
+        );
         const ids = (yield* page.evaluate(`[...document.querySelectorAll("#conversations a")].map((link) => link.getAttribute("href").split("/").at(-1))`)) as readonly string[];
         const shown = page.evaluate(`[location.pathname.split("/").at(-1), document.querySelector("#peer").textContent, document.querySelector("#messages p").textContent, window.first === document.querySelector("#older")]`);
         const shows = (peer: string) => page.until(`document.querySelector("#peer").textContent === ${JSON.stringify(peer)} && location.pathname !== "/messages"`);
