@@ -8,11 +8,11 @@ import type { BridgeCalls } from "../../src/bridge/remote.ts";
 import { memoryKeeper } from "../../src/bridge/session.ts";
 import { scratch } from "../harness.ts";
 import { bridge } from "./library.ts";
-import { appOf, type EntryOptions, isAlive, linesOf, placeOf, programWith } from "./worker.ts";
+import { appOf, type EntryOptions, isAlive, linesOf, placeOf, programWith, startedIn } from "./worker.ts";
 
 export const pooled = async (options: Partial<PoolOptions> = {}, change: (account: BridgeAccount) => BridgeAccount = (account) => account, entry: EntryOptions = {}, saved: ReadonlyMap<string, Uint8Array> = new Map()) => {
   let starts = "";
-  const pids = () => linesOf(starts).map(Number);
+  const pids = () => startedIn(starts);
   let close = () => Promise.resolve();
   onTestFinished(async () => {
     await close();
