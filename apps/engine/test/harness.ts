@@ -178,13 +178,21 @@ export const startOf = async (pid: number) => (system === "win32" ? windowsListi
 
 const starts = new Map<number, ReturnType<typeof startOf>>();
 
-export const stopPid = async (pid: number, started = starts.get(pid)) => {
+export const stopPid = async (pid: number, started = starts.get(pid), limit = 5_000) => {
   const runs = async () => alive(pid) && (started === undefined || (await startOf(pid)) === (await started));
-  if (!(await runs())) return;
-  process.kill(pid, "SIGTERM");
-  await until(async () => !(await runs()), 5_000, `The exit of process ${pid}`).catch(async () => {
-    process.kill(pid, "SIGKILL");
-    await until(async () => !(await runs()), 5_000, `The exit of process ${pid} after SIGKILL`);
+  const signal = async (name: "SIGTERM" | "SIGKILL") => {
+    if (!(await runs())) return;
+    try {
+      process.kill(pid, name);
+    } catch {
+      return;
+    }
+  };
+  const ended = (after: string) => until(async () => !(await runs()), limit, `The exit of process ${pid}${after}`);
+  await signal("SIGTERM");
+  await ended("").catch(async () => {
+    await signal("SIGKILL");
+    await ended(" after SIGKILL");
   });
 };
 
