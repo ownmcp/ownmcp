@@ -325,7 +325,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
       const structure = yield* structureOf(world, page);
       yield* bound.check;
       yield* live.isOpen;
-      return structure === undefined ? undefined : { structure, looked: watching.looked };
+      return structure === undefined ? undefined : { structure, looked: watching.looked, answers: yield* watching.answers };
     }).pipe(Effect.timeoutOption(lookedWithin), Effect.match({ onFailure: () => undefined, onSuccess: Option.getOrUndefined }));
 
   type Redacted = Effect.Success<Live["prepared"]>;
@@ -380,11 +380,11 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           let [stopped, heard]: [AuthorCause | undefined, Heard] = [undefined, nothing];
 
           const acts = Effect.gen(function* () {
+            const watching = yield* Effect.mapError(listener.watch(bound), refused);
+            heard = watching.answers;
             const redacted = yield* Effect.mapError(live.prepared, refused);
             const world = yield* Effect.mapError(reached(worldOf(bound)), refused);
             const plan = yield* Effect.mapError(planned(live, redacted, world, input), refused);
-            const watching = yield* Effect.mapError(listener.watch(bound), refused);
-            heard = watching.answers;
             yield* Effect.mapError(listener.kept, (error) => refused(causeOf(error)));
             yield* Effect.mapError(bound.check, refused);
 
@@ -431,7 +431,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           const isUnsent = stopped !== undefined && Exit.isSuccess(exit) && exit.value._tag === "Won" && attemptOf(exit.value.receipt).outcome === "notSent";
           const fresh = isUnsent || (refusal !== undefined && aimedAt.has(refusal.cause._tag)) ? yield* restore(freshList(live)) : undefined;
           const ends = yield* live.stops;
-          const site = live.site(yield* heard);
+          const site = live.site({ ...(yield* heard), ...fresh?.answers });
           yield* Effect.ignore(Effect.tapError(listener.kept, () => Effect.logError("The store could not keep the wait that a website asked for, so the next action stays back until it can.")));
           const acted = Exit.isSuccess(exit) ? exit.value : yield* Effect.orElseSucceed(chain.lookup(action), () => undefined);
           const own = acted !== undefined && "receipt" in acted && acted.receipt.capture.id === live.id ? acted.receipt : undefined;
