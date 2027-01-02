@@ -51,7 +51,7 @@ export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved
       inside.resolve({ connections: yield* BridgeConnections, lease: Option.getOrThrow(yield* Effect.serviceOption(AccountLease)), candidates: Option.getOrThrow(yield* Effect.serviceOption(Candidates)) });
     }),
   );
-  const own: OwnBridges = { lock: release.lock, target, admits: (id) => id === bridge, program: programWith({ mark, starts, bridge: "probe", ...entry }), openSession: () => memoryKeeper(saved).keeper };
+  const own: OwnBridges = { lock: release.lock, target, program: programWith({ mark, starts, bridge: "probe", ...entry }), openSession: () => memoryKeeper(saved).keeper };
   const browserLease = { ...scriptedLease((account) => Effect.fail(new SessionUnavailable({ account }))).lease, ...browser };
   const enrolment = Layer.mergeAll(enrolmentWith(browserLease), layerRegistryRecipes(root), Layer.effectDiscard(Effect.addFinalizer(() => browserEnds)));
   const endpoint = testEndpoint(scratch("bridged-endpoint"));

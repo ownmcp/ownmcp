@@ -3,8 +3,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { compiled, engineEntry, executable } from "../../build.ts";
 import { type Package, withoutLibrary } from "../../test/bridge/library.ts";
+import { reachedBy } from "../../test/bridge/reached.ts";
 import { appOf, linesOf, outcomeOf, packagesAbsent, placeAt, placeOf, tried, withVariables, workerProgram } from "../../test/bridge/worker.ts";
 import { isolatedEnvironment, run, scratch } from "../../test/harness.ts";
+import { listVersions } from "../../../../release/public-suffixes.ts";
+import { publicSuffixList } from "./public-suffix-list.ts";
 import { workerMode } from "./wire.ts";
 
 const absent = "ownmcp-absent-package";
@@ -46,6 +49,17 @@ module.exports = () => ["ws", "undici", "stray"].map((name) => tried(() => requi
     expect({ outcome: await outcomeOf(worker), told: told(), markers: linesOf(markers) }).toEqual({ outcome: "ready", told: ["locked ws", "MODULE_NOT_FOUND", "MODULE_NOT_FOUND"], markers: [] });
   }, 60_000);
 
+  const refused = { outcome: "ready", tried: ["library: refused, refused, refused, refused", "connect: refused, refused"], requests: 0, isTouched: false };
+  test.each([
+    ["under a declared name", {}, refused],
+    ["as a site that nobody confirmed", { site: "unconfirmed" }, refused],
+    ["as a site that the person confirmed", { site: "confirmed" }, { outcome: "ready", tried: ["library: 200, refused, refused, refused", "connect: 200, opened"], requests: 3, isTouched: true }],
+    ["under a shared name", { named: "https://*.github.io" }, { outcome: "shared name", tried: [], requests: 0, isTouched: false }],
+    ["under every name", { named: "https://*" }, { outcome: "library", tried: [], requests: 0, isTouched: false }],
+  ] as const)("reaches a server on this device %s: %p", async (_, asked, reached) => {
+    expect(await reachedBy(binaries.engine, asked)).toEqual(reached);
+  }, 60_000);
+
   test("gives a bridge the parts of Bun that no code of the engine names", async () => {
     const body = `export default async ({ wasm }) => ({
   http2: typeof (await import("node:http2")).connect,
@@ -74,6 +88,11 @@ module.exports = () => ["ws", "undici", "stray"].map((name) => tried(() => requi
   test("requires no package for a bridge without a library", async () => {
     const { worker, told } = placeAt(scratch("worker"), withoutLibrary, { program: { executable: binaries.worker, args: [workerMode, JSON.stringify({ bridge: "own" })] } });
     expect({ outcome: await outcomeOf(worker), told: told() }).toEqual({ outcome: "ready", told: packagesAbsent });
+  }, 60_000);
+
+  test("has the day of its Public Suffix List as a text that the release check reads", async () => {
+    const found = Buffer.from(await Bun.file(binaries.engine).arrayBuffer()).toString("latin1").match(listVersions);
+    expect([...new Set(found)]).toEqual([publicSuffixList.match(listVersions)?.[0] ?? "no list"]);
   }, 60_000);
 
   test("is a mode of the engine that its help leaves out, and it refuses a bridge that the engine lacks", async () => {
