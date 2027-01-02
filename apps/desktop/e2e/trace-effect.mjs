@@ -31,9 +31,10 @@ const put = (from, to) => {
   if (rpc.split(from).length !== 2) throw new Error(`Found ${rpc.split(from).length - 1} places for ${from}`);
   rpc = rpc.replace(from, () => to);
 };
-const boxed = process.argv.includes("box");
-if (boxed) put("    let fiber;\n", "    let fiber;\n    const box = {};\n");
-if (boxed) put("      fiber.addObserver(exit => {", "      box.fiber = fiber;\n      fiber.addObserver(exit => {");
-put("    }), interruptors => {\n", `    }), interruptors => {\n      if (fiber === undefined) console.log("MISSING round " + rpc._tag + " ${boxed ? '" + (box.fiber === undefined ? "box empty" : "box has the fiber") + "' : ""} again " + (fiber === undefined));\n`);
+put("      fiber.addObserver(exit => {", "      entry.made = fiber;\n      fiber.addObserver(exit => {");
+put("    }), interruptors => {\n      entries.delete(id);\n", `    }), interruptors => {
+      if (fiber === undefined) { const entry = entries.get(id); console.log("MISSING round " + rpc._tag + " callback " + (entry === undefined ? "left no entry" : entry.made === undefined ? "left no fiber" : "had set the fiber")); } else (globalThis.ownmcpKept = (globalThis.ownmcpKept ?? 0) + 1);
+      entries.delete(id);
+`);
 rmSync(client);
 writeFileSync(client, rpc);

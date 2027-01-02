@@ -34,7 +34,7 @@ for (const part of Array.from({ length: 24 }, (_, index) => index))
       await selector.click();
       await page.getByRole("option", { name: "alex-morgan", exact: true }).click();
     };
-    for (const round of Array.from({ length: Number(process.env.ROUNDS ?? 90) }, (_, index) => index)) {
+    for (const round of Array.from({ length: Number(process.env.ROUNDS ?? process.env.TURNS ?? 90) }, (_, index) => index)) {
       await page.goto(`/tool/linkedin/send_message?text=hi&conversation=c-${round}`);
       await grantDesktop(page, { "alex-morgan": "readWrite" }, ["send_message"]);
       await running(page);
