@@ -1,4 +1,4 @@
-import { Deferred, Effect, Option } from "effect";
+import { Clock, Deferred, Duration, Effect, Option } from "effect";
 
 export const sessionCookie = "sid";
 
@@ -45,6 +45,10 @@ export interface Arrival {
   readonly mode: string | undefined;
   readonly time: number;
 }
+
+export type LimitForm = "retry-after" | "bare";
+
+type Limit = { readonly form: LimitForm; readonly lasting: number; until: number | undefined };
 
 export type Reply =
   | "receipt"
@@ -135,7 +139,7 @@ export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
   const receipts = new Map<string, Receipt>();
   const tokens = new Map<string, { readonly account: AccountId; readonly conversationId: string; readonly spent: boolean }>();
   const connections = new WeakSet<object>();
-  const armed: { misdirections: number; drops: Array<(session: string | undefined) => void>; repeatsAfter: string | undefined; secondOriginRequests: number } = { misdirections: 0, drops: [], repeatsAfter: undefined, secondOriginRequests: 0 };
+  const armed: { misdirections: number; drops: Array<(session: string | undefined) => void>; repeatsAfter: string | undefined; secondOriginRequests: number; limit: Limit | undefined } = { misdirections: 0, drops: [], repeatsAfter: undefined, secondOriginRequests: 0, limit: undefined };
   const secondOriginPaths: string[] = [];
   let arrivals: readonly Arrival[] = [];
   const streamEnds = { cancelled: 0, completed: 0 };
@@ -323,6 +327,16 @@ export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
         armed.repeatsAfter = retryAfter;
       }),
     repeatsAfter: Effect.sync(() => armed.repeatsAfter),
+    limit: (lasting: Duration.Input, form: LimitForm) =>
+      Effect.sync(() => {
+        armed.limit = { form, lasting: Duration.toMillis(lasting), until: undefined };
+      }),
+    limited: Effect.map(Clock.currentTimeMillis, (now) => {
+      const { limit } = armed;
+      if (limit === undefined) return undefined;
+      limit.until ??= now + limit.lasting;
+      return now < limit.until ? { form: limit.form, seconds: Math.ceil((limit.until - now) / 1000) } : undefined;
+    }),
   };
 });
 

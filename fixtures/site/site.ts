@@ -26,6 +26,7 @@ import {
   type Counts,
   type HeldOperation,
   type Hold,
+  type LimitForm,
   makeStateWith,
   type Message,
   type Operation,
@@ -44,7 +45,7 @@ import {
 } from "./state.ts";
 import { openStream } from "./stream.ts";
 import { lacksVersion, mixedId, siteVersion, strictType, versionHeader } from "./strict.ts";
-import { lateSignIn, movingButton } from "./unsteady.ts";
+import { lateSignIn, morePosts, movingButton, postList } from "./unsteady.ts";
 
 export type { FeedEvent, Gap, LiveConnection, LiveRoute, NewEvent, Place } from "./feed.ts";
 export { botTokens, gatewayEvent } from "./gateway.ts";
@@ -54,7 +55,7 @@ export { type Card, entries, type Entry, type Link } from "./entries.ts";
 export type { Application, Applied } from "./applying.ts";
 export type { Call, CallCounts, Changed, Delivered, Relation, Turn } from "./changing.ts";
 export { type WayToLeave, waysToLeave } from "./reading.ts";
-export type { AccountId, Arrival, Counts, HeldOperation, Hold, Message, Operation, OriginName, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
+export type { AccountId, Arrival, Counts, HeldOperation, Hold, LimitForm, Message, Operation, OriginName, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
 export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry-after.ts";
 export { sessionCookie } from "./state.ts";
 
@@ -110,6 +111,7 @@ export class FixtureSite extends Context.Service<
     readonly dropReply: Effect.Effect<void>;
     readonly dropReplyAndSwitch: (account: AccountId | undefined) => Effect.Effect<void>;
     readonly limitRepeats: (retryAfter: string) => Effect.Effect<void>;
+    readonly limit: (lasting: Duration.Input, form: LimitForm) => Effect.Effect<void>;
     readonly sendSignedOutAway: Effect.Effect<void>;
     readonly stop: Effect.Effect<void>;
     readonly start: Effect.Effect<void>;
@@ -455,6 +457,15 @@ const startPage = document("Fixture site", "<h1>Fixture site</h1>");
 const guidePage = (title: string, section: string, file: string) =>
   Effect.sync(() => document(title, `<section id="${section}">${Bun.markdown.html(readFileSync(new URL(`../../docs/guides/${file}`, import.meta.url), "utf8"))}</section>`));
 
+const unlessLimited = (state: State, answer: Answer, refusal: Answer) =>
+  Effect.map(state.limited, (limit) => {
+    if (limit === undefined) return answer;
+    const refused = HttpServerResponse.setStatus(refusal, 429);
+    return limit.form === "retry-after" ? HttpServerResponse.setHeader(refused, "retry-after", String(limit.seconds)) : refused;
+  });
+
+const morePostsFrom = (state: State, from: number | undefined) => (from === undefined ? Effect.succeed(failure(400, "invalid-page")) : unlessLimited(state, HttpServerResponse.jsonUnsafe(morePosts(from), { headers: uncached }), failure(429, "rate-limited")));
+
 const stepIn = (request: HttpServerRequest.HttpServerRequest) => count(located(request).searchParams.get("step"), 1, 1000) ?? 1;
 
 const typeOf = ({ body, headers }: Answer) => (body._tag === "Raw" && body.body instanceof globalThis.Response ? body.body.headers.get("content-type") : headers["content-type"]);
@@ -652,6 +663,8 @@ const routes = (state: State, csrf: CsrfOptions, strict: boolean, applying: Appl
     HttpRouter.route("*", "/stalled/:name", counted(state, "stalled", (request) => stalled(state, request))),
     HttpRouter.route("GET", "/unsteady/button", counted(state, "page", () => Effect.succeed(document("Moving button", movingButton)))),
     HttpRouter.route("GET", "/unsteady/sign-in", counted(state, "page", (request) => Effect.map(state.session(request.cookies[sessionCookie]), (session) => document("Late sign-in", lateSignIn(stepIn(request), Option.isSome(session)))))),
+    HttpRouter.route("GET", "/unsteady/posts", counted(state, "page", () => unlessLimited(state, document("Posts", postList), document("Too many requests", "<h1>Too many requests</h1>")))),
+    HttpRouter.route("GET", "/unsteady/posts/more", counted(state, "limited", (request) => morePostsFrom(state, count(located(request).searchParams.get("from"), 0, 1000)))),
     HttpRouter.route("GET", "/obeying", counted(state, "page", () => Effect.succeed(obeyingPage))),
     HttpRouter.route("GET", "/open/seen", (request) => seen(state, request.cookies)),
     HttpRouter.route(
@@ -944,6 +957,7 @@ export const make = (options: SiteOptions = {}) =>
       dropReply: state.dropReply,
       dropReplyAndSwitch: state.dropReplyAndSwitch,
       limitRepeats: state.limitRepeats,
+      limit: state.limit,
       sendSignedOutAway: Effect.sync(() => {
         signedOutLeaves = true;
       }),
