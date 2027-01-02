@@ -680,6 +680,22 @@ describe("the record of a deleted account", () => {
     });
   }
 
+  test("still names a website whose removal ended in the middle, and removes the rest the second time", async () => {
+    const website = "website:0a1b";
+    await scratch(async (file) => {
+      const words: Array<string> = [];
+      const ended = await runAt(withJournal(file, (journal) => Effect.andThen(Effect.flatMap(recordedIn(journal, website), ({ steps, ends, marked, session }) => Effect.andThen(Effect.map(steps, () => words.push(...marked, session)), ends)), Effect.exit(journal.drop([website]))), { ...fresh, carrier: withoutVacuum }));
+      const after = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const before = yield* journal.recordedAccounts;
+          yield* journal.drop(before);
+          return { before, left: yield* journal.recordedAccounts, cells: yield* Effect.promise(() => runAt(tellingCells(file, [website]))), marks: yield* Effect.promise(async () => { const pages = await pagesOf(file); return words.filter((word) => pages.includes(word)).length; }) };
+        })),
+      );
+      expect({ ended: Exit.isFailure(ended), words: words.length, after }).toEqual({ ended: true, words: 3, after: { before: [website], left: [], cells: [], marks: 0 } });
+    });
+  });
+
   test("is no emptied record when an account has recordings alone", async () => {
     await scratch(async (file) => {
       const seen = await runAt(
@@ -975,6 +991,26 @@ describe("an author session", () => {
       ),
     );
     expect(seen).toEqual({ open: [true, false, false, false], ended: [false, true] });
+  });
+
+  test("is over after the next start of the engine, with and without an action in it", async () => {
+    const mine = { account: "a", scope: scopeOf(owner) };
+    const seen = await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const sessions = [yield* journal.openSession(mine), yield* journal.openSession(mine)] as const;
+              yield* journal.markAction("acted", { ...mine, session: sessions[0], after: sessions[0], tool: "page_click", fingerprint: "acted" }, { origin: "https://fixture.test", capture: "capture-of-acted", invalidates: [] });
+              yield* journal.recover;
+              return yield* Effect.forEach(sessions, (session) => journal.isSessionOpen(mine, session));
+            }),
+          fresh,
+        ),
+      ),
+    );
+    expect(seen).toEqual([false, false]);
   });
 
   test("gives back its actions whose recording has no end yet, with their owner and their attempt, also after the session ended", async () => {

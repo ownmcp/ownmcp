@@ -63,7 +63,7 @@ export type AuthorCause = typeof AuthorCause.Type;
 // @public (undocumented)
 export const AuthorFailure: Schema.TaggedStruct<"AuthorFailure", {
     readonly next: Schema.Struct<{
-        readonly kind: Schema.Literals<readonly ["continue", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
+        readonly kind: Schema.Literals<readonly ["continue", "navigate", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
         readonly after: Schema.optionalKey<Schema.String>;
         readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
         readonly read: Schema.optionalKey<Schema.Literal<"storage show">>;
@@ -191,7 +191,7 @@ export type AuthorKey = typeof AuthorKey.Type;
 
 // @public (undocumented)
 export const AuthorNext: Schema.Struct<{
-    readonly kind: Schema.Literals<readonly ["continue", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
+    readonly kind: Schema.Literals<readonly ["continue", "navigate", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
     readonly after: Schema.optionalKey<Schema.String>;
     readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
     readonly read: Schema.optionalKey<Schema.Literal<"storage show">>;
@@ -209,7 +209,7 @@ export type AuthorOutcome = typeof AuthorOutcome.Type;
 // @public (undocumented)
 export const AuthorReceipt: Schema.Struct<{
     readonly next: Schema.Struct<{
-        readonly kind: Schema.Literals<readonly ["continue", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
+        readonly kind: Schema.Literals<readonly ["continue", "navigate", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
         readonly after: Schema.optionalKey<Schema.String>;
         readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
         readonly read: Schema.optionalKey<Schema.Literal<"storage show">>;

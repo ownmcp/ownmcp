@@ -3712,7 +3712,7 @@ describe("the author chain", () => {
     });
   });
 
-  test("an action whose engine ended between its marker and its outcome is uncertain after the restart with its fence moved, is never sent again and then frees the next position", async () => {
+  test("an action whose engine ended between its marker and its outcome is uncertain after the restart with its fence moved, is never sent again, and its recording takes no further action", async () => {
     const observed = await scratch((file) =>
       runAt(
         Effect.gen(function* () {
@@ -3741,7 +3741,9 @@ describe("the author chain", () => {
               const direct = yield* chain.dispatch(action, { origin: fixture, capture: "capture-x", invalidates: [], send: () => Effect.die(new Error("sent again")) });
               const repeats = [yield* runner.act(chain, action), direct, yield* runner.act(chain, click(before.id, before.id, "#other"))];
               const sent = runner.sends();
-              return { fences, recovered, repeats, sent, next: (yield* runner.act(chain, click(before.id, receiptIn(direct))))._tag };
+              const last = receiptIn(direct);
+              const further = [yield* runner.act(chain, click(before.id, last)), yield* runner.act(chain, { ...click(before.id, last), repeatOf: last })];
+              return { fences, recovered, repeats, sent, further, sends: runner.sends() };
             }),
           );
           return { before, after };
@@ -3750,7 +3752,8 @@ describe("the author chain", () => {
     );
     const id = receiptIn(observed.before.repeat);
     const receipt = (attempt: ActionReceipt["attempt"]): ActionReceipt => ({ id, after: observed.before.id, attempt, capture: { id: "capture-1", disposition: "pending" } });
-    expect({ ...observed.before, ...observed.after, nextBefore: observed.before.next }).toEqual({
+    const { next: nextBefore, ...before } = observed.before;
+    expect({ ...before, ...observed.after, nextBefore }).toEqual({
       id: observed.before.id,
       answer: { _tag: "OutcomeUnknown" },
       repeat: { _tag: "Recorded", receipt: receipt({ state: "pending" }) },
@@ -3767,7 +3770,8 @@ describe("the author chain", () => {
         { _tag: "Taken", winner: id },
       ],
       sent: 1,
-      next: "Won",
+      further: [{ _tag: "Unusable", reason: "endedSession" }, { _tag: "Unusable", reason: "endedSession" }],
+      sends: 1,
     });
   });
 
@@ -4068,7 +4072,7 @@ describe("the author chain", () => {
     expect(observed).toEqual({ given: [start + 5_000 + ceilings.timeMs, author.account, observed.receipt], receipt: expect.stringMatching(/./), wait: until });
   });
 
-  test("an action behind a cooldown of its origin is refused with the end of the cooldown, sends nothing and goes out afterwards, and a cooldown of another origin of the account stops neither an action nor an ordinary write", async () => {
+  test("an action goes out while the site asks for a wait, also when the wait begins before its marker, and a wait of another origin of the account stops neither an action nor an ordinary write", async () => {
     const wait = { until: start + 60_000, untilOrigin: "provider" } as const;
     const told = <A extends { readonly _tag: string }>(acting: Effect.Effect<A, ToolResultError | SqlError.SqlError>) =>
       Effect.map(Effect.result(acting), (result) => {
@@ -4084,21 +4088,12 @@ describe("the author chain", () => {
         const besides = { action: yield* told(runner.act(chain, click(id, id))), write: yield* write("message_send", { text: "hello" }) };
         const next = yield* chain.open("page_click");
         const cool = journal.coolDown(author.account, fixture, wait);
-        const claimsBefore = (yield* claimsOf(journal)).length;
-        const between = yield* told(runner.act(chain, click(next, next), { beforeMarker: Effect.orDie(cool) }));
-        const during = yield* told(runner.act(chain, click(next, next)));
-        const refused = { between, during, position: yield* told(chain.lookup(click(next, next))), claims: (yield* claimsOf(journal)).length - claimsBefore, sends: runner.sends() };
-        yield* advance(60_000);
-        return { besides, refused, later: yield* told(runner.act(chain, click(next, next))), sends: runner.sends() };
+        const first = yield* runner.act(chain, click(next, next), { beforeMarker: Effect.orDie(cool) });
+        const during = yield* told(runner.act(chain, click(next, receiptIn(first))));
+        return { besides, between: first._tag, during, sends: runner.sends() };
       }),
     );
-    const refusal = [wait.until, wait.untilOrigin];
-    expect(observed).toEqual({
-      besides: { action: "Won", write: { result: { text: "sent" } } },
-      refused: { between: refusal, during: refusal, position: "Free", claims: 0, sends: 1 },
-      later: "Won",
-      sends: 2,
-    });
+    expect(observed).toEqual({ besides: { action: "Won", write: { result: { text: "sent" } } }, between: "Won", during: "Won", sends: 3 });
   });
 
   test("while an action runs, no further call of its session goes out with or without repeatOf, and the same action in a new session does", async () => {
@@ -4128,17 +4123,16 @@ describe("the author chain", () => {
     });
   });
 
-  test.each(["its reply was lost", "its engine ended"])("a repeatOf that names an action whose outcome is unknown because %s is refused as open and records nothing, and the same call without repeatOf goes out", async (cause) => {
+  test("a repeatOf that names an action whose outcome is unknown because its reply was lost is refused as open and records nothing, and the same call without repeatOf goes out", async () => {
     const observed = await scratch((file) =>
       runAt(
         Effect.gen(function* () {
           const runner = makeRunner((sent) => (sent === 1 ? Effect.succeed({ outcome: "maybe_committed" }) : Effect.succeed(committed(sent))));
-          const broken = new SqlError.SqlError({ reason: SqlError.classifySqliteError(diskError(10, "disk I/O error"), { message: "disk I/O error", operation: "execute" }) });
           const id = yield* withStore(
             file,
             (journal) =>
               Effect.gen(function* () {
-                const chain = yield* chainOf(cause === "its engine ended" ? { ...journal, settle: () => Effect.fail(broken) } : journal);
+                const chain = yield* chainOf(journal);
                 const id = yield* chain.open("page_click");
                 yield* Effect.result(runner.act(chain, click(id, id)));
                 return id;
@@ -4147,7 +4141,6 @@ describe("the author chain", () => {
           );
           return yield* withStore(file, (journal) =>
             Effect.gen(function* () {
-              yield* journal.recover;
               const chain = yield* chainOf(journal);
               const before = yield* journal.claims;
               const attempt = before[0]?.id ?? "";

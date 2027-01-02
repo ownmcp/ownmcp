@@ -1000,6 +1000,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
         if (decodeAttempt(attempt).state !== "incomplete") yield* sql`UPDATE claim SET settled_at = COALESCE(settled_at, ${now}), attempt = ${encodeAttempt({ state: "not_sent", retry: "as_is" })} WHERE id = ${id}`;
       }
       yield* sql`DELETE FROM history WHERE at <= ${now - historySpan}`;
+      yield* sql`UPDATE author_session SET ended_at = COALESCE((SELECT MAX(claim.created_at) FROM author_action JOIN claim ON claim.id = author_action.claim WHERE author_action.session = author_session.id), opened_at) WHERE ended_at IS NULL`;
       return { unknown: unknown.map(({ id }) => id).toSorted(), eligible: eligible.map(({ id }) => id) };
     }),
   );
@@ -1138,6 +1139,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
   const isSessionOpen = ({ account, scope }: SessionOwner, session: string) =>
     Effect.map(sql`SELECT id FROM author_session WHERE id = ${session} AND account = ${account} AND scope = ${scope} AND ended_at IS NULL`, (rows) => rows.length > 0);
 
+  const recordedAccounts = Effect.map(sql<{ readonly account: string }>`SELECT account FROM author_session UNION SELECT account FROM claim ORDER BY account`, (rows) => rows.map(({ account }) => account));
+
   const actionBy = (key: "claim.id" | "claim.repeat_of" | "author_action.after", value: string, session: string) =>
     Effect.map(
       sql<ActionRow>`SELECT claim.id, claim.state, claim.outcome, claim.repeat_of, claim.attempt, author_action.after, author_action.fingerprint, author_action.capture, author_action.disposition
@@ -1193,7 +1196,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
   const captureEnded = ({ account, scope }: SessionOwner, id: string, disposition: CaptureDisposition) =>
     Effect.asVoid(sql`UPDATE author_action SET disposition = ${disposition} WHERE claim = ${id} AND disposition = 'pending' AND session IN (SELECT id FROM author_session WHERE account = ${account} AND scope = ${scope})`);
 
-  return { openSession, endSession, isSessionOpen, chainPosition, receiptOf, markAction, pendingCaptures, captureEnded, admit, handoff, clearAt, inLine, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, longestCooldown, cooldownAfter, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences, forget, drop, emptiedAt };
+  return { openSession, endSession, isSessionOpen, recordedAccounts, chainPosition, receiptOf, markAction, pendingCaptures, captureEnded, admit, handoff, clearAt, inLine, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, longestCooldown, cooldownAfter, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences, forget, drop, emptiedAt };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;
