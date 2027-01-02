@@ -132,6 +132,7 @@ const absent = { state: "absent" } as const;
 
 const request = (overrides: Partial<RecordedRequest> = {}): RecordedRequest => ({
   reference: 1,
+  at: 7,
   evidence: "unlinked",
   method: redacted("GET"),
   address: redacted("https://shop.example:8443/items"),
@@ -483,6 +484,26 @@ test("a capture gives back its requests, its actions and the state of each body"
     { kind: "type", detail: { role: "searchbox", text: "[typed]" } },
     { kind: "click", detail: { role: "button" } },
     { kind: "request", detail: { reference: 1, evidence: "unlinked", method: "GET", address: "https://shop.example:8443/items", status: 200, headers: { accept: "application/json" } }, sent: { state: "complete", text: "xxx" }, received: { state: "unavailable" } },
+  ]);
+});
+
+test("a capture gives back a cookie, a redirect and a failure with the time each one had", async () => {
+  const change = { by: "browser", change: "refused", request: 2, name: redacted("li_at"), value: redacted("[value:s:1]"), domain: redacted("shop.example"), path: redacted("/"), expires: 9_000, reasons: ["SecureOnly"] } as const;
+  const gone = { by: "reply", change: "deleted", name: redacted("li_at"), reasons: [] } as const;
+  const seen = await within(({ captures }) =>
+    Effect.gen(function* () {
+      const recording = yield* captures.open(account);
+      yield* recording.request(request({ at: 1_000, until: 1_250, kind: "Fetch", size: 12, reference: 2, redirectedFrom: 1, failed: { error: "net::ERR_FAILED", canceled: true } }));
+      yield* recording.cookie({ at: 2_000, ...change });
+      yield* recording.cookie({ at: 3_000, ...gone });
+      yield* recording.end;
+      return (yield* captures.read(account, recording.id)) ?? [];
+    }),
+  );
+  expect(seen).toMatchObject([
+    { at: 1_000, kind: "request", detail: { until: 1_250, kind: "Fetch", size: 12, reference: 2, redirectedFrom: 1, failed: { error: "net::ERR_FAILED", canceled: true } } },
+    { at: 2_000, kind: "cookie", detail: change },
+    { at: 3_000, kind: "cookie", detail: gone },
   ]);
 });
 

@@ -7,7 +7,7 @@ import { Clock, DateTime, Effect, Exit, Option, Predicate, Schema, type Scope } 
 import { click, fieldOf, find, focusOf, focusing, type Handoff, isInFront, navigate, password, pointOf, press, type } from "./actions.ts";
 import { bind, type Bound, originOf, type Tab, type World, worldOf } from "./binding.ts";
 import { type Listener, type Look, looks, makeListener } from "./listener.ts";
-import { type Marks, type Observation, type Observed, type Receipt, record } from "./recorder.ts";
+import { type CookieObservation, type Marks, type Observation, type Observed, type Receipt, record } from "./recorder.ts";
 import { makeRedacted, structureOf } from "./snapshot.ts";
 
 export type { Tab } from "./binding.ts";
@@ -33,6 +33,7 @@ export interface OpenRecording<E extends Loss = Loss> {
   readonly id: string;
   readonly action: (action: NamedAction) => Effect.Effect<void, E>;
   readonly request: (observation: Observation) => Effect.Effect<void, E>;
+  readonly cookie: (cookie: CookieObservation) => Effect.Effect<void, E>;
   readonly observed: (observed: Observed) => Effect.Effect<void, E>;
   readonly outcome: (ending: Ending) => Effect.Effect<void, E>;
   readonly stopped: Effect.Effect<void>;
@@ -263,7 +264,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
         required,
         custodians,
         marks,
-        sink: { request: opened.request, observed: opened.observed, stopped: opened.stopped },
+        sink: { request: opened.request, cookie: opened.cookie, observed: opened.observed, stopped: opened.stopped },
       }).pipe(restore, Effect.exit);
 
       const stops = Effect.gen(function* () {

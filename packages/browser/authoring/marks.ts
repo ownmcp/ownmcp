@@ -56,6 +56,8 @@ export const markerOf = (marks: Marks, isNamed: (value: string) => boolean): Mar
   return value.length < floor || (rule === "known" && !isNamed(value)) ? `[redacted:${rule}]` : `[redacted:${rule}:${marks.of(value)}]`;
 };
 
+export const valueMark = (marks: Marks, value: string) => (value.length < floor ? "[value:short]" : `[value:${marks.of(value)}]`);
+
 const nameFloor = 16;
 
 const nameDigits = 3;

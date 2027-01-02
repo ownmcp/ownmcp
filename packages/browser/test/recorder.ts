@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { memoryCustodian } from "@ownmcp.dev/core/redact";
 import { FixtureSite } from "@ownmcp.dev/fixture-site";
 import { Duration, Effect, Schema } from "effect";
-import { type ActionSeen, makeMarks, type Observation, type Receipt, record, type RecorderOptions } from "../authoring/recorder.ts";
+import { type ActionSeen, type CookieObservation, makeMarks, type Observation, type Receipt, record, type RecorderOptions } from "../authoring/recorder.ts";
 import type { Generation } from "../supervisor.ts";
 import { data, opened, printSamplesAtTheEnd, run, signIn, started, waitFor } from "./chrome.ts";
 import { mixed } from "./feed.ts";
@@ -19,6 +19,7 @@ const recording = <A>(browser: Generation, page: Pick<Page, "targetId">, options
   Effect.scoped(
     Effect.gen(function* () {
       const requests: Array<Observation> = [];
+      const cookies: Array<CookieObservation> = [];
       const recorder = yield* record<never>({
         generation: browser,
         target: page.targetId,
@@ -28,11 +29,11 @@ const recording = <A>(browser: Generation, page: Pick<Page, "targetId">, options
         custodians: Effect.succeed([memoryCustodian("accounts", [])]),
         marks: makeMarks("s"),
         ...options,
-        sink: { request: (request) => Effect.sync(() => void requests.push(request)), observed: () => Effect.void, stopped: Effect.never },
+        sink: { request: (request) => Effect.sync(() => void requests.push(request)), cookie: (cookie) => Effect.sync(() => void cookies.push(cookie)), observed: () => Effect.void, stopped: Effect.never },
       });
       const startedAt = Date.now();
       const seen = yield* during;
-      return { requests, receipt: yield* recorder.end({ startedAt, listeners: [], ...action(seen) }), seen };
+      return { requests, cookies, receipt: yield* recorder.end({ startedAt, listeners: [], ...action(seen) }), seen };
     }),
   );
 
@@ -68,6 +69,69 @@ const serviceIn = (browser: Generation, origin: string) =>
 const tabsOf = (browser: Generation) => Effect.map(Effect.flatMap(browser.call("Target.getTargets"), Targets), ({ targetInfos }) => targetInfos.filter(({ type }) => type === "page").length);
 
 describe("a recording in Chrome", () => {
+  test("names each cookie that a reply sets, deletes or that Chrome refuses, with its request, and why a request failed", async () => {
+    const page = { "content-type": "text/html", "cache-control": "no-store" };
+    const answers: Readonly<Record<string, readonly [number, ReadonlyArray<[string, string]>]>> = {
+      "/start": [200, [["set-cookie", `li_at=${mixed}; Path=/; HttpOnly; Max-Age=600`], ["set-cookie", "theme=dark; Path=/"]]],
+      "/one": [302, [["location", "/two"], ["set-cookie", "step=1; Path=/"]]],
+      "/two": [302, [["location", "/ended"], ["set-cookie", "li_at=; Path=/; Max-Age=0"]]],
+      "/ended": [200, [["set-cookie", "theme=x; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT"], ["set-cookie", "far=1; Domain=other.example; Path=/"]]],
+      "/framed": [200, [["set-cookie", "in_frame=1; Path=/"]]],
+    };
+    const { requests, cookies, receipt, origin } = await run(
+      Effect.gen(function* () {
+        const server = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            Bun.serve({
+              port: 0,
+              hostname: "127.0.0.1",
+              fetch: ({ url }) => {
+                const [status, headers] = answers[new URL(url).pathname] ?? [200, []];
+                return new Response("<h1>Shop</h1>", { status, headers: [...Object.entries(page), ...headers] });
+              },
+            }),
+          ),
+          (running) => Effect.promise(() => running.stop(true)),
+        );
+        const { origin } = server.url;
+        const browser = yield* started(yield* data);
+        const tab = yield* opened(browser, origin);
+        const seen = yield* recording(
+          browser,
+          tab,
+          {},
+          tab.evaluate(`(async () => {
+            await (await fetch("/start")).text();
+            await (await fetch("/one")).text();
+            await new Promise((resolve) => document.body.append(Object.assign(document.createElement("iframe"), { src: "/framed", onload: resolve })));
+            await fetch("http://127.0.0.1:1/").catch(() => {});
+          })()`),
+        );
+        return { ...seen, origin };
+      }),
+    );
+    const pathOf = (reference: number | undefined) => requests.find((request) => request.reference === reference)?.address?.replace(origin, "");
+    expect(receipt.closed).toBe("ended");
+    expect(cookies.map(({ request, by, change, name, reasons }): unknown => [pathOf(request), by, change, name, reasons])).toEqual([
+      ["/start", "reply", "set", "li_at", []],
+      ["/start", "reply", "set", "theme", []],
+      ["/one", "reply", "set", "step", []],
+      ["/two", "reply", "deleted", "li_at", []],
+      ["/ended", "reply", "deleted", "theme", []],
+      ["/ended", "browser", "refused", "far", ["InvalidDomain"]],
+      [undefined, "reply", "set", "in_frame", []],
+    ]);
+    expect(withoutIcon(requests, origin).map(({ address, redirectedFrom, failed, kind }): unknown => [address?.replace(origin, ""), pathOf(redirectedFrom), failed, kind])).toEqual([
+      ["/start", undefined, undefined, "Fetch"],
+      ["/one", undefined, undefined, "Fetch"],
+      ["/two", "/one", undefined, "Fetch"],
+      ["/ended", "/two", undefined, "Fetch"],
+      ["http://127.0.0.1:1/", undefined, { error: "net::ERR_UNSAFE_PORT" }, "Fetch"],
+    ]);
+    for (const { at, until = 0 } of requests) expect([until >= at, until - at < 30_000]).toEqual([true, true]);
+    expect(JSON.stringify([requests, cookies])).not.toContain(mixed);
+  });
+
   test("holds nothing of the typed text of a field that asks after each key", async () => {
     const typed = "hello wor";
     const { stored, paths, states } = await run(
@@ -364,7 +428,7 @@ describe("a recording in Chrome", () => {
         yield* page.evaluate(`globalThis.left = new Set(); globalThis.kept = []; globalThis.count = 0; void (globalThis.more = setInterval(() => { if (left.size >= 4) return; const number = (count += 1); left.add(number); ${starts.replace("OTHER", other)} }, ${gap}))`);
         const pause = (round: number) => Effect.sleep(Duration.millis((round % 8) * 5));
         for (let round = 0; round < rounds || (round < 5 * rounds && (yield* page.evaluate(`count <= 10`)) === true); round += 1) {
-          if (round % 3 === 0) yield* Effect.scoped(Effect.andThen(record<never>({ generation: browser, target: page.targetId, navigates: false, typed: [], required: [], custodians: Effect.succeed([]), marks: makeMarks("s"), sink: { request: () => Effect.void, observed: () => Effect.void, stopped: Effect.never } }), pause(round)));
+          if (round % 3 === 0) yield* Effect.scoped(Effect.andThen(record<never>({ generation: browser, target: page.targetId, navigates: false, typed: [], required: [], custodians: Effect.succeed([]), marks: makeMarks("s"), sink: { request: () => Effect.void, cookie: () => Effect.void, observed: () => Effect.void, stopped: Effect.never } }), pause(round)));
           else yield* recording(browser, page, {}, pause(round));
         }
         yield* page.evaluate(`clearInterval(more); new Promise((resolve) => { const since = Date.now(); const look = setInterval(() => { if (left.size > 0 && Date.now() - since < 10_000) return; clearInterval(look); resolve(); }, 50); })`);

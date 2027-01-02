@@ -28,7 +28,8 @@ const strict = new TextDecoder("utf-8", { fatal: true });
 export const textIn = (body: string, base64: boolean): string | undefined => {
   if (!base64) return body;
   try {
-    return strict.decode(Buffer.from(body, "base64"));
+    const text = strict.decode(Buffer.from(body, "base64"));
+    return text.includes("\0") ? undefined : text;
   } catch {
     return undefined;
   }
