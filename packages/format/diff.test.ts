@@ -452,6 +452,16 @@ describe("diffRecipes", () => {
     });
   });
 
+  test("requires a major for a tool that reaches a further entity, and none for one that it no longer reaches", () => {
+    const invalidates = (entities: ReadonlyArray<string>) => (document: Node) => void (at(document, "operations", "sendMessage").invalidates = entities.map((entity) => ({ entity, key: "conversation" })));
+    const entities = ({ changes }: RecipeDiff) => changes.filter(({ direction }) => direction === "entity").map(({ level, path, reason }) => ({ level, path, reason }));
+    const [further, fewer] = [compare(invalidates(["conversation"]), invalidates(["conversation", "message"])), compare(invalidates(["conversation", "message"]), invalidates(["conversation"]))];
+    expect({ further: [further.level, entities(further)], fewer: entities(fewer) }).toEqual({
+      further: ["major", ["post_message", "send_message"].map((tool) => ({ level: "major", path: `/tools/${tool}`, reason: "the tool newly reaches the entity message" }))],
+      fewer: [],
+    });
+  });
+
   test("keeps the order of literal arrays and treats equivalent open schemas and unchanged dictionaries as equal", () => {
     const body = (order: ReadonlyArray<string>) => (document: Node) => void (at(document, "operations", "sendMessage", "request", "body").value = { text: "{text}", token: "{token}", required: order });
     const literal = compare(body(["first", "second"]), body(["second", "first"]));

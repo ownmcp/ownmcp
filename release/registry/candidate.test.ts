@@ -3,11 +3,13 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Result } from "effect";
-import { type Registry, signInDigest, validateRegistry } from "../../packages/format/registry.ts";
+import { RecipeVersion, type Registry, signInDigest, validateRegistry, withdrawnBy } from "../../packages/format/registry.ts";
+import { releaseOf } from "../../packages/format/release.ts";
 import { validateRecipe } from "../../packages/format/document.ts";
 import type { State } from "./bytes.ts";
 import { candidateOf } from "./candidate.ts";
 import { ringOf, rootOf, writeRoots } from "./keys.fixture.ts";
+import { noticeOf, writeLicences } from "./licences.fixture.ts";
 
 type Node = { [name: string]: unknown };
 type Edit = (document: Node) => void;
@@ -31,12 +33,16 @@ const casesWithout = (tool: string) => {
 const digestOf = (recipe: string) => signInDigest(Result.getOrThrow(validateRecipe(encode(recipe))));
 
 const source = { repository: "ownmcp-integrations/fixture", commit: "a".repeat(40) };
-type Entry = { readonly version?: string; readonly sameId?: ReadonlyArray<Node>; readonly accountsWait?: string };
+type Entry = { readonly source?: typeof source; readonly version?: string; readonly sameId?: ReadonlyArray<Node>; readonly accountsWait?: string };
 const stateOf = (recipe: string, { version = "1.0.3", ...entry }: Entry = {}, withdrawn: ReadonlyArray<Node> = [], logoText = logo, casesText = cases): State => ({
   source: encode(JSON.stringify({ recipes: [{ id, version, source, sameId: [], ...entry }], withdrawn })),
   recipes: new Map([[id, { recipe: encode(recipe), logo: encode(logoText), cases: encode(casesText) }]]),
 });
 const reviewed = stateOf(recipeWith());
+const withReadme = (state: State, readme: Uint8Array): State => ({ ...state, recipes: new Map([...state.recipes].map(([held, files]) => [held, { ...files, readme }])) });
+const missing = (): never => {
+  throw new Error("The registry has no entry.");
+};
 const reasonsOf = (...input: Parameters<typeof candidateOf>): ReadonlyArray<string> => Result.match(candidateOf(...input), { onSuccess: () => [], onFailure: (refused) => refused.map(({ reason }) => reason) });
 const summaryOf = (...input: Parameters<typeof candidateOf>) => Result.getOrThrow(candidateOf(...input)).summary;
 const servedAs = (state: State, previous?: State): Registry => Result.getOrThrow(validateRegistry(Result.getOrThrow(candidateOf(state, previous, undefined)).bytes));
@@ -51,6 +57,52 @@ describe("a release against the last reviewed state", () => {
     const { bytes, summary } = Result.getOrThrow(candidateOf(reviewed, undefined, undefined));
     const [entry] = Result.getOrThrow(validateRegistry(bytes)).recipes;
     expect({ recipe: entry?.recipe === recipeWith(), logo: entry?.logo === logo, name: entry?.name, hash: summary.includes(new Bun.CryptoHasher("sha256").update(bytes).digest("hex")) }).toEqual({ recipe: true, logo: true, name: "Fixture site", hash: true });
+  });
+
+  test("signs the source, the README and the hash of every file, in the order of their names", () => {
+    const readme = encode("# Fixture\n");
+    const files = { recipe: recipeWith(), logo, readme: "# Fixture\n", cases };
+    const [entry] = servedAs(withReadme(reviewed, readme)).recipes;
+    const listed = ([["README.md", files.readme], ["cases.json", files.cases], ["icon.svg", files.logo], ["recipe.json", files.recipe]] as const).map(([name, text]) => ({ path: name, length: encode(text).byteLength, sha256: new Bun.CryptoHasher("sha256").update(encode(text)).digest("hex") }));
+    expect({ source: entry?.source, readme: entry?.readme, files: entry?.files }).toEqual({ source, readme: files.readme, files: listed });
+    expect(Result.getOrThrow(releaseOf(entry ?? missing(), encode(cases))).readme).toBe(files.readme);
+  });
+
+  test("takes a README of 64,000 bytes, and refuses a longer one and one that is no UTF-8", () => {
+    const reasonsWith = (readme: Uint8Array) => reasonsOf(withReadme(reviewed, readme), undefined, undefined);
+    expect([encode("a".repeat(64_000)), encode("a".repeat(64_001)), Uint8Array.of(0xff)].map(reasonsWith)).toEqual([[], ["ReadmeInvalid"], ["ReleaseInvalid"]]);
+  });
+
+  test("needs a new version for another README", () => {
+    const before = withReadme(reviewed, encode("One.\n"));
+    const next = (version: string) => reasonsOf(withReadme(stateOf(recipeWith(), { version }), encode("Two.\n")), before, undefined);
+    expect({ same: next("1.0.3"), patch: next("1.0.4") }).toEqual({ same: ["ContentChanged"], patch: [] });
+  });
+
+  test("refuses a recipe that comes from another repository, and a repository of another owner", () => {
+    const from = (repository: string) => stateOf(described, { version: "1.0.4", source: { ...source, repository } });
+    expect({ same: reasonsOf(from(source.repository), reviewed, undefined), moved: reasonsOf(from("ownmcp-integrations/other"), reviewed, undefined), foreign: reasonsOf(from("another-owner/fixture"), undefined, undefined) }).toEqual({ same: [], moved: ["SourceMoved"], foreign: ["SourceInvalid"] });
+  });
+
+  test("starts a new recipe at 1.0.0, unless the host serves it already", () => {
+    const empty: State = { source: encode(JSON.stringify({ recipes: [], withdrawn: [] })), recipes: new Map() };
+    expect({ later: reasonsOf(reviewed, empty, undefined), first: reasonsOf(stateOf(recipeWith(), { version: "1.0.0" }), empty, undefined), served: reasonsOf(reviewed, empty, servedAs(stateOf(recipeWith(), { version: "1.0.2" }))) }).toEqual({ later: ["FirstVersion"], first: [], served: [] });
+  });
+
+  test("retires an id for good: the recipe leaves, every version is withdrawn, and neither the id nor the retirement changes back", () => {
+    const retiredWith = (recipes: ReadonlyArray<Node>): State => ({ ...reviewed, source: encode(JSON.stringify({ recipes, withdrawn: [], retired: [{ id, reason: "The site closed." }] })) });
+    const entry = (version: string) => ({ id, version, source, sameId: [] });
+    const retired = retiredWith([]);
+    const { bytes, summary } = Result.getOrThrow(candidateOf(retired, reviewed, servedAs(reviewed)));
+    const { recipes, withdrawn } = Result.getOrThrow(validateRegistry(bytes));
+    expect({ recipes, covered: ["0.0.0", "1.0.3", "999.0.0"].map((version) => withdrawnBy({ withdrawn }, { id, version: RecipeVersion.make(version) })?.reason) }).toEqual({ recipes: [], covered: Array.from({ length: 3 }, () => "The site closed.") });
+    expect(summary.split("\n").filter((line) => line.startsWith("- "))).toEqual([`- ${id}, every version. Reason: \`The site closed.\``]);
+    expect({ kept: reasonsOf(retired, retired, undefined), listed: reasonsOf(retiredWith([entry("1.0.4")]), reviewed, undefined), back: reasonsOf(stateOf(described, { version: "2.0.0" }), retired, servedAs(retired)), gone: reasonsOf({ source: encode(JSON.stringify({ recipes: [], withdrawn: [] })), recipes: new Map() }, retired, undefined) }).toEqual({
+      kept: [],
+      listed: ["IdRetired"],
+      back: ["FirstVersion", "WithdrawalMissing"],
+      gone: ["WithdrawalMissing"],
+    });
   });
 
   test("refuses changed content at the same version, a lower version, a step below the level of the change and a recipe that is gone", () => {
@@ -257,6 +309,7 @@ const repository = async (folder: string, recipe: string, version: string) => {
   await cp(fixture, directory, { recursive: true });
   await writeFile(path.join(directory, "recipe.json"), recipe);
   await writeFile(path.join(folder, "registry.json"), JSON.stringify({ recipes: [{ id, version, source, sameId: [] }], withdrawn: [] }));
+  await writeLicences(folder, id);
   return folder;
 };
 
@@ -296,6 +349,35 @@ test("the command shows each root, accepts a later one and refuses a reviewed ro
     lines: [first, second].map((text, index) => `- ${index + 1}.root.json, SHA-256 \`${hashOf(text)}\`, expires \`2029-01-10T00:00:00Z\``),
   });
   expect([other, gone].map(({ exitCode, stderr }) => ({ exitCode, stderr }))).toEqual([1, 2].map((version) => ({ exitCode: 1, stderr: `RootChanged ${version}.root.json: the reviewed root is gone or has other bytes\n` })));
+});
+
+test("the command names a recipe licence with another text, and a logo whose licence is absent or unknown", async () => {
+  const folder = await mkdtemp(path.join(tmpdir(), "ownmcp-candidate-"));
+  folders.push(folder);
+  const none = path.join(folder, "none.json");
+  await writeFile(none, "");
+  const attempt = async (name: string, change: (registry: string) => Promise<unknown>) => {
+    const registry = await repository(path.join(folder, name), recipeWith(), "1.0.3");
+    await change(registry);
+    const { exitCode, stderr } = await run("release/registry/candidate.ts", registry, registry, none, "reviewed", path.join(folder, name, "out"));
+    return { exitCode, reasons: stderr.trimEnd().split("\n").map((line) => line.split(" ", 2).join(" ")) };
+  };
+  const licence = (registry: string) => path.join(registry, "recipes", "LICENSE");
+  const notice = (registry: string) => path.join(registry, "NOTICE.md");
+  const results = await Promise.all([
+    attempt("absent", (registry) => rm(licence(registry))),
+    attempt("clause", async (registry) => writeFile(licence(registry), `${await readFile(licence(registry), "utf8")}\nNobody hosts this recipe.\n`)),
+    attempt("unnamed", (registry) => rm(notice(registry))),
+    attempt("another", (registry) => writeFile(notice(registry), noticeOf("another-site"))),
+    attempt("unknown", (registry) => writeFile(notice(registry), noticeOf(id, "GPL-3.0-only"))),
+  ]);
+  expect(results.map(({ exitCode, reasons }) => [exitCode, ...reasons])).toEqual([
+    [1, "LicenceInvalid recipes/LICENSE:"],
+    [1, "LicenceInvalid recipes/LICENSE:"],
+    [1, `LogoLicenceMissing ${id}:`],
+    [1, `LogoLicenceMissing ${id}:`],
+    [1, `LogoLicenceMissing ${id}:`],
+  ]);
 });
 
 test("the command stops without the served file, and without a reviewed state beside a served one", async () => {
