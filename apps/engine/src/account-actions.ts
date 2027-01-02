@@ -3,11 +3,12 @@ import type { AccountConnectRequest } from "@ownmcp.dev/contracts/connect";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { type AccountDeletion, type AccountDeletionRequest, type AccountFiles, DataClass, type DataDeletion, type DataDeletionRequest, type FilesChoice, type FolderOpened } from "@ownmcp.dev/contracts/account-data";
 import type { AccountChange, AccountState } from "@ownmcp.dev/contracts/grant";
+import { isVisible, readsAsWritten } from "@ownmcp.dev/contracts/shown-text";
 import type { Step } from "@ownmcp.dev/core/account";
 import { grantDenied, managesAccount, resourceLevel } from "@ownmcp.dev/core/grant";
 import { Effect, Option, Result, Stream } from "effect";
 import { AccountData } from "./account-data.ts";
-import { AccountTurns } from "./account-turns.ts";
+import { AccountTurns, type Permitted } from "./account-turns.ts";
 import { type Absent, Installed, type Known, stateOf, type Unsaved } from "./accounts.ts";
 import { visibleTo } from "./catalog-actions.ts";
 import { Connects, type Guest, type View } from "./connect.ts";
@@ -37,22 +38,28 @@ const notPaused: ReadonlySet<AccountState> = new Set(["active", "signedOut"]);
 
 const isUnsaved = (error: CatalogError): error is Unsaved | Extract<CatalogError, { readonly _tag: "StoreRefused" }> => error._tag === "StorageFull" || error._tag === "NotSaved" || error._tag === "StoreRefused";
 
-const pausing = (account: string) =>
+const pausing = (account: string, permitted: Permitted) =>
   Effect.gen(function* () {
     const { known } = yield* Installed;
     const { pause } = yield* AccountTurns;
-    return yield* Effect.catchIf(pause(account), isUnsaved, (error) =>
+    return yield* Effect.catchIf(pause(account, permitted), isUnsaved, (error) =>
       Effect.flatMap(Effect.orElseSucceed(known, () => []), (rows) => Effect.fail<CatalogError>(rows.some((row) => row.account === account && notPaused.has(row.state)) ? { ...error, accountRuns: true } : error)),
     );
   });
 
-const resuming = (account: string) => Effect.flatMap(AccountTurns, ({ resume }) => resume(account));
+const resuming = (account: string, permitted: Permitted) => Effect.flatMap(AccountTurns, ({ resume }) => resume(account, permitted));
 
-const disconnecting = (account: string) => Effect.flatMap(AccountTurns, ({ disconnect }) => disconnect(account));
+const disconnecting = (account: string, permitted: Permitted) => Effect.flatMap(AccountTurns, ({ disconnect }) => disconnect(account, permitted));
 
 const resourcesOf = (rows: ReadonlyArray<Known>) => rows.map(({ account, integration }) => ({ kind: "account" as const, account, integration }));
 
 const managed = (account: string) => Effect.flatMap(Installed, ({ known }) => authorizedAmong(Effect.map(known, resourcesOf), account));
+
+const stillManaged = (account: string) =>
+  Effect.gen(function* () {
+    yield* managed(account);
+    return Effect.provideContext(Effect.asVoid(managed(account)), yield* Effect.context<Effect.Services<ReturnType<typeof managed>>>()) satisfies Permitted;
+  });
 
 const mayConnect = ({ desktopControl, disconnected }: ClientProfile) => desktopControl && disconnected !== true;
 
@@ -87,17 +94,22 @@ const givingUp = <A, E, R>(account: string, change: Effect.Effect<A, E, R>) =>
     return yield* (yield* Principal)._tag === "Owner" ? change : (yield* Connects).givingUp(account)(change);
   });
 
-const changed = <R>(account: string, change: Effect.Effect<Step | Absent, CatalogError, R>) =>
-  Effect.gen(function* () {
-    yield* managed(account);
-    return yield* answerOf(account, yield* change);
-  });
+const changed = <R>(account: string, change: (account: string, permitted: Permitted) => Effect.Effect<Step | Absent, CatalogError, R>) =>
+  Effect.flatMap(stillManaged(account), (permitted) => Effect.flatMap(change(account, permitted), (step) => answerOf(account, step)));
 
-export const pauseAccount = (account: string) => changed(account, pausing(account));
+export const pauseAccount = (account: string) => changed(account, pausing);
 
-export const resumeAccount = (account: string) => changed(account, resuming(account));
+export const resumeAccount = (account: string) => changed(account, resuming);
 
-export const disconnectAccount = (account: string) => Effect.andThen(managed(account), givingUp(account, Effect.flatMap(disconnecting(account), (step) => answerOf(account, step))));
+export const disconnectAccount = (account: string) => Effect.flatMap(stillManaged(account), (permitted) => givingUp(account, Effect.flatMap(disconnecting(account, permitted), (step) => answerOf(account, step))));
+
+const shownLabel = (label: string): Effect.Effect<void, CatalogError> => {
+  if (!readsAsWritten(label)) return Effect.fail(refusedAt("The label holds a control character, one that turns the writing direction or half of an emoji.", "/label"));
+  return isVisible(label) ? Effect.void : Effect.fail(refusedAt("The label has no visible character.", "/label"));
+};
+
+export const labelAccount = (account: string, label: string) =>
+  Effect.map(changed(account, (_, permitted) => Effect.andThen(shownLabel(label), Effect.flatMap(AccountData, ({ relabel }) => relabel(account, label, permitted)))), (change) => ({ ...change, label }));
 
 export const connectAccount = (request: AccountConnectRequest) =>
   Effect.gen(function* () {
@@ -109,6 +121,7 @@ export const connectAccount = (request: AccountConnectRequest) =>
       if (guest !== undefined) return yield* Effect.fail(grantDenied);
       return yield* (request.form === "present" ? connects.present(request.attempt, request.step) : connects.cancel(request.attempt));
     }
+    if (request.label !== undefined) yield* shownLabel(request.label);
     const target = request.account === undefined ? { integration: request.integration, label: request.label } : { account: request.account };
     return yield* (guest === undefined ? connects.start(target) : connects.startFor(guest, target));
   });
@@ -117,8 +130,7 @@ const ownerAlone = Effect.flatMap(Principal, ({ _tag }) => (_tag === "Owner" ? E
 
 const erasing = ({ account, classes }: DataDeletionRequest, choice?: FilesChoice) =>
   Effect.gen(function* () {
-    yield* managed(account);
-    const permitted = Effect.provideContext(Effect.asVoid(managed(account)), yield* Effect.context<Effect.Services<ReturnType<typeof managed>>>());
+    const permitted = yield* stillManaged(account);
     const answer = yield* (yield* AccountData).erase(account, classes, permitted, choice);
     switch (answer._tag) {
       case "Refused":

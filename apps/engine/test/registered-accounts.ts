@@ -65,9 +65,9 @@ export const withLostIn = async (root: string) => {
   return { kept, lost };
 };
 
-export const startedOn = async (root: string, enrolment: Enrolment, follow?: RecipeFollower) => {
+export const startedOn = async (root: string, enrolment: Enrolment, follow?: RecipeFollower, shell?: Parameters<typeof runDaemon>[6]) => {
   const target = testEndpoint(scratch("account-endpoint"));
-  const engine = runDaemon(platformAt(root).place, target, undefined, enrolment, undefined, follow);
+  const engine = runDaemon(platformAt(root).place, target, undefined, enrolment, undefined, follow, shell);
   await engine.announced;
   let stopping: Promise<unknown> | undefined;
   const stop = () => (stopping ??= engine.stop());
