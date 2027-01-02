@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
-import { account, enroll, sites } from "./accounts.ts";
-import { expect, settle, test } from "./fixture.ts";
+import { account, enroll, enter, sites } from "./accounts.ts";
+import { expect, running, settle, test } from "./fixture.ts";
 import { begun, calls, move, open } from "./sign-in-steps.ts";
 
 const offered = { linkedin: sites.linkedin, whatsapp: { ...sites.whatsapp, accounts: "several" } } as const;
@@ -80,7 +80,10 @@ test.describe("the menu of a row", () => {
     await expect(page).toHaveURL(/\/accounts\/whatsapp-2$/);
     await press("Cancel").click();
     await expect(dialog).toHaveCount(0);
+    await enter(page, "restarting");
+    await running(page);
     await settle(page);
+    await expect(dialog).toHaveCount(0);
     await page.locator("header").getByRole("link", { name: "Integrations" }).click();
     await page.getByRole("link", { name: /0178/ }).click();
     await expect(heading).toHaveText("WhatsApp");
@@ -89,10 +92,12 @@ test.describe("the menu of a row", () => {
   });
 });
 
-test("the button for a new integration leaves the title of a narrow window whole", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 800 });
+test("the button for a new integration is shorter in a narrow window and leaves the title whole", async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 800 });
   const { add } = await open(page, offered, [alex]);
-  await expect(add).toBeVisible();
+  const long = (await add.boundingBox())?.width ?? 0;
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect.poll(async () => (await add.boundingBox())?.width ?? long).toBeLessThan(long - 40);
   const { heading } = view(page);
   await expect(heading).toHaveText("Integrations");
   expect(await heading.evaluate((title) => title.scrollWidth - title.clientWidth)).toBe(0);
