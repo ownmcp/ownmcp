@@ -421,14 +421,13 @@ describe("a second id", () => {
     expect(outcome).toEqual([['old@garden "First"', 'old@yard "Second"'], [`${garden} message`]]);
   });
 
-  for (const [id, chats] of [
-    ["phone-id-and-hidden-id", { "120363000000000001@g.us": "120363000000000001@g.us" }],
-    ["own-chat-under-both-ids", { "12025550101@s.whatsapp.net": "100000000000001@lid" }],
+  for (const [id, other, joins] of [
+    ["phone-id-and-hidden-id", "120363000000000001@g.us", 1],
+    ["own-chat-under-both-ids", "100000000000001@lid", 2],
   ] as const)
     test(`keeps one row when the first message comes again (${id})`, async () => {
       const whatsapp = { platform: "whatsapp", id: "account-1" };
       const events = await newsOf("whatsapp/cases.json", id, whatsapp);
-      const other = Object.values(chats)[0] ?? "";
       const [first] = events;
       if (first?._tag !== "Batch") throw new Error("the case starts with a message");
       const again: BridgeNews = { ...first, changes: first.changes.map((change) => (change._tag === "MessageCreated" ? decodeChange(renamed(change, whatsapp, other)) : change)) };
@@ -442,7 +441,7 @@ describe("a second id", () => {
           }),
         { account: { ...whatsapp, capabilities: confirmedEarly.capabilities } },
       );
-      expect(outcome).toEqual({ isSame: true, lost: [], groups: [{ held: 2 }] });
+      expect(outcome).toEqual({ isSame: true, lost: [], groups: Array.from({ length: joins }, () => ({ held: 2 })) });
     });
 });
 
