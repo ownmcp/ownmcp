@@ -371,7 +371,7 @@ test.describe("one click", () => {
       await expect(data).toContainText(parts.map((label) => `${label}Deleting`).join(""));
       await expect(data.getByText("Recordings", { exact: true })).toHaveCount(recorded.length);
       await release(page);
-      expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
+      await expect.poll(() => sent(page)).toEqual({ disconnects: [], deletions: [request] });
     });
   }
 
@@ -385,7 +385,7 @@ test.describe("one click", () => {
     await again.click();
     await expect(data).toContainText("Saved messages and profilesDeletingSign-in and browserDeletingRecordingsDeleting");
     await release(page);
-    expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
+    await expect.poll(() => sent(page)).toEqual({ disconnects: [], deletions: [request] });
   });
 
   test("on a disconnected account only deletes", async ({ page }) => {
