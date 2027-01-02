@@ -99,8 +99,18 @@ export const askedTooOften = (seconds: number) => `You are asking too often. Try
 
 export const postList = `<h1>Posts</h1><ul id="posts">${postsAfter(0).map((post) => `<li>${post}</li>`).join("")}</ul><p id="notice"></p><button id="more">Show more</button><script>
 const [list, notice] = [document.querySelector("#posts"), document.querySelector("#notice")];
+const nextPosts = async (wasOffline = false) => {
+  try {
+    return await fetch("/unsteady/posts/more?from=" + list.children.length);
+  } catch (failure) {
+    if (navigator.onLine && !wasOffline) throw failure;
+    notice.textContent = "You are offline. The next posts come once the network is back.";
+    await new Promise((resolve) => (navigator.onLine ? setTimeout(resolve, 250) : addEventListener("online", resolve, { once: true })));
+    return nextPosts(true);
+  }
+};
 document.querySelector("#more").addEventListener("click", async () => {
-  const answer = await fetch("/unsteady/posts/more?from=" + list.children.length);
+  const answer = await nextPosts();
   if (!answer.ok) return;
   const { posts, notice: text = "" } = await answer.json();
   notice.textContent = text;
