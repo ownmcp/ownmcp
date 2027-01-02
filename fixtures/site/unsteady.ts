@@ -71,3 +71,19 @@ const signOut = async () => {
 };
 signOut();`,
   );
+
+const postsShown = 3;
+
+const postsAfter = (from: number) => Array.from({ length: postsShown }, (_, index) => `Post ${from + index + 1}`);
+
+export const morePosts = (from: number) => ({ posts: postsAfter(from) });
+
+export const postList = `<h1>Posts</h1><ul id="posts">${postsAfter(0).map((post) => `<li>${post}</li>`).join("")}</ul><button id="more">Show more</button><script>
+const list = document.querySelector("#posts");
+document.querySelector("#more").addEventListener("click", async () => {
+  const answer = await fetch("/unsteady/posts/more?from=" + list.children.length);
+  if (!answer.ok) return;
+  const { posts } = await answer.json();
+  for (const post of posts) list.append(Object.assign(document.createElement("li"), { textContent: post }));
+});
+</script>`;
