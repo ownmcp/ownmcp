@@ -329,6 +329,17 @@ describe("answers", () => {
     expect(seen).toEqual({ rows: 0, epoch: 1 });
   });
 
+  test.each([["stored answers", ["k"]], ["no stored answer", []]] as const)("holds a second equal send that makes %s stale", async (_name, keys) => {
+    const exit = await opened(await installation(), ({ writes, claimed }) =>
+      Effect.gen(function* () {
+        const sent = (claim: string) => writes.handoff(claim, Effect.void, { rules: { content: { key: "equal", unique: "{}", request: { control: "none" } } } });
+        yield* Effect.orDie(sent(yield* claimed(keys)));
+        return yield* Effect.exit(sent(yield* claimed(keys)));
+      }),
+    );
+    expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({ _tag: "AttemptHeld" });
+  });
+
   test("N7 a handoff that dies before its marker keeps the claim, counters and epoch, and recovery resumes it", async () => {
     const root = await installation();
     const base = Date.now();

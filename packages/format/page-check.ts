@@ -73,6 +73,9 @@ export const checkPages = (document: RecipeDocument, { refuse, authorSchema }: C
     return origin === undefined || imported === undefined ? undefined : { origin, input: imported };
   };
 
+  const neededAt = (at: (...rest: Path) => Path, { needed }: Pick<Page, "needed">) =>
+    needed?.forEach((path, index) => void ((isPath(path) && placeholders(path).length === 0 && takesWholeSegments(path)) || refuse(at("needed", index), "the path of a request starts with exactly one /, holds no placeholder, backslash, ? or #, and writes * for one whole segment of any text")));
+
   const pageAt = (at: (...rest: Path) => Path, page: Page, input: Json) => {
     if (page.press !== undefined) css(at("press"), page.press);
     if (Object.keys(page.regions).length === 0) refuse(at("regions"), "a page has at least one region");
@@ -93,7 +96,7 @@ export const checkPages = (document: RecipeDocument, { refuse, authorSchema }: C
     const landings = [...(page.landing ?? []).map((path, index) => [at("landing", index), path] as const), ...(page.absent ?? []).flatMap((sign, index) => ("landing" in sign ? [[at("absent", index, "landing"), sign.landing] as const] : []))];
     for (const [place, path] of landings) if (!isPath(path) || placeholders(path).length > 0 || !takesWholeSegments(path)) refuse(place, "a landing path starts with exactly one /, holds no backslash, ? or #, and writes * for one whole segment of any text");
     (page.absent ?? []).forEach((sign, index) => void ("select" in sign && css(at("absent", index, "select"), sign.select)));
-    (page.needed ?? []).forEach((path, index) => void ((isPath(path) && placeholders(path).length === 0 && takesWholeSegments(path)) || refuse(at("needed", index), "the path of a request starts with exactly one /, holds no placeholder, backslash, ? or #, and writes * for one whole segment of any text")));
+    neededAt(at, page);
     const scrolls = (path: Path, select: string) => {
       css(path, select);
       if (select.trim().toLowerCase() === "body") refuse(path, "the element that scrolls is never body: write html for a page that scrolls in the window, or the element inside that scrolls");
@@ -166,6 +169,7 @@ export const checkPages = (document: RecipeDocument, { refuse, authorSchema }: C
     const write = effect === "write";
     const proofs: ReadonlyArray<readonly [Path, string]> = proof === undefined ? [] : [[at("proof", "path"), proof.path], ...queryTemplates((proof.query ?? []) as ReadonlyArray<QueryEntry>, at("proof", "query"))];
     const address = addressAt(at, declaration, [], proofs);
+    neededAt(at, declaration);
     if (proof !== undefined) {
       const issue = pathIssueOf(normalizeOrigin(declaration.origin), proof.path);
       if (issue !== undefined) refuse(at("proof", "path"), issue);
@@ -313,8 +317,11 @@ export const checkTasks = (document: RecipeDocument, { refuse, operations }: Tas
     if (write.repeatable !== undefined) refuse([...at, "message"], `${id} is repeatable, and an equal message is held`);
   };
 
-  const pressTask = (at: Path, { press }: PressTask) => {
-    if (own(document.presses, press) === undefined) refuse([...at, "press"], `presses declares no ${press}`);
+  const pressTask = (at: Path, { press, read }: PressTask) => {
+    const declared = own(document.presses, press);
+    if (declared === undefined) refuse([...at, "press"], `presses declares no ${press}`);
+    if (read !== undefined && !Object.hasOwn(document.tools, read)) refuse([...at, "read"], `the recipe declares no tool ${read}`);
+    if (read !== undefined && declared !== undefined && (declared.effect === "read" || declared.repeatable === true)) refuse([...at, "read"], `${press} is never asked about after a lost reply`);
   };
 
   const placed = Object.entries(document.tools).flatMap(([tool, { task, given }]) => [[["tools", tool, "task"], task] as const, ...(given === undefined ? [] : [[["tools", tool, "given", "task"], given.task] as const])]);

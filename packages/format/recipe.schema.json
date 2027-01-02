@@ -2215,6 +2215,19 @@
                     "write"
                   ]
                 },
+                "needed": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "minItems": 1,
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The paths of the requests to the page's own origin that bring what is pressed, * for one whole segment. A redirected request counts by its first address. Only these hold the press and its proof, besides scripts until loaded. Without them, all fetches of the page's own origin count."
+                },
                 "repeatable": {
                   "type": "boolean",
                   "enum": [
@@ -3760,6 +3773,10 @@
                           "type": "string",
                           "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
                         },
+                        "read": {
+                          "type": "string",
+                          "description": "The tool that shows whether the change arrived. An answer after a lost reply names it."
+                        },
                         "undo": {
                           "type": "string",
                           "minLength": 1
@@ -4457,6 +4474,10 @@
                             "press": {
                               "type": "string",
                               "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                            },
+                            "read": {
+                              "type": "string",
+                              "description": "The tool that shows whether the change arrived. An answer after a lost reply names it."
                             },
                             "undo": {
                               "type": "string",

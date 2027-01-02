@@ -1,5 +1,5 @@
 import { catalogList } from "@ownmcp.dev/actions/registry";
-import { type CatalogError, invalidInput } from "@ownmcp.dev/contracts/errors";
+import { type CatalogError, invalidInput, languageName } from "@ownmcp.dev/contracts/errors";
 import { sentences, type Wording } from "@ownmcp.dev/core/sentences";
 import { DateTime, Effect, JsonSchema, Result, Schema, SchemaRepresentation } from "effect";
 import { clock } from "$lib/recovery.ts";
@@ -179,6 +179,9 @@ const texts: Texts = {
   AnswerUnreadable: () => "OwnMCP could not read the answer. It may have been updated while it was open, so quit OwnMCP and open it again.",
   DeviceBusy: (_, { again }) => `OwnMCP is still busy with earlier requests for your account. ${again}`,
   AttemptRejected: (_, { again }) => `Your earlier try was refused, so OwnMCP did not repeat it. ${again}`,
+  AttemptHeld: ({ reason }) =>
+    reason === "underway" ? "The same change went out less than a minute ago, so OwnMCP sent nothing now. Look on the site whether it arrived." : "The same change already went out, so OwnMCP sent nothing now.",
+  RecipientMismatch: () => "The site shows another name or title here, so OwnMCP changed nothing. Check it and try again.",
   AttemptOpen: () => "Your earlier try may have arrived, so OwnMCP sent nothing now. Check on the site first, and run this tool again only if your change is missing.",
   UpstreamChanged: (_, { again, look }) => (look === undefined ? `OwnMCP could not read the answer, and updating OwnMCP can help if this stays. ${again}` : `OwnMCP could not read the answer from the site. ${look}`),
   Redirected: (_, { again, look }) => `The site sent OwnMCP to another page without giving an answer. ${look ?? again}`,
@@ -198,6 +201,7 @@ const texts: Texts = {
       ? "The answer was too big to show, so running it unchanged will fail again. If this tool lets you narrow your request, ask for less instead."
       : `The answer was too big for OwnMCP to show. ${look}`,
   RequestTooLarge: () => "What you entered is too big to send, so OwnMCP sent nothing. Enter less and try again.",
+  LanguageUnsupported: ({ language }, { again }) => `This tool works only while the site shows your account in ${languageName(language)}, so OwnMCP changed nothing. Change the language in your settings on the site. ${again}`,
   SettingRefused: () => "Your device refused to make this change. Check login items in your device settings.",
   SettingsConflict: (_, { again }) => `Your settings changed somewhere else, so check the current state first. ${again}`,
   SettingHistoryUnavailable: () => "There is no earlier value to go back to. You can set the value you want yourself.",

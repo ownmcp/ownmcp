@@ -442,7 +442,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
             if (found === undefined) return live.row === undefined ? yield* refused("UpstreamChanged") : { state: live.row.none };
             const row = withOthers(live, found, binding.subject);
             if (row === undefined) return yield* refused("UpstreamChanged");
-            if (targetOf(live, row, input) === undefined) return yield* refused("InputInvalid");
+            if (targetOf(live, row, input) === undefined) return yield* refused("RecipientMismatch");
             const end = endOf(live, row);
             if (end !== undefined) return { state: end };
             roles.set("live", row);
