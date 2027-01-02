@@ -231,6 +231,8 @@ The engine decides what `fetch` and `webSocket` of the `Host` may reach. These r
 
 `NotConnected` always means that nothing was sent: the name is unknown, the lookup got no answer, or no address opened. Its `code` says which, such as `ENOTFOUND`. A write may then end with `Rejected` and `Transport`. Every other failure of `fetch` leaves that open, and the write ends with `Unknown`: a failure after a redirect, and a name with one address alone that refuses the connection.
 
+A bridge asks for these classes with `Schema.is(RequestRefused)`. A bridge from a folder has a copy of the package of its own, and `instanceof` is `false` there.
+
 `webSocket` answers with a promise, because the engine looks the name up first. A bridge adds its listeners right after the `await`, else it can miss the first message. If its `signal` ends before that, the promise rejects and no socket opens. Later the `signal` changes nothing, and the bridge closes the socket itself.
 
 What the engine has to do, because the package cannot:
