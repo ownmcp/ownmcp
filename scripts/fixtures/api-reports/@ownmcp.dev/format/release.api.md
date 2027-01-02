@@ -21,9 +21,11 @@ export interface Release {
     readonly recipe: {
         readonly id: string;
         readonly version: RecipeVersion;
+        readonly publisher: Publisher;
         readonly name: string;
         readonly source: {
             readonly repository: string;
+            readonly repositoryId: number;
             readonly commit: string;
         };
     };

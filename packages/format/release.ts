@@ -4,7 +4,7 @@ import { logoFile } from "./brand.ts";
 import { type ReplayCase, validateCases } from "./cases.ts";
 import { casesFile, readmeFile, recipeFile } from "./directory.ts";
 import { type CompiledRecipe, type Refusals, type Tool, validateRecipe } from "./document.ts";
-import type { RecipeVersion, RegistryEntry, ReleasedFile } from "./registry.ts";
+import type { Publisher, RecipeVersion, RegistryEntry, ReleasedFile } from "./registry.ts";
 import type { Json } from "./source.ts";
 import { summarizeTool } from "./summary.ts";
 import { toolSchemasOf } from "./tool-schema.ts";
@@ -30,7 +30,7 @@ export interface ReleasedExample {
 export interface Release {
   readonly format: typeof releaseFormat;
   readonly version: typeof releaseVersion;
-  readonly recipe: { readonly id: string; readonly version: RecipeVersion; readonly name: string; readonly source: { readonly repository: string; readonly commit: string } };
+  readonly recipe: { readonly id: string; readonly version: RecipeVersion; readonly publisher: Publisher; readonly name: string; readonly source: { readonly repository: string; readonly repositoryId: number; readonly commit: string } };
   readonly readme?: string;
   readonly files: ReadonlyArray<ReleasedFile>;
   readonly tools: ReadonlyArray<ReleasedTool>;
@@ -65,12 +65,12 @@ const exampleOf = ({ id, tool, input, expect, continuation }: ReplayCase): Reado
 
 export const releaseOf = (entry: RegistryEntry, cases?: Uint8Array): Result.Result<Release, Refused> =>
   Result.gen(function* () {
-    const { id, version, name, source, readme, files } = entry;
+    const { id, version, publisher, name, source, readme, files } = entry;
     if (source === undefined || files === undefined) return yield* refused("the entry has no source or no files");
     const wrong = differences(files, new Map([[recipeFile, encode(entry.recipe)], [logoFile, encode(entry.logo)], ...(readme === undefined ? [] : [[readmeFile, encode(readme)] as const]), ...(cases === undefined ? [] : [[casesFile, cases] as const])]));
     if (wrong.length > 0) return yield* refused(...wrong);
     const recipe = yield* Result.mapError(validateRecipe(encode(entry.recipe)), (refusals) => told(recipeFile, refusals));
     const replayed = cases === undefined ? [] : (yield* Result.mapError(validateCases(cases, recipe), (refusals) => told(casesFile, refusals))).cases;
     const tools = yield* Result.all(Object.entries(recipe.document.tools).map(([tool, declared]) => toolOf(recipe, tool, declared)));
-    return { format: releaseFormat, version: releaseVersion, recipe: { id, version, name, source }, ...(readme === undefined ? {} : { readme }), files, tools, examples: replayed.flatMap(exampleOf) };
+    return { format: releaseFormat, version: releaseVersion, recipe: { id, version, publisher, name, source }, ...(readme === undefined ? {} : { readme }), files, tools, examples: replayed.flatMap(exampleOf) };
   });

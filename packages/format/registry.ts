@@ -20,17 +20,21 @@ export type RecipeVersion = typeof RecipeVersion.Type;
 const { id: RecipeId } = RecipeDocument.fields;
 const SignInDigest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u));
 
+export const Publisher = Schema.Struct({ id: Schema.String.check(Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u)), name: Schema.NonEmptyString });
+export type Publisher = typeof Publisher.Type;
+
 export const ReleasedFile = Schema.Struct({ path: Schema.String, length: Schema.Int, sha256: Schema.String });
 export type ReleasedFile = typeof ReleasedFile.Type;
 
 export const RegistryEntry = Schema.Struct({
   id: RecipeId,
   version: RecipeVersion,
+  publisher: Publisher,
   sameId: Schema.Array(SignInDigest),
   name: Schema.NonEmptyString,
   logo: Schema.String,
   recipe: Schema.String,
-  source: Schema.optionalKey(Schema.Struct({ repository: Schema.String, commit: Schema.String })),
+  source: Schema.optionalKey(Schema.Struct({ repository: Schema.String, repositoryId: Schema.Int, commit: Schema.String })),
   readme: Schema.optionalKey(Schema.String),
   files: Schema.optionalKey(Schema.Array(ReleasedFile)),
 });
@@ -39,13 +43,13 @@ export type RegistryEntry = typeof RegistryEntry.Type;
 export const WithdrawnRange = Schema.Struct({ id: RecipeId, from: RecipeVersion, through: RecipeVersion });
 export type WithdrawnRange = typeof WithdrawnRange.Type;
 
-const Withdrawal = Schema.Struct({ ...WithdrawnRange.fields, reason: Schema.NonEmptyString });
+export const Withdrawal = Schema.Struct({ ...WithdrawnRange.fields, reason: Schema.NonEmptyString });
 export type Withdrawal = typeof Withdrawal.Type;
 
 export const Registry = Schema.Struct({
   format: Schema.Literal(registryFormat).annotate({ message: `this version of OwnMCP reads the registry format ${registryFormat} alone` }),
   recipes: Schema.Array(RegistryEntry),
-  withdrawn: Schema.Array(Withdrawal),
+  withdrawn: Schema.Array(Schema.Struct({ ...Withdrawal.fields, successor: Schema.optionalKey(RecipeId) })),
 }).annotate({ identifier: "Registry" });
 export type Registry = typeof Registry.Type;
 

@@ -69,6 +69,15 @@ export type NameChange = {
 export const nameCheck: (released: CompiledRecipe, candidate: CompiledRecipe) => ReadonlyArray<NameChange>;
 
 // @public (undocumented)
+export const Publisher: Schema.Struct<{
+    readonly id: Schema.String;
+    readonly name: Schema.NonEmptyString;
+}>;
+
+// @public (undocumented)
+export type Publisher = typeof Publisher.Type;
+
+// @public (undocumented)
 export const RecipeVersion: Schema.brand<Schema.String, "RecipeVersion">;
 
 // @public (undocumented)
@@ -80,12 +89,17 @@ export const Registry: Schema.Struct<{
     readonly recipes: Schema.$Array<Schema.Struct<{
         readonly id: Schema.String;
         readonly version: Schema.brand<Schema.String, "RecipeVersion">;
+        readonly publisher: Schema.Struct<{
+            readonly id: Schema.String;
+            readonly name: Schema.NonEmptyString;
+        }>;
         readonly sameId: Schema.$Array<Schema.String>;
         readonly name: Schema.NonEmptyString;
         readonly logo: Schema.String;
         readonly recipe: Schema.String;
         readonly source: Schema.optionalKey<Schema.Struct<{
             readonly repository: Schema.String;
+            readonly repositoryId: Schema.Int;
             readonly commit: Schema.String;
         }>>;
         readonly readme: Schema.optionalKey<Schema.String>;
@@ -96,6 +110,7 @@ export const Registry: Schema.Struct<{
         }>>>;
     }>>;
     readonly withdrawn: Schema.$Array<Schema.Struct<{
+        readonly successor: Schema.optionalKey<Schema.String>;
         readonly reason: Schema.NonEmptyString;
         readonly id: Schema.String;
         readonly from: Schema.brand<Schema.String, "RecipeVersion">;
@@ -110,12 +125,17 @@ export type Registry = typeof Registry.Type;
 export const RegistryEntry: Schema.Struct<{
     readonly id: Schema.String;
     readonly version: Schema.brand<Schema.String, "RecipeVersion">;
+    readonly publisher: Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.NonEmptyString;
+    }>;
     readonly sameId: Schema.$Array<Schema.String>;
     readonly name: Schema.NonEmptyString;
     readonly logo: Schema.String;
     readonly recipe: Schema.String;
     readonly source: Schema.optionalKey<Schema.Struct<{
         readonly repository: Schema.String;
+        readonly repositoryId: Schema.Int;
         readonly commit: Schema.String;
     }>>;
     readonly readme: Schema.optionalKey<Schema.String>;
@@ -184,7 +204,15 @@ export const signInDigest: (recipe: CompiledRecipe) => string;
 export const validateRegistry: (bytes: Uint8Array) => Result.Result<Registry, Refusals>;
 
 // @public (undocumented)
-export type Withdrawal = typeof Withdrawal_2.Type;
+export const Withdrawal: Schema.Struct<{
+    readonly reason: Schema.NonEmptyString;
+    readonly id: Schema.String;
+    readonly from: Schema.brand<Schema.String, "RecipeVersion">;
+    readonly through: Schema.brand<Schema.String, "RecipeVersion">;
+}>;
+
+// @public (undocumented)
+export type Withdrawal = typeof Withdrawal.Type;
 
 // @public (undocumented)
 export const withdrawnBy: <Range extends WithdrawnRange>(input: {
