@@ -39,6 +39,8 @@ export const makeMarks = (label = session(), limit = bound): Marks => {
 
 const floor = 8;
 
+const namedFloor = 4;
+
 const longest = 4096;
 
 const own = /^\[(?:(?:redacted|value):[a-z]+(?::[a-z]+)?(?::\d+)*|(?:typed|path)(?::\d+)?|protected)\]$/u;
@@ -53,7 +55,8 @@ export const markerOf = (marks: Marks, isNamed: (value: string) => boolean): Mar
   if (rule === "header" || rule === "shape" || written.length > longest) return `[redacted:${rule}]`;
   const read = readOf(written);
   const value = /^".*"$/su.test(read) ? read.slice(1, -1) : read;
-  return value.length < floor || (rule === "known" && !isNamed(value)) ? `[redacted:${rule}]` : `[redacted:${rule}:${marks.of(value)}]`;
+  const named = isNamed(value);
+  return value.length < (named ? namedFloor : floor) || (rule === "known" && !named) ? `[redacted:${rule}]` : `[redacted:${rule}:${marks.of(value)}]`;
 };
 
 export const valueMark = (marks: Marks, value: string) => (value.length < floor ? "[value:short]" : `[value:${marks.of(value)}]`);

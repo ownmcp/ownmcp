@@ -104,6 +104,7 @@ describe("rule 1, a credential in other writings", () => {
   test.each([
     ["HTML", "a&b-canary-1234", "x a&amp;b-canary-1234 y"],
     ["Base64 of Latin-1", "pässwort-canary", `x ${btoa("user:pässwort-canary")} y`],
+    ["Base64 for addresses", "~~??>>-secret-word", `x ${Buffer.from("user:~~??>>-secret-word").toString("base64url")}-canary y`],
     ["other hexadecimal digits than the stored ones", "s%3Acanary.sig%2B1", "x s%3acanary.sig%2b1 y"],
     ["its decoded form", "s%3Acanary.sig%2B1", "x s:canary.sig+1 y"],
     ["percent codes of two, three and four bytes", "ä€😀-canary", "x %C3%A4%E2%82%AC%f0%9f%98%80-canary y"],
@@ -642,6 +643,12 @@ test.each([
   ["the frame of a key alone", `${frame("BEGIN")} hunter2secret`, "[redacted:shape]"],
 ])("a credential in a text with %s goes", async (_, text, kept) => {
   expect(await copied(text)).toBe(kept);
+});
+
+test.each([300, 700, 1_100])("a credential in Base64 goes too when a text repeats the beginning of another one with %i letters", async (length) => {
+  const encoded = [secret, "i".repeat(4_000), `user:${secret}x`].map((text) => Buffer.from(text).toString("base64"));
+  const copy = String(await copied(encoded.join(" "), [secret, `${"i".repeat(length)}~`]));
+  expect([copy.includes(encoded[0] ?? ""), copy.includes(encoded[2] ?? "")]).toEqual([false, false]);
 });
 
 test("the search for many credentials takes a time that grows with the text alone", async () => {

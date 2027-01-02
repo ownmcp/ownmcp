@@ -1,0 +1,342 @@
+import { describe, expect, test } from "bun:test";
+import type { RedactedText } from "@ownmcp.dev/core/redact";
+import { Effect } from "effect";
+import { Refused } from "../errors.ts";
+import { exchange, makeFeed, navigated, recorded, recordedOn, stored, tab, withCookies, written } from "../test/feed.ts";
+import { makeMarks } from "./marks.ts";
+import { makeTaught, maskingOf, type Taught } from "./taught.ts";
+
+const words = written("correct-horse", "-battery");
+const code = written("493", "817");
+const card = written("42424242", "42424242");
+const entering = (payload: string, executionContextId = 7) => ({ method: "Runtime.bindingCalled", params: { name: "entered", payload, executionContextId }, sessionId: tab.session });
+
+const typing = (value: string) => Array.from(value, (_, at) => entering(`1 ${value.slice(0, at + 1)}`));
+const json = { "content-type": "application/json" };
+
+const reply = (id: string, body: unknown, address = "https://shop.example/items") => ({ id, url: address, body: JSON.stringify(body), answered: json });
+const teaches = (id: string) => reply(id, { login: { password: words } });
+const shows = (id: string, text: string) => reply(id, { note: `Hello ${text}.` });
+
+const holds = ({ requests }: { readonly requests: ReadonlyArray<unknown> }, value: string) => JSON.stringify(requests).includes(value);
+
+describe("a value that a reply teaches", () => {
+  test("is masked in the next action of the same recording, and in no other recording", async () => {
+    const taught = makeTaught();
+    const before = await recorded({ taught }, [shows("before", words)]);
+    await recorded({ taught }, [teaches("teaches")]);
+    const after = await recorded({ taught }, [shows("after", words)]);
+    const elsewhere = await recorded({}, [shows("elsewhere", words)]);
+    expect([before, after, elsewhere].map((seen) => holds(seen, words))).toEqual([true, false, true]);
+  });
+
+  test("is masked again in an entry that was stored before, in each way it is written there", async () => {
+    const taught = makeTaught();
+    await recorded({ taught }, [teaches("teaches")]);
+    const masked = await Effect.runPromise(Effect.flatMap(maskingOf(taught.late(), makeMarks("s")), (again) => again({
+      kind: "request",
+      detail: { reference: 1, address: `https://shop.example/find?text=${encodeURIComponent(words)}`, headers: { sent: { "x-note": words } } },
+      sent: { state: "absent" },
+      received: { state: "complete", text: JSON.stringify({ outer: JSON.stringify({ note: words }), raw: Buffer.from(words).toString("base64"), count: 7 }) as RedactedText },
+    })));
+    expect(masked).toEqual({
+      kind: "request",
+      detail: { reference: 1, address: "https://shop.example/find?text=[redacted:known:s:1]", headers: { sent: { "x-note": "[redacted:known:s:1]" } } },
+      sent: { state: "absent" },
+      received: { state: "complete", text: `{"outer":"{\\"note\\":\\"[redacted:known:s:1]\\"}","raw":"[redacted:known]","count":7}` as RedactedText },
+    });
+  });
+
+  const quoted = written("Tr0ub", 'adour & "three"');
+  const wrapped = Buffer.from(`${"-".repeat(40)}${words}${"-".repeat(40)}`).toString("base64").replace(/.{64}/gu, "$&\n");
+
+  test.each([
+    ["a body in a body in a body", words, JSON.stringify({ a: JSON.stringify({ b: JSON.stringify({ c: JSON.stringify(words) }) }) })],
+    ["base64 on several lines", words, JSON.stringify({ file: wrapped })],
+    ["the entities of a page", quoted, JSON.stringify({ html: quoted.replaceAll("&", "&amp;").replaceAll('"', "&quot;") }).replaceAll("&", "\\u0026")],
+    ["an address in a body", quoted, JSON.stringify({ next: `/find?text=${encodeURIComponent(encodeURIComponent(quoted))}` })],
+    ["a number", code, `{"count":${code}}`],
+    ["a code of four digits", written("60", "41"), `{"count":[1,${written("60", "41")}]}`],
+  ])("is found in a stored entry as %s", async (_, value, text) => {
+    const mask = await Effect.runPromise(maskingOf([{ value, identified: true, ...(value.length < 8 ? { isCode: true as const } : {}) }], makeMarks("s")));
+    const stored = (body: string) => ({ kind: "request", detail: {}, received: { state: "complete", text: body as RedactedText } }) as const;
+    const other = stored('{"note":"Hello anyone."}');
+    const masked = await Effect.runPromise(mask(stored(text)));
+    expect([JSON.stringify(masked).includes("[redacted:known"), await Effect.runPromise(mask(other))]).toEqual([true, other]);
+  });
+
+  test.each([
+    [written("60", "41"), ["text"]],
+    [written("604", "127"), []],
+    [written("Winter", "garten42"), []],
+  ])("is masked in a stored entry when a person types it later: %s", async (value, shown) => {
+    const taught = makeTaught();
+    await recorded({ taught }, typing(value));
+    const places = { whole: value, address: `https://shop.example/check/${value}?again=${value}`, text: `Use ${value}, please.` };
+    const { detail } = await Effect.runPromise(Effect.flatMap(maskingOf(taught.late(), makeMarks("s")), (mask) => mask({ kind: "request", detail: places })));
+    expect(Object.entries(detail as typeof places).flatMap(([name, text]) => (text.includes(value) ? [name] : []))).toEqual(shown);
+  });
+
+  const [pin, longer] = [written("48", "39"), written("4839", "201748")];
+
+  test.each([
+    ["in another field", [entering(`1 ${pin}`), entering(`2 ${longer}`)], [pin, longer]],
+    ["in another field that was filled before", [entering(`2 ${longer}`), entering(`1 ${pin}`)], [longer, pin]],
+    ["in the same field of the next page", [entering(`1 ${pin}`), entering(`1 ${longer}`, 8)], [pin, longer]],
+    ["after the person left the field", [entering(`1 ${pin}`), entering(`1!${pin}`), entering(`1 ${longer}`)], [pin, longer]],
+    ["before the person took a part of it away and left the field", [entering(`1 ${longer}`), entering(`1!${pin}`)], [longer, pin]],
+    ["on the way to the whole text", [entering(`1 ${pin}`), entering(`1 ${longer}`), entering(`1 ${pin}`)], [longer]],
+  ] as const)("is known beside a longer one that begins with it, typed %s", async (_, events, known) => {
+    const taught = makeTaught();
+    await recorded({ taught }, [...events]);
+    expect(taught.late().map(({ value }) => value)).toEqual([...known]);
+  });
+
+  test("could be in a field that the page keeps closed, so no text is shown", async () => {
+    const taught = makeTaught();
+    await recorded({ taught }, [entering("")]);
+    expect([taught.isLost(), taught.learnt()]).toEqual([true, undefined]);
+  });
+
+  test("is late until the entries of before are masked, and known from then on", async () => {
+    const taught = makeTaught();
+    const random = written("Zx81kQ7mP2", "vL9rTb4WnE");
+    await recorded({ taught }, [reply("teaches", { password: words, accessToken: random })]);
+    const late = taught.late();
+    taught.settles(late);
+    await recorded({ taught }, [teaches("again")]);
+    expect([late.map(({ value }) => value).toSorted(), taught.late(), taught.learnt()?.credentials.length]).toEqual([[random, words].toSorted(), [], 2]);
+  });
+
+  test("is known after an action whose cookies Chrome did not list, and no text is shown until Chrome lists them again", async () => {
+    const taught = makeTaught();
+    const unread = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.replies.set("Storage.getCookies undefined", Effect.fail(new Refused({ method: "Storage.getCookies", detail: "" })));
+        feed.answer("teaches", teaches("teaches").body);
+        return yield* recordedOn(feed, { taught }, () => feed.publish(exchange(teaches("teaches"))));
+      }),
+    );
+    expect([holds(unread, words), taught.learnt(), taught.late().map(({ value }) => value)]).toEqual([false, undefined, [words]]);
+    const after = await recorded({ taught }, [shows("after", words)]);
+    expect([JSON.stringify(after).includes("Hello [redacted:known:s:1]."), taught.learnt()?.credentials.length]).toEqual([true, 1]);
+  });
+
+  test.each([
+    ["an action had more values than it can hold", (taught: Taught) => taught.misses()],
+    ["a typed text was not heard", (taught: Taught) => taught.entered.misses()(false)],
+  ])("lets no later recording show a text after %s", async (_, misses) => {
+    const taught = makeTaught();
+    misses(taught);
+    const { requests } = await recorded({ taught }, [shows("shows", "anyone")]);
+    expect([requests.map(({ received: { state } }) => state), taught.learnt()]).toEqual([["unavailable"], undefined]);
+  });
+
+  test("is unknown for good after an action that had more to compare than it can hold", async () => {
+    const taught = makeTaught();
+    await recorded({ taught }, [{ method: "Network.webSocketFrameSent", params: { requestId: "ws", response: { opcode: 1, payloadData: "a word ".repeat(1_300_000) } }, sessionId: tab.session }]);
+    await recorded({ taught }, [shows("after", "anyone")]);
+    expect(taught.learnt()).toBeUndefined();
+  });
+
+  test("could be missing when the next page cannot tell what the person types, so the recording is lost", async () => {
+    const closed = async (isRefused: boolean) => {
+      const taken = await Effect.runPromise(
+        Effect.gen(function* () {
+          const feed = yield* makeFeed();
+          return yield* recordedOn(feed, { navigates: true }, () =>
+            Effect.suspend(() => {
+              if (isRefused) feed.replies.set(`Runtime.addBinding ${tab.session}`, Effect.fail(new Refused({ method: "Runtime.addBinding", detail: "" })));
+              return feed.publish([navigated("next")]);
+            }),
+          );
+        }),
+      );
+      return taken.receipt.closed;
+    };
+    expect([await closed(false), await closed(true)]).toEqual(["ended", "lost"]);
+  });
+
+  test("leaves no text in a recording that has learned more than it can hold", async () => {
+    const taught = makeTaught(words.length - 1);
+    const { requests } = await recorded({ taught }, [teaches("teaches"), shows("shows", "anyone")]);
+    expect(requests.map(({ received: { state } }) => state)).toEqual(["unavailable", "unavailable"]);
+  });
+});
+
+describe("a one-time code", () => {
+  test.each(["pin", "otp", "passcode", "verification_code", "smsCode", "2fa-code", "code", "totp", "mfa_code", "one_time_code", "loginCode", "confirmation_code", "backup-code", "recovery_code"])("is masked in an address and in a body under %s, and wherever it stands beside it", async (name) => {
+    const short = written("60", "41");
+    const seen = await Promise.all([code, short].map((value) => recorded({}, [reply("a", { [name]: value, again: value, ...(value === code ? { note: `You wrote ${value}.` } : {}) }, `https://shop.example/check?${name}=${value}`)])));
+    expect([seen.map(({ requests }) => requests.length), seen.map((one, at) => holds(one, at === 0 ? code : short))]).toEqual([[1, 1], [false, false]]);
+  });
+
+  test.each([`Your verification code is ${code}.`, `${written("493", " 817")} is no code, your PIN is ${code}`, `Ihr Bestätigungscode lautet ${code}`, `Your TAN ${code}`, `The postal code ${code}`])("is masked in a sentence that names it, and nowhere else: %s", async (sentence) => {
+    const { requests } = await recorded({}, [reply("a", { text: sentence }), shows("b", code)]);
+    expect(requests.map((request) => holds({ requests: [request] }, code))).toEqual([false, true]);
+  });
+
+  test.each([
+    ["cvv", "123", true],
+    ["CVC", "1234", true],
+    ["card[cvc]", "123", true],
+    ["tan", "4938", true],
+    ["tan", "49381702", true],
+    ["tan", "493", false],
+    ["cvv", "12345", false],
+    ["tangent", "49381", false],
+    ["cvv_result", "123", false],
+    ...["cvv2", "cvc2", "cc-csc", "csc", "security_code"].map((name) => [name, "123", true] as const),
+    ...["card_number", "cardNumber", "cc-number", "cc_number", "card_no", "pan", "card[number]", "payment[credit_card][number]"].map((name) => [name, card, true] as const),
+    ["card_number", `${card.slice(0, -1)}1`, false],
+    ["card_number", card.slice(0, 12), false],
+    ["number", card, false],
+    ["order[number]", card, false],
+    ["order_number", card, false],
+  ])("under the name %s is masked at its place alone: %s", async (name, value, isMasked) => {
+    const { requests } = await recorded({}, [
+      { ...reply("a", { form: { [name]: value }, count: { [name]: Number(value) } }, `https://shop.example/pay?${name}=${value}`), method: "POST", sent: JSON.stringify({ [name]: value }) },
+      reply("b", { total: value, left: Number(value) }),
+    ]);
+    expect(requests.map((request) => holds({ requests: [{ address: request.address, sent: request.sent, received: request.received }] }, value))).toEqual([!isMasked, true]);
+    expect((JSON.stringify(requests[0]).match(new RegExp(`(?<!\\d)${value}(?!\\d)`, "gu")) ?? []).length).toBe(isMasked ? 0 : 4);
+  });
+
+  test("stays a number under the plain name code, and is masked as a number once it is known as a secret", async () => {
+    const number = written("400", "01");
+    const uses = { ...reply("uses", { code: Number(number) }), method: "POST", sent: JSON.stringify({ code: Number(number) }) };
+    const shown = async (before: Parameters<typeof recorded>[1]) => {
+      const taught = makeTaught();
+      await recorded({ taught }, before);
+      const use = (await recorded({ taught }, [uses])).requests.at(-1);
+      return [use?.sent, use?.received].map((body) => JSON.stringify(body).includes(number));
+    };
+    expect([await shown([]), await shown(typing(number)), await shown([reply("teaches", { otp: number })])]).toEqual([[true, true], [false, false], [false, false]]);
+  });
+
+  test.each([`window.state = {"otp":${code},`, `start({ "pin": [${code}] , go`, `const sent = { otp: ${code}, `])("is masked as a number in the text of a script: %s", async (script) => {
+    const { requests } = await recorded({}, [{ id: "a", body: script, answered: { "content-type": "text/plain" } }]);
+    expect([requests[0]?.received.state, holds({ requests }, code)]).toEqual(["complete", false]);
+  });
+
+  test.each([
+    ["an error number", { code: 4001 }, "4001"],
+    ["a word", { code: "not_found" }, "not_found"],
+    ["a country", { code: "DE", phoneCode: "49" }, "49"],
+    ["a count behind the word", { text: "The code has 12 lines." }, "12 lines"],
+    ["an amount", { text: "Zip code area, 1.200.000 people" }, "1.200.000"],
+  ])("is not seen in %s", async (_, body, shown) => {
+    expect(holds(await recorded({}, [reply("a", body)]), shown)).toBe(true);
+  });
+});
+
+describe("a card number", () => {
+  const spaced = card.replace(/\d{4}(?=\d)/gu, "$& ");
+
+  test("is masked under the number of a card, as text, as a number and with separators, and shown under another number", async () => {
+    const seen = async (body: object) => holds(await recorded({}, [reply("a", body)]), card.slice(-4));
+    const masked = [{ card: { number: card } }, { payment_card: { number: Number(card) } }, { credit_card: [{ number: spaced }] }, { creditCard: { number: spaced.replaceAll(" ", "-") } }];
+    expect(await Promise.all(masked.map(seen))).toEqual([false, false, false, false]);
+    expect(await Promise.all([{ order: { number: card } }, { card: { total: card } }].map(seen))).toEqual([true, true]);
+  });
+
+  const amex = written("3782", "822463", "10005");
+
+  test.each([
+    ["with spaces", spaced, [card, spaced, spaced.replaceAll(" ", "-")]],
+    ["without spaces", card, [card, spaced, spaced.replaceAll(" ", "-")]],
+    ["of fifteen digits", amex, [amex, `${amex.slice(0, 4)} ${amex.slice(4, 10)} ${amex.slice(10)}`]],
+  ])("that a person types %s is masked in each way it is written, in the same action, in a later one and in an earlier one", async (_, typed, ways) => {
+    const taught = makeTaught();
+    const shown = (id: string) => ways.map((way, at) => reply(`${id}${at}`, { total: way, text: `Paid with ${way}.`, count: /^\d+$/u.test(way) ? Number(way) : 0 }, `https://shop.example/pay/${encodeURIComponent(way)}?x=${encodeURIComponent(way)}`));
+    const before = await recorded({ taught }, shown("before"));
+    const [during, after] = [await recorded({ taught }, [...typing(typed), ...shown("during")]), await recorded({ taught }, shown("after"))];
+    const mask = await Effect.runPromise(maskingOf(taught.late(), makeMarks("s")));
+    const again = await Promise.all(before.requests.map(({ received, ...detail }) => Effect.runPromise(mask({ kind: "request", detail, received }))));
+    const held = (seen: unknown) => ways.some((way) => [way, encodeURIComponent(way)].some((form) => JSON.stringify(seen).includes(form)));
+    expect([before.requests, during.requests, after.requests, again].map(held)).toEqual([true, false, false, false]);
+  });
+
+  test("leaves the texts of a frame out when Chrome does not say what is typed there", async () => {
+    const closed = async (isRefused: boolean) =>
+      (await Effect.runPromise(
+        Effect.gen(function* () {
+          const feed = yield* makeFeed();
+          if (isRefused) feed.replies.set("Runtime.addBinding f", Effect.fail(new Refused({ method: "Runtime.addBinding", detail: "" })));
+          return yield* recordedOn(feed, {}, () => feed.publish([{ method: "Target.attachedToTarget", params: { sessionId: "f", waitingForDebugger: true, targetInfo: { type: "iframe", targetId: "target of f" } }, sessionId: tab.session }]));
+        }),
+      )).receipt.closed;
+    expect([await closed(false), await closed(true)]).toEqual(["ended", "lost"]);
+  });
+});
+
+describe("the first digits of a card number that a person types", () => {
+  test("are masked with and without the spaces in the same action", async () => {
+    const first = card.slice(0, 6);
+    const typed = `${first.slice(0, 4)} ${first.slice(4)}`;
+    const seen = await recorded({}, [...typing(typed), reply("a", { shown: typed, left: first }, `https://shop.example/kind?first=${first}&shown=${encodeURIComponent(typed)}`)]);
+    expect([first, typed, encodeURIComponent(typed)].filter((text) => holds(seen, text))).toEqual([]);
+  });
+});
+
+describe("a value of a few characters under the name of a code", () => {
+  const address = "https://shop.example/ada/issues?page=1&per_page=10";
+  const list = { items: [{ id: 101, title: "Eleven notes", at: "2027-01-02T11:10:00Z" }, { id: 112, title: "Plan for 2027", at: "2027-01-01T10:00:00Z" }], note: "1. Since 2027, each of 2027 people wrote 12027 words." };
+
+  test.each(["1", "101", "2027"])("leaves the numbers of other texts: %s", async (pin) => {
+    const taught = makeTaught();
+    const [before] = (await recorded({ taught }, [reply("before", list, address)])).requests;
+    const learnt = await recorded({ taught }, [reply("teaches", { done: true }, `https://shop.example/check?pin=${pin}`), reply("after", list, address)]);
+    const again = await Effect.runPromise(Effect.flatMap(maskingOf(taught.late(), makeMarks("s")), (mask) => mask({ kind: "request", detail: before, ...(before === undefined ? {} : { received: before.received }) })));
+    expect([holds(learnt, `pin=${pin}`), learnt.requests.at(-1)?.received, again.received]).toEqual([pin.length < 4, before?.received, before?.received]);
+  });
+
+  test("is masked where it is the whole value, and one of six characters also as a word of a text", async () => {
+    const [short, long] = [written("60", "41"), written("604", "127")];
+    const places = (code: string) => ({ whole: code, number: Number(code), list: [1, Number(code)], next: `/verify/${code}?again=${code}`, script: `start({"a":${code}, "b":1})`, loose: `start([${code}, b])`, text: `Use ${code}, please.`, longer: `9${code}9` });
+    const shownFor = async (code: string) => {
+      const { requests } = await recorded({}, [reply("teaches", { otp: code }), reply("shows", places(code))]);
+      const { received } = requests.at(-1) ?? {};
+      return Object.entries(JSON.parse(received !== undefined && "text" in received ? received.text : "{}") as object).flatMap(([name, value]) => (JSON.stringify(value).includes(code) ? [name] : []));
+    };
+    expect([await shownFor(short), await shownFor(long)]).toEqual([["text", "longer"], ["longer"]]);
+  });
+
+  test("has the same mark wherever it is masked", async () => {
+    const pin = written("48", "29");
+    const { requests } = await recorded({}, [reply("a", { otp: pin, again: pin }, `https://shop.example/check?pin=${pin}`)]);
+    expect([...new Set(JSON.stringify(requests).match(/\[redacted:[^\]]*\]/gu)?.map((mark) => mark.replace(/redacted:[a-z]+/u, "redacted")))]).toHaveLength(1);
+    expect(JSON.stringify(requests)).toMatch(/\[redacted:[a-z]+:[^\]]+:1\]/u);
+  });
+});
+
+describe("a cookie that only the site may read", () => {
+  const value = written("hunter", "pass");
+
+  const sends = (httpOnly: boolean, held = value) => ({ method: "Network.requestWillBeSentExtraInfo", params: { requestId: "a", headers: {}, associatedCookies: [{ cookie: stored("look", held, { httpOnly }), blockedReasons: [] }] }, sessionId: tab.session });
+
+  test("leaves no text when its value does not fit into the memory of the recording", async () => {
+    const mebibyte = 1024 * 1024;
+    const fills = Array.from({ length: 7 }, (_, index) => ({ id: `${index}`, url: `https://shop.example/${"x".repeat(mebibyte)}`, until: "sent" }) as const);
+    const seen = await Promise.all([true, false].map((httpOnly) => recorded({}, [...fills, shows("a", "anyone"), sends(httpOnly, "y".repeat(1.5 * mebibyte))])));
+    expect(seen.map((one) => holds(one, "anyone"))).toEqual([false, true]);
+  });
+
+  test("is masked in a reply when another reply sets it, one that the page may read is shown", async () => {
+    const seen = await Promise.all(["; HttpOnly", ""].map((attribute) => recorded({}, [shows("a", value), withCookies("a", { sets: [`look=${value}; Path=/${attribute}`] })])));
+    expect(seen.map((one) => holds(one, value))).toEqual([false, true]);
+  });
+
+  test("has the same mark in an address, in a reply and in an entry of before", async () => {
+    const [taught, marks] = [makeTaught(), makeMarks("s")];
+    const seen = await recorded({ taught, marks }, [reply("a", { login: value }, `https://shop.example/${value}/issues`), sends(true)]);
+    const again = await Effect.runPromise(Effect.flatMap(maskingOf(taught.late(), marks), (mask) => mask({ kind: "request", detail: { address: `https://shop.example/${value}` } })));
+    expect(JSON.stringify([seen.requests, again]).match(/\[redacted:[^\]]*\]/gu)).toEqual(["[redacted:known:s:1]", "[redacted:known:s:1]", "[redacted:known:s:1]"]);
+  });
+
+  test("is masked in a reply when a request sends it, one that the page may read is shown", async () => {
+    const seen = await Promise.all([true, false].map((httpOnly) => recorded({}, [shows("a", value), sends(httpOnly)])));
+    expect(seen.map((one) => holds(one, value))).toEqual([false, true]);
+  });
+});

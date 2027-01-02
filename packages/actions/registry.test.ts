@@ -133,6 +133,11 @@ describe("the audience of each action", () => {
     });
   });
 
+  test("no action that records a website or shows a recording is in reach of an assistant", () => {
+    const reached = [...actions.requests.values()].filter((action) => mcpOf(action) !== "none").map((action) => Context.get(action.annotations, CommandPath).join(" "));
+    expect(reached.filter((name) => /^(?:author|capture|recording)\b/u.test(name))).toEqual([]);
+  });
+
   test("no description that an assistant reads names the command that starts a new file", () => {
     const read = [...actions.requests.values()].filter((action) => mcpOf(action) !== "none").map((action) => [mcpNameOf(action), Context.getOption(action.annotations, OpenRpc.Description)] as const);
     expect(read.filter(([, description]) => Option.isNone(description) || /storage[ _]renew/u.test(description.value)).map(([name]) => name)).toEqual([]);

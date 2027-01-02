@@ -3,7 +3,7 @@ import { decodedFurther, type Decoded, type Range, searching, spellings } from "
 
 export const typedMark = "[typed]";
 
-const beginning = 3;
+export const beginning = 3;
 
 export const laterFrom = 3;
 
@@ -86,6 +86,48 @@ const wholeIn = (values: ReadonlyArray<string>) => {
   ];
 };
 
+const rowFrom = 4;
+
+const widestStep = 4;
+
+const words = /[\p{L}\p{N}]+/gu;
+
+const isOne = (text: string) => /^[\p{L}\p{N}]$/u.test(text);
+
+const rowsIn = (group: ReadonlyArray<string>) => {
+  const rows = group.reduce<ReadonlyArray<string>>((before, text) => (isOne(text.trim()) ? [...before.slice(0, -1), `${before.at(-1) ?? ""}${text.trim()}`] : [...before, ""]), [""]);
+  return rows.filter((row) => row.length >= rowFrom);
+};
+
+const carrying = (rows: ReadonlyArray<string>) => (texts: ReadonlyArray<string>): ReadonlySet<number> => {
+  const found = new Set<number>();
+  if (rows.length === 0) return found;
+  const ones = texts.map((text) => (isOne(text.trim()) ? text.trim() : undefined));
+  for (let step = 1; step <= widestStep; step += 1) {
+    for (let from = 0; from + (rowFrom - 1) * step < ones.length; from += 1) {
+      let row = "";
+      for (let at = from, next = ones[at]; next !== undefined && rows.some((typed) => typed.includes(row + next)); next = ones[at]) {
+        row += next;
+        at += step;
+      }
+      if (row.length >= rowFrom) for (let index = 0; index < row.length; index += 1) found.add(from + index * step);
+    }
+  }
+  return found;
+};
+
+const leavesOf = (node: Node): ReadonlyArray<string> => {
+  const leaves: Array<string> = [];
+  const walk = (at: Node): void => {
+    if (typeof at === "string") leaves.push(at);
+    else if (at instanceof NumberText) leaves.push(at.source);
+    else if (at === null || typeof at === "boolean") leaves.push("");
+    else for (const next of isList(at) ? at : Object.values(at)) walk(next);
+  };
+  walk(node);
+  return leaves;
+};
+
 export interface Typed {
   readonly inText: (text: string) => string | undefined;
   readonly inJson: (node: Node) => Node;
@@ -110,19 +152,20 @@ const numbersOf = (turns: ReadonlyArray<Turn>) => {
   };
 };
 
-export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>, current: number | undefined): Typed => {
+export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>, current: number | undefined, { mark, rows = [] }: { readonly mark?: string; readonly rows?: ReadonlyArray<string> } = {}): Typed => {
   const groups = given.map((group) => group.map(spaced));
   const isKept = ({ text, number }: Turn) => number === current || text.trim().length >= laterFrom;
   const alone = groups.flatMap((group) => turnsOf(group).filter(isKept));
   const texts = asShown(alone.flatMap(({ text }) => linesOf(text)));
   const inARow = groups.filter(({ length }) => length > 1).flatMap((group) => [group, group.map((text) => text.trim())].flatMap((turns, index) => turnsOf(suffixesOf(turns, index === 0 ? "" : " ")).filter((turn) => current !== undefined || isKept(turn))));
   const joined = inARow.map(({ text }) => text);
-  const numberOf = numbersOf([...alone, ...inARow]);
-  const markOf = (text: string) => `[typed:${numberOf(text)}]`;
+  const numberOf = numbersOf([...alone, ...inARow, ...groups.flatMap(turnsOf)]);
+  const markOf = (text: string) => mark ?? `[typed:${numberOf(text)}]`;
   const plain = new Set(asShown([...texts, ...texts.map((text) => text.trim()), ...joined]));
   const values = [...new Set(asShown([...texts, ...groups.flatMap((group) => [group.join(""), group.map((text) => text.trim()).join(" ")])]).flatMap(spellings))];
   const longestAt = longestIn([...plain]);
   const wholeAt = wholeIn([...plain, ...values]);
+  const inFields = carrying([...rows, ...groups.flatMap(rowsIn)].filter((row) => row.length >= rowFrom));
   const long = searching(values.filter((value) => value.trim().length >= inside));
 
   const isValue = (text: string) => plain.has(text) || (text.length >= beginning && longestAt(text, 0) === text.length);
@@ -146,6 +189,8 @@ export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>, current: 
       for (const length of [...beginningAt(text, at), ...wholeAt(text, at).filter((whole) => endsAt(text, at + whole))]) found.push({ start: at, end: at + length });
     }
     found.push(...long(text));
+    const all = [...text.matchAll(words)];
+    for (const at of inFields(all.map(([word]) => word))) found.push({ start: all[at]?.index ?? 0, end: (all[at]?.index ?? 0) + 1 });
     return found.map((range) => ({ ...original(range), mark: markOf(text.slice(range.start, range.end)) }));
   };
 
@@ -166,11 +211,23 @@ export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>, current: 
   const inLeaf = (text: string, depth: number): string => {
     const inner = depth < parseDepth && !isValue(spaced(text)) ? parsed(text) : undefined;
     if (inner === undefined || typeof inner === "string") return inText(text) ?? typedMark;
-    const copy = inNode(inner, depth + 1);
+    const copy = inNode(withoutRows(inner), depth + 1);
     return copy === inner ? text : textOf(copy);
   };
 
   const inName = (name: string) => (fieldName.test(name) ? name : (inText(name) ?? typedMark));
+
+  const withoutRows = (node: Node): Node => {
+    const hidden = typeof node === "object" ? inFields(leavesOf(node)) : new Set<number>();
+    if (hidden.size === 0) return node;
+    let leaf = -1;
+    const copied = (at: Node): Node => {
+      if (at !== null && typeof at === "object" && !(at instanceof NumberText)) return isList(at) ? at.map(copied) : Object.fromEntries(Object.entries(at).map(([name, value]) => [name, copied(value)]));
+      leaf += 1;
+      return hidden.has(leaf) ? markOf(at instanceof NumberText ? at.source : String(at)) : at;
+    };
+    return copied(node);
+  };
 
   const inNode = (node: Node, depth: number): Node => {
     if (typeof node === "string") return inLeaf(node, depth);
@@ -191,5 +248,5 @@ export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>, current: 
     return copies.every(([name, copy], index) => name === entries[index]?.[0] && copy === entries[index][1]) ? node : Object.fromEntries(copies);
   };
 
-  return { inText, inJson: (node) => (plain.size === 0 ? node : inNode(node, 0)) };
+  return { inText, inJson: (node) => (plain.size === 0 ? node : inNode(withoutRows(node), 0)) };
 };
