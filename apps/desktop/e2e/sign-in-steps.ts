@@ -15,8 +15,8 @@ export const view = (page: Page) => {
     dialog,
     press: (name: string) => dialog.locator("[data-slot=dialog-footer]").getByRole("button", { name, exact: true }),
     code: dialog.getByRole("img", { name: "QR code" }),
-    add: page.locator("header").getByRole("button", { name: "Add account", exact: true }),
-    first: page.locator("[data-location]").getByRole("button", { name: "Add account", exact: true }),
+    add: page.locator("header").getByRole("button", { name: "Add integration", exact: true }),
+    first: page.locator("[data-location]").getByRole("button", { name: "Add integration", exact: true }),
     row: (label: string) => page.locator("[data-location]").getByRole("listitem").filter({ has: page.getByText(label, { exact: true }) }),
   };
 };
