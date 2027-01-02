@@ -366,7 +366,7 @@ describe("an author action in Chrome", () => {
             for (const address of ["/controls#part", "/controls#größe", "/controls#a b", "/download", "/controls", "/controls/limited?status=429&after=60"]) {
               const answer = yield* act({ action: "navigate", after, address: `${site.origin}${address}` });
               after = answer.id;
-              answers.push([answer.outcome, answer.change, answer.next.kind]);
+              answers.push([answer.outcome, answer.change, answer.next.kind, answer.status, answer.wait]);
             }
             return answers;
           }),
@@ -374,12 +374,12 @@ describe("an author action in Chrome", () => {
       }),
     );
     expect(seen).toEqual([
-      ["navigated", "sameDocument", "continue"],
-      ["navigated", "sameDocument", "continue"],
-      ["navigated", "sameDocument", "continue"],
-      ["download", "none", "look_first"],
-      ["navigated", "newDocument", "continue"],
-      ["OutcomeUnknown", undefined, "wait_until"],
+      ["navigated", "sameDocument", "continue", undefined, undefined],
+      ["navigated", "sameDocument", "continue", undefined, undefined],
+      ["navigated", "sameDocument", "continue", undefined, undefined],
+      ["download", "none", "look_first", undefined, undefined],
+      ["navigated", "newDocument", "continue", 200, undefined],
+      ["navigated", "newDocument", "continue", 429, { status: 429, retryAfter: "60" }],
     ]);
   });
 
@@ -555,12 +555,12 @@ describe("an author action in Chrome", () => {
               ),
             );
             const looks = [yield* act({ action: "snapshot" }), yield* act({ action: "wait", upTo: 1000, target: { selector: "#save" } })];
-            return { first: [...brief(first), first.next.kind], write: Result.isFailure(write) ? write.failure._tag : "sent", sent: origin.sent().length, looks: looks.map(brief) };
+            return { first: [...brief(first), first.next.kind, first.wait], write: Result.isFailure(write) ? write.failure._tag : "sent", sent: origin.sent().length, looks: looks.map(brief) };
           }),
         );
       }),
     );
-    expect(seen).toEqual({ first: ["OutcomeUnknown", "unknown", "complete", "wait_until"], write: "Cooldown", sent: 0, looks: [["observed", "sent", "complete"], ["found", "sent", "complete"]] });
+    expect(seen).toEqual({ first: ["delivered", "sent", "complete", "continue", { status: 429, retryAfter: "120" }], write: "Cooldown", sent: 0, looks: [["observed", "sent", "complete"], ["found", "sent", "complete"]] });
   });
 
   test("holds a credential of the page in no snapshot, and says which elements stand beside it", async () => {
@@ -1055,12 +1055,12 @@ describe("an author action in Chrome", () => {
         return yield* desk(({ act, session: own, journal }) =>
           Effect.gen(function* () {
             const first = yield* act(click(own));
-            return { next: first.next.kind, cools: (yield* Effect.result(journal.cooled(session.account, site.origin)))._tag };
+            return { next: first.next.kind, wait: first.wait, cools: (yield* Effect.result(journal.cooled(session.account, site.origin)))._tag };
           }),
         );
       }),
     );
-    expect(seen).toEqual({ next: "wait_until", cools: "Failure" });
+    expect(seen).toEqual({ next: "continue", wait: { status: 429, retryAfter: "600" }, cools: "Failure" });
   });
 });
 

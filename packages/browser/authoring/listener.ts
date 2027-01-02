@@ -1,7 +1,7 @@
-import type { AuthorCause, PageChange } from "@ownmcp.dev/contracts/authoring";
+import type { AskedWait, AuthorCause, PageChange } from "@ownmcp.dev/contracts/authoring";
 import { asksToWait, cooldownUntil } from "@ownmcp.dev/core/dispatcher";
 import type { Cooldown } from "@ownmcp.dev/core/executor";
-import { Clock, DateTime, Deferred, Duration, Effect, Fiber, FiberSet, Option, PubSub, Schema, Scope, Semaphore } from "effect";
+import { Clock, Deferred, Duration, Effect, Fiber, FiberSet, Option, PubSub, Schema, Scope, Semaphore } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { SkippedEvent } from "../framing.ts";
 import type { Event } from "../supervisor.ts";
@@ -26,11 +26,15 @@ export interface Look {
   readonly loader: string;
   readonly settled: boolean;
   readonly addresses: ReadonlyArray<string>;
-  readonly cooldown?: Cooldown;
+}
+
+export interface Answers {
+  readonly status?: number;
+  readonly wait?: AskedWait;
 }
 
 export interface Watch {
-  readonly cooldown: Effect.Effect<Cooldown | undefined>;
+  readonly answers: Effect.Effect<Answers>;
   readonly check: Effect.Effect<void, AuthorCause>;
   readonly looked: Effect.Effect<void>;
   readonly now: Effect.Effect<Look>;
@@ -66,7 +70,7 @@ interface View {
   isBusy: boolean;
   hasMissed: boolean;
   isUnknown: boolean;
-  cooldown: Cooldown | undefined;
+  asked: { readonly until: number; readonly wait: AskedWait } | undefined;
   readonly addresses: Array<string>;
 }
 
@@ -86,6 +90,10 @@ const Sent = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String
 const Streams = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, type: Schema.Literals(["EventSource", "Media"]) }));
 const Ended = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String }));
 const Answered = Schema.decodeUnknownOption(Schema.Struct({ response: Schema.Struct({ url: Schema.String, status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String) }) }));
+
+const Documents = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, loaderId: Schema.NonEmptyString, response: Schema.Struct({ status: Schema.Number }) }));
+
+const waitTold = /^(?:\d{1,10}|[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT)$/u;
 
 const unavailable: Lost = { _tag: "SessionUnavailable" };
 
@@ -110,6 +118,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
     const asked = new Map<string, Asked>();
     const shared = new Set<string>();
     const views = new Set<View>();
+    const statuses = new Map<string, number>();
     let isLoading: boolean | undefined;
     let loadsUntil = Number.POSITIVE_INFINITY;
     let joining: typeof joinsAll | typeof joinsRunning = joinsAll;
@@ -175,7 +184,9 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
         const reply = { status: response.status, headers: Object.fromEntries(Object.entries(response.headers).map(([name, value]) => [name.toLowerCase(), value])), body: "" };
         if (!asksToWait(reply)) return;
         const told = yield* cooldownUntil(reply);
-        for (const view of views) view.cooldown = longer(view.cooldown, told);
+        const retryAfter = reply.headers["retry-after"]?.trim();
+        const asked = { until: told.until, wait: { status: reply.status, ...(retryAfter !== undefined && waitTold.test(retryAfter) ? { retryAfter } : {}) } };
+        for (const view of views) if (view.asked === undefined || asked.until > view.asked.until) view.asked = asked;
         yield* FiberSet.run(work, waits(told));
       });
 
@@ -196,6 +207,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
           return;
         case "Network.responseReceived":
           Option.map(Streams(params), ({ requestId }) => asked.delete(requestId));
+          Option.map(Documents(params), ({ requestId, loaderId, response }) => requestId === loaderId && statuses.set(loaderId, response.status));
           return;
         case "Network.loadingFinished":
         case "Network.loadingFailed":
@@ -306,9 +318,9 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
     const watch = (bound: Bound) =>
       Effect.gen(function* () {
         yield* caughtUp;
-        const view: View = { change: "none", loader: bound.loader, isBusy: false, hasMissed: false, isUnknown: false, cooldown: undefined, addresses: [] };
+        const view: View = { change: "none", loader: bound.loader, isBusy: false, hasMissed: false, isUnknown: false, asked: undefined, addresses: [] };
         yield* Effect.acquireRelease(Effect.sync(() => views.add(view)), () => Effect.sync(() => views.delete(view)));
-        const seen = (settled: boolean): Look => ({ change: view.change, loader: view.loader, settled: settled && !view.hasMissed, addresses: [...view.addresses], ...(view.cooldown === undefined ? {} : { cooldown: view.cooldown }) });
+        const seen = (settled: boolean): Look => ({ change: view.change, loader: view.loader, settled: settled && !view.hasMissed, addresses: [...view.addresses] });
         const isQuiet = Effect.map(Clock.currentTimeMillis, (at) => [...asked.values()].every(({ until = everything }) => until <= at) && !isUncounted && !(isLoading ?? at < loadsUntil));
         const answersInQuiet = (within: number) =>
           Effect.gen(function* () {
@@ -322,9 +334,11 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
             }
           });
         return {
-          cooldown: Effect.map(caughtUp, () => view.cooldown),
+          answers: Effect.map(caughtUp, () => {
+            const status = statuses.get(view.loader);
+            return { ...(status === undefined ? {} : { status }), ...(view.asked === undefined ? {} : { wait: view.asked.wait }) };
+          }),
           check: Effect.flatMap(caughtUp, (): Effect.Effect<void, AuthorCause> => {
-            if (view.cooldown !== undefined) return Effect.fail({ _tag: "CoolingDown", until: DateTime.makeUnsafe(view.cooldown.until), untilOrigin: view.cooldown.untilOrigin });
             if (isUnknown || view.isUnknown) return Effect.fail({ _tag: "SessionChanged" });
             return isOver ? Effect.fail(unavailable) : Effect.void;
           }),
