@@ -312,6 +312,89 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual({ before: "hidden", told: [works, works, works, works], left: [true, true, true, true], counts: [2, 1], value: "ab" });
   });
 
+  test.each([
+    ["shows its content 300 ms after it loaded", "setTimeout(() => (document.body.style.opacity = 1), 300)"],
+    ["shows no text and no picture", ""],
+  ])("clicks and presses a key on a page that reloaded by itself and %s, and the page gets each once", async (_, shows) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { browser, page, desk, effects } = yield* at();
+        const source = `window.heard = []; for (const type of ["pointerdown", "click", "keydown"]) addEventListener(type, () => void heard.push(type), true); addEventListener("DOMContentLoaded", () => { document.body.style.opacity = 0; ${shows} });`;
+        yield* browser.call("Page.enable", undefined, page.sessionId);
+        yield* browser.call("Page.addScriptToEvaluateOnNewDocument", { source }, page.sessionId);
+        const reloads = Effect.andThen(page.evaluate("window.isOld = true; location.reload(); 1"), page.until(`window.isOld === undefined && document.readyState !== "loading" && document.querySelector("#save") !== null`));
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            yield* reloads;
+            const clicked = yield* act(click(own));
+            const clicks = yield* page.evaluate("heard.join()");
+            yield* reloads;
+            const pressed = yield* act({ action: "press", after: clicked.id, key: "ArrowDown" });
+            return { told: [clicked, pressed].map(brief), clicks, keys: yield* page.evaluate("heard.join()"), count: yield* effects };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ told: [works, works], clicks: "pointerdown,click", keys: "keydown", count: 1 });
+  });
+
+  test("waits no second again before a key on a page that has stood without text and pictures", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { browser, page, tab, desk } = yield* at();
+        yield* browser.call("Page.enable", undefined, page.sessionId);
+        yield* browser.call("Page.addScriptToEvaluateOnNewDocument", { source: `addEventListener("DOMContentLoaded", () => { document.body.style.opacity = 0; });` }, page.sessionId);
+        yield* page.evaluate("window.isOld = true; location.reload(); 1");
+        yield* page.until("window.isOld === undefined && document.readyState === 'complete' && performance.now() > 1500");
+        const waits: Array<number> = [];
+        const timed: Tab = {
+          ...tab,
+          generation: {
+            ...browser,
+            call: (method, params, sessionId, within) =>
+              String(Reflect.get(params ?? {}, "functionDeclaration")).startsWith("function paintedInPage")
+                ? Effect.flatMap(Effect.timed(browser.call(method, params, sessionId, within)), ([took, answer]) => Effect.sync(() => (waits.push(Duration.toMillis(took)), answer)))
+                : browser.call(method, params, sessionId, within),
+          },
+        };
+        return yield* desk(({ runner, session: own }) =>
+          Effect.gen(function* () {
+            const act = yield* runner({ tab: timed });
+            const told: Array<unknown> = [];
+            let after = own;
+            for (let round = 0; round < 3; round += 1) {
+              const pressed = yield* act({ action: "press", after, key: "ArrowDown" });
+              after = pressed.id;
+              told.push(brief(pressed));
+            }
+            return { told, paints: yield* page.evaluate(`performance.getEntriesByName("first-contentful-paint").length`), isQuick: Math.min(...waits) < 900 };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ told: [works, works, works], paints: 0, isQuick: true });
+  });
+
+  test("says that a click and a key arrived on a page that takes their events away from everybody else, and in a frame of it", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk, effects } = yield* at();
+        yield* page.evaluate(`for (const type of ["pointerdown", "mousedown", "click", "keydown"]) addEventListener(type, (event) => { event.stopImmediatePropagation(); event.preventDefault(); }, true); 1`);
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const clicked = yield* act(click(own));
+            const pressed = yield* act({ action: "press", after: clicked.id, key: "ArrowDown" });
+            yield* framed(page, "/controls");
+            yield* page.evaluate(`document.querySelector("iframe").contentDocument.querySelector("#note").focus(); 1`);
+            const inFrame = yield* act({ action: "press", after: pressed.id, key: "ArrowDown" });
+            return { told: [clicked, pressed, inFrame].map(brief), count: yield* effects };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ told: [works, works, works], count: 0 });
+  });
+
   test("names the new page when a click submits a form, and says that the recording missed the end of the old one", async () => {
     const seen = await run(
       Effect.gen(function* () {

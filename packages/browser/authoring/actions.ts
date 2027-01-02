@@ -8,6 +8,12 @@ const navigationWithin = Duration.seconds(30);
 
 const paintedWithin = Duration.seconds(5);
 
+const contentWithin = 1_000;
+
+interface PageWindow {
+  readonly performance: { readonly eventCounts: { readonly get: (type: string) => number | undefined } };
+}
+
 interface PageNode {
   readonly localName?: string;
   readonly parentNode: PageNode | null;
@@ -16,8 +22,9 @@ interface PageNode {
   readonly element?: PageNode;
   readonly control?: PageNode | null;
   readonly matches?: (selector: string) => boolean;
-  readonly defaultView?: { readonly frameElement: PageNode | null } | null;
-  readonly contentWindow?: object | null;
+  readonly defaultView?: (PageWindow & { readonly frameElement: PageNode | null }) | null;
+  readonly ownerDocument?: PageNode | null;
+  readonly contentWindow?: PageWindow | null;
   readonly contentDocument?: PageRoot | null;
   readonly childNodes?: Iterable<PageText | PageElement>;
 }
@@ -83,6 +90,8 @@ declare const innerHeight: number;
 declare const scrollX: number;
 declare const scrollY: number;
 declare const requestAnimationFrame: (work: () => void) => void;
+declare const performance: { readonly now: () => number; readonly getEntriesByType: (type: "navigation") => ReadonlyArray<{ readonly domInteractive: number }> };
+declare const PerformanceObserver: new (hears: (entries: { readonly getEntriesByName: (name: string) => ReadonlyArray<object> }) => void) => { readonly observe: (options: object) => void };
 
 function findInPage(this: Held, target: AuthorTarget): number {
   const plain = (text: string) => text.replace(/\s+/gu, " ").trim();
@@ -232,8 +241,22 @@ function frontInPage() {
   return document.visibilityState === "visible" && document.hasFocus();
 }
 
-function paintedInPage() {
-  return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
+function paintedInPage(longest: number) {
+  const standsSince = performance.getEntriesByType("navigation")[0]?.domInteractive || performance.now();
+  const showsContent = new Promise<void>((resolve) => {
+    new PerformanceObserver((entries) => {
+      if (entries.getEntriesByName("first-contentful-paint").length > 0) resolve();
+    }).observe({ type: "paint", buffered: true });
+    setTimeout(resolve, standsSince + longest - performance.now());
+  });
+  return showsContent.then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+}
+
+function arrivalsInPage(this: Held, type: string, node: PageNode = this.active ?? (document as object as PageNode)) {
+  const reached = this.bare(node).element ?? node;
+  const { contentWindow, ownerDocument } = this.bare(reached);
+  const countIn = (view?: PageWindow | null) => view?.performance.eventCounts.get(type) ?? 0;
+  return countIn(contentWindow) + countIn((ownerDocument ?? reached).defaultView);
 }
 
 export const find = (world: World, target: AuthorTarget) => Effect.andThen(target.selector === undefined ? world.named : Effect.void, world.ask(findInPage, Schema.Number, [{ value: target }]));
@@ -255,8 +278,8 @@ const aim = ({ bound, world }: Pick<Handoff, "bound" | "world">) =>
     const { backendNodeId } = yield* Effect.flatMap(bound.call("DOM.getNodeForLocation", { x: x + left, y: y + top }), Located);
     const hit = yield* world.node(backendNodeId);
     const held = hit === undefined ? "foreign" : yield* world.ask(hitInPage, Schema.Literals(["target", "other", "foreign"]), [hit]);
-    if (held !== "target") return yield* Effect.fail<AuthorCause>({ _tag: held === "foreign" ? "OriginDenied" : "TargetCovered" });
-    return { x, y };
+    if (hit === undefined || held !== "target") return yield* Effect.fail<AuthorCause>({ _tag: held === "foreign" ? "OriginDenied" : "TargetCovered" });
+    return { at: { x, y }, hit };
   });
 
 const Described = Schema.decodeUnknownEffect(Schema.Struct({ node: Schema.Struct({ shadowRoots: Schema.optionalKey(Schema.Array(Schema.Struct({ backendNodeId: Schema.Number, shadowRootType: Schema.optionalKey(Schema.String) }))) }) }));
@@ -283,7 +306,11 @@ export const password: AuthorCause = { _tag: "PasswordField" };
 
 export const isInFront = (world: World) => world.ask(frontInPage, Schema.Boolean);
 
-const painted = (world: World) => world.ask(paintedInPage, Schema.Boolean, [], paintedWithin);
+const painted = (world: World) => world.ask(paintedInPage, Schema.Boolean, [{ value: contentWithin }], paintedWithin);
+
+const arrivals = (world: World, type: "pointerdown" | "keydown", at: ReadonlyArray<Given> = []) => world.ask(arrivalsInPage, Schema.Number, [{ value: type }, ...at]);
+
+const deliveredIf = (hasArrived: boolean) => (hasArrived ? Effect.succeed(delivered) : Effect.fail<AuthorCause>({ _tag: "OutcomeUnknown" }));
 
 interface Key {
   readonly key: string;
@@ -346,11 +373,14 @@ export const click = ({ bound, world, check, preparing, acting }: Handoff) =>
       yield* preparing(world.ask(scrollInPage, Schema.Boolean));
     }
     yield* painted(world);
-    const pressed = { ...(yield* aim({ bound, world })), button: "left", clickCount: 1 };
+    const { at, hit } = yield* aim({ bound, world });
+    const pressed = { ...at, button: "left", clickCount: 1 };
+    const before = yield* arrivals(world, "pointerdown", [hit]);
     yield* check;
     yield* acting("Input.dispatchMouseEvent", { type: "mousePressed", buttons: 1, ...pressed });
+    const after = yield* Effect.exit(arrivals(world, "pointerdown", [hit]));
     yield* acting("Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...pressed });
-    return delivered;
+    return yield* deliveredIf((yield* after) > before);
   });
 
 export const type = ({ bound, world, check, acting }: Handoff, text: string) =>
@@ -371,8 +401,10 @@ export const press = ({ bound, world, check, acting }: Handoff, pressed: AuthorK
     const shared = { key, code, windowsVirtualKeyCode: number, nativeVirtualKeyCode: number };
     yield* painted(world);
     if ((yield* focused({ bound, world })) === "password" && pressed === "Space") return yield* Effect.fail(password);
+    const before = yield* arrivals(world, "keydown");
     yield* check;
     yield* acting("Input.dispatchKeyEvent", { type: text === undefined ? "rawKeyDown" : "keyDown", ...shared, ...(text === undefined ? {} : { text, unmodifiedText: text }) });
+    const after = yield* Effect.exit(arrivals(world, "keydown"));
     yield* acting("Input.dispatchKeyEvent", { type: "keyUp", ...shared });
-    return delivered;
+    return yield* deliveredIf((yield* after) > before);
   });
