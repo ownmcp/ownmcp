@@ -87,7 +87,8 @@ const pagingOf = ({ paging }: OutlinedRequest): Paging | undefined => {
   if (paging.kind === "nextLink") return first === undefined ? undefined : { kind: "nextLink", next: paging.next, values: [first, ...rest] };
   const slot = fieldName(paging.place, []);
   if (paging.kind === "cursor") return { kind: "cursor", next: paging.next, slot };
-  return paging.kind === "pageNumber" ? { kind: "pageNumber", page: slot, first: paging.first } : { kind: "offsetCount", offset: slot, count: fieldName(paging.count, []), size: paging.size, advance: paging.advance };
+  const omitFirst = paging.omitFirst ? { omitFirst: true as const } : {};
+  return paging.kind === "pageNumber" ? { kind: "pageNumber", page: slot, first: paging.first, ...omitFirst } : { kind: "offsetCount", offset: slot, count: fieldName(paging.count, []), size: paging.size, advance: paging.advance, ...omitFirst };
 };
 
 const pagingPlaces = ({ paging }: OutlinedRequest): ReadonlyArray<readonly [string, Place]> => {
@@ -161,12 +162,6 @@ export const draftedOperation = (request: OutlinedRequest, { fields = {}, choose
   return { operation, request, slots: filled, cookies: filled.flatMap(({ source }) => (source.from === "cookie" ? [source] : [])) };
 };
 
-const openPages = (name: string, { request: { paging } }: DraftedOperation): ReadonlyArray<string> => {
-  if (paging === undefined || paging.kind === "cursor" || paging.kind === "nextLink") return [];
-  const slot = fieldName(paging.place, []);
-  return paging.isLeftOutAtFirst ? [`The website leaves ${slot} out of its first request, and ${name} always sends it. Record the list once with ${slot} in the first request.`] : [];
-};
-
 const maskedHeaders = ({ occurrences }: OutlinedRequest) => [...new Set(occurrences.flatMap(({ hop }) => Object.entries(hop.headers).flatMap(([name, value]) => (value === headerMark ? [name.toLowerCase()] : []))))];
 
 const openSlots = (name: string, { request, slots }: DraftedOperation): ReadonlyArray<string> =>
@@ -184,7 +179,6 @@ const openSlots = (name: string, { request, slots }: DraftedOperation): Readonly
 
 export const openIn = (name: string, drafted: DraftedOperation): ReadonlyArray<string> => [
   ...openSlots(name, drafted),
-  ...openPages(name, drafted),
   ...maskedHeaders(drafted.request).map((header) => `The header ${header} of ${name} is masked, so the test cannot tell whether the website needs it.`),
 ];
 

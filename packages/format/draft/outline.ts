@@ -20,7 +20,7 @@ export interface OutlinedValue {
 
 interface NumberedPages {
   readonly place: Place;
-  readonly isLeftOutAtFirst: boolean;
+  readonly omitFirst: boolean;
 }
 
 export type OutlinedPaging =
@@ -143,10 +143,10 @@ const numberedFrom = (before: Seen, after: Seen, changed: ReadonlyArray<Leaf>): 
   const earlier = before.leaves.get(keyOf(place));
   const [from, to] = [countIn(earlier?.value), countIn(moved.value)];
   if (place.in === "path" || place.in === "header" || to === undefined || (earlier !== undefined && from === undefined)) return undefined;
-  const isLeftOutAtFirst = from === undefined;
+  const omitFirst = from === undefined;
   if (pageName.test(String(place.at.findLast((part) => typeof part === "string") ?? ("name" in place ? place.name : "")))) {
     const last = from ?? (to === 1 ? 0 : 1);
-    return to === last + 1 ? { kind: "pageNumber", place, first: last === 0 ? 0 : 1, isLeftOutAtFirst } : undefined;
+    return to === last + 1 ? { kind: "pageNumber", place, first: last === 0 ? 0 : 1, omitFirst } : undefined;
   }
   const step = to - (from ?? 0);
   const isRows = step > 0 && lengthsIn(before.reply).includes(step);
@@ -155,7 +155,7 @@ const numberedFrom = (before: Seen, after: Seen, changed: ReadonlyArray<Leaf>): 
     return size === undefined || size < 1 || size < step ? [] : [{ count: leaf.place, size }];
   });
   const sized = sizes.find(({ size }) => size === step) ?? (isRows && step > 1 ? sizes[0] : undefined);
-  return sized === undefined ? undefined : { kind: "offsetCount", place, ...sized, advance: isRows ? "rows" : "size", isLeftOutAtFirst };
+  return sized === undefined ? undefined : { kind: "offsetCount", place, ...sized, advance: isRows ? "rows" : "size", omitFirst };
 };
 
 const turning = /next|cursor|token|after|offset|start/iu;
@@ -180,13 +180,14 @@ const pagingFrom = (before: Seen, after: Seen): OutlinedPaging | undefined => {
   return only !== undefined && found?.isNamed === true ? only : (numberedFrom(before, after, changed) ?? only);
 };
 
-const pagingOfAll = (each: ReadonlyArray<OutlinedPaging>): OutlinedPaging | undefined => {
+const pagingOfAll = (each: ReadonlyArray<OutlinedPaging>, members: ReadonlyArray<Seen>): OutlinedPaging | undefined => {
   const [first] = each;
   if (first === undefined || first.kind === "cursor" || first.kind === "nextLink") return first;
   const same = each.flatMap((paging) => (paging.kind === first.kind && keyOf(paging.place) === keyOf(first.place) ? [paging] : []));
-  const isLeftOutAtFirst = same.some((paging) => paging.isLeftOutAtFirst);
-  if (first.kind === "offsetCount") return { ...first, isLeftOutAtFirst, advance: same.some((paging) => paging.kind === "offsetCount" && paging.advance === "size") ? "size" : "rows" };
-  return { ...first, isLeftOutAtFirst, first: same.some((paging) => paging.kind === "pageNumber" && paging.first === 0) ? 0 : 1 };
+  const start = first.kind === "offsetCount" || same.some((paging) => paging.kind === "pageNumber" && paging.first === 0) ? 0 : 1;
+  const omitFirst = same.some((paging) => paging.omitFirst) && !members.some(({ leaves }) => countIn(leaves.get(keyOf(first.place))?.value) === start);
+  if (first.kind === "pageNumber") return { ...first, omitFirst, first: start };
+  return { ...first, omitFirst, advance: same.some((paging) => paging.kind === "offsetCount" && paging.advance === "size") ? "size" : "rows" };
 };
 
 const sameAround = (left: Around, right: Around) => left.before === right.before && left.after === right.after;
@@ -266,7 +267,7 @@ export const outlineOf = (recordings: ReadonlyArray<TaskRecording>, subject?: st
       });
       return { seen, page: pages[0] };
     });
-    const paging = pagingOfAll(turned.flatMap(({ page }) => page?.paging ?? []));
+    const paging = pagingOfAll(turned.flatMap(({ page }) => page?.paging ?? []), members);
     const pages = (place: Place) => paging !== undefined && (paging.kind === "nextLink" ? place.in === "query" && paging.values.includes(place.name) : [paging.place, ...(paging.kind === "offsetCount" ? [paging.count] : [])].some((one) => keyOf(one) === keyOf(place)));
     const keys = [...new Set(members.flatMap(({ leaves }) => [...leaves.keys()]))];
     const values = keys.flatMap((key): ReadonlyArray<OutlinedValue> => {

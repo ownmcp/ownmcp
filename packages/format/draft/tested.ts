@@ -1,12 +1,12 @@
 import { Effect, Result } from "effect";
 import type { ErrorClass, RecordedBody, RecordedReply, RecordedRequest, ReplayCase } from "../cases.ts";
-import { type CompiledRecipe, type Refusals, rolesOf, validateRecipe } from "../document.ts";
+import { type CompiledRecipe, type RecipeDocument, type Refusals, rolesOf, validateRecipe } from "../document.ts";
 import { type CaseFailure, runCase } from "../replay.ts";
 import type { Json } from "../source.ts";
 import { isObject } from "../values.ts";
 import { type Draft, type DraftedOperation, inputAt, type ToolParts } from "./draft.ts";
 import { holds, type Occurrence, type OutlinedRequest } from "./outline.ts";
-import { formIn, jsonIn, leavesOf, placesOf } from "./places.ts";
+import { formIn, jsonIn, keyOf, leavesOf, placesOf } from "./places.ts";
 import { missesText, type StandIns, standIns, type TaskRecording } from "./recorded.ts";
 
 export type RecordingCheck =
@@ -130,6 +130,21 @@ const isRefusal = (status: number | null) => status !== null && (status < 200 ||
 const partlyKept = ({ steps }: Run): ReadonlyArray<string> =>
   steps.flatMap(({ operation, occurrence: { hop } }) => [...(missesText(hop.sent) ? [`The recording lacks the full request of ${operation}.`] : []), ...(missesText(hop.received) ? [`The recording lacks the full reply to ${operation}.`] : [])]);
 
+const lacksNumber = ({ steps }: Run) =>
+  steps.some(({ drafted: { operation, request }, occurrence }) => {
+    const { paging } = request;
+    const declared = operation.paging;
+    if ((paging?.kind !== "offsetCount" && paging?.kind !== "pageNumber") || (declared?.kind !== "offsetCount" && declared?.kind !== "pageNumber") || declared.omitFirst === true) return false;
+    return placesOf(occurrence.hop).every(({ place }) => keyOf(place) !== keyOf(paging.place));
+  });
+
+const withoutFirstNumber = (document: RecipeDocument): RecipeDocument => ({
+  ...document,
+  operations: Object.fromEntries(Object.entries(document.operations).map(([name, operation]) => [name, operation.paging?.kind === "offsetCount" || operation.paging?.kind === "pageNumber" ? { ...operation, paging: { ...operation.paging, omitFirst: true } } : operation])),
+});
+
+const compiledFrom = (document: RecipeDocument) => validateRecipe(new TextEncoder().encode(JSON.stringify(document)));
+
 const ran = (recipe: CompiledRecipe, run: Run, at: number, parts: ToolParts, subject: string | undefined) =>
   Effect.map(runCase(recipe, caseOf(run, at, parts, subject)), (verdict) => {
     const given = caseOf(run, at, parts, subject);
@@ -167,7 +182,7 @@ const unshownIn = (name: string, { operation, request, slots }: DraftedOperation
 const isCovered = (recording: string, requests: ReadonlyArray<OutlinedRequest>) => requests.some(({ occurrences }) => occurrences.some((occurrence) => occurrence.recording === recording));
 
 export const testedDraft = (draft: Draft, parts: ToolParts, recordings: ReadonlyArray<TaskRecording>, subject?: string): Effect.Effect<Result.Result<Tested, Refusals>> => {
-  const compiled = validateRecipe(new TextEncoder().encode(JSON.stringify(draft.document)));
+  const compiled = compiledFrom(draft.document);
   if (Result.isFailure(compiled)) return Effect.succeed(Result.fail(compiled.failure));
   const roles = rolesOf(parts.tool.task).map(([, operation]) => operation);
   const requests = [...draft.operations.values()].map(({ request }) => request);
@@ -175,10 +190,13 @@ export const testedDraft = (draft: Draft, parts: ToolParts, recordings: Readonly
     const cases: Array<ReplayCase> = [];
     const checks: Array<RecordingCheck> = [];
     for (const { id, end } of recordings) {
-      const results = yield* Effect.forEach(isCovered(id, requests) ? runsIn(draft, roles, id) : [], (run, at) => ran(compiled.success, run, at, parts, subject));
+      const results = yield* Effect.forEach(isCovered(id, requests) ? runsIn(draft, roles, id) : [], (run, at) => {
+        const other = lacksNumber(run) ? compiledFrom(withoutFirstNumber(draft.document)) : compiled;
+        return Effect.map(ran(Result.isSuccess(other) ? other.success : compiled.success, run, at, parts, subject), (result) => ({ ...result, isOwnCase: other === compiled }));
+      });
       const reasons = [...new Set(results.flatMap((result) => result.reasons))];
-      cases.push(...results.flatMap((result) => (result.reasons.length === 0 ? [result.replayCase] : [])));
-      if (results.length > 0 && reasons.length === 0) checks.push({ recording: id, state: "passed", cases: results.map(({ replayCase }) => replayCase.id) });
+      cases.push(...results.flatMap((result) => (result.reasons.length === 0 && result.isOwnCase ? [result.replayCase] : [])));
+      if (results.length > 0 && reasons.length === 0) checks.push({ recording: id, state: "passed", cases: results.flatMap(({ replayCase, isOwnCase }) => (isOwnCase ? [replayCase.id] : [])) });
       else if (end === "interrupted") checks.push({ recording: id, state: "interrupted", reasons });
       else checks.push(results.length === 0 ? { recording: id, state: "unused" } : { recording: id, state: "failed", reasons });
     }

@@ -412,8 +412,23 @@ describe("a list with numbered pages", () => {
     expect(tested.recordings.map(({ state }) => state)).toEqual(["passed", "passed"]);
   });
 
-  test("fails and names the reason when the first request has no number", async () => {
-    expect(await draftedFrom(pageOf("", 0, 2), pageOf("?page=2", 2, 2))).toMatchObject({ paging: { kind: "pageNumber", first: 1 }, states: ["failed"], open: ["The website leaves page out of its first request, and orders always sends it. Record the list once with page in the first request."] });
+  test.each([
+    ["the page numbers", ["", "?page=2", "?page=3"], { kind: "pageNumber", page: "page", first: 1, omitFirst: true }],
+    ["the page numbers from 0", ["", "?page=1", "?page=2"], { kind: "pageNumber", page: "page", first: 0, omitFirst: true }],
+    ["the offset", ["?count=2", "?count=2&start=2", "?count=2&start=4"], { kind: "offsetCount", offset: "start", count: "count", size: 2, advance: "rows", omitFirst: true }],
+  ] as const)("leaves %s out of the first request, as the website does", async (_, [one, two, last], paging) => {
+    expect(await draftedFrom(pageOf(one, 0, 2), pageOf(two, 2, 2), pageOf(last, 4, 0))).toMatchObject({ paging, open: [], states: ["passed"], pages: [3] });
+  });
+
+  test("sends the number in the first request once a recording shows both forms, and passes both recordings", async () => {
+    const bare = visited("bare", `${origin}/orders`, [pageOf("", 0, 2), pageOf("?page=2", 2, 2)]);
+    const numbered = visited("numbered", `${origin}/orders`, [pageOf("?page=1", 0, 2), pageOf("?page=2", 2, 2)]);
+    const { draft, tested } = await testedWith([bare, numbered], orders, open);
+    expect(draft.document.operations["orders"]?.paging).toEqual({ kind: "pageNumber", page: "page", first: 1 });
+    expect(tested.recordings).toEqual([{ recording: "bare", state: "passed", cases: [] }, { recording: "numbered", state: "passed", cases: ["numbered-1"] }]);
+    expect(tested.cases.map(({ id }) => id)).toEqual(["numbered-1"]);
+    const wrong = visited("wrong", `${origin}/orders`, [pageOf("?sort=new", 0, 2)]);
+    expect((await testedWith([bare, numbered, wrong], { ...orders, operations: { orders: { request: `GET ${origin}/api/orders`, set: { projection: "#/orders", class: "read", route: "api", request: { query: [{ name: "page", value: "{page}" }] } } } } }, open)).tested.recordings.at(-1)).toMatchObject({ state: "failed" });
   });
 
   test.each([
