@@ -54,7 +54,7 @@ const list = "GET http://127.0.0.1:8787/api/conversations/*/messages";
 const parts = (set: Partial<OperationParts["set"]> = {}): ToolParts => ({
   name: "list_messages",
   tool: listTool,
-  operations: { listMessages: { request: list, ...(entity === undefined ? {} : { entity }), set: { projection: "#/messages", class: "read", route: "api", ...(listMessages.evidence === undefined ? {} : { evidence: listMessages.evidence }), ...set } } },
+  operations: { listMessages: { request: list, ...(entity === undefined ? {} : { entity }), set: { projection: "#/messages", class: "read", effect: "read", route: "api", ...(listMessages.evidence === undefined ? {} : { evidence: listMessages.evidence }), ...set } } },
 });
 
 const testedWith = async (recordings: ReadonlyArray<TaskRecording>, given: ToolParts, document = base, subject = "a") => {
@@ -143,7 +143,7 @@ describe("the conversation list of the test site", () => {
   const given: ToolParts = {
     name: "list_conversations",
     tool: conversationsTool,
-    operations: { listConversations: { request: `GET ${site}/api/conversations`, entity: "conversation", set: { projection, input, class: "read", route: "api", ...(evidence === undefined ? {} : { evidence }) } } },
+    operations: { listConversations: { request: `GET ${site}/api/conversations`, entity: "conversation", set: { projection, input, class: "read", effect: "read", route: "api", ...(evidence === undefined ? {} : { evidence }) } } },
   };
 
   test("is drafted with its cursor and with the value that differs as an input", async () => {
@@ -206,6 +206,13 @@ describe("a request with a cookie header and nested values", () => {
     const followed = visited("followed", `${origin}/home`, [answered(`${origin}/follow?id=person-31`, {})]);
     const given = (effect: "read" | "write"): ToolParts => ({ ...listing(), operations: { posts: { request: `GET ${origin}/follow`, set: { projection: "#", class: "read", route: "api", effect } } } });
     expect((["write", "read"] as const).map((effect) => draftOf(people, outlineOf([followed]), given(effect)).changing)).toEqual([["posts"], []]);
+  });
+
+  test("asks about a GET with an input until the parts say whether it changes something", () => {
+    const asked = (set: Partial<OperationParts["set"]>) => draftOf(people, outlineOf(recordings), listing(set)).open;
+    const once = visited("once", `${origin}/home`, [answered(`${origin}/api/graphql?queryId=posts.1a2b3c`, {})]);
+    expect(asked({})).toEqual(["posts is a GET with an input. Set its effect to write if it changes something at the website, as a link for a vote does, and to read if it changes nothing."]);
+    expect([asked({ effect: "read" }), asked({ effect: "write" }), draftOf(people, outlineOf([once, once]), listing()).open]).toEqual([[], [], []]);
   });
 
   test.each([
@@ -272,7 +279,7 @@ describe("a request with a cookie header and nested values", () => {
 
   test("names a masked value that is equal in every recording", () => {
     const masked = (person: string, id: string) => visited(id, `${origin}/people/${person}`, [answered(`${origin}/api/posts?person=${person}&layout=[value:qwrtz:4]`, {})]);
-    const given: ToolParts = { ...listing(), operations: { posts: { request: `GET ${origin}/api/posts`, set: { projection: "#", class: "read", route: "api" } } } };
+    const given: ToolParts = { ...listing(), operations: { posts: { request: `GET ${origin}/api/posts`, set: { projection: "#", class: "read", effect: "read", route: "api" } } } };
     expect(draftOf(people, outlineOf([masked("person-31", "one"), masked("person-45", "two")]), given).open).toEqual(["layout of posts is masked and equal in every recording. Allow this field in the app and record once more."]);
   });
 
@@ -318,8 +325,8 @@ describe("the sent message of the test site", () => {
     name: "send_message",
     tool: sendTool,
     operations: {
-      liveConversation: { request: `GET ${site}/api/conversations/*`, entity: "conversation", set: { projection: liveConversation.projection, class: "read", route: "api", cache: { maxAge: 0 } } },
-      composeToken: { request: `GET ${site}/api/compose`, set: { projection: composeToken.projection, class: "read", route: "api" } },
+      liveConversation: { request: `GET ${site}/api/conversations/*`, entity: "conversation", set: { projection: liveConversation.projection, class: "read", effect: "read", route: "api", cache: { maxAge: 0 } } },
+      composeToken: { request: `GET ${site}/api/compose`, set: { projection: composeToken.projection, class: "read", effect: "read", route: "api" } },
       sendMessage: {
         request: `POST ${site}/api/conversations/*/messages`,
         fields: { xCsrfToken: "csrf", xAccount: "subject" },
@@ -432,7 +439,7 @@ describe("a value that only a live message holds", () => {
       },
     ],
   });
-  const given: ToolParts = { name: "room", tool: { description: "Reads a room.", task: { kind: "single", operation: "room" } }, operations: { room: { request: `GET ${chat}/api/rooms`, set: { projection: "#/rows", class: "read", route: "api" } } } };
+  const given: ToolParts = { name: "room", tool: { description: "Reads a room.", task: { kind: "single", operation: "room" } }, operations: { room: { request: `GET ${chat}/api/rooms`, set: { projection: "#/rows", class: "read", effect: "read", route: "api" } } } };
 
   test("is an input with its reason, and the socket is no request of the draft", () => {
     const outline = outlineOf([sent("one", "room-81"), sent("two", "room-92")]);

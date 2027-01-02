@@ -190,6 +190,11 @@ export const openIn = (name: string, drafted: DraftedOperation): ReadonlyArray<s
 
 const inputSlots = ({ operation }: DraftedOperation) => Object.entries(operation.request?.slots ?? {}).flatMap(([name, slot]): ReadonlyArray<readonly [string, InputSlot]> => (slot.from === "input" ? [[name, slot]] : []));
 
+const openEffect = (name: string, drafted: DraftedOperation, answer: Operation["effect"] | undefined): ReadonlyArray<string> =>
+  drafted.request.method === "GET" && answer === undefined && inputSlots(drafted).length > 0
+    ? [`${name} is a GET with an input. Set its effect to write if it changes something at the website, as a link for a vote does, and to read if it changes nothing.`]
+    : [];
+
 const inverted = (slot: InputSlot, text: string): Json => Object.entries(slot.map ?? {}).find(([, code]) => code === text)?.[0] ?? text;
 
 const typed = (schema: Json, field: string, value: Json): Json => {
@@ -257,6 +262,6 @@ export const draftOf = (base: RecipeDocument, outline: ReadonlyArray<OutlinedReq
     },
     operations,
     changing: changingIn(document, parts.tool),
-    open: [...missing.map(([name, { request }]) => `${name} names the request ${request}, and no recording holds it.`), ...[...operations].flatMap(([name, drafted]) => openIn(name, drafted))],
+    open: [...missing.map(([name, { request }]) => `${name} names the request ${request}, and no recording holds it.`), ...[...operations].flatMap(([name, drafted]) => [...openIn(name, drafted), ...openEffect(name, drafted, parts.operations[name]?.set.effect)])],
   };
 };
