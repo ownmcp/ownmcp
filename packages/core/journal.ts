@@ -754,11 +754,12 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
   const earlierWith = (claim: string, { account, scope }: Waiting, call: Call, { content, request }: { readonly content: string; readonly request: string }) => {
     const theirs = sql`account IN (SELECT ${account} UNION ALL SELECT former FROM former_account WHERE account = ${account})`;
     return Effect.map(
-      sql<{ readonly id: string; readonly scope: string; readonly at: number; readonly outcome: Outcome | null; readonly settled_at: number | null; readonly unique_values: string | null; readonly asked: 0 | 1 | null }>`SELECT id, scope, dispatched_at AS at, outcome, settled_at, unique_values,
-          (SELECT asked FROM held_send WHERE held_send.attempt = claim.id AND held_send.scope = ${scope}) AS asked FROM claim
+      sql<{ readonly id: string; readonly scope: string; readonly at: number; readonly outcome: Outcome | null; readonly settled_at: number | null; readonly unique_values: string | null; readonly asked: 0 | 1 | null; readonly came_later: 0 | 1 }>`SELECT id, scope, dispatched_at AS at, outcome, settled_at, unique_values,
+          (SELECT asked FROM held_send WHERE held_send.attempt = claim.id AND held_send.scope = ${scope}) AS asked,
+          EXISTS (SELECT 1 FROM claim AS own WHERE own.id = ${claim} AND claim.settled_at >= own.created_at) AS came_later FROM claim
         WHERE rowid IN (SELECT rowid FROM claim INDEXED BY claim_content WHERE ${theirs} AND content = ${content} UNION SELECT rowid FROM claim INDEXED BY claim_request WHERE ${theirs} AND request = ${request})
           AND id <> ${claim} AND (outcome IS NULL OR outcome IN ('committed', 'maybe_committed')) ORDER BY sent_order`,
-      (rows) => rows.map(({ outcome, settled_at, asked, ...row }) => ({ ...row, asked: asked === 1 || cameBefore(call, row.id, scope), told: asked !== null, isNew: cameBefore(call, row.id), outcome: outcome === null ? ("open" as const) : outcome === "committed" ? outcome : ("lost" as const), ...(settled_at === null ? {} : { endedAt: settled_at }) })),
+      (rows) => rows.map(({ outcome, settled_at, asked, came_later, ...row }) => ({ ...row, asked: asked === 1 || cameBefore(call, row.id, scope), told: asked !== null, isNew: came_later === 1 || cameBefore(call, row.id), outcome: outcome === null ? ("open" as const) : outcome === "committed" ? outcome : ("lost" as const), ...(settled_at === null ? {} : { endedAt: settled_at }) })),
     );
   };
 

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Task } from "@ownmcp.dev/format/document";
-import { Clock, Effect, Fiber } from "effect";
+import { Clock, Effect, Exit, Fiber, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { type Edit, refusedAt } from "../format/test/people.ts";
 import { ReplyLost } from "./executor.ts";
@@ -268,6 +268,30 @@ describe.each(sending)("a %s task", (kind, sender) => {
       return { outcomes: [yield* ended(one), yield* ended(two)].map(tagOf), sent: sent().length };
     }));
     expect(seen).toEqual({ outcomes: ["sent", "AttemptHeld"], sent: 1 });
+  });
+
+  test("sends one of two equal changes at once if the engine ends while the second one stands in line and its call comes again", async () => {
+    const [one, two] = [changes("1", "one"), changes("1", "two")];
+    const seen = await scratch(async (file) => {
+      const before = await played(sender, spaced, ({ first, journal, sent, hangs }) => Effect.gen(function* () {
+        const arrive = hangs();
+        const engine = yield* Scope.make();
+        const arriving = yield* Effect.forkIn(first("change", one), engine);
+        yield* reached(() => sent().length === 1);
+        yield* Effect.forkIn(first("change", two), engine);
+        yield* passes(3);
+        arrive();
+        const arrived = tagOf(yield* ended(arriving));
+        yield* Scope.close(engine, Exit.void);
+        return { arrived, waiting: (yield* journal.claims).filter(({ state }) => state === "claimed").length, sent: sent().length };
+      }), (use) => use(file));
+      const after = await played(sender, spaced, ({ first, sent }) => Effect.gen(function* () {
+        yield* advance(30 * second);
+        return { again: tagOf(yield* ended(yield* Effect.forkChild(first("change", two)))), sent: sent().length };
+      }), (use) => use(file), "retained");
+      return { before, after };
+    });
+    expect(seen).toEqual({ before: { arrived: "sent", waiting: 1, sent: 1 }, after: { again: "AttemptHeld", sent: 0 } });
   });
 
   test("asks another assistant as well, and holds the answer of the first one once that copy arrived", async () => {
