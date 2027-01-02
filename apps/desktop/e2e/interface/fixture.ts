@@ -9,7 +9,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { bundled } from "../fixture.ts";
-import { askEngine, type Assistant, connectAssistant } from "./connections.ts";
+import { askEngine, type Assistant, connectAssistant, startAssistant } from "./connections.ts";
 import { claimedPorts } from "./ports.ts";
 import { type Shell, shellFor } from "./shell.ts";
 import type { Device, Held, Listening, Order, Person, Program, Seeds, Standstill, Start, Trouble } from "./start.ts";
@@ -93,7 +93,7 @@ export type Engine = {
   readonly start: (trouble?: Trouble) => Promise<void>;
 };
 
-type Fixtures = { readonly accounts: Seeds; readonly programs: ReadonlyArray<Program>; readonly chrome: boolean; readonly registry: boolean; readonly at: string | null; readonly shell: Shell; readonly device: Device; readonly engine: Engine; readonly assistant: Assistant };
+type Fixtures = { readonly accounts: Seeds; readonly programs: ReadonlyArray<Program>; readonly chrome: boolean; readonly registry: boolean; readonly at: string | null; readonly shell: Shell; readonly device: Device; readonly engine: Engine; readonly assistant: Assistant; readonly startAssistant: typeof startAssistant };
 
 export const test = base.extend<Fixtures, { script: string; sitePort: number }>({
   accounts: [{}, { option: true }],
@@ -185,7 +185,16 @@ export const test = base.extend<Fixtures, { script: string; sitePort: number }>(
   assistant: async ({ engine }, use) => {
     const assistant = await connectAssistant(engine.endpoint(), engine.installation());
     await use(assistant);
-    assistant.close();
+    await assistant.close();
+  },
+  startAssistant: async ({ engine: _running }, use) => {
+    const started: Assistant[] = [];
+    await use((command) => {
+      const assistant = startAssistant(command);
+      started.push(assistant);
+      return assistant;
+    });
+    await Promise.all(started.map(({ close }) => close()));
   },
   page: async ({ page, script, shell, engine: _running }, use) => {
     const uncaught: string[] = [];

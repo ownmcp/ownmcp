@@ -7,6 +7,7 @@ import { once } from "node:events";
 import { createConnection } from "node:net";
 import { createInterface } from "node:readline";
 import { type Readable, Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 
 type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
 
@@ -49,7 +50,7 @@ export const askEngine = <A extends ActionName>(endpoint: string, action: A, inp
     Effect.runPromise,
   );
 
-const speaking = ({ incoming, outgoing, close }: { readonly incoming: Readable; readonly outgoing: Writable; readonly close: () => void }) => {
+const speaking = ({ incoming, outgoing, close }: { readonly incoming: Readable; readonly outgoing: Writable; readonly close: () => Promise<void> }) => {
   const lines = createInterface({ input: incoming })[Symbol.asyncIterator]();
   let sent = 0;
   const request = async (method: string, params: { readonly [key: string]: Json } = {}) => {
@@ -74,12 +75,23 @@ const speaking = ({ incoming, outgoing, close }: { readonly incoming: Readable; 
 
 export const connectAssistant = async (endpoint: string, installation: string) => {
   const socket = await dial(endpoint, `ownmcp mcp default installation=${installation}`);
-  return speaking({ incoming: socket, outgoing: socket, close: () => void socket.destroy() });
+  return speaking({ incoming: socket, outgoing: socket, close: async () => void socket.destroy() });
 };
 
-export const startAssistant = ({ command, args }: { readonly command: string; readonly args: ReadonlyArray<string> }) => {
-  const { stdin, stdout } = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"] });
-  return speaking({ incoming: stdout, outgoing: stdin, close: () => void stdin.end() });
+type Command = { readonly command: string; readonly args: ReadonlyArray<string> };
+
+export const startAssistant = ({ command, args }: Command) => {
+  const program = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"] });
+  const ended = once(program, "exit");
+  const close = async () => {
+    program.stdin.end();
+    const late = await Promise.race([ended.then(() => false), sleep(10_000, true, { ref: false })]);
+    if (!late) return;
+    program.kill("SIGKILL");
+    await ended;
+    throw new Error(`${command} was still running ten seconds after the test closed its input.`);
+  };
+  return speaking({ incoming: program.stdout, outgoing: program.stdin, close });
 };
 
 export type Assistant = Awaited<ReturnType<typeof connectAssistant>>;
