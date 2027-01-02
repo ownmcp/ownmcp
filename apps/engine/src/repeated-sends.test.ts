@@ -54,7 +54,7 @@ test.each(
   ([["arrived", 201], ["may have arrived", 500]] as const).flatMap(([outcome, status]) =>
     ([["another person who was connected before the deletion", "ben", "before"], ["another person who is connected after it", "ben", "after"], ["the same person who is connected again", "ann", "after"]] as const).map((row) => [outcome, ...row, status] as const),
   ),
-)("a message that %s is not sent again from %s by the same call without an account", async (_, _from, name, time, status) => {
+)("a message that %s is not sent again from %s by the same call without an account, and under a new intent only if no unclear one stands before it", async (_, _from, name, time, status) => {
   const { people, browser, started } = world(`${status}-${name}-${time}`, status);
   const engine = await started();
   const { outcome } = await assistantAt(engine.target);
@@ -66,7 +66,8 @@ test.each(
   if (time === "after") await connectedAs(engine, browser, name);
   const again = await outcome("send_message", message);
   const next = await outcome("send_message", { ...message, intentId: "say-another" });
-  expect({ again: isRefused(again) || again, next: typeof next, people }).toEqual({ again: true, next: "object", people: ["ann", name] });
+  const isAsked = status === 500 && time === "after";
+  expect({ again: isRefused(again) || again, next: typeof next === "string" ? next : "sent", people }).toEqual({ again: true, next: isAsked ? "AttemptOpen" : "sent", people: isAsked ? ["ann"] : ["ann", name] });
 });
 
 test("after a restart the same call still sends nothing, another assistant with the same intent sends, and what stays names neither", async () => {
