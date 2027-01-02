@@ -15,6 +15,7 @@ import { system } from "../src/system.ts";
 import { daclOf, othersIn } from "../src/windows/acl.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";
 import {
+  alwaysAnswers,
   bytesOf,
   configuratorIn,
   connectIn,
@@ -317,7 +318,7 @@ describe("the build behind a vacant creation", () => {
     const rows: ReadonlyArray<QualifiedOperation> = [
       { client: "codex-cli", build: "0.172.0", system, filesystem: filesystemOf(system, path.dirname(destination)), route: "localStdio", scope: "personal", operation: "creation", date: "2026-12-09" },
     ];
-    const outcome = await connectIn({ ...where, surroundings }, "codex-cli", { qualifies: qualifiedBy(rows, system, buildsOf(system, surroundings)) });
+    const outcome = await connectIn({ ...where, surroundings }, "codex-cli", { qualifies: qualifiedBy(rows, system, buildsOf(system, surroundings, alwaysAnswers)) });
     return { state: stateOf(outcome), reason: field(outcome, "reason") ?? null, written: fs.existsSync(destination) };
   };
 
@@ -369,7 +370,7 @@ describe.skipIf(!posix)("the copies of a program", () => {
     const observed: ReadonlyArray<QualifiedOperation> = [
       { client: "codex-cli", build: "0.172.0", system: on, filesystem: filesystemOf(on, prepareDirectory(where, definition("codex-cli"))), route: "localStdio", scope: "personal", operation: "creation", date: "2026-12-09" },
     ];
-    const outcome = await connectIn(where, "codex-cli", { on, qualifies: qualifiedBy(observed, on, buildsOf(on, where.surroundings)) });
+    const outcome = await connectIn(where, "codex-cli", { on, qualifies: qualifiedBy(observed, on, buildsOf(on, where.surroundings, alwaysAnswers)) });
     return { where, outcome, written: bytesOf(destinationIn(where, definition("codex-cli"))) !== undefined, started: bytesOf(starts)?.trimEnd().split("\n").toSorted() ?? [] };
   };
 
@@ -1771,7 +1772,7 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       write(destinationIn(where, definition(id)), text === undefined ? beforeOf[id] : text(where));
       for (const [index, build] of builds.entries()) installVendor(where, id, { build, ...(index === 0 ? {} : { folder: path.join(base.root, "other") }) });
       const passed: ReadonlyArray<QualifiedOperation> = [{ client: id, build: { "claude-code": "2.1.358", "codex-cli": "0.180.0", "antigravity-cli": "1.6.7" }[id], system, route: "localStdio", scope: "personal", operation: "vendorWrite", date: "2026-12-24" }];
-      const outcome = await connectIn(where, id, { qualifies: qualifiedBy(passed, system, buildsOf(system, where.surroundings)) });
+      const outcome = await connectIn(where, id, { qualifies: qualifiedBy(passed, system, buildsOf(system, where.surroundings, alwaysAnswers)) });
       return { where, outcome };
     };
 
