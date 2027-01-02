@@ -69,6 +69,7 @@ test("profiles", async () => {
   mkdirSync(path.dirname(other), { recursive: true });
   writeFileSync(other, "synthetic");
   const all: ReadonlyArray<readonly [string, ((places: Places) => Program) | undefined]> = [["none", undefined], ...(profiles[process.platform] ?? [])];
+  const failed: string[] = [];
   for (const [index, [name, programOf]] of all.entries()) {
     const at = (label: string) => {
       const folder = path.join(root, "accounts", `own-${index}`, label);
@@ -103,9 +104,10 @@ test("profiles", async () => {
     };
     const started = await start(5);
     const found = path.join(places.account, "found.json");
+    if (name !== "sandbox-exec, a server by its name" && (started.outcome !== "ready" || !existsSync(found))) failed.push(name);
     console.log(`PROFILE ${process.platform} | ${name} | ${JSON.stringify(started)} | ${existsSync(found) ? readFileSync(found, "utf8") : "nothing ran"}`);
   }
   for (const server of [first, second, third]) server?.close();
   rmSync(root, { recursive: true, force: true });
-  expect(true).toBe(true);
+  expect(failed).toEqual([]);
 }, 600_000);

@@ -236,7 +236,9 @@ export const launchInJob = ({ executable, args, environment, pipes, directory, d
     const application = wide(executable);
     const command = commandLine(executable, pipes === "standard" ? args : [...args, pipes(readRequest, writeReply)]);
     const folder = directory === undefined ? null : wide(directory);
-    const block = environmentBlock(environment);
+    const needed = container === undefined ? [] : ["LOCALAPPDATA", "TEMP", "TMP", "USERPROFILE", "SystemRoot", "SystemDrive"].filter((name) => !Object.keys(environment).some((held) => held.toUpperCase() === name.toUpperCase()));
+    if (container !== undefined) console.log(`ENVIRONMENT ${Object.keys(environment).join(" ")} | added ${needed.join(" ")}`);
+    const block = environmentBlock({ ...environment, ...Object.fromEntries(needed.map((name) => [name, process.env[name] ?? ""])) });
     try {
       check(kernel.UpdateProcThreadAttribute(ptr(attributes), 0, handleList, ptr(handles), BigInt(handles.byteLength), null, null), "UpdateProcThreadAttribute handle list");
       check(kernel.UpdateProcThreadAttribute(ptr(attributes), 0, jobList, ptr(jobs), BigInt(jobs.byteLength), null, null), "UpdateProcThreadAttribute job list");
