@@ -111,14 +111,12 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
         return Effect.sync(() => frames.forEach(write));
       });
 
-    const eventsSent = (left = limits.settleMillis): Effect.Effect<void> =>
-      Effect.flatMap(noEventWaits.await, () => {
-        const [before, from] = [seen, performance.now()];
-        return Effect.flatMap(Effect.andThen(nextTurn, nextTurn), () => {
-          const rest = left - (performance.now() - from);
-          return (seen === before && noEventWaits.isOpen()) || rest <= 0 ? Effect.void : eventsSent(rest);
-        });
-      });
+    const quiet: Effect.Effect<void> = Effect.suspend(() => {
+      const before = seen;
+      return Effect.flatMap(Effect.andThen(nextTurn, nextTurn), () => (seen === before && noEventWaits.isOpen() ? Effect.void : Effect.andThen(noEventWaits.await, quiet)));
+    });
+
+    const eventsSent = Effect.andThen(noEventWaits.await, Effect.timeoutOption(quiet, Duration.millis(limits.settleMillis)));
 
     const failure = (op: string, reason: ChatError.ChatErrorReason) => failed(platform, op, reason);
     const unreadable = (op: string) => failure(op, new ChatError.InvalidResponse({}));
@@ -126,8 +124,8 @@ export const makeServing = (platform: string, { write, sessionFailed }: Output) 
     const answered = ({ call, operation }: Asked, outcome: Effect.Effect<Schema.Json, CallFailure>) => {
       const refused = (failure: CallFailure) => Effect.sync(() => send({ _tag: "Refusal", call, failure }));
       return Effect.matchCauseEffect(outcome, {
-        onSuccess: (answer) => Effect.andThen(eventsSent(), Effect.catchDefect(Effect.sync(() => send({ _tag: "Answer", call, answer })), () => refused(unreadable(operation)))),
-        onFailure: (cause) => Effect.andThen(eventsSent(), refused(Option.getOrElse(Cause.findErrorOption(cause), () => unreadable(operation)))),
+        onSuccess: (answer) => Effect.andThen(eventsSent, Effect.catchDefect(Effect.sync(() => send({ _tag: "Answer", call, answer })), () => refused(unreadable(operation)))),
+        onFailure: (cause) => Effect.andThen(eventsSent, refused(Option.getOrElse(Cause.findErrorOption(cause), () => unreadable(operation)))),
       });
     };
 
