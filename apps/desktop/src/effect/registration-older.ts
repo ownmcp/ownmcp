@@ -42,7 +42,7 @@ export const afterRemoval = (older: Older, { removed, kept, error }: Removal): O
     : { ...older, entries: older.entries.filter(({ clientId }) => !removed.includes(clientId)), checked: kept, removing: false, failure: failureText(error, removingSignIns(kept.length)) };
 
 export const OlderButton = <Msg>(h: Html.H<Msg>, { name, onPress }: { readonly name: string; readonly onPress: NoInfer<Msg> }) =>
-  Button(h, { variant: "outline", size: "sm", class: "h-7 shrink-0 rounded-lg px-2.5", onPress }).attrs({ "aria-label": `${copy.title} named ${name}`, "aria-haspopup": "dialog" }).children(copy.title);
+  Button(h, { variant: "outline", size: "sm", onPress }).attrs({ "aria-label": `${copy.title} named ${name}`, "aria-haspopup": "dialog" }).children(copy.title);
 
 export const OlderDialog = <Msg>(
   h: Html.H<Msg>,

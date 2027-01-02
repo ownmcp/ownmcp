@@ -136,7 +136,6 @@ const linkRow = <Msg>(h: Html.H<Msg>, { href, title, subtitle }: { readonly href
   );
 
 const versionRow = (h: Html.H<typeof SettingsMessage.Type>, { title, text, button, busy }: UpdateRow, { asked, newest }: { readonly asked: boolean; readonly newest: boolean | null }) => {
-  const size = "h-7 shrink-0 gap-1.5 rounded-lg px-2.5";
   const props = { disabled: busy || asked, focusableWhenDisabled: true };
   return h.div.key("version").ref(VersionRow).attrs({ tabindex: "-1", "data-part": "version" }).class("flex min-h-14 items-center gap-3 px-4 py-2 outline-none").children(
     h.div.class("flex min-w-0 grow flex-col").attr("role", "status").children(
@@ -147,10 +146,10 @@ const versionRow = (h: Html.H<typeof SettingsMessage.Type>, { title, text, butto
       ? null
       : h.div.key(button).class("contents").attr("data-part", "update").children(
           button === "install"
-            ? Button(h, { class: size, props, onPress: SettingsMessage.ClickedUpdate({ wanted: "install" }) }).children(Icon(h, RotateCwIcon), "Restart to update")
+            ? Button(h, { size: "sm", props, onPress: SettingsMessage.ClickedUpdate({ wanted: "install" }) }).children(Icon(h, RotateCwIcon), "Restart to update")
             : button === "again"
-              ? Button(h, { variant: "outline", class: size, props, onPress: SettingsMessage.ClickedUpdate({ wanted: "again" }) }).children("Try again")
-              : WayButtons(h, [{ way: "copy", variant: "outline" }], { trying: false, copied: newest, onCheck: SettingsMessage.Focused(), onCopy: SettingsMessage.ClickedNewest(), class: size }),
+              ? Button(h, { variant: "outline", size: "sm", props, onPress: SettingsMessage.ClickedUpdate({ wanted: "again" }) }).children("Try again")
+              : WayButtons(h, [{ way: "copy", variant: "outline" }], { trying: false, copied: newest, onCheck: SettingsMessage.Focused(), onCopy: SettingsMessage.ClickedNewest() }),
         ),
   );
 };
@@ -257,7 +256,7 @@ export const SettingsNoDeps = Html.component({
                   h.p.class("truncate text-sm leading-5 font-medium").children(recovery.title),
                   h.p.class("text-muted-foreground truncate text-xs leading-4").children(recovery.sentence),
                 ),
-                Button(h, { class: "h-7 gap-1.5 rounded-lg px-2.5", props: { disabled: recovery.action !== "ready" }, onPress: SettingsMessage.ClickedRestart({ episode }) })
+                Button(h, { size: "sm", props: { disabled: recovery.action !== "ready" }, onPress: SettingsMessage.ClickedRestart({ episode }) })
                   .attr("data-test", "restart-engine")
                   .children(Icon(h, RotateCwIcon), "Restart engine"),
               )
@@ -277,7 +276,6 @@ export const SettingsNoDeps = Html.component({
                   copied: model.copied,
                   onCheck: SettingsMessage.ClickedCheck(),
                   onCopy: SettingsMessage.ClickedCopy(),
-                  class: "h-7 rounded-lg px-2.5",
                 }),
               ),
           linkRow(h, { href: AppRoute.Storage.href(), title: storageCopy.title, subtitle: storageCopy.subtitle }),
