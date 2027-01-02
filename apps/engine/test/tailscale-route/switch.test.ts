@@ -50,7 +50,7 @@ describe("the switch of the private network route", () => {
       newPrefix: await statusOf(second, "/.well-known/oauth-authorization-server"),
       sameInstance: (await direct(second, instancePath)).text === instance,
     }).toEqual({
-      shown: { on: true, state: "ready", address: `https://${host}/mcp`, observation: expect.objectContaining({ task: "tailscale route", phase: "ready", outcome: "ready" }), captive: "unknown" },
+      shown: { on: true, warning: expect.stringMatching(/^While this is on, anyone with a user account on this \w+ can also reach your connected accounts\.$/), state: "ready", address: `https://${host}/mcp`, observation: expect.objectContaining({ task: "tailscale route", phase: "ready", outcome: "ready" }), captive: "unknown" },
       served: [first.target, second.target].map(() => ["serve", "--https=443", expect.stringMatching(target)]),
       listeners: [1, true],
       oldPrefix: 404,

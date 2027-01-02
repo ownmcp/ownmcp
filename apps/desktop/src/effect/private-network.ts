@@ -1,4 +1,4 @@
-import type { RouteObservation, RoutePhase, RouteShown, RouteState } from "@ownmcp.dev/contracts/tailscale";
+import { reachOn, type RouteObservation, type RoutePhase, type RouteShown, type RouteState } from "@ownmcp.dev/contracts/tailscale";
 import { String as Text } from "effect";
 import { mac, windows } from "$lib/platform.ts";
 import { clock } from "$lib/recovery.ts";
@@ -15,6 +15,7 @@ export const networkCopy = {
   title: "Private network",
   intro: `Assistants on your other computers reach ${device} over Tailscale.`,
   route,
+  reach: reachOn(mac ? "darwin" : "linux"),
   address: "Address",
   noAddress: "Shows up here when it is ready",
   signIn: "Sign-in",

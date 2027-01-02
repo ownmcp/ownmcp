@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { nextStepsOn } from "./tailscale.ts";
+import { nextStepsOn, reachOn } from "./tailscale.ts";
+
+test("the warning about other user accounts names the device as the system does", () => {
+  expect((["darwin", "linux", "win32"] as const).map(reachOn)).toEqual(
+    ["this Mac", "this device", "this device"].map((device) => `While this is on, anyone with a user account on ${device} can also reach your connected accounts.`),
+  );
+});
 
 test("a next step names the device as the system does, and asks for an unlock only where the key store has a lock of its own", () => {
   const said = (["darwin", "linux", "win32"] as const).map((system) => {
