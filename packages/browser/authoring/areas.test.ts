@@ -10,6 +10,7 @@ import { makeMarks } from "./marks.ts";
 import type { NoPicture } from "./no-picture.ts";
 import type { Page } from "./page.ts";
 import { makeRedacted } from "./snapshot.ts";
+import { makeTaught } from "./taught.ts";
 import { type Box, viewOf } from "./view.ts";
 
 type Written<A> = { -readonly [K in keyof A]: Written<A[K]> };
@@ -49,7 +50,7 @@ const agreeing = ({ metrics, snapshot }: Answers, textsAt: Given["textsAt"] = (l
 
 const read = (answers: Answers, { comparison, given = custodian, page: other, textsAt }: Given = {}) =>
   Effect.gen(function* () {
-    const { page } = yield* makeRedacted({ required: ["accounts"], custodians: Effect.succeed([custodian]), marks: makeMarks("s") });
+    const { page } = yield* makeRedacted({ required: ["accounts"], custodians: Effect.succeed([custodian]), marks: makeMarks("s"), taught: makeTaught() });
     return yield* readingOf(answers, { comparison: comparison ?? (yield* establish(["accounts"], [given])), page }, { ...(yield* agreeing(answers, textsAt)), ...other });
   });
 

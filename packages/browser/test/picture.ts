@@ -13,7 +13,8 @@ import { makeMarks } from "../authoring/marks.ts";
 import type { Compared } from "../authoring/matching.ts";
 import { type Page, pageOf } from "../authoring/page.ts";
 import { type MaskedPicture, maskedPicture } from "../authoring/pixels.ts";
-import { type Copied, makeRedacted, structureOf } from "../authoring/snapshot.ts";
+import { type Copied, makeRedacted, readPage, structureOf } from "../authoring/snapshot.ts";
+import { makeTaught } from "../authoring/taught.ts";
 import { type Box, clipOf, type View } from "../authoring/view.ts";
 import { locate } from "../locator.ts";
 import { legacyLayout } from "../profile.ts";
@@ -50,7 +51,7 @@ const startedOn = ({ scale, zoom }: Screen) =>
 
 const comparing: Effect.Effect<Compared> = Effect.gen(function* () {
   const custodian = memoryCustodian("accounts", [{ value: pictureSecret, identified: true }]);
-  const { page } = yield* makeRedacted({ required: ["accounts"], custodians: Effect.succeed([custodian]), marks: makeMarks("s") });
+  const { page } = yield* makeRedacted({ required: ["accounts"], custodians: Effect.succeed([custodian]), marks: makeMarks("s"), taught: makeTaught() });
   return { comparison: yield* establish(["accounts"], [custodian]), page };
 });
 
@@ -66,7 +67,7 @@ const looking = (screen: Screen) =>
     const compared = yield* comparing;
     const call = (method: string, params: object = {}) => browser.call(method, params, page.sessionId);
     const inPage = <A, E>(use: (bound: Bound) => Effect.Effect<A, E>) => Effect.scoped(Effect.flatMap(bind({ generation: browser, current: Effect.succeed(Option.some(browser)), target: page.targetId, origin: site.origin }), use));
-    const named = (world: World, copied: Copied) => Effect.map(structureOf(world, copied), (structure) => structure?.elements.map(({ name = "" }) => name) ?? []);
+    const named = (world: World, copied: Copied) => Effect.map(Effect.flatMap(readPage(world), (read) => structureOf(read, copied)), (structure) => structure?.elements.map(({ name = "" }) => name) ?? []);
     const readOn = (asked: Page) =>
       Effect.gen(function* () {
         const metrics = yield* call("Page.getLayoutMetrics");

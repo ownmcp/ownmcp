@@ -2,13 +2,14 @@ import { AuthorCause, type AuthorFailure, type AuthorInput, type AuthorNext, typ
 import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
 import type { Acted, ActionReceipt, AuthorAction, AuthorChain, Settlement } from "@ownmcp.dev/core/dispatcher";
 import type { Cooldown } from "@ownmcp.dev/core/executor";
-import type { Custodian, RedactedJson, RedactedText } from "@ownmcp.dev/core/redact";
+import { type Custodian, CustodianUnavailable, type RedactedJson, type RedactedText } from "@ownmcp.dev/core/redact";
 import { Clock, Duration, Effect, Exit, Option, Predicate, Schema, type Scope } from "effect";
 import { click, fieldOf, find, focusOf, focusing, type Handoff, isInFront, navigate, password, pointOf, press, type } from "./actions.ts";
 import { bind, type Bound, originOf, type Tab, type World, worldOf } from "./binding.ts";
 import { type Answers, type Listener, type Look, looks, makeListener } from "./listener.ts";
-import { type Marks, type Observation, type Observed, type Receipt, record } from "./recorder.ts";
-import { makeRedacted, structureOf } from "./snapshot.ts";
+import { type CookieObservation, type Marks, type Observation, type Observed, type Receipt, record } from "./recorder.ts";
+import { makeRedacted, type PageRead, readPage, structureOf } from "./snapshot.ts";
+import { type Masking, maskingOf, type Taught } from "./taught.ts";
 
 export type { Tab } from "./binding.ts";
 
@@ -59,6 +60,8 @@ export interface RunnerOptions {
   readonly required: ReadonlyArray<string>;
   readonly custodians: Effect.Effect<ReadonlyArray<Custodian>>;
   readonly marks: Marks;
+  readonly taught: Taught;
+  readonly masksEarlier: (masking: Masking) => Effect.Effect<void, unknown>;
   readonly isSessionOpen: (session: string) => Effect.Effect<boolean, StoreError>;
   readonly cools: (cooldown: Cooldown) => Effect.Effect<void, StoreError>;
 }
@@ -232,7 +235,7 @@ interface Sight {
   readonly outcome: "observed" | "found" | "elapsed";
   readonly look: Look;
   readonly loader: string;
-  readonly structure?: PageStructure;
+  readonly read?: PageRead;
 }
 
 const keptOf = ({ closed, hops, unheard, sockets, candidates, proposed }: Receipt): Kept => ({
@@ -245,15 +248,26 @@ const unsent: Settlement = { outcome: "rejected", retry: "as_is" };
 const commandOf = ({ after: _, ...command }: ChangingInput): AuthorAction["command"] => ({ ...command, ...("target" in command ? { target: { ...command.target } } : {}) });
 
 const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
-  const { chain, session, tab, offered, toolOf, invalidates, allows, standing, open, required, custodians, marks, isSessionOpen } = options;
-  const typed: Array<string> = [];
+  const { chain, session, tab, offered, toolOf, invalidates, allows, standing, open, required, custodians, marks, taught, masksEarlier, isSessionOpen } = options;
 
   const allowed = (action: AuthorInput["action"]) => Effect.flatMap(allows(action), (isAllowed) => (isAllowed ? Effect.void : refuse({ _tag: "GrantDenied" })));
 
+  const redacting = makeRedacted({ required, custodians, marks, taught });
+
+  const masks = Effect.gen(function* () {
+    const late = taught.late();
+    const masking = taught.isLost() ? Effect.succeed<Masking>(() => Effect.fail(new CustodianUnavailable({ custodian: "taught" }))) : maskingOf(late, marks);
+    const isMasked = (late.length === 0 && !taught.isLost()) || (yield* Effect.isSuccess(Effect.flatMap(masking, masksEarlier)));
+    if (isMasked) taught.settles(late);
+    return isMasked && taught.learnt() !== undefined;
+  });
+
+  const shows = (read: PageRead) => Effect.suspend(() => (taught.late().length > 0 ? Effect.succeed(undefined) : Effect.flatMap(redacting, ({ page }) => structureOf(read, page))));
+
   const recording = (input: AuthorInput, bound: Bound, restore: Restore) =>
     Effect.gen(function* () {
-      if (input.action === "type") typed.push(input.text);
-      const number = typed.length;
+      if (input.action === "type") taught.types(input.text);
+      const typed = taught.typed();
       const opened = yield* Effect.mapError(open({ purpose: input.after === undefined ? "observation" : "externalMutation", source: "ownChrome" }), ({ cause }) => captureUnavailable(cause));
       let stood: AuthorStanding | undefined;
       const stands = Effect.flatMap(standing, (held) => {
@@ -272,11 +286,12 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
         generation: tab.generation,
         target: tab.target,
         navigates: input.action === "navigate",
-        typed: [...typed],
+        typed,
         types: input.action === "type",
         required,
         custodians,
         marks,
+        taught,
         sink: { request: opened.request, cookie: opened.cookie, observed: opened.observed, stopped: opened.stopped },
       }).pipe(restore, Effect.exit);
 
@@ -286,6 +301,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
         return (ending: Ending) =>
           opened.outcome(ending).pipe(
             Effect.andThen(held),
+            Effect.flatMap((kept) => Effect.map(masks, (isMasked): Kept => (isMasked ? kept : { disposition: "lost" }))),
             Effect.tap(() => opened.end),
             Effect.match({
               onFailure: ({ cause }): Kept => ({ disposition: cause === "unreadable" || cause === "diskFull" ? "pending" : "lost" }),
@@ -299,12 +315,12 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
         if (loader !== bound.loader || frame !== bound.frame) return yield* Effect.fail<AuthorCause>({ _tag: "SessionChanged" });
         yield* stands;
         yield* bound.check;
-        return yield* makeRedacted({ required, custodians, marks });
+        return yield* redacting;
       });
 
       const names = (action: NamedAction) => Effect.mapError(opened.action(action), ({ cause }) => lostBefore(cause));
 
-      return { id: opened.id, bound, isOpen, stands, site, begins, navigates: (to: { readonly loader: string; readonly address: string }) => void (navigation = to), prepared, names, stops, number };
+      return { id: opened.id, bound, isOpen, stands, site, begins, navigates: (to: { readonly loader: string; readonly address: string }) => void (navigation = to), prepared, names, stops, number: typed.length };
     });
 
   type Live = Effect.Success<ReturnType<typeof recording>>;
@@ -321,11 +337,10 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
       const bound = yield* bind(tab);
       const watching = yield* listener.watch(bound);
       const world = yield* worldOf(bound);
-      const { page } = yield* makeRedacted({ required, custodians, marks });
-      const structure = yield* structureOf(world, page);
+      const read = yield* readPage(world);
       yield* bound.check;
       yield* live.isOpen;
-      return structure === undefined ? undefined : { structure, looked: watching.looked, answers: yield* watching.answers };
+      return { read, looked: watching.looked, answers: yield* watching.answers };
     }).pipe(Effect.timeoutOption(lookedWithin), Effect.match({ onFailure: () => undefined, onSuccess: Option.getOrUndefined }));
 
   type Redacted = Effect.Success<Live["prepared"]>;
@@ -439,7 +454,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           const ending: Ending = own !== undefined ? { ...endingOf(own), ...named } : Exit.isSuccess(exit) ? { dispatch: "not-started", cause: refusalOf(exit.value) } : stoppedBy(exit, acted === undefined ? "unknown" : "not-started");
           const { disposition, holds } = yield* ends(ending);
           const kept: CaptureDisposition = own === undefined ? disposition : yield* Effect.match(chain.captureEnded(own.id, disposition), { onFailure: () => "pending" as const, onSuccess: () => disposition });
-          const structure = fresh !== undefined && (yield* allows("snapshot")) ? fresh.structure : undefined;
+          const structure = fresh !== undefined && (yield* allows("snapshot")) ? yield* shows(fresh.read) : undefined;
           if (fresh !== undefined && structure !== undefined) yield* fresh.looked;
           const shown = structure === undefined ? {} : { structure };
           if (Exit.isFailure(exit)) {
@@ -500,9 +515,9 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           yield* live.begins;
           hasLooked = true;
           if (input.action === "snapshot") {
-            const structure = yield* structureOf(world, redacted.page);
+            const read = yield* readPage(world);
             yield* bound.check;
-            return { outcome: "observed", look: yield* watching.now, loader: bound.loader, ...(structure === undefined ? {} : { structure }) } satisfies Sight as Sight;
+            return { outcome: "observed", look: yield* watching.now, loader: bound.loader, read } satisfies Sight as Sight;
           }
           const until = (yield* Clock.currentTimeMillis) + input.upTo;
           const outcome = input.target === undefined ? undefined : yield* waited(world, input.target, until, watching.now);
@@ -523,7 +538,8 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           }),
         );
         const { disposition, holds } = yield* ends(Exit.isSuccess(judged) ? { dispatch: "sent", outcome: judged.value.outcome } : stoppedBy(judged, hasLooked ? "sent" : "not-started"));
-        const { outcome, look, loader, structure } = yield* Effect.mapError(judged, (failure) => sited(failure, site));
+        const { outcome, look, loader, read } = yield* Effect.mapError(judged, (failure) => sited(failure, site));
+        const structure = read === undefined ? undefined : yield* shows(read);
         yield* looked;
         return {
           id: crypto.randomUUID(),
@@ -543,6 +559,6 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
   return (input: AuthorInput): Effect.Effect<AuthorReceipt, AuthorFailure> => Effect.andThen(allowed(input.action), input.after === undefined ? observing(input) : changing(input));
 };
 
-export const makeRunner = (options: RunnerOptions) => Effect.map(makeListener(options.tab, options.cools), (listener) => runnerWith(options, listener));
+export const makeRunner = (options: RunnerOptions) => Effect.map(makeListener(options.tab, options.taught.entered, options.cools), (listener) => runnerWith(options, listener));
 
 export type Runner = Effect.Success<ReturnType<typeof makeRunner>>;

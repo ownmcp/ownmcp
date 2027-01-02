@@ -6,6 +6,7 @@ import type { BrowserFailure } from "../errors.ts";
 import type { SkippedEvent } from "../framing.ts";
 import type { Event } from "../supervisor.ts";
 import { type Bound, type Lost, originOf, type Tab } from "./binding.ts";
+import { answering, type Entered, hearing } from "./entered.ts";
 
 export const looks = { quiet: 500, longest: 5000, every: Duration.millis(50) } as const;
 
@@ -101,9 +102,11 @@ const longer = (one: Cooldown | undefined, other: Cooldown) => (one === undefine
 
 const everything = Number.POSITIVE_INFINITY;
 
+const leftWithin = Duration.millis(250);
+
 const briefly = <A, E, R>(answer: Effect.Effect<A, E, R>) => Effect.ignore(Effect.timeout(answer, answeredWithin));
 
-const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown) => Effect.Effect<void>): Effect.Effect<Listening, BrowserFailure | Schema.SchemaError, Scope.Scope> =>
+const listen = ({ generation, target, origin }: Tab, entered: Entered, waits: (cooldown: Cooldown) => Effect.Effect<void>): Effect.Effect<Listening, BrowserFailure | Schema.SchemaError, Scope.Scope> =>
   Effect.gen(function* () {
     const attached = (method: string, params: object = {}) =>
       Effect.acquireRelease(Effect.flatMap(generation.call(method, params), Attached), ({ sessionId }) => briefly(generation.call("Target.detachFromTarget", { sessionId })));
@@ -124,6 +127,16 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
     let joining: typeof joinsAll | typeof joinsRunning = joinsAll;
     let [isOver, isUnknown, isUncounted] = [false, false, false];
     yield* Effect.addFinalizer(() => Effect.sync(() => void (isOver = true)));
+
+    const answersFields = (of: string) => generation.call(answering.method, answering.params, of);
+    const hearsFields = (of: string) => Effect.andThen(generation.call(hearing.method, hearing.params, of), answersFields(of));
+    const whileJoined = (of: string, hears: Effect.Effect<unknown, BrowserFailure>) =>
+      Effect.catch(hears, () =>
+        Effect.suspend(() => {
+          const settles = entered.misses();
+          return Effect.andThen(Effect.sleep(leftWithin), Effect.sync(() => settles(isOver || !joined.has(of)))).pipe(Effect.onInterrupt(() => Effect.sync(() => settles(true))));
+        }),
+      );
 
     const under = (of: string): ReadonlyArray<string> => [of, ...[...joined].flatMap(([session, { within }]) => (within === of ? under(session) : []))];
 
@@ -173,7 +186,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
         joined.set(sessionId, { within, root: targetInfo.targetId, isService: targetInfo.type === "service_worker" });
         const script = asked.get(targetInfo.targetId);
         if (script !== undefined) asked.set(targetInfo.targetId, { session: sessionId, document: script.document, isArriving: script.isArriving });
-        const steps = [generation.call("Network.enable", heardOnly, sessionId), generation.call("Target.setAutoAttach", joining, sessionId), generation.call("Page.enable", {}, sessionId), generation.call("Runtime.runIfWaitingForDebugger", {}, sessionId)];
+        const steps = [generation.call("Network.enable", heardOnly, sessionId), generation.call("Target.setAutoAttach", joining, sessionId), generation.call("Page.enable", {}, sessionId), ...(targetInfo.type === "iframe" ? [whileJoined(sessionId, hearsFields(sessionId))] : []), generation.call("Runtime.runIfWaitingForDebugger", {}, sessionId)];
         yield* FiberSet.run(work, Effect.forEach(steps, (step) => Effect.ignore(step), { concurrency: steps.length, discard: true }));
       });
 
@@ -279,6 +292,8 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
         if (method === "Target.attachedToTarget") return yield* joins(sessionId, params);
         if (from.isService) return;
         if (event.skipped === true) return misses(sessionId, event);
+        entered.see(event);
+        if (method === "Page.frameNavigated") yield* FiberSet.run(work, whileJoined(sessionId, answersFields(sessionId)));
         count(sessionId, event, yield* Clock.currentTimeMillis);
         if (sessionId !== page) return;
         look(event);
@@ -307,7 +322,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
       loadsUntil = Option.exists(answer, ({ result }) => result.value !== "complete") ? (yield* Clock.currentTimeMillis) + loadsWithin : 0;
     });
     yield* Effect.forkScoped(asksItsState, { startImmediately: true });
-    yield* generation.call("Network.enable", heardOnly, page);
+    yield* Effect.all([generation.call("Network.enable", heardOnly, page), hearsFields(page)], { discard: true });
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(PubSub.takeBetween(arrivals, 1, everything), caughtUp)));
     yield* Effect.addFinalizer(() => releases);
     yield* generation.call("Target.setAutoAttach", joinsAll, page);
@@ -372,7 +387,7 @@ const listen = ({ generation, target, origin }: Tab, waits: (cooldown: Cooldown)
     return { watch, over: Deferred.await(over) };
   });
 
-export const makeListener = <E>(tab: Tab, cools: (cooldown: Cooldown) => Effect.Effect<void, E>): Effect.Effect<Listener<E>, never, Scope.Scope> =>
+export const makeListener = <E>(tab: Tab, entered: Entered, cools: (cooldown: Cooldown) => Effect.Effect<void, E>): Effect.Effect<Listener<E>, never, Scope.Scope> =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
     let unkept: Cooldown | undefined;
@@ -411,7 +426,7 @@ export const makeListener = <E>(tab: Tab, cools: (cooldown: Cooldown) => Effect.
           held = undefined;
           return Deferred.fail(next, unavailable);
         });
-        const listens = Effect.flatMap(listen(tab, waits), (listening) => Effect.andThen(Deferred.succeed(next, listening), listening.over));
+        const listens = Effect.flatMap(listen(tab, entered, waits), (listening) => Effect.andThen(Deferred.succeed(next, listening), listening.over));
         return Effect.andThen(Effect.forkIn(Effect.scoped(Effect.ensuring(Effect.ignore(listens), ended)), scope, { startImmediately: true }), restore(Deferred.await(next)));
       }),
     );

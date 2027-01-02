@@ -26,10 +26,13 @@ export interface Taught {
   readonly learnt: (forNames?: boolean) => Learnt | undefined;
   readonly late: () => ReadonlyArray<Credential>;
   readonly settles: (late: ReadonlyArray<Credential>) => void;
+  readonly types: (text: string) => void;
+  readonly typed: () => ReadonlyArray<string>;
 }
 
 export const makeTaught = (size: number = bodyLimits.compared): Taught => {
   const [known, named, open, room] = [new Map<string, Credential>(), new Set<string>(), new Map<string, Credential>(), makeRoom(size)];
+  const typed: Array<string> = [];
   const entered = makeEntered();
   let [isWhole, isRead] = [true, true];
   const add = ({ credentials, isNamed }: Learnt) => {
@@ -49,6 +52,8 @@ export const makeTaught = (size: number = bodyLimits.compared): Taught => {
   const hears = () => add({ credentials: entered.credentials(), isNamed: () => false });
   return {
     entered,
+    types: (text) => void typed.push(text),
+    typed: () => [...typed],
     add,
     reads: (found) => {
       isRead = found;

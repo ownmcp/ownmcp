@@ -19,6 +19,7 @@ import { exchange, makeFeed, navigated, tab } from "../test/feed.ts";
 import { looks as settling } from "./listener.ts";
 import { reconcile } from "./reconciliation.ts";
 import type { Runner, Tab } from "./runner.ts";
+import { makeTaught } from "./taught.ts";
 
 let base = "";
 
@@ -1350,6 +1351,67 @@ describe("the binding of an action", () => {
     expect(seen).toEqual({ structure: { elements: [{ depth: 0, role: "RootWebArea", name: "Shop" }, { depth: 1, role: "button", name: "Buy [redacted:known]" }], cut: false }, next: { kind: "correct_input", after: seen.after }, after: seen.after, opened: 1, sent: 2, worked: ["delivered", "sent", "complete"], kinds: "outcome" });
   });
 
+  test("masks the earlier actions while its own record is still open, so a stop in between leaves a trace", async () => {
+    const seen = await run(
+      at({}, ({ runner, session: own, captures }) =>
+        Effect.gen(function* () {
+          const open: Array<boolean> = [];
+          const taught = makeTaught();
+          taught.add({ credentials: [{ value: "a name of this shop", identified: true }], isNamed: () => false });
+          const act = yield* runner({ taught, masksEarlier: () => Effect.flatMap(Effect.orDie(captures.list(owner)), (all) => Effect.sync(() => void open.push(all.some(({ ended }) => ended === null)))) });
+          yield* act(changing.click(own));
+          return { open, late: taught.late(), after: (yield* captures.list(owner)).some(({ ended }) => ended === null) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ open: [true], late: [], after: false });
+  });
+
+  const refused = (method: string) => Effect.fail(new Refused({ method, detail: "" }));
+  const asksForCookies = "Storage.getCookies undefined";
+  const hearsInFrame = "Runtime.addBinding of a frame";
+
+  const unknown: ReadonlyArray<readonly [string, (browser: Page) => Effect.Effect<void>, (browser: Page) => Effect.Effect<void>, ReadonlyArray<string | boolean>]> = [
+    ["Chrome lists its cookies only in the next action", (browser: Page) => Effect.sync(() => void browser.replies.set(asksForCookies, refused("Storage.getCookies"))), (browser: Page) => Effect.sync(() => void browser.replies.delete(asksForCookies)), ["lost", false, "complete", true]],
+    ["a frame cannot tell what the person types there", (browser: Page) => Effect.andThen(Effect.sync(() => void browser.replies.set(hearsInFrame, refused("Runtime.addBinding"))), browser.publish([joining("of a frame", "iframe")])), () => Effect.void, ["lost", false, "lost", false]],
+    ["a frame that could not tell it has left", (browser: Page) => Effect.andThen(Effect.sync(() => void browser.replies.set(hearsInFrame, refused("Runtime.addBinding"))), browser.publish([joining("of a frame", "iframe")])), (browser: Page) => Effect.andThen(browser.publish([{ method: "Target.detachedFromTarget", params: { sessionId: "of a frame" }, sessionId: tab.session }]), Effect.sleep(Duration.millis(300))), ["lost", false, "complete", true]],
+  ];
+
+  test.each(unknown)("keeps the page back when a secret could be unknown: %s", async (_, before, between, expected) => {
+    const seen = await run(
+      at({}, ({ act, browser }) =>
+        Effect.gen(function* () {
+          browser.page.nodes = shop;
+          yield* before(browser);
+          const first = yield* told(act(snapshot));
+          yield* between(browser);
+          const next = yield* told(act(snapshot));
+          return [first, next].flatMap((answer) => [brief(answer)[2], answer.structure !== undefined]);
+        }),
+      ),
+    );
+    expect(seen).toEqual([...expected]);
+  });
+
+  test.each([
+    ["for good", (taught: ReturnType<typeof makeTaught>) => taught.misses(), ["Failure"]],
+    ["in one action", (taught: ReturnType<typeof makeTaught>) => taught.reads(false), []],
+  ] as const)("lets no text of the earlier actions stand when a secret is unknown %s", async (_, misses, expected) => {
+    const seen = await run(
+      at({}, ({ runner }) =>
+        Effect.gen(function* () {
+          const taught = makeTaught();
+          const kept: Array<string> = [];
+          const act = yield* runner({ taught, masksEarlier: (masking) => Effect.flatMap(Effect.exit(masking({ kind: "request", detail: {} })), (found) => Effect.sync(() => void kept.push(found._tag))) });
+          misses(taught);
+          yield* act(snapshot);
+          return kept;
+        }),
+      ),
+    );
+    expect(seen).toEqual([...expected]);
+  });
+
   test("answers without the page when the assistant may not look, loses that right during the look, another account is signed in, or the page does not answer", async () => {
     const seen = await run(
       at({}, ({ runner, act, session: own, browser, live }) =>
@@ -2188,6 +2250,29 @@ describe("the text of a page", () => {
     for (const marker of [secret, typed]) expect([said.includes(marker), logged.includes(marker), stored.includes(marker)]).toEqual([false, false, false]);
     expect([said.includes("address-marker"), logged.includes("address-marker")]).toEqual([false, false]);
   });
+});
+
+test("a text typed in one tab keeps its number in the next tab of the recording, and no other recording knows it", async () => {
+  const [first, second] = ["harbor lights", "quiet morning"];
+  const seen = await run(
+    at({}, ({ act, session: own, browser, runner, entries }) =>
+      Effect.gen(function* () {
+        const asks = (text: string) => browser.publish(exchange({ id: text, url: `${fixture}/suggest?q=${encodeURIComponent(text)}` }));
+        const types = (on: typeof act, after: string, text: string, asked: string) =>
+          Effect.gen(function* () {
+            browser.during.onSend = Effect.suspend(() => (browser.calls.at(-1) === "Input.insertText" ? asks(asked) : Effect.void));
+            const { id, capture } = yield* on({ action: "type", after, target: { selector: "#note" }, text });
+            return { id, found: /suggest\?q=([^"&]+)/u.exec(JSON.stringify(yield* entries(capture.id)))?.[1] };
+          });
+        const one = yield* types(act, own, first, first);
+        const two = yield* types(yield* ready(browser, runner()), one.id, second, first);
+        const three = yield* types(yield* ready(browser, runner()), two.id, first, second);
+        const four = yield* types(yield* ready(browser, runner({ taught: makeTaught() })), three.id, second, first);
+        return [one, two, three, four].map(({ found }) => found);
+      }),
+    ),
+  );
+  expect(seen).toEqual(["[typed:1]", "[typed:1]", "[typed:2]", encodeURIComponent(first)]);
 });
 
 describe("a look at the page", () => {
