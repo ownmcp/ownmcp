@@ -5,7 +5,8 @@ import { inspect } from "node:util";
 import { LoginAttemptId, type OfferedStep, type WaitEnded } from "@ownmcp.dev/bridge-sdk/attempt";
 import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { Clock, Deferred, Duration, Effect, Fiber, Logger, Redacted, Scope } from "effect";
-import { appOf, isAlive, linesOf, outcomeOf, placeOf, programWith, settled } from "../../test/bridge/worker.ts";
+import { withoutLibrary } from "../../test/bridge/library.ts";
+import { appOf, isAlive, linesOf, outcomeOf, placeAt, placeOf, programWith, settled } from "../../test/bridge/worker.ts";
 import { canaries } from "../../test/bridge/signing-bridge.ts";
 import { scratch } from "../../test/harness.ts";
 import type { RunningSignIn, SourceEnd, StepNews } from "../sign-in-steps.ts";
@@ -263,6 +264,26 @@ describe("an answer that crosses the news of the worker on its way", () => {
     }));
     expect(ends).toEqual(["replaced", "cutoff"]);
   });
+});
+
+describe("a bridge that needs a library its lock does not have", () => {
+  const unlocked = () => {
+    const mark = path.join(scratch("marks"), "mark");
+    const { worker } = placeAt(scratch("worker"), withoutLibrary, { program: programWith({ bridge: "signing", mark }) });
+    return { worker, notes: () => linesOf(mark) };
+  };
+
+  test("signs nobody in", async () => {
+    const { worker, notes } = unlocked();
+    const end = await Effect.runPromise(Effect.scoped(Effect.flatMap(startSignIn({ ...worker, attempt: LoginAttemptId.make("shows") }), ({ next }) => next())));
+    expect({ end, notes: notes() }).toEqual({ end: { _tag: "Stopped" }, notes: [] });
+  }, 60_000);
+
+  test("checks no address", async () => {
+    const { worker, notes } = unlocked();
+    const end = await Effect.runPromise(Effect.scoped(Effect.flatMap(startSiteCheck({ ...worker, assets: worker.folders.assets }), ({ ask }) => Effect.flip(ask("https://found.invented.example" as SiteAddress)))));
+    expect({ end, notes: notes() }).toMatchObject({ end: { _tag: "WorkerFailed", reason: "other library" }, notes: [] });
+  }, 60_000);
 });
 
 describe("the check of a site in a worker", () => {
