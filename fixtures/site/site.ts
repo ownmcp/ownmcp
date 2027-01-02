@@ -328,7 +328,10 @@ const stalled = (state: State, request: HttpServerRequest.HttpServerRequest) =>
     return HttpServerResponse.stream(Stream.encodeText(Stream.concat(Stream.make(begins), Stream.fromEffect(ended))), { contentType, headers: uncached });
   });
 
-const obeyingPage = document("Obeying", `<h1>Obeying</h1><script>addEventListener("message", ({ data }) => fetch(data, { mode: "no-cors" }));</script>`);
+const obeyingPage = document(
+  "Obeying",
+  `<h1>Obeying</h1><script>addEventListener("message", ({ data }) => { const { ask, bearer, busy = 0 } = typeof data === "string" ? { ask: data } : data; fetch(ask, bearer === undefined ? { mode: "no-cors" } : { headers: { authorization: "Bearer " + bearer } }); const until = performance.now() + busy; while (performance.now() < until); });</script>`,
+);
 
 const largest = 8 * 1024 * 1024 + 1;
 

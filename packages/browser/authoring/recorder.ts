@@ -1,6 +1,6 @@
 import { type Custodian, establish, memoryCustodian, redact } from "@ownmcp.dev/core/redact";
-import { Deferred, Duration, Effect, Fiber, FiberSet, Option, PubSub, Schema, type Scope as Lifetime, Semaphore } from "effect";
-import type { BrowserFailure } from "../errors.ts";
+import { Clock, Deferred, Duration, Effect, Fiber, FiberSet, Option, PubSub, Result, Schema, type Scope as Lifetime, Semaphore } from "effect";
+import { type BrowserFailure, NoAnswer } from "../errors.ts";
 import { frameBudget } from "../framing.ts";
 import type { Event, Generation } from "../supervisor.ts";
 import { type ActionSeen, attribute, automaticOperation } from "./attribution.ts";
@@ -12,9 +12,12 @@ import { heldIn, type Hop, makeHops } from "./hops.ts";
 import { markerOf, type Marks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { bareOf, batchesIn, type Observation, observing } from "./observation.ts";
+import { makePosted } from "./posted.ts";
+import { type Document, makeProofs } from "./proofs.ts";
+import { framesIn, reportedTypes, unreported } from "./reported.ts";
 import { makeRoom } from "./room.ts";
-import { type Closed, makeScope } from "./scope.ts";
-import { makeTabs } from "./tabs.ts";
+import { makeScope } from "./scope.ts";
+import { type Earlier, makeTabs } from "./tabs.ts";
 import { typedText } from "./typed.ts";
 
 export type { ActionSeen, Evidence, Listener } from "./attribution.ts";
@@ -26,7 +29,7 @@ export type { Observation } from "./observation.ts";
 export interface Observed {
   readonly sockets: { readonly sent: number; readonly received: number };
   readonly excluded: number;
-  readonly closed: "ended" | Closed;
+  readonly closed: "ended" | "lost";
 }
 
 export interface Receipt extends Observed {
@@ -63,7 +66,7 @@ export interface Recorder<E> {
 }
 
 const Attached = Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String }));
-const Tree = Schema.decodeUnknownEffect(Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ id: Schema.String, loaderId: Schema.String }), childFrames: Schema.optionalKey(Schema.Array(Schema.Unknown)) }) }));
+const Tree = Schema.decodeUnknownEffect(Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ id: Schema.String, loaderId: Schema.String, url: Schema.optionalKey(Schema.String) }), childFrames: Schema.optionalKey(Schema.Array(Schema.Unknown)) }) }));
 const Body = Schema.decodeUnknownOption(Schema.Struct({ body: Schema.String, base64Encoded: Schema.Boolean }));
 
 const Detached = Schema.decodeUnknownOption(Schema.Struct({ sessionId: Schema.String }));
@@ -78,13 +81,11 @@ const atOnce = 4;
 
 const lastBodies = Duration.seconds(5);
 
-const lastAnswer = Duration.seconds(1);
+const lastAnswer = Duration.seconds(2);
 
 const lastFrames = Duration.seconds(5);
 
 const lookAgain = Duration.millis(20);
-
-const looks = 50;
 
 const escapedSize = 6;
 
@@ -104,6 +105,8 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
 
     const [bodies, entries, compared] = [makeRoom(bodyLimits.held), makeRoom(bodyLimits.entries), makeCompared()];
     const scope = makeScope({ session, frame: frame.id, loader: frame.loaderId, framed: childFrames.length > 0, navigates });
+    const proofs = makeProofs(session);
+    proofs.joins(session, { frame: frame.id, document: frame.loaderId, goesOn: navigates });
     const hops = makeHops(scope, { bodies, entries }, compared);
     yield* Effect.addFinalizer(() => Effect.sync(hops.clear));
 
@@ -123,21 +126,43 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     };
     const leftBy = (event: Event) => Effect.sync(() => void Option.map(Option.fromUndefinedOr(goneIn(event)), (id) => Deferred.doneUnsafe(exitOf(id), Effect.fail("gone"))));
     const whileThere = <A, F, Needs>(id: string, answer: Effect.Effect<A, F, Needs>) => Effect.raceFirst(answer, Deferred.await(exitOf(id)));
-    const atMost = <A, F>(of: string, answer: Effect.Effect<A, F>) => Effect.isSuccess(Effect.timeout(whileThere(of, answer), lastAnswer));
+    const silent = new Set<string>();
+    const inTime = <A, F>(of: string, answer: Effect.Effect<A, F>) =>
+      Effect.suspend(() => Effect.timeoutOrElse(whileThere(of, answer), { duration: silent.has(of) ? Duration.zero : lastAnswer, orElse: () => Effect.andThen(Effect.sync(() => void silent.add(of)), Effect.fail("silent" as const)) }));
+    const atMost = <A, F>(of: string, answer: Effect.Effect<A, F>) => Effect.isSuccess(inTime(of, answer));
     const answers = (of: string) => atMost(of, generation.call("Runtime.evaluate", { expression: "0" }, of));
-    const opens = (of: string) => generation.call("Page.enable", {}, of);
-    const unheard = new Set<string>();
+    const prerenders = (of: string) => generation.call("Preload.enable", {}, of);
+    const opens = (of: string) => Effect.andThen(generation.call("Page.enable", {}, of), prerenders(of));
+    const documentOf = (of: string): Effect.Effect<Document | undefined, BrowserFailure | Schema.SchemaError> =>
+      proofs.hasDocument(of) ? Effect.map(Effect.flatMap(generation.call("Page.getFrameTree", {}, of), Tree), ({ frameTree }) => {
+          for (const [id, origin] of framesIn(frameTree)) frames.set(id, origin);
+          return { loader: frameTree.frame.loaderId, url: frameTree.frame.url ?? "" };
+        }) : Effect.succeed(undefined);
+    const [frames, reported] = [new Map<string, string | undefined>([[frame.id, undefined]]), new Map<string, string>()];
     let skipped = 0;
     const counted = (event: Event) => {
       if (event.skipped === true && scope.hears(event)) skipped += 1;
     };
     const heard = (of: string) =>
-      Effect.map(Effect.all([Effect.isSuccess(watched(of)), Effect.isSuccess(joined(of)), Effect.ignore(opens(of)), goesOn(of)], { concurrency: 4 }), ([isWatched, isJoined]) => {
-        if (isWatched && isJoined) unheard.delete(of);
+      Effect.map(Effect.all([watched(of), joined(of), proofs.hasDocument(of) ? opens(of) : Effect.void, documentOf(of), goesOn(of)], { concurrency: 5, mode: "result" }), ([network, others, pages, document]) => {
+        if ([network, others, pages].every(Result.isSuccess) && Result.isSuccess(document)) proofs.answers(of, document.success);
+        else proofs.fails(of);
       });
 
     const work = yield* FiberSet.make();
     const lane = yield* Semaphore.make(atOnce);
+    const posted = makePosted({
+      ask: (requestId, of) =>
+        Effect.catchIf(whileThere(of ?? session, generation.call("Network.getRequestPostData", { requestId }, of)), (failure) => failure === "gone", () => Effect.fail(new NoAnswer({ method: "Network.getRequestPostData" }))),
+      sessionOf: (of) => [...reported].findLast(([, shown]) => shown === of)?.[0],
+      learn: compared.posted,
+      document: scope.document,
+    });
+    const reads = (event: Event) =>
+      Effect.suspend(() => {
+        const read = scope.hears(event) ? posted.see(event) : undefined;
+        return read === undefined ? Effect.void : Effect.asVoid(FiberSet.run(work, read));
+      });
 
     const fetched = (hop: Hop) =>
       Effect.gen(function* () {
@@ -157,34 +182,39 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
 
     const { sessionId: watcher } = yield* Effect.flatMap(generation.call("Target.attachToBrowserTarget"), Attached);
     yield* Effect.addFinalizer(() => Effect.ignore(generation.call("Target.detachFromTarget", { sessionId: watcher })));
+    scope.follow(watcher);
     const tabs = makeTabs(target, watcher, scope.hears);
     const listening = new Set([session]);
     const attached: Array<string> = [];
     yield* Effect.addFinalizer(() => Effect.forEach(attached, (sessionId) => Effect.ignore(generation.call("Target.detachFromTarget", { sessionId })), { discard: true }));
 
-    const followed = (targetId: string) =>
+    const followed = ({ targetId, isTab }: Earlier) =>
       Effect.gen(function* () {
         const { sessionId } = yield* Effect.flatMap(generation.call("Target.attachToTarget", { targetId, flatten: true }), Attached);
         attached.push(sessionId);
         listening.add(sessionId);
+        proofs.forget(targetId);
+        proofs.joins(sessionId, { frame: isTab ? targetId : undefined, isApart: true });
         scope.follow(sessionId);
-        yield* Effect.all([watched(sessionId), joined(sessionId), opens(sessionId)], { concurrency: 3, discard: true });
-        tabs.hear(targetId);
-      }).pipe(Effect.ignore);
+        yield* heard(sessionId);
+      }).pipe(Effect.catch(() => Effect.sync(() => proofs.fails(targetId))));
 
     const seen = (event: Event) =>
       Effect.gen(function* () {
         counted(event);
         const other = scope.see(event);
+        proofs.see(event);
         if (other !== undefined) paused.add(other.session);
+        if (other?.target !== undefined) reported.set(other.session, other.target);
         if (other?.asks === false) yield* FiberSet.run(work, goesOn(other.session));
         else if (other !== undefined) {
           listening.add(other.session);
-          unheard.add(other.session);
+          proofs.joins(other.session, { ...other, parent: event.sessionId });
           yield* FiberSet.run(work, Effect.ignore(whileThere(other.session, heard(other.session))));
         }
-        for (const opened of tabs.see(event)) yield* FiberSet.run(work, Effect.ignore(whileThere(opened, followed(opened))));
+        tabs.see(event);
         yield* leftBy(event);
+        yield* reads(event);
         const finished = hops.see(event);
         if (finished !== undefined) yield* FiberSet.run(work, fetched(finished));
       });
@@ -201,60 +231,87 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         }
         return yield* Fiber.join(fiber);
       });
-    const joinedAll = Effect.timeoutOption(FiberSet.awaitEmpty(work), lastBodies);
-    const joinedSoFar = Effect.suspend(() => Effect.timeoutOption(Fiber.awaitAll([...work]), lastBodies));
+    const soFar = (within: Duration.Duration) => Effect.suspend(() => Effect.timeoutOption(Fiber.awaitAll([...work]), within));
 
     let answered: ReadonlySet<string> = new Set();
     const overheard = (event: Event) =>
       Effect.gen(function* () {
         counted(event);
         const other = scope.see(event);
+        proofs.see(event);
         hops.overhear(event);
         tabs.see(event);
         yield* leftBy(event);
+        yield* reads(event);
         if (other === undefined) return;
-        if (other.asks && !answered.has(event.sessionId ?? "")) unheard.add(other.session);
+        if (other.target !== undefined) reported.set(other.session, other.target);
+        if (other.asks && (other.wasPaused ? !answered.has(event.sessionId ?? "") : !proofs.isOfPageBefore(other.target))) proofs.joins(other.session, { parent: event.sessionId });
         paused.add(other.session);
         yield* FiberSet.run(work, goesOn(other.session));
       });
     const lastEvents = Effect.flatMap(waiting, Effect.forEach(overheard, { discard: true }));
 
-    let isLeft = false;
+    let [isLeft, missing] = [false, 0];
+    const lastWord = (of: string) =>
+      inTime(of, Effect.andThen(Effect.catchTag(joining(of, true, false), "Refused", () => Effect.void), Effect.andThen(generation.call("Runtime.evaluate", { expression: "0" }, of), documentOf(of)))).pipe(
+        Effect.map((document) => proofs.ends(of, document)),
+        Effect.ignore,
+      );
     const leaves = Effect.gen(function* () {
       if (isLeft) return;
       yield* FiberSet.clear(work);
-      yield* meanwhile(lastEvents, Effect.forEach([...listening], (of) => atMost(of, Effect.andThen(joining(of, true, false), answers(of))), { concurrency: "unbounded", discard: true }));
+      yield* meanwhile(lastEvents, Effect.forEach([...listening], lastWord, { concurrency: "unbounded", discard: true }));
       yield* lastEvents;
+      const listed = yield* Effect.option(inTime("", generation.call("Target.getTargets", { filter: reportedTypes })));
+      yield* lastEvents;
+      yield* meanwhile(lastEvents, soFar(lastAnswer));
+      missing = proofs.missing() + (Option.isSome(listed) ? unreported(listed.value, { frames, targets: new Set([target, ...reported.values()]), counts: tabs.knows }) : 1);
       yield* Effect.forEach([...paused], (of) => atMost(of, goesOn(of)), { concurrency: "unbounded", discard: true });
       yield* Effect.forEach([session, ...attached], (of) => atMost(of, joining(of, false, false)), { concurrency: "unbounded", discard: true });
       isLeft = true;
     });
     yield* Effect.addFinalizer(() => Effect.flatMap(Effect.forkDetach(leaves), Fiber.await));
 
-    yield* generation.call("Target.setDiscoverTargets", { discover: true, filter: [{ type: "page" }] }, watcher);
+    yield* generation.call("Target.setDiscoverTargets", { discover: true, filter: [{ type: "page" }, { type: "shared_worker" }] }, watcher);
     yield* caughtUp;
-    yield* meanwhile(caughtUp, joinedAll);
-    tabs.begin();
+    for (const before of tabs.begin()) {
+      proofs.joins(before.targetId, {});
+      yield* FiberSet.run(work, Effect.ignore(whileThere(before.targetId, followed(before))));
+    }
+    yield* joined(session);
+    yield* prerenders(session);
+    yield* caughtUp;
+    const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(lastAnswer);
+    while (proofs.awaits() && (yield* Clock.currentTimeMillis) < until) {
+      yield* Effect.sleep(lookAgain);
+      yield* caughtUp;
+    }
+    proofs.begin();
+    yield* watched(session);
 
     const loop = yield* Effect.forkScoped(Effect.forever(Effect.flatMap(PubSub.take(events), seen)));
-    yield* Effect.forkScoped(Effect.andThen(generation.ended, Effect.sync(scope.lose)));
+    yield* Effect.forkScoped(
+      Effect.andThen(
+        generation.ended,
+        Effect.sync(() => {
+          scope.close();
+          proofs.fails(session);
+        }),
+      ),
+    );
     yield* Effect.forkScoped(Effect.andThen(sink.stopped, Effect.sync(hops.stop)));
-    yield* watched(session);
-    yield* joined(session);
 
     const settled = Effect.gen(function* () {
       yield* Fiber.interrupt(loop);
       yield* caughtUp;
       answered = new Set(yield* meanwhile(caughtUp, Effect.filter([...listening], answers, { concurrency: "unbounded" })));
       yield* caughtUp;
-      if (tabs.awaits()) yield* Effect.repeat(Effect.andThen(Effect.sleep(lookAgain), caughtUp), { while: tabs.awaits, times: looks });
-      const closed: Observed["closed"] = scope.closed() ?? "ended";
-      yield* meanwhile(lastEvents, joinedSoFar);
+      yield* meanwhile(lastEvents, soFar(lastBodies));
       yield* leaves;
       const isCaughtUp = yield* Effect.match(generation.call("Browser.getVersion", undefined, undefined, lastFrames), { onFailure: ({ _tag }) => _tag !== "NoAnswer", onSuccess: () => true });
       yield* lastEvents;
-      const missed = skipped + (isCaughtUp ? 0 : 1);
-      return { closed: missed > 0 ? ("lost" as const) : closed, unheard: unheard.size + tabs.unheard(answered) + missed };
+      yield* soFar(lastAnswer);
+      return missing + posted.missing() + tabs.unheard() + skipped + (isCaughtUp ? 0 : 1);
     });
 
     const established = Effect.gen(function* () {
@@ -267,9 +324,11 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       return masked === undefined ? undefined : observing({ comparison, marker, marks, typed: typedText([typed, masked]) });
     });
 
+    const isBefore = ({ source, loader, document }: Hop) => scope.document() !== frame.loaderId && (source === "page" ? loader : document) !== scope.document();
+
     const end = (action: Omit<ActionSeen, "frame" | "loader">) =>
       Effect.gen(function* () {
-        const { closed, unheard: missed } = yield* settled;
+        const missed = yield* settled;
         const list = [...hops.list()];
         const positions = batchesIn(list);
         const { evidence, proposed } = attribute(list, positions, { ...action, frame: frame.id, loader: frame.loaderId }, automatic);
@@ -278,11 +337,11 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         for (const hop of list) {
           const label = evidence.get(hop.reference) ?? "unlinked";
           const bare = Effect.sync(() => bareOf(hop, label));
-          const observation = yield* observe === undefined ? bare : Effect.catchTag(observe(hop, label, positions.get(hop.reference)), "CustodianUnavailable", () => bare);
+          const observation = yield* observe === undefined || isBefore(hop) ? bare : Effect.catchTag(observe(hop, label, positions.get(hop.reference)), "CustodianUnavailable", () => bare);
           yield* sink.request(observation);
           candidates.push(candidateOf(observation));
         }
-        const observed: Observed = { sockets: { ...hops.sockets() }, excluded: hops.excluded(), closed };
+        const observed: Observed = { sockets: { ...hops.sockets() }, excluded: hops.excluded(), closed: missed > 0 ? "lost" : "ended" };
         yield* sink.observed(observed);
         return { ...observed, hops: list.length, unheard: missed, candidates, ...(proposed === undefined ? {} : { proposed }) };
       }).pipe(Effect.ensuring(Effect.sync(hops.clear)));

@@ -94,6 +94,7 @@ export type CaptureDisposition = typeof CaptureDisposition.Type;
 
 export const CaptureHoldings = Schema.Struct({
   hops: count,
+  unheard: count,
   sockets: Schema.Struct({ sent: count, received: count }),
   candidates: Schema.Array(
     Schema.Struct({
