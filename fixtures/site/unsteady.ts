@@ -78,12 +78,15 @@ const postsAfter = (from: number) => Array.from({ length: postsShown }, (_, inde
 
 export const morePosts = (from: number) => ({ posts: postsAfter(from) });
 
-export const postList = `<h1>Posts</h1><ul id="posts">${postsAfter(0).map((post) => `<li>${post}</li>`).join("")}</ul><button id="more">Show more</button><script>
-const list = document.querySelector("#posts");
+export const askedTooOften = (seconds: number) => `You are asking too often. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`;
+
+export const postList = `<h1>Posts</h1><ul id="posts">${postsAfter(0).map((post) => `<li>${post}</li>`).join("")}</ul><p id="notice"></p><button id="more">Show more</button><script>
+const [list, notice] = [document.querySelector("#posts"), document.querySelector("#notice")];
 document.querySelector("#more").addEventListener("click", async () => {
   const answer = await fetch("/unsteady/posts/more?from=" + list.children.length);
   if (!answer.ok) return;
-  const { posts } = await answer.json();
+  const { posts, notice: text = "" } = await answer.json();
+  notice.textContent = text;
   for (const post of posts) list.append(Object.assign(document.createElement("li"), { textContent: post }));
 });
 </script>`;
