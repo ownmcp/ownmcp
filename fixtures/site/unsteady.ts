@@ -145,3 +145,11 @@ const check = async () => {
 };
 check();`,
   );
+
+export const liveMessages = `<h1>Messages</h1><ul id="messages"></ul><script>
+const socket = new WebSocket(location.origin.replace("http", "ws") + "/api/socket?after=0");
+socket.addEventListener("message", ({ data }) => {
+  const { body } = JSON.parse(data);
+  if (body !== undefined) document.querySelector("#messages").append(Object.assign(document.createElement("li"), { textContent: body }));
+});
+</script>`;
