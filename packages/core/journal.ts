@@ -563,6 +563,15 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
       yield* sql`UPDATE claim SET held = ${reserved}, day_start = ${dayWindow.start} WHERE id = ${claim}`;
     });
 
+  const askedFirst = ({ account, scope, operation, identity, intent = "" }: Admission) =>
+    Effect.gen(function* () {
+      const [last] = yield* sql<{ readonly id: string; readonly outcome: Outcome | null }>`SELECT id, outcome FROM claim
+        WHERE account = ${account} AND scope = ${scope} AND operation = ${operation} AND identity = ${identity ?? null} AND state IN ('dispatched', 'settled') AND (outcome IS NULL OR outcome IN ('committed', 'maybe_committed')) ORDER BY created_at DESC, rowid DESC LIMIT 1`;
+      if (last === undefined || last.outcome === "committed") return;
+      const [answer] = yield* sql`SELECT 1 FROM held_send WHERE attempt = ${last.id} AND scope = ${scope} AND asked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM held_send AS used WHERE used.scope = ${scope} AND used.intent = ${intent})`;
+      if (answer === undefined) return yield* new RepeatOpen({ repeatOf: last.id });
+    });
+
   const matching = (admission: Admission, now: number) =>
     Effect.gen(function* () {
       const { account, scope, operation } = admission;
@@ -606,7 +615,13 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
       return yield* new CoolingDown({ ...cooldown, ...(attempted.length === 0 ? {} : { attempted: true }) });
     });
 
+  const remembered = ({ scope, intent = "" }: Admission, { repeatOf }: RepeatOpen) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) => sql`INSERT INTO held_send (attempt, scope, intent, asked_at) VALUES (${repeatOf}, ${scope}, ${intent}, ${now}) ON CONFLICT (attempt, scope, intent) DO NOTHING`);
+
   const admit = <G = never>(budgets: Budgets, admission: Admission, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
+    Effect.tapError(admitted(budgets, admission, opened), (failure) => (failure instanceof RepeatOpen ? remembered(admission, failure) : Effect.void));
+
+  const admitted = <G>(budgets: Budgets, admission: Admission, opened: (now: number) => Effect.Effect<void, G>) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
@@ -617,6 +632,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
         }
         yield* opened(now);
         yield* cooling({ ...admission, identity: admission.identity ?? null }, now);
+        if (admission.effect === "write" && admission.intent !== undefined && admission.equal === undefined) yield* askedFirst(admission);
         const roles = reservationsOf(admission);
         const [primary] = roles;
         const budget = budgetFor(budgets, primary);

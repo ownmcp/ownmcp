@@ -47,15 +47,13 @@ type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | 
 
 export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule; readonly rows?: (value: Json) => ReadonlyArray<RowAttribution>; readonly given?: { readonly sets: (input: Json) => boolean; readonly binding: ReadBinding } };
 
-type Changing<Task> = Bound<Task> & Pick<WriteOperation, "invalidates" | "canonical">;
+type Changing<Task> = Bound<Task> & Pick<WriteOperation, "invalidates" | "canonical" | "repeatable" | "keyed" | "apart">;
 
 export type WriteBinding = Changing<WriteTask>;
 
-type Ruled = Pick<WriteOperation, "repeatable" | "keyed" | "apart">;
+export type LiveWriteBinding = Changing<LiveWriteTask>;
 
-export type LiveWriteBinding = Changing<LiveWriteTask> & Ruled;
-
-export type PressBinding = Changing<PressedTask> & Ruled;
+export type PressBinding = Changing<PressedTask>;
 
 type ChangingBinding = WriteBinding | LiveWriteBinding | PressBinding;
 
