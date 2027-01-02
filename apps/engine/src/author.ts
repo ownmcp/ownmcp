@@ -226,8 +226,8 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
       Effect.uninterruptible(
         Effect.gen(function* () {
           const runs = yield* Scope.fork(seat.scope, "sequential");
-          const runner = yield* Scope.provide(runnerFor(held, id, seat.tab, origin), runs);
           yield* Scope.close(seat.runs, Exit.void);
+          const runner = yield* Scope.provide(runnerFor(held, id, seat.tab, origin), runs);
           Object.assign(seat, { origin, runner, runs });
         }),
       );
