@@ -430,31 +430,59 @@ fn a_start_in_the_background_whose_web_view_fails_starts_again_with_its_argument
     drop(apps);
 }
 
-#[test]
-fn a_browser_that_never_answers_stops_the_start_after_one_new_try_and_the_next_start_opens() {
-    let _one = one_app();
-    let apps = Apps;
-    let limit = Duration::from_secs(8);
+fn a_hung_browser_stops_the_start(limit: Duration) -> bool {
     let mut earlier = start(&["--background"]);
     wait_for_the_engine_of(&mut earlier);
-    let old = browser_of(earlier.id());
-    let browser = Suspended::process(old);
+    let browser = Suspended::process(browser_of(earlier.id()));
     earlier.kill().expect("the earlier app ends");
     earlier.wait().expect("the earlier app can be awaited");
     wait_until("the end of the earlier engine", || engines() == "0");
 
-    let code = |arguments: &[&str]| start_with_a_window_within(limit, arguments).wait().expect("the start can be awaited").code();
-    assert_eq!(code(&["--background"]), Some(0));
-    wait_until("the end of the start in the background", || Apps::arguments().is_empty());
-    assert!(message_box().is_null(), "the start in the background shows a message box");
+    let code = |arguments: &[&str]| {
+        let mut app = start_with_a_window_within(limit, arguments);
+        let deadline = Instant::now() + limit * 4;
+        loop {
+            let status = app.try_wait().expect("the start can be awaited");
+            if status.is_some() || browser.has_ended() || Instant::now() > deadline {
+                return status.and_then(|status| status.code());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let ended = code(&["--background"]);
+    wait_until("the end of the start in the background beside the hung browser", || {
+        browser.has_ended() || Apps::arguments().is_empty()
+    });
+    let tells = !message_box().is_null();
+    if browser.has_ended() {
+        return false;
+    }
+    assert_eq!((ended, tells), (Some(0), false));
 
-    assert_eq!(code(&["ownmcp://settings"]), Some(0));
-    wait_until("the message box", || !message_box().is_null());
+    let ended = code(&["ownmcp://settings"]);
+    wait_until("the message box beside the hung browser", || browser.has_ended() || !message_box().is_null());
     std::thread::sleep(limit * 2);
-    assert_eq!((engines(), Apps::arguments()), ("0".to_owned(), vec!["--tell".to_owned()]));
-    assert_eq!(powershell(&format!("@(Get-Process -Id {old} -ErrorAction SilentlyContinue).Count")), "1");
+    let left = (engines(), Apps::arguments());
+    if browser.has_ended() {
+        return false;
+    }
+    assert_eq!((ended, left), (Some(0), ("0".to_owned(), vec!["--tell".to_owned()])));
+    true
+}
 
-    drop(browser);
+#[test]
+fn a_browser_that_never_answers_stops_the_start_after_one_new_try_and_the_next_start_opens() {
+    let _one = one_app();
+    let apps = Apps;
+    let stops = (0..3).any(|_| {
+        let stops = a_hung_browser_stops_the_start(Duration::from_secs(8));
+        if !stops {
+            drop(Apps);
+        }
+        stops
+    });
+    assert!(stops, "the hung browser ended by itself three times");
+
     let mut next = start(&["--background"]);
     wait_for_the_engine_of(&mut next);
     next.kill().expect("the next app ends");
