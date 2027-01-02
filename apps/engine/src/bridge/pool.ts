@@ -1,15 +1,17 @@
+import type { LoginAttemptId } from "@ownmcp.dev/bridge-sdk/attempt";
 import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import type { Binding, RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 import { type Cooldown, SessionUnavailable } from "@ownmcp.dev/core/executor";
-import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Result, Scope } from "effect";
+import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Result, Scope, Semaphore } from "effect";
 import { FolderKept } from "../dispatch.ts";
 import { leaveWithin } from "../running-calls.ts";
+import type { RunningSignIn } from "../sign-in-steps.ts";
 import { isAdmitted } from "./admitted.ts";
 import { removedOnceFree } from "./generation.ts";
 import { limits as standard } from "./limits.ts";
 import type { BridgeCalls, BridgeNews, Health } from "./remote.ts";
 import type { SessionKeeper } from "./session.ts";
-import { type RunningWorker, startWorker, type WorkerEnd, WorkerFailed, type WorkerOptions } from "./supervisor.ts";
+import { type RunningSiteCheck, type RunningWorker, startSignIn, startSiteCheck, startWorker, type WorkerEnd, WorkerFailed, type WorkerOptions } from "./supervisor.ts";
 import type { Folders } from "./wire.ts";
 
 export type BridgeAccount = { readonly bridge: string; readonly route: RouteId; readonly folders: Folders; readonly keeper: SessionKeeper; readonly site?: SiteAddress; readonly development?: string };
@@ -39,7 +41,9 @@ type Slot = {
 
 type Leaving = { readonly over: Latch.Latch; readonly slot: Slot | undefined; isFinal: boolean };
 
-type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Leaving | undefined; restart: Fiber.Fiber<void> | undefined };
+type Visit = { readonly mayRun: () => boolean; readonly over: Latch.Latch; readonly turn: Semaphore.Semaphore; readonly scope: Scope.Closeable };
+
+type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Leaving | undefined; signIn: Visit | undefined; retirements: number; deletions: number; restart: Fiber.Fiber<void> | undefined };
 
 type Verdict = "restart" | Health["state"];
 
@@ -63,10 +67,11 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     const allFinished: Effect.Effect<void> = Effect.suspend(() => (underWay.size === 0 ? Effect.void : Effect.andThen(Fiber.awaitAll([...underWay]), allFinished)));
     yield* Effect.addFinalizer(() => allFinished);
     const lifetime = yield* Scope.fork(yield* Effect.scope, "parallel");
+    const siteChecks = new Set<Visit>();
     let isStopping = false;
 
     const heldOf = (account: string): Held => {
-      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), slot: undefined, leaving: undefined, restart: undefined };
+      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), slot: undefined, leaving: undefined, signIn: undefined, retirements: 0, deletions: 0, restart: undefined };
       accounts.set(account, held);
       return held;
     };
@@ -103,6 +108,8 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         );
       });
 
+    const isOffered = (bridge: string, development?: string) => (development === undefined ? admits(bridge) : isDevelopment);
+
     const closed = (slot: Slot) => Effect.uninterruptible(Effect.andThen(Scope.close(slot.scope, Exit.void), Deferred.await(slot.closed)));
 
     const running = (account: string, held: Held, slot: Slot): Effect.Effect<Verdict> =>
@@ -111,7 +118,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         if (plan === undefined) return "disconnected";
         const { bridge: id, folders, keeper, site, development } = plan;
         slot.bridge = id;
-        if (development === undefined ? !admits(id) : !isDevelopment) return "incompatible";
+        if (!isOffered(id, development)) return "incompatible";
         if (isStopped(id)) return "disconnected";
         const now = yield* Clock.currentTimeMillis;
         held.starts = [...recent(held, now), now];
@@ -137,7 +144,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     const begun = (account: string, held: Held): Effect.Effect<Slot, SessionUnavailable> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        if (isStopping || (held.slot !== undefined && Deferred.isDoneUnsafe(held.slot.over))) return yield* unavailable(account);
+        if (isStopping || held.signIn !== undefined || (held.slot !== undefined && Deferred.isDoneUnsafe(held.slot.over))) return yield* unavailable(account);
         if (held.slot !== undefined) return held.slot;
         if (recent(held, now).length >= standard.startsAtOnce) return yield* unavailable(account);
         const slot: Slot = { scope: Scope.forkUnsafe(lifetime), ready: Deferred.makeUnsafe(), quiet: Latch.makeUnsafe(true), over: Deferred.makeUnsafe(), closed: Deferred.makeUnsafe(), bridge: undefined, waiting: 0, calls: 0, worker: undefined, life: undefined, isReplaced: false };
@@ -159,6 +166,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
       Effect.suspend(() => {
         const held = heldOf(account);
         const { leaving } = held;
+        if (held.signIn !== undefined) return Effect.fail(unavailable(account));
         if (leaving === undefined) return held.restart === undefined ? begun(account, held) : Effect.fail(unavailable(account));
         return Effect.flatMap(leaving.over.await, () => (leaving.isFinal ? Effect.fail(unavailable(account)) : slotOf(account)));
       });
@@ -219,15 +227,85 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     const retire = (account: string): Effect.Effect<void> =>
       Effect.suspend(() => {
         const held = heldOf(account);
-        const { leaving } = held;
-        if (leaving === undefined) return Effect.andThen(retired(held.slot), left(account, true));
+        const { leaving, signIn: signingIn } = held;
+        held.retirements += 1;
+        const noSignIn = signingIn === undefined ? Effect.void : visitEnded(signingIn);
+        if (leaving === undefined) return retired(held.slot).pipe(Effect.andThen(noSignIn), Effect.andThen(left(account, true)));
         leaving.isFinal = true;
-        return Effect.andThen(retired(leaving.slot), leaving.over.await);
+        return retired(leaving.slot).pipe(Effect.andThen(noSignIn), Effect.andThen(leaving.over.await));
       });
 
     const renewed = (account: string, within: Duration.Duration): Effect.Effect<void> => Effect.suspend(() => heldOf(account).leaving?.over.await ?? left(account, false, within));
 
-    yield* Effect.addFinalizer(() => Effect.sync(() => (isStopping = true)));
+    const visitEnded = ({ turn, scope }: Visit) => turn.withPermit(Scope.close(scope, Exit.void));
+
+    const visitOf = (scope: Scope.Scope, mayRun: () => boolean): Visit => ({ mayRun, over: Latch.makeUnsafe(), turn: Semaphore.makeUnsafe(1), scope: Scope.forkUnsafe(scope) });
+
+    const signInOf = (account: string, mayRun: () => boolean): Effect.Effect<Visit, SessionUnavailable, Scope.Scope> =>
+      Effect.suspend(() => {
+        const held = heldOf(account);
+        if (!mayRun()) return Effect.fail(unavailable(account));
+        const taken = Effect.map(Effect.scope, (scope) => {
+          if (held.signIn !== undefined) return { earlier: held.signIn };
+          held.signIn = visitOf(scope, mayRun);
+          return { mine: held.signIn };
+        });
+        const released = ({ mine }: { readonly mine?: Visit }) =>
+          mine === undefined
+            ? Effect.void
+            : Effect.andThen(
+                visitEnded(mine),
+                Effect.sync(() => {
+                  held.signIn = undefined;
+                  mine.over.openUnsafe();
+                }),
+              );
+        return Effect.flatMap(Effect.acquireRelease(taken, released), ({ mine, earlier }) => (mine === undefined ? Effect.andThen(earlier.over.await, signInOf(account, mayRun)) : Effect.as(left(account, false), mine)));
+      });
+
+    const signIn = (account: string, attempt: LoginAttemptId, { bridge: id, route, folders, keeper, site, development }: BridgeAccount): Effect.Effect<RunningSignIn, SessionUnavailable, Scope.Scope> =>
+      Effect.gen(function* () {
+        const held = heldOf(account);
+        const { retirements } = held;
+        const mayRun = () => !isStopping && held.deletions === 0 && held.retirements === retirements && isOffered(id, development) && !isStopped(id);
+        const { turn, scope } = yield* signInOf(account, mayRun);
+        const starting = Effect.suspend((): Effect.Effect<RunningSignIn, SessionUnavailable, Scope.Scope> => {
+          if (!mayRun()) return Effect.fail(unavailable(account));
+          held.generation += 1;
+          const binding: Binding = { account, route, generation: held.generation };
+          return startSignIn({ ...options, id, attempt, binding, folders, keeper, ...(site === undefined ? {} : { site }), ...(development === undefined ? {} : { development }) });
+        });
+        return yield* turn.withPermit(Scope.provide(starting, scope));
+      });
+
+    const checkSites = ({ bridge: id, assets, development }: { readonly bridge: string; readonly assets: string; readonly development?: string }): Effect.Effect<RunningSiteCheck, WorkerFailed, Scope.Scope> =>
+      Effect.gen(function* () {
+        const mayRun = () => !isStopping && isOffered(id, development) && !isStopped(id);
+        const taken = Effect.map(Effect.scope, (scope) => {
+          const mine = visitOf(scope, mayRun);
+          siteChecks.add(mine);
+          return mine;
+        });
+        const { turn, scope } = yield* Effect.acquireRelease(taken, (mine) => Effect.andThen(visitEnded(mine), Effect.sync(() => siteChecks.delete(mine))));
+        const notStarted = () => new WorkerFailed({ reason: "not started" });
+        const starting = Effect.suspend((): Effect.Effect<RunningSiteCheck, WorkerFailed, Scope.Scope> => {
+          if (!mayRun()) return Effect.fail(notStarted());
+          return Effect.catchTag(startSiteCheck({ ...options, id, assets, ...(development === undefined ? {} : { development }) }), "Incompatible", () => Effect.fail(notStarted()));
+        });
+        return yield* turn.withPermit(Scope.provide(starting, scope));
+      });
+
+    const stoppedEnded = Effect.suspend(() => {
+      const visits = [...siteChecks, ...[...accounts.values()].flatMap(({ signIn: one }) => (one === undefined ? [] : [one]))];
+      return Effect.forEach(visits.filter(({ mayRun }) => !mayRun()), visitEnded, { concurrency: "unbounded", discard: true });
+    });
+
+    yield* Effect.addFinalizer(() =>
+      Effect.suspend(() => {
+        isStopping = true;
+        return Effect.all([stoppedEnded, Scope.close(lifetime, Exit.void)], { concurrency: "unbounded", discard: true });
+      }),
+    );
 
     return {
       connection: entered,
@@ -237,6 +315,8 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         const isFull = slot !== undefined && (slot.waiting + slot.calls >= standard.callsAtOnce || slot.worker?.isFull() === true);
         return isFull ? { until: Date.now() + standard.busyMillis, untilOrigin: "core" } : undefined;
       },
+      signIn,
+      checkSites,
       retire,
       rest: (account: string) =>
         Effect.suspend(() => {
@@ -249,7 +329,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         Effect.uninterruptible(
           Effect.suspend(() => {
             change();
-            return Effect.forEach(accountsToRenew, (account) => renewed(account, within), { concurrency: "unbounded", discard: true });
+            return Effect.all([stoppedEnded, Effect.forEach(accountsToRenew, (account) => renewed(account, within), { discard: true, concurrency: "unbounded" })], { concurrency: "unbounded", discard: true });
           }),
         ),
       forget: (account: string) =>
@@ -258,9 +338,11 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
             const plan = yield* accountOf(account);
             if (plan === undefined) return yield* unavailable(account);
             const { directory } = plan.folders;
+            const held = heldOf(account);
+            yield* counted(() => void (held.deletions += 1), () => void (held.deletions -= 1));
             yield* retire(account);
             yield* left(account, true, undefined, Effect.mapError(removedOnceFree(directory), () => new FolderKept({ account })));
-          }),
+          }).pipe(Effect.scoped),
         ),
     };
   });
