@@ -74,7 +74,7 @@ export const openedTab = (generation: Generation, { account, origin, create, pre
     Effect.mapError(() => new SessionUnavailable({ account })),
   );
 
-const worldOf = ({ session, frameId, worldName }: OpenTab) => Effect.map(session.send("Page.createIsolatedWorld", { frameId, worldName }, answerWithin), ({ executionContextId }) => executionContextId);
+const worldOf = ({ session, frameId, worldName }: OpenTab, within = answerWithin) => Effect.map(session.send("Page.createIsolatedWorld", { frameId, worldName }, within), ({ executionContextId }) => executionContextId);
 
 export const navigated = ({ session, activity }: OpenTab, { operation, url }: { readonly operation: string; readonly url: string }, within: Duration.Duration): Effect.Effect<Refusal | undefined, ReplyLost> =>
   Effect.gen(function* () {
@@ -100,11 +100,11 @@ export const drawn = (tab: OpenTab, operation: string, notAfter: number) => {
   );
 };
 
-export const asked = <A>(tab: OpenTab, expression: string, answer: Schema.Codec<A, unknown>) =>
+export const asked = <A>(tab: OpenTab, expression: string, answer: Schema.Codec<A, unknown>, within = answerWithin) =>
   Effect.gen(function* () {
-    const { loaderId } = (yield* tab.session.send("Page.getFrameTree", {}, answerWithin)).frameTree.frame;
-    const contextId = yield* worldOf(tab);
-    const { result } = yield* tab.session.send("Runtime.evaluate", { expression, contextId, awaitPromise: true, returnByValue: true }, answerWithin);
+    const { loaderId } = (yield* tab.session.send("Page.getFrameTree", {}, within)).frameTree.frame;
+    const contextId = yield* worldOf(tab, within);
+    const { result } = yield* tab.session.send("Runtime.evaluate", { expression, contextId, awaitPromise: true, returnByValue: true }, within);
     return { loaderId, answer: yield* Schema.decodeUnknownEffect(answer)(result.value) };
   }).pipe(Effect.orElseSucceed(() => undefined));
 
