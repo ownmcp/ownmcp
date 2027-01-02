@@ -6,7 +6,7 @@ import type { CurrentTool } from "@ownmcp.dev/core/grant";
 import { checkRecipe } from "@ownmcp.dev/core/recipe-check";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { type Registry, type RegistryEntry, registryLine, type SavedSignIn, validateRegistry, withdrawnBy } from "@ownmcp.dev/format/registry";
-import { Clock, Context, Duration, Effect, Fiber, FiberMap, Layer, Option, Queue, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Clock, Context, Duration, Effect, Exit, Fiber, FiberMap, Layer, Option, Queue, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect";
 import { AccountRegistry, type Integration, Recipes, toolsOf } from "./accounts.ts";
 import { Bridges, type BridgeStops, type BridgeVersion } from "./bridge/stops.ts";
 import { sharesChrome } from "./chrome-parts.ts";
@@ -37,6 +37,8 @@ type Held = {
   wanted: number;
   endedAt: number;
 };
+
+type Unwritten = { readonly change: (copy: RecipeCopy) => RecipeCopy; exit?: Exit.Exit<void, CatalogError> };
 
 type Unavailable = Extract<CatalogError, { readonly _tag: "IntegrationUnavailable" }>["reason"];
 
@@ -193,6 +195,7 @@ export const followRegistry: RecipeFollower = (changes) =>
     const stores = yield* DeviceStores;
     const { installation, line, asks, round, compiled, bridges } = held;
     const storing = yield* Semaphore.make(1);
+    const unwritten = new Set<Unwritten>();
     const settling = yield* FiberMap.make<string>();
     const ran = new Map<CompiledRecipe, RegistryEntry>();
     const waiting = new Set<string>();
@@ -211,23 +214,31 @@ export const followRegistry: RecipeFollower = (changes) =>
 
     const once = (text: string) => Effect.suspend(() => (reported.has(text) ? Effect.void : Effect.andThen(Effect.sync(() => reported.add(text)), Effect.logWarning(text))));
 
-    const stored = (change: (copy: RecipeCopy) => RecipeCopy) =>
-      storing.withPermit(
-        Effect.suspend(() => {
-          const next = change(held.copy);
-          if (next === held.copy && isStored) return Effect.void;
-          isStored = false;
-          return Effect.uninterruptible(
-            Effect.andThen(
-              writeCopy(installation, next),
-              Effect.sync(() => {
-                held.copy = next;
-                isStored = true;
-              }),
-            ),
-          );
-        }),
-      );
+    const written = Effect.suspend(() => {
+      const together = [...unwritten];
+      unwritten.clear();
+      const next = together.reduce((copy, { change }) => change(copy), held.copy);
+      const isSame = next === held.copy && isStored;
+      isStored = isSame;
+      return Effect.flatMap(Effect.exit(isSame ? Effect.void : writeCopy(installation, next)), (exit) => {
+        for (const each of together) each.exit = exit;
+        if (Exit.isSuccess(exit)) {
+          held.copy = next;
+          isStored = true;
+        }
+        return exit;
+      });
+    });
+
+    const stored = (change: Unwritten["change"]) =>
+      Effect.suspend(() => {
+        const own: Unwritten = { change };
+        unwritten.add(own);
+        return Effect.ensuring(
+          storing.withPermit(Effect.uninterruptible(Effect.suspend(() => own.exit ?? written))),
+          Effect.sync(() => unwritten.delete(own)),
+        );
+      });
 
     const roundOf = (count: number, checkedAt: number | undefined): RegistryRound => {
       const sites = sitesIn(held.copy, recipes, compiled, isOff).map((site) => ({ ...site, needsNewerApp: waiting.has(site.integration) || held.copy.line > line }));
