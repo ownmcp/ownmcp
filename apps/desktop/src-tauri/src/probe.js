@@ -13,7 +13,7 @@
       ),
       new Promise((resolve) => setTimeout(() => resolve("timeout"), 5000)),
     ]);
-  const invoke = (command, args, options) => internals().invoke(command, args, options);
+  const invoke = (command, args, options) => internals().invoke(command, args, { headers: { ...options?.headers, "probe-origin": location.origin } });
   const calls = (phase, connection) => [
     ["links", () => invoke("links", { listener: channel() })],
     ["links_applied", () => invoke("links_applied", { subscription: 0, number: 0 })],
