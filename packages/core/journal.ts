@@ -1,11 +1,12 @@
-import { Clock, Context, Effect, Latch, Option, Schema } from "effect";
-import { SqlClient, type SqlError } from "effect/sql";
+import { Clock, Context, Effect, Latch, Option, Schema, Semaphore } from "effect";
+import { SqlClient, type SqlError, type Statement } from "effect/sql";
 import { type AttemptExecutor, AttemptRecord } from "@ownmcp.dev/contracts/attempt";
-import type { Origin } from "@ownmcp.dev/contracts/errors";
+import { HeldReason, type Origin } from "@ownmcp.dev/contracts/errors";
 import { LimitKey } from "@ownmcp.dev/contracts/settings";
 import type { CursorExpired } from "./activity.ts";
 import { Cooldown } from "./executor.ts";
 import { scopedFences } from "./mirror-answers.ts";
+import { type SendRequest, sendRuling } from "./send-rule.ts";
 
 export const slotSpan = 60_000;
 export const contentWindow = 600_000;
@@ -13,6 +14,8 @@ export const historySpan = 30 * 86_400_000;
 export const renewalHold = 3_600_000;
 
 const longestWindow = 7 * 86_400_000;
+
+export const sealedSpan = 30 * 86_400_000;
 
 export type StoredAttempt = AttemptRecord | { readonly state: "incomplete" };
 
@@ -173,6 +176,21 @@ export const journalMigrations = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE claim ADD COLUMN executor TEXT`;
   }),
+  "14_content": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE claim ADD COLUMN content TEXT`;
+    yield* sql`ALTER TABLE claim ADD COLUMN unique_values TEXT`;
+    yield* sql`ALTER TABLE claim ADD COLUMN request TEXT`;
+    yield* sql`ALTER TABLE claim ADD COLUMN sent_order INTEGER`;
+    yield* sql`CREATE INDEX claim_content ON claim (account, content) WHERE content IS NOT NULL`;
+    yield* sql`CREATE INDEX claim_request ON claim (account, request) WHERE request IS NOT NULL`;
+    yield* sql`CREATE INDEX claim_sent_order ON claim (sent_order) WHERE sent_order IS NOT NULL`;
+    yield* sql`CREATE TABLE former_account (account TEXT NOT NULL, former TEXT NOT NULL, PRIMARY KEY (account, former))`;
+    yield* sql`CREATE TABLE held_send (attempt TEXT NOT NULL REFERENCES claim (id), scope TEXT NOT NULL, intent TEXT NOT NULL, asked_at INTEGER, PRIMARY KEY (attempt, scope, intent))`;
+    yield* sql`CREATE INDEX held_send_intent ON held_send (scope, intent)`;
+    yield* sql`CREATE TABLE deleted_account (account TEXT PRIMARY KEY, at INTEGER NOT NULL)`;
+    yield* sql`CREATE TABLE deleted_intent (seal TEXT NOT NULL, account TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (seal, account))`;
+  }),
 };
 
 export const renewedAtIn = (sql: SqlClient.SqlClient) => Effect.map(sql<{ readonly at: number }>`SELECT at FROM renewal`, ([renewal]) => renewal?.at);
@@ -192,12 +210,27 @@ export class ShareExpired extends Schema.TaggedError<ShareExpired>()("ShareExpir
 export class CoolingDown extends Schema.TaggedError<CoolingDown>()("CoolingDown", { ...Cooldown.fields, attempted: Schema.optionalKey(Schema.Literal(true)) }) {}
 export class IntentConflict extends Schema.TaggedError<IntentConflict>()("IntentConflict", { claim: Schema.String }) {}
 export class RepeatInvalid extends Schema.TaggedError<RepeatInvalid>()("RepeatInvalid", { repeatOf: Schema.String }) {}
-export class RepeatOpen extends Schema.TaggedError<RepeatOpen>()("RepeatOpen", { repeatOf: Schema.String }) {}
+export class RepeatOpen extends Schema.TaggedError<RepeatOpen>()("RepeatOpen", { repeatOf: Schema.String, until: Schema.optionalKey(Schema.Number) }) {}
+export class AttemptHeld extends Schema.TaggedError<AttemptHeld>()("AttemptHeld", { attempt: Schema.String, reason: HeldReason, at: Schema.optionalKey(Schema.Number), until: Schema.optionalKey(Schema.Number), another: Schema.Boolean }) {}
+export class TooSoon extends Schema.TaggedError<TooSoon>()("TooSoon", { until: Schema.Number }) {}
 export class NotDispatchable extends Schema.TaggedError<NotDispatchable>()("NotDispatchable", { claim: Schema.String, state: Schema.String }) {}
 export class LimitsGone extends Schema.TaggedError<LimitsGone>()("LimitsGone", { claim: Schema.String }) {}
 export class NotSettleable extends Schema.TaggedError<NotSettleable>()("NotSettleable", { claim: Schema.String, state: Schema.String }) {}
 
-export class Admitted extends Context.Service<Admitted, { readonly claim: string; readonly account: string }>()("ownmcp/core/Admitted") {}
+export class Admitted extends Context.Service<Admitted, { readonly claim: string; readonly account: string; readonly unique?: string; readonly sentBefore?: number }>()("ownmcp/core/Admitted") {}
+
+export interface Content {
+  readonly key: string;
+  readonly unique: string;
+  readonly request: SendRequest;
+}
+
+export type Apart = { readonly [name: string]: number };
+
+export interface HandoffRules {
+  readonly content?: Content;
+  readonly apart?: Apart;
+}
 
 export type ClaimState = "claimed" | "dispatched" | "settled" | "released";
 export type Outcome = "committed" | "rejected" | "maybe_committed" | "not_sent";
@@ -248,6 +281,7 @@ export interface Admission {
   readonly identity?: string;
   readonly intent?: string;
   readonly repeatOf?: string;
+  readonly equal?: "held" | "repeatable" | "atHandoff";
   readonly invalidates?: ReadonlyArray<string>;
   readonly roles?: ReadonlyArray<RoleReservation>;
 }
@@ -292,7 +326,7 @@ export type SpentClasses = Readonly<Record<string, number>>;
 export type Settlement =
   | { readonly outcome: "committed"; readonly value?: Schema.Json; readonly continuation?: Schema.Json; readonly classes?: SpentClasses }
   | { readonly outcome: "rejected"; readonly retry?: Retry; readonly classes?: SpentClasses; readonly cooldown?: Cooldown }
-  | { readonly outcome: "maybe_committed"; readonly cooldown?: Cooldown };
+  | { readonly outcome: "maybe_committed"; readonly classes?: SpentClasses; readonly cooldown?: Cooldown };
 
 const attemptOfSettlement = (claim: string, settlement: Settlement): StoredAttempt => {
   switch (settlement.outcome) {
@@ -314,6 +348,7 @@ export interface Marker {
   readonly occurrence?: Occurrence | undefined;
   readonly tool?: string | undefined;
   readonly executor?: AttemptExecutor | undefined;
+  readonly rules?: HandoffRules;
 }
 
 export interface HistoryRow {
@@ -344,6 +379,7 @@ export type ActionMark = { readonly origin: string; readonly capture: string; re
 
 export interface JournalOptions {
   readonly at?: (step: Step) => Effect.Effect<void>;
+  readonly sealed: (content: string) => string;
 }
 
 type ClaimRow = {
@@ -362,6 +398,8 @@ type ActionRow = Pick<ClaimRow, "id" | "state" | "outcome" | "repeat_of"> & { re
 
 const actionReceiptOf = ({ id, after, attempt, capture, disposition }: ActionRow): ActionReceipt => ({ id, after, attempt: decodeAttempt(attempt), capture: { id: capture, disposition } });
 
+type Waiting = Pick<ClaimRow, "account" | "scope" | "operation" | "identity">;
+
 type CoolingCall = { readonly account: string; readonly origin: string } & ({ readonly effect: "read" } | ({ readonly effect: "write" } & Pick<ClaimRow, "scope" | "operation" | "identity">));
 
 const executorOf = (executor: AttemptExecutor | null) => (executor === null ? {} : { executor });
@@ -372,8 +410,18 @@ const resolved = (row: ClaimRow): Entry => ({ _tag: row.state === "claimed" ? "R
 
 const places = (limit: number) => Array.from({ length: Math.max(0, limit) }, (_, place) => place);
 
-export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = {}) => {
-  const at = options.at ?? (() => Effect.void);
+export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, sealed }: JournalOptions) => {
+
+  const sealOf = (scope: string, intent: string) => sealed(JSON.stringify({ intent, scope }));
+
+  const lapse = (now: number) =>
+    Effect.gen(function* () {
+      const lapsed = sql`(SELECT account FROM deleted_account WHERE at <= ${now - sealedSpan})`;
+      yield* sql`DELETE FROM held_send WHERE attempt IN (SELECT id FROM claim WHERE account IN ${lapsed} AND content IS NOT NULL)`;
+      yield* sql`UPDATE claim SET content = NULL, request = NULL, unique_values = NULL WHERE account IN ${lapsed} AND content IS NOT NULL`;
+      yield* sql`DELETE FROM deleted_account WHERE account IN ${lapsed}`;
+      yield* sql`DELETE FROM deleted_intent WHERE at <= ${now - sealedSpan}`;
+    });
   const columns = sql.literal("id, account, scope, operation, effect, identity, state, outcome, repeat_of");
 
   const claimById = (id: string) => Effect.map(sql<ClaimRow>`SELECT ${columns} FROM claim WHERE id = ${id}`, (rows) => rows[0]);
@@ -520,6 +568,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         if (row !== undefined && (row.identity !== identity || row.operation !== operation)) return yield* new IntentConflict({ claim: row.id });
         return row;
       }
+      if (admission.equal === "atHandoff") return undefined;
       if (admission.repeatOf !== undefined) {
         const target = yield* claimById(admission.repeatOf);
         if (target === undefined || target.state === "released" || target.effect !== "write" || target.account !== account || target.scope !== scope || target.operation !== operation || target.identity !== identity) {
@@ -532,7 +581,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }
       const [row] = yield* sql<ClaimRow>`SELECT ${columns} FROM claim INDEXED BY claim_identity
         WHERE account = ${account} AND scope = ${scope} AND operation = ${operation} AND identity = ${identity} AND repeat_of IS NULL
-          AND (state IN ('claimed', 'dispatched') OR (state = 'settled' AND outcome = 'committed' AND settled_at + ${contentWindow} > ${now}))
+          AND (state IN ('claimed', 'dispatched') OR (state = 'settled' AND outcome = 'committed' AND settled_at + ${admission.equal === "repeatable" ? 0 : contentWindow} > ${now}))
         ORDER BY created_at DESC LIMIT 1`;
       return row;
     });
@@ -633,7 +682,12 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
     );
 
   const accountsOf = (scope: string, intent: string) =>
-    Effect.map(sql<{ readonly account: string }>`SELECT account FROM claim WHERE scope = ${scope} AND intent = ${intent} ORDER BY account`, (rows) => rows.map(({ account }) => account));
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      Effect.map(
+        sql<{ readonly account: string }>`SELECT account FROM claim WHERE scope = ${scope} AND intent = ${intent} UNION SELECT account FROM deleted_intent WHERE seal = ${sealOf(scope, intent)} AND at > ${now - sealedSpan} ORDER BY account`,
+        (rows) => rows.map(({ account }) => account),
+      ),
+    );
 
   const attemptsOf = (account: string, scope: string, tool: string, limit: number) =>
     Effect.map(
@@ -668,32 +722,200 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       return page;
     });
 
-  const marked = (claim: string, { occurrence, tool, executor }: Marker) =>
+  const earlierWith = (claim: string, account: string, { content, request }: { readonly content: string; readonly request: string }) => {
+    const theirs = sql`account IN (SELECT ${account} UNION ALL SELECT former FROM former_account WHERE account = ${account})`;
+    return Effect.map(
+      sql<{ readonly id: string; readonly scope: string; readonly at: number; readonly outcome: Outcome | null; readonly settled_at: number | null; readonly unique_values: string | null; readonly agreed: 0 | 1 }>`SELECT id, scope, dispatched_at AS at, outcome, settled_at, unique_values,
+          EXISTS (SELECT 1 FROM claim AS own JOIN held_send ON held_send.attempt = claim.id AND held_send.scope = own.scope AND held_send.asked_at <= own.created_at
+            WHERE own.id = ${claim} AND NOT EXISTS (SELECT 1 FROM held_send AS used WHERE used.scope = own.scope AND used.intent = own.intent)) AS agreed FROM claim
+        WHERE rowid IN (SELECT rowid FROM claim INDEXED BY claim_content WHERE ${theirs} AND content = ${content} UNION SELECT rowid FROM claim INDEXED BY claim_request WHERE ${theirs} AND request = ${request})
+          AND id <> ${claim} AND (outcome IS NULL OR outcome IN ('committed', 'maybe_committed')) ORDER BY sent_order`,
+      (rows) => rows.map(({ outcome, settled_at, agreed, ...row }) => ({ ...row, agreed: agreed === 1, outcome: outcome === null ? ("open" as const) : outcome === "committed" ? outcome : ("lost" as const), ...(settled_at === null ? {} : { endedAt: settled_at }) })),
+    );
+  };
+
+  const ruled = (claim: string, { account, scope, operation, identity }: Waiting, { key: content, unique, request }: Content, now: number) =>
+    Effect.gen(function* () {
+      yield* lapse(now);
+      const seals = { content: sealed(content), request: sealed(JSON.stringify({ operation, identity })) };
+      const earlier = yield* earlierWith(claim, account, seals);
+      const held = (attempt: string, reason: HeldReason, times: { readonly at?: number; readonly until?: number } = {}) => new AttemptHeld({ attempt, reason, ...times, another: earlier.some(({ id, scope: owner }) => id === attempt && owner !== scope) });
+      if (request.control === "repeat" && earlier.length === 0) return yield* new RepeatInvalid({ repeatOf: request.of });
+      const ruling = sendRuling(earlier, request, now);
+      switch (ruling._tag) {
+        case "Wait":
+          return yield* held(ruling.attempt, "underway", { until: ruling.until });
+        case "AlreadySent":
+          return yield* held(ruling.attempt, "sent", { at: ruling.at });
+        case "AskPerson":
+          return yield* new RepeatOpen({ repeatOf: ruling.attempt, ...(ruling.until === undefined ? {} : { until: ruling.until }) });
+        case "Send": {
+          const granted = earlier.find(({ id }) => id === ruling.continues)?.unique_values ?? unique;
+          yield* sql`UPDATE claim SET content = ${seals.content}, request = ${seals.request}, unique_values = ${granted}, sent_order = (SELECT COALESCE(MAX(sent_order), 0) + 1 FROM claim WHERE sent_order IS NOT NULL) WHERE id = ${claim}`;
+          return { unique: granted, ...(ruling.sentBefore === undefined ? {} : { sentBefore: ruling.sentBefore }) };
+        }
+      }
+    });
+
+  const answeredWith = (claim: string, { attempt, asks }: { readonly attempt: string; readonly asks: boolean }) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) => sql`INSERT INTO held_send (attempt, scope, intent, asked_at) SELECT ${attempt}, scope, COALESCE(intent, ''), ${asks ? now : null} FROM claim WHERE id = ${claim}
+      ON CONFLICT (attempt, scope, intent) DO UPDATE SET asked_at = COALESCE(asked_at, excluded.asked_at)`);
+
+  const clearAt = (claim: string, account: string, apart: Apart) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      let clear: number | undefined;
+      for (const [name, seconds] of Object.entries(apart)) {
+        const [row] = yield* sql<{ readonly at: number | null }>`SELECT max(dispatched_at) AS at FROM claim WHERE account = ${account} AND id <> ${claim} AND dispatched_at > ${now - seconds * 1_000}
+          AND EXISTS (SELECT 1 FROM claim_role WHERE claim_role.claim = claim.id AND claim_role.class = ${name})`;
+        if (row !== undefined && row.at !== null) clear = Math.max(clear ?? 0, Math.min(row.at, now) + seconds * 1_000);
+      }
+      return clear;
+    });
+
+  const marked = (claim: string, { occurrence, tool, executor, rules: { content, apart = {} } = {} }: Marker) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
+        const [waiting] = content === undefined && Object.keys(apart).length === 0 ? [] : yield* sql<Waiting>`SELECT account, scope, operation, identity FROM claim WHERE id = ${claim} AND state = 'claimed'`;
+        const clear = waiting === undefined ? undefined : yield* clearAt(claim, waiting.account, apart);
+        if (clear !== undefined) return yield* new TooSoon({ until: clear });
+        const granted = waiting === undefined || content === undefined ? {} : yield* ruled(claim, waiting, content, now);
         const [row] = yield* sql<{ readonly account: string; readonly effect: "read" | "write"; readonly operation: string }>`UPDATE claim SET state = 'dispatched', dispatched_at = ${now}, settled_at = NULL, attempt = ${encodeAttempt(pending)}, tool = COALESCE(${tool ?? null}, tool), executor = ${executor ?? null}
           WHERE id = ${claim} AND state = 'claimed' RETURNING account, effect, operation`;
         if (row === undefined) return yield* new NotDispatchable({ claim, state: yield* stateOf(claim) });
         if (row.effect === "write") {
-          const [reserved] = yield* sql<{ readonly role: string; readonly attempts: number; readonly handoffs: number }>`SELECT role, attempts, handoffs FROM claim_role WHERE claim = ${claim} AND role IN ('write', 'operation') AND operation = ${row.operation}`;
+          const [reserved] = yield* sql<{ readonly role: string; readonly attempts: number; readonly handoffs: number }>`SELECT role, attempts, handoffs FROM claim_role WHERE claim = ${claim} AND role IN ('write', 'press', 'operation') AND operation = ${row.operation}`;
           const units = reserved === undefined ? 0 : reserved.attempts / reserved.handoffs;
           if (reserved === undefined || units < 1 || !Number.isSafeInteger(units)) return yield* Effect.die(new Error(`The write claim ${claim} reserves no whole number of requests per handoff.`));
-          yield* sql`UPDATE claim SET spent = spent + ${units} WHERE id = ${claim}`;
-          yield* sql`UPDATE claim_role SET used = used + ${units} WHERE claim = ${claim} AND role = ${reserved.role}`;
+          if (reserved.role !== "press") {
+            yield* sql`UPDATE claim SET spent = spent + ${units} WHERE id = ${claim}`;
+            yield* sql`UPDATE claim_role SET used = used + ${units} WHERE claim = ${claim} AND role = ${reserved.role}`;
+          }
         }
         yield* bumpFences(claim, row.account);
         if (occurrence !== undefined) {
           yield* sql`INSERT INTO occurrence (source, place, claim, disposition, consumed) VALUES (${occurrence.source}, ${occurrence.place}, ${claim}, 'dispatched', NULL)`;
         }
-        return row.account;
+        return { account: row.account, ...granted };
       }),
     );
 
   const handoff = <A, E, R>(claim: string, send: Effect.Effect<A, E, R>, marker: Marker = {}) =>
-    Effect.flatMap(marked(claim, marker), (account) => Effect.provideService(send, Admitted, { claim, account }));
+    Effect.flatMap(
+      Effect.tapError(marked(claim, marker), (failure) => {
+        if (marker.rules?.content === undefined) return Effect.void;
+        if (failure._tag === "RepeatOpen") return answeredWith(claim, { attempt: failure.repeatOf, asks: true });
+        return failure._tag === "AttemptHeld" ? answeredWith(claim, { attempt: failure.attempt, asks: false }) : Effect.void;
+      }),
+      (granted) => Effect.provideService(send, Admitted, { claim, ...granted }),
+    );
+
+  const lines = new Map<string, Semaphore.Semaphore>();
+
+  const inLine = <A, E, R>(account: string, apart: Apart, work: Effect.Effect<A, E, R>) => {
+    const places = Object.keys(apart).toSorted().map((name) => {
+      const key = JSON.stringify([account, name]);
+      const line = lines.get(key) ?? Semaphore.makeUnsafe(1);
+      lines.set(key, line);
+      return line;
+    });
+    return places.reduceRight((next, line) => line.withPermit(next), work);
+  };
+
+  const swept = "";
+  const forgotten = new Set<string>();
+  const dropping = new Set<string>();
+  const among = (values: ReadonlyArray<string>) => sql`(SELECT value FROM json_each(${JSON.stringify(values)}))`;
+  const isOver = sql`NOT (state = 'dispatched' AND outcome IS NULL)`;
+  const isTelling = sql`(identity IS NOT NULL OR intent IS NOT NULL OR json_extract(attempt, '$.attempt.value') IS NOT NULL OR json_extract(attempt, '$.attempt.continuation') IS NOT NULL OR id IN (SELECT claim FROM invalidation) OR id IN (SELECT claim FROM author_action))`;
+  const sweptOf = (claims: Statement.Fragment) =>
+    sql`UPDATE claim SET identity = ${swept}, intent = NULL, attempt = CASE json_extract(attempt, '$.attempt.state') WHEN 'committed' THEN json_set(attempt, '$.attempt.value', NULL, '$.attempt.continuation', NULL) ELSE attempt END,
+      content = CASE outcome WHEN 'maybe_committed' THEN content END, request = CASE outcome WHEN 'maybe_committed' THEN request END, unique_values = CASE outcome WHEN 'maybe_committed' THEN unique_values END WHERE ${claims} AND ${isOver} AND ${isTelling}`;
+
+  const vacuumed = (claims: Statement.Fragment) =>
+    Effect.gen(function* () {
+      yield* sql`VACUUM`;
+      const [written] = yield* sql<{ readonly busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
+      if (written?.busy === 0) yield* sql`UPDATE claim SET identity = NULL WHERE ${claims} AND identity = ${swept}`;
+    });
+
+  const sweeping = (claims: Statement.Fragment, alsoGone: Effect.Effect<unknown, SqlError.SqlError>, first: Effect.Effect<unknown, SqlError.SqlError> = Effect.void) =>
+    Effect.gen(function* () {
+      const isSwept = sql.withTransaction(Effect.andThen(Effect.andThen(first, sweptOf(claims)), Effect.andThen(alsoGone, Effect.map(sql`SELECT id FROM claim WHERE ${claims} AND identity = ${swept} LIMIT 1`, (rows) => rows.length > 0))));
+      if (yield* isSwept) yield* vacuumed(claims);
+    });
+
+  const intentsSealed = (claims: Statement.Fragment) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const arrived = yield* sql<{ readonly account: string; readonly scope: string; readonly intent: string }>`SELECT account, scope, intent FROM claim WHERE ${claims} AND intent IS NOT NULL AND outcome IN ('committed', 'maybe_committed')`;
+      for (const { account, scope, intent } of arrived) yield* sql`INSERT INTO deleted_intent (seal, account, at) VALUES (${sealOf(scope, intent)}, ${account}, ${now}) ON CONFLICT DO NOTHING`;
+    });
+
+  const emptied = (accounts: ReadonlyArray<string>) => {
+    const theirs = sql`account IN ${among(accounts)}`;
+    const ended = sql`(SELECT id FROM claim WHERE ${theirs} AND ${isOver})`;
+    return sweeping(
+      theirs,
+      Effect.gen(function* () {
+        yield* sql`DELETE FROM held_send WHERE attempt IN (SELECT id FROM claim WHERE account IN (SELECT value FROM ${among(accounts)} UNION SELECT former FROM former_account WHERE account IN ${among(accounts)})
+          AND account NOT IN (SELECT former FROM former_account WHERE account NOT IN ${among(accounts)}))`;
+        yield* sql`INSERT INTO deleted_account (account, at) SELECT DISTINCT account, ${yield* Clock.currentTimeMillis} FROM claim WHERE ${theirs} AND content IS NOT NULL ON CONFLICT DO NOTHING`;
+        yield* sql`DELETE FROM author_action WHERE claim IN ${ended}`;
+        yield* sql`DELETE FROM author_session WHERE ${theirs} AND ended_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM author_action WHERE author_action.session = author_session.id)`;
+        yield* sql`DELETE FROM invalidation WHERE claim IN ${ended}`;
+        yield* sql`DELETE FROM fence WHERE ${theirs} AND NOT EXISTS (SELECT 1 FROM claim JOIN invalidation ON invalidation.claim = claim.id WHERE claim.account = fence.account AND invalidation.entity = fence.entity)`;
+      }),
+      intentsSealed(theirs),
+    );
+  };
+
+  const forget = (accounts: ReadonlyArray<string>) =>
+    Effect.suspend(() => {
+      for (const account of accounts) forgotten.add(account);
+      const lapsing = Effect.flatMap(Clock.currentTimeMillis, (now) => sql.withTransaction(lapse(now)));
+      return accounts.length === 0 ? lapsing : Effect.andThen(lapsing, emptied(accounts));
+    });
+
+  const dropped = (accounts: ReadonlyArray<string>, sessions: ReadonlyArray<string>) => {
+    const theirs = sql`account IN ${among(accounts)}`;
+    const isLoose = sql`id NOT IN (SELECT claim FROM author_action)`;
+    const claims = sql`${theirs} AND (${isLoose} OR id IN (SELECT claim FROM author_action WHERE session IN ${among(sessions)}))`;
+    const withoutClaims = Effect.gen(function* () {
+      const ended = sql`(SELECT id FROM claim WHERE ${claims} AND ${isOver})`;
+      for (const table of ["invalidation", "claim_role", "occurrence", "author_action"]) yield* sql`DELETE FROM ${sql.literal(table)} WHERE claim IN ${ended}`;
+      yield* sql`DELETE FROM author_session WHERE id IN ${among(sessions)} AND ended_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM author_action WHERE author_action.session = author_session.id)`;
+      for (const table of ["slot", "share", "fence", "history"]) yield* sql`DELETE FROM ${sql.literal(table)} WHERE ${theirs} AND account NOT IN (SELECT account FROM author_session)`;
+    });
+    return Effect.andThen(sweeping(claims, withoutClaims), sql`DELETE FROM claim WHERE ${theirs} AND ${isLoose} AND ${isOver} AND identity IS NULL`);
+  };
+
+  const drop = (accounts: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const sessions = (yield* sql<{ readonly id: string }>`SELECT id FROM author_session WHERE account IN ${among(accounts)}`).map(({ id }) => id);
+      for (const session of sessions) dropping.add(session);
+      if (accounts.length > 0) yield* dropped(accounts, sessions);
+    });
+
+  const afterwards = (account: string, session: Effect.Effect<string | undefined, SqlError.SqlError>) =>
+    Effect.ignore(
+      Effect.suspend(() => {
+        if (forgotten.has(account)) return emptied([account]);
+        return dropping.size === 0 ? Effect.void : Effect.flatMap(session, (held) => (held !== undefined && dropping.has(held) ? dropped([account], [held]) : Effect.void));
+      }),
+    );
+
+  const emptiedAt = (account: string, scope: string) =>
+    Effect.map(
+      sql<{ readonly at: number | null }>`SELECT MAX(settled_at) AS at FROM claim WHERE account = ${account} AND scope = ${scope} AND effect = 'write' AND class <> '' AND outcome IN ('committed', 'maybe_committed') AND intent IS NULL AND COALESCE(identity, ${swept}) = ${swept}`,
+      ([row]) => row?.at ?? undefined,
+    );
 
   const settle = (claim: string, settlement: Settlement, result: HistoryResult) =>
+    Effect.flatMap(settled(claim, settlement, result), (account) => afterwards(account, Effect.map(sql<{ readonly session: string }>`SELECT session FROM author_action WHERE claim = ${claim}`, ([row]) => row?.session)));
+
+  const settled = (claim: string, settlement: Settlement, result: HistoryResult) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
@@ -703,12 +925,13 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
           WHERE id = ${claim} AND state = 'dispatched' AND (outcome IS NULL OR outcome = 'maybe_committed')`;
         if (row === undefined) return yield* new NotSettleable({ claim, state: yield* stateOf(claim) });
         yield* accounted(claim, result, now);
-        if (settlement.outcome !== "maybe_committed" && settlement.classes !== undefined) yield* unspent(claim, row.account, settlement.classes);
+        if (settlement.classes !== undefined) yield* unspent(claim, row.account, settlement.classes);
         yield* sql`UPDATE claim SET state = ${unknown ? "dispatched" : "settled"}, outcome = ${settlement.outcome}, settled_at = ${now}, attempt = ${encodeAttempt(attemptOfSettlement(claim, settlement), cooldown?.until)} WHERE id = ${claim}`;
         if (row.outcome === null) yield* freed(claim);
         yield* bumpFences(claim, row.account);
         if (cooldown !== undefined) yield* coolDownIn(row.account, row.origin, cooldown);
         yield* sql`UPDATE occurrence SET consumed = ${now} WHERE claim = ${claim} AND consumed IS NULL`;
+        return row.account;
       }),
     );
 
@@ -723,14 +946,14 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }
     });
 
-  const release = (claim: string, result: HistoryResult, retry: Retry = "as_is") =>
+  const release = (claim: string, result: HistoryResult, retry: Retry = "as_is", spent: SpentClasses = {}) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const [row] = yield* sql<{ readonly account: string }>`UPDATE claim SET state = 'released', outcome = 'not_sent', settled_at = ${now}, attempt = ${encodeAttempt({ state: "not_sent", retry })}
           WHERE id = ${claim} AND state = 'claimed' RETURNING account`;
         if (row === undefined) return yield* new NotSettleable({ claim, state: yield* stateOf(claim) });
-        yield* unspent(claim, row.account, {});
+        yield* unspent(claim, row.account, spent);
         yield* accounted(claim, result, now);
         yield* freed(claim);
       }),
@@ -821,6 +1044,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
           ON CONFLICT (account, kind, name, starts) DO UPDATE SET spent = spent - taken + excluded.spent, taken = excluded.taken`;
         const holds = yield* sql<{ readonly origin: string; readonly until: number; readonly until_origin: Origin }>`SELECT origin, until, until_origin FROM cooldown WHERE account IN (SELECT value FROM json_each(${accounts})) AND until > ${now}`;
         for (const { origin, until, until_origin } of holds) yield* coolDownIn(account, origin, { until, untilOrigin: until_origin });
+        yield* sql`INSERT INTO former_account (account, former) SELECT ${account}, value FROM json_each(${accounts}) WHERE true ON CONFLICT DO NOTHING`;
       }),
     );
 
@@ -909,7 +1133,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
     });
 
   const endSession = ({ account, scope }: SessionOwner, session: string) =>
-    Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.asVoid(sql`UPDATE author_session SET ended_at = ${now} WHERE id = ${session} AND account = ${account} AND scope = ${scope} AND ended_at IS NULL`));
+    Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.andThen(sql`UPDATE author_session SET ended_at = ${now} WHERE id = ${session} AND account = ${account} AND scope = ${scope} AND ended_at IS NULL`, afterwards(account, Effect.succeed(session))));
 
   const isSessionOpen = ({ account, scope }: SessionOwner, session: string) =>
     Effect.map(sql`SELECT id FROM author_session WHERE id = ${session} AND account = ${account} AND scope = ${scope} AND ended_at IS NULL`, (rows) => rows.length > 0);
@@ -969,7 +1193,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
   const captureEnded = ({ account, scope }: SessionOwner, id: string, disposition: CaptureDisposition) =>
     Effect.asVoid(sql`UPDATE author_action SET disposition = ${disposition} WHERE claim = ${id} AND disposition = 'pending' AND session IN (SELECT id FROM author_session WHERE account = ${account} AND scope = ${scope})`);
 
-  return { openSession, endSession, isSessionOpen, chainPosition, receiptOf, markAction, pendingCaptures, captureEnded, admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, longestCooldown, cooldownAfter, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
+  return { openSession, endSession, isSessionOpen, chainPosition, receiptOf, markAction, pendingCaptures, captureEnded, admit, handoff, clearAt, inLine, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, longestCooldown, cooldownAfter, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences, forget, drop, emptiedAt };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

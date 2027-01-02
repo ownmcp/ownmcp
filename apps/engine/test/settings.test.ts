@@ -10,6 +10,7 @@ import { stores } from "../src/daemon.ts";
 import { journalFile, settingsFile } from "../src/platform.ts";
 import type { Executor } from "@ownmcp.dev/core/executor";
 import { makeJournal } from "@ownmcp.dev/core/journal";
+import { sealed } from "../../../packages/core/test/journal-store.ts";
 import { layerSettings, makeSettings, SettingsStores } from "../src/settings.ts";
 import { siteRecipeWith } from "./edited-recipe.ts";
 import { servicesAt } from "./mirror-start.ts";
@@ -283,7 +284,7 @@ describe("the window limit show reads", () => {
     const rows = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const journal = makeJournal(yield* stores.journal(journalFile(root), "retained"));
+          const journal = makeJournal(yield* stores.journal(journalFile(root), "retained"), { sealed });
           const sql = yield* stores.settings(settingsFile(root), "retained");
           const settings = yield* makeSettings({ use: (work) => work(sql) }, () => Effect.succeed(Option.some(fixtureRecipe.document.limits)), "Etc/UTC", (account, budget, names, at) => journal.balances(account, budget, names, at));
           return yield* Effect.provideService(settings.limits("a"), Clock.Clock, stepping("2027-03-10T23:59:59.999Z", "2027-03-11T00:00:00.000Z"));

@@ -19,6 +19,7 @@ export type Duplex = {
 export type Session = {
   readonly streams: ByteStreams;
   readonly sent: () => number;
+  readonly gone: Promise<void>;
   readonly endInput: () => void;
   readonly forceEnd: () => void;
 };
@@ -137,12 +138,13 @@ export const openSession = (duplex: Duplex, grace: number, sleep = defaultSleep)
     abort: forceEnd,
   });
 
-  return { streams: { readable, writable }, sent: () => sent, endInput, forceEnd };
+  return { streams: { readable, writable }, sent: () => sent, gone: peerClosed.promise, endInput, forceEnd };
 };
 
 export type SessionHandle = {
   readonly streams: ByteStreams;
   readonly sent: () => number;
+  readonly gone: Effect.Effect<void>;
   readonly endInput: Effect.Effect<void>;
   readonly forceEnd: Effect.Effect<void>;
 };
@@ -153,7 +155,7 @@ export class SessionTransport extends Context.Service<SessionTransport, { readon
       open: (duplex) =>
         Effect.context<never>().pipe(
           Effect.flatMap((context) => Effect.acquireRelease(Effect.sync(() => openSession(duplex, grace, sleepOn(context))), (session) => Effect.sync(session.endInput))),
-          Effect.map((session) => ({ streams: session.streams, sent: session.sent, endInput: Effect.sync(session.endInput), forceEnd: Effect.sync(session.forceEnd) })),
+          Effect.map((session) => ({ streams: session.streams, sent: session.sent, gone: Effect.promise(() => session.gone), endInput: Effect.sync(session.endInput), forceEnd: Effect.sync(session.forceEnd) })),
         ),
     });
 }

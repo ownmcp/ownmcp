@@ -35,6 +35,7 @@ test("a provider finds no service of the engine in its context", async () => {
     "effect/Logger/CurrentLoggers",
     "effect/Scope",
     "effect/crypto/Digest",
+    "ownmcp/actions/Wanted",
     "ownmcp/core/Admitted",
     "ownmcp/core/SessionExecutor",
     "ownmcp/engine/CallConnection",

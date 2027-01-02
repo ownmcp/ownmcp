@@ -164,6 +164,10 @@ const answerOf = (task: Task) => {
     case "listThenDetail":
       return task.detail;
     case "tokenThenWrite":
+    case "write":
+    case "page":
+    case "sections":
+    case "press":
       return undefined;
   }
 };

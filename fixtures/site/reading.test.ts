@@ -30,8 +30,8 @@ test("a visit that two redirects send to the second origin is in the list at eac
     { at: "origin", method: "GET", path: "/reading/hop", query: "?to=/reading/arrived", ...document },
     { at: "second", method: "GET", path: "/reading/arrived", query: "", ...document },
   ]);
-  const times = (await fixture.run(fixture.site.arrivals)).map(({ time }) => time);
-  expect([before, ...times, Date.now()]).toEqual([before, ...times, Date.now()].toSorted((one, other) => one - other));
+  const times = [before, ...(await fixture.run(fixture.site.arrivals)).map(({ time }) => time), Date.now()];
+  expect(times).toEqual(times.toSorted((one, other) => one - other));
   await fixture.run(fixture.site.clearArrivals);
   expect(await arrivals()).toEqual([]);
 });
@@ -178,8 +178,8 @@ test("a list that grows through a button has as many of them, seen, unseen and b
 });
 
 test("a list with page numbers has one number for each page up to its end", async () => {
-  const numbers = async (query: string) => [...(await (await fetch(`${fixture.site.origin}/reading/list?by=numbers&${query}`)).text()).matchAll(/data-name="(page-\d+)"( aria-current)?/gu)].map(([, name, current]) => `${name}${current ?? ""}`);
-  expect(await Promise.all([numbers(""), numbers("size=2&end=3")])).toEqual([["page-1 aria-current", "page-2", "page-3"], ["page-1 aria-current", "page-2"]]);
+  const numbers = async (query: string) => [...(await (await fetch(`${fixture.site.origin}/reading/list?by=numbers&${query}`)).text()).matchAll(/data-name="(page-\d+)"( aria-current="true")?/gu)].map(([, name, current]) => `${name}${current ?? ""}`);
+  expect(await Promise.all([numbers(""), numbers("size=2&end=3")])).toEqual([['page-1 aria-current="true"', "page-2", "page-3"], ['page-1 aria-current="true"', "page-2"]]);
 });
 
 test("a bar of page numbers leaves out the ones far from the first page, and its last one too if the address says so", async () => {

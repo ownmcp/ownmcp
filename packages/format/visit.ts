@@ -11,6 +11,8 @@ const own = <V>(record: { readonly [name: string]: V }, name: string): V | undef
 
 export const pageValueOf = ({ first, step = 1 }: Extract<PagePaging, { readonly kind: "pageNumber" }>, ordinal: number) => first + (ordinal - 1) * step;
 
+export const linkAddress = (link: string, origin: string, input: JsonObject): Result.Result<string, BuildFailure> => Result.map(buildRequest({ method: "GET", path: link }, origin, (name) => own(input, name)), ({ url }) => url);
+
 export const visitAddress = (
   { path, request, paging }: Pick<PageOperation, "path" | "request" | "paging">,
   origin: string,
@@ -65,6 +67,13 @@ export const pageAnswer = ({ declaration }: CompiledPage, task: Pick<PageTask, "
 export const askedSections = ({ sections, default: first }: SectionsTask, input: JsonObject): ReadonlyArray<string> => {
   const asked = input["sections"];
   return Array.isArray(asked) ? Object.keys(sections).filter((name) => asked.includes(name)) : first;
+};
+
+export const askedPages = ({ sections }: Pick<SectionsTask, "sections">, asked: ReadonlyArray<string>): ReadonlyArray<string> => [...new Set(asked.flatMap((name) => own(sections, name)?.page ?? []))];
+
+export const pageOfSubject = (pages: ReadonlyMap<string, CompiledPage>, { head, sections }: Pick<SectionsTask, "head" | "sections">): string | undefined => {
+  const name = "operation" in head ? undefined : head.name;
+  return name === undefined ? undefined : Object.values(sections).find(({ page }) => own(pages.get(page)?.declaration.page.fields ?? {}, name) !== undefined)?.page;
 };
 
 const subjectOf = (head: Head, subject: Json, seen: ReadonlyArray<Seen | undefined>): Json => {

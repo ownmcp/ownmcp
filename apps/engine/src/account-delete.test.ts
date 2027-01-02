@@ -41,11 +41,11 @@ describe("account delete-data", () => {
     });
   });
 
-  test("needs a disconnected account, takes an erased account out of the list, keeps its attempts and its writes with their site, and leaves an entry with the classes in activity device, but none for a class that is named twice", async () => {
+  test("needs a disconnected account, takes an erased account out of the list, keeps its writes with their site, says that an earlier intent id may have been sent, and leaves an entry with the classes in activity device, but none for a class that is named twice", async () => {
     const root = scratch("delete-owner");
     const [gone = "", left = ""] = await joinedIn(root, 2);
     const site = fixtureSite();
-    grantedIn(root, { [gone]: "readWrite", [left]: "read" });
+    grantedIn(root, { [gone]: "readWrite", [left]: "readWrite" });
     const { target } = await startedAt(root, () => Effect.succeed(site.executor));
     const { outcome } = await assistantAt(target);
     const erase = (account: string, classes: ReadonlyArray<string> = ["mirror"]) => answerOf(actionOver(target, "account delete-data", { account, classes }));
@@ -56,7 +56,8 @@ describe("account delete-data", () => {
     const unknown = await erase("nobody");
     const deleted = await erase(gone);
     const listed = selectorsIn(await callAction(target, "account list", {}));
-    const attempt = await outcome("ownmcp_attempt_show", { tool: "send_message", account: gone, intentId: "i-1" });
+    const shown = (account: string) => outcome("ownmcp_attempt_show", { tool: "send_message", account, intentId: "i-1" });
+    const attempt = { gone: await shown(gone), left: await shown(left) };
     const kept = decodeWrites(await callAction(target, "activity writes", { account: gone })).writes.map(({ tool, account, integration: site, state }) => ({ tool, account, site, state }));
     const again = await erase(gone, ["browser"]);
     const { attempts } = decodeAttempts(await callAction(target, "activity device", {}));
@@ -67,7 +68,7 @@ describe("account delete-data", () => {
       unknown: refused,
       deleted: { account: gone, state: "erased", classes: [{ name: "mirror", result: "erased" }] },
       listed: [left],
-      attempt: expect.objectContaining({ state: "committed" }),
+      attempt: { gone: { state: "absent", journalSince: expect.any(String) }, left: { state: "absent" } },
       kept: [{ tool: "send_message", account: gone, site: integration, state: "committed" }],
       again: refused,
     });
