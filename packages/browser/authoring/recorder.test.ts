@@ -881,10 +881,16 @@ describe("a request in a recording that missed something", () => {
   });
 
   test("tells the parts of its paths apart, short ones too, and tells nothing else about them", async () => {
-    const paths = ["/api/cart", "/api/user", `/${word}/cart/`, `/${encodeURIComponent(`${word} ü`)}`, `/${word}%20%C3%BC`, "//"];
+    const paths = ["/api/cart", "/api/user", `/${word}/cart/`, `/${encodeURIComponent(`${word} ü`)}`, `/${word}%20%c3%bc`, "//"];
     const { requests, cookies } = await lost([...paths.map((path, at) => ({ id: String(at), url: `${site}${path}?a=${word}` })), withCookies("0", { sets: [`sid=${word}; Path=/${word}/cart`] })]);
     expect(requests.map(({ address }) => String(address).replace(/\?.*/u, "").replace(site, ""))).toEqual(["/[path:3]/[path:2]", "/[path:3]/[path:4]", "/[path:1]/[path:2]/", "/[path:5]", "/[path:5]", "//"]);
     expect([cookies.map(({ path }) => String(path)), JSON.stringify(requests).includes(word)]).toEqual([["/[path:1]/[path:2]"], false]);
+  });
+
+  test("keeps two fields apart when their names have the same mark", async () => {
+    const tokens = ["1", "2"].map((sub) => [JSON.stringify({ alg: "none" }), JSON.stringify({ sub }), "signature"].map((part) => Buffer.from(part).toString("base64url")).join("."));
+    const { requests } = await lost([{ id: "a", body: JSON.stringify(Object.fromEntries(tokens.map((token) => [token, 1]))) }]);
+    expect(Object.keys(JSON.parse(textOf(requests[0]?.received) ?? ""))).toEqual(["[redacted:shape]", "[redacted:shape]:1"]);
   });
 
   test("has a mark for the name of a cookie from 65 letters on, and a whole recording has the name", async () => {
