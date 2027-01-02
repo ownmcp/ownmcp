@@ -106,7 +106,7 @@ test.describe("the dialog", () => {
       "Assistants and apps can no longer use it.",
       "Saved messages and profiles, and the sign-in. This cannot be undone.",
       "Your account on LinkedIn. OwnMCP also keeps the limits, the active times, a record of changes, and which assistants could use it.",
-      "If you sign in again, it starts as a new account. Used limits still count until they reset, and OwnMCP asks before it sends a message again that this account already sent.",
+      "If you sign in again, used limits still count, and OwnMCP asks before it sends the same message again.",
     ]);
     await expect(confirm).toHaveText("Remove and delete data");
   });

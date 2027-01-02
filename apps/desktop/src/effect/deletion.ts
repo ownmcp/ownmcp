@@ -34,7 +34,7 @@ const copy = {
   },
   staysText: (site: string | null, files: boolean) => `${files ? "The files, and your" : "Your"} account on ${site ?? "the site"}. OwnMCP also keeps the limits, the active times, a record of changes, and which assistants could use it.`,
   later: "Later",
-  laterText: "If you sign in again, it starts as a new account. Used limits still count until they reset, and OwnMCP asks before it sends a message again that this account already sent.",
+  laterText: "If you sign in again, used limits still count, and OwnMCP asks before it sends the same message again.",
   confirm: { connected: "Remove and delete data", removed: "Delete data" },
   removingSoon: "A change that is running has 5 seconds to finish. Then the browser of this account closes and its data is deleted. This goes on when you leave this page, but do not quit OwnMCP before the data is deleted.",
   removingLate: "The browser of this account does not answer. This can take up to a minute, then its data is deleted. This goes on when you leave this page, but do not quit OwnMCP before the data is deleted.",
