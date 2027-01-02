@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
 import type { Event } from "../supervisor.ts";
+import { usedFrom } from "./compared.ts";
 import { type CookieStore, makeCookieStore, type StoreChange } from "./cookie-store.ts";
 import { expiryOf, serverTimeOf } from "./expiry.ts";
 import { type CookieSent, formsOf } from "./header-values.ts";
@@ -47,6 +48,7 @@ export interface Cookies {
   readonly list: () => ReadonlyArray<CookieSeen>;
   readonly sentWith: (asking: Asking) => ReadonlyArray<CookieSent> | undefined;
   readonly values: () => ReadonlySet<string> | undefined;
+  readonly guarded: () => ReadonlyArray<string> | undefined;
   readonly dropped: () => number;
   readonly stop: () => void;
 }
@@ -189,10 +191,11 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
   const learnt = new Map<string, boolean>();
   const jar = new Map<string, CookieSent>();
   const values = new Set<string>();
+  const guarded = new Set<string>();
   const hosts = new Set<string>();
   const windows = new Set<string>();
   const closings: Array<number> = [];
-  let [dropped, isStopped, isWhole, isHeard] = [0, false, true, true];
+  let [dropped, isStopped, isWhole, isGuardWhole, isHeard] = [0, false, true, true, true];
 
   const chainOf = (event: Event, request: string) => {
     const session = event.sessionId ?? "";
@@ -202,16 +205,21 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
     return chain;
   };
 
-  const noted = ({ name, value }: CookieSent) => {
+  const noted = ({ name, value, httpOnly = false }: CookieSent & { readonly httpOnly?: boolean }) => {
     const isNamed = issuing.test(name);
     const before = learnt.get(value);
-    if (before === true || before === isNamed) return true;
-    learn(name, value);
-    const forms = before === undefined ? formsOf(value) : [];
-    if (!room.take(forms.reduce((size, form) => size + form.length, 0))) isWhole = false;
-    else {
-      learnt.set(value, isNamed);
-      for (const form of forms) values.add(form);
+    if (before !== true && before !== isNamed) {
+      learn(name, value);
+      const forms = before === undefined ? formsOf(value) : [];
+      if (!room.take(forms.reduce((size, form) => size + form.length, 0))) isWhole = false;
+      else {
+        learnt.set(value, isNamed);
+        for (const form of forms) values.add(form);
+      }
+    }
+    if (httpOnly && value.length >= usedFrom) {
+      if (learnt.has(value)) guarded.add(value);
+      else isGuardWhole = false;
     }
     return learnt.has(value);
   };
@@ -379,6 +387,7 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
       return isWhole && chain !== undefined ? chain.sent[placesIn(chain, chain.sent).indexOf(occurrence)] : undefined;
     },
     values: () => (isWhole ? values : undefined),
+    guarded: () => (isGuardWhole ? [...guarded] : undefined),
     dropped: () => dropped,
     stop: () => {
       isStopped = true;
@@ -387,6 +396,7 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
       learnt.clear();
       jar.clear();
       values.clear();
+      guarded.clear();
       hosts.clear();
       windows.clear();
       closings.length = 0;

@@ -40,7 +40,7 @@ const isOver = ({ expires }: Stored, now: number) => expires > 0 && expires * 10
 
 const longestGap = 1_000;
 
-export const makeCookieStore = (room: Room, noted: (cookie: Pick<Stored, "name" | "value">) => unknown): CookieStore => {
+export const makeCookieStore = (room: Room, noted: (cookie: Pick<Stored, "name" | "value" | "httpOnly">) => unknown): CookieStore => {
   const changes: Array<StoreChange> = [];
   let before: ReadonlyMap<string, Stored> | undefined;
   let [from, isWhole, hasGap, isFirstRead, isLastRead] = [0, true, false, true, false];

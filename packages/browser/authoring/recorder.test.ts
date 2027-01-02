@@ -6,6 +6,7 @@ import { type BrowserFailure, NoAnswer, PipeEnded, Refused } from "../errors.ts"
 import type { Event } from "../supervisor.ts";
 import { alone, exchange, type Exchange, type Feed, gone, makeFeed, mixed, navigated, opened, recorded, recordedOn, recordingOn, requested, shared, site, slashed, stored, type StoredCookie, tab, type Taken, windowOpened, withCookies, written } from "../test/feed.ts";
 import { makeCookies } from "./cookies.ts";
+import { searchedAtMost } from "./posted.ts";
 import { makeMarks, type Observation, type ObservedBody, record, type Recorder } from "./recorder.ts";
 import { framesIn, unreported } from "./reported.ts";
 import { makeRoom } from "./room.ts";
@@ -1051,6 +1052,36 @@ describe("the end of a session in a recording", () => {
     expect([told(taken), taken.observed?.cookies]).toEqual([[[2, "reply", "deleted", "li_at", false]], "compared"]);
   });
 
+  test("holds no value that a script cannot read, also when no request sent its cookie", async () => {
+    const plain = written("green", "-curtains");
+    const seen = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.stored.push(stored("refresh", mixed, { httpOnly: true, path: "/renew" }), stored("look", plain));
+        feed.answer("a", JSON.stringify({ notes: [`Hello ${mixed}.`, `Hello ${plain}.`] }));
+        return yield* recordedOn(feed, {}, () => feed.publish(exchange({ id: "a", answered: { "content-type": "application/json" } })));
+      }),
+    );
+    const body = textOf(seen.requests[0]?.received) ?? "";
+    expect([body.includes(mixed), body.includes(plain)]).toEqual([false, true]);
+  });
+
+  test("holds no value that a person typed into a password or code field, nor its first letters, and a short one only as a whole value", async () => {
+    const [password, code] = [written("Winter", "garten42"), written("60", "41")];
+    const typing = (value: string) => Array.from(value, (_, at): Event => ({ method: "Runtime.bindingCalled", params: { name: "entered", payload: `1 ${value.slice(0, at + 1)}`, executionContextId: 7 }, sessionId: tab.session }));
+    const words = ["Wint", password.slice(0, 9), password, code, "harbor", "19"];
+    const seen = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.answer("a", JSON.stringify({ notes: words.map((word) => `Hello ${word}.`), values: words, apart: [...code], other: [..."7294"] }));
+        return yield* recordedOn(feed, {}, () => Effect.andThen(feed.publish([...typing(password), ...typing(code), ...typing("19")]), feed.publish(exchange({ id: "a", answered: { "content-type": "application/json" } }))));
+      }),
+    );
+    const body = textOf(seen.requests[0]?.received) ?? "";
+    expect([words.filter((word) => body.includes(`Hello ${word}.`)), words.filter((word) => body.includes(`"${word}"`))]).toEqual([["Wint", password.slice(0, 9), code, "harbor", "19"], ["harbor", "19"]]);
+    expect([body.includes(JSON.stringify([...code])), body.includes(JSON.stringify([..."7294"]))]).toEqual([false, true]);
+  });
+
   test("is the reply that cleared all cookies of its site", async () => {
     const taken = await ending([session, stored("other", "1", { domain: ".elsewhere.example" })], [], [{ id: "a" }, { id: "b" }, { method: "Network.responseReceivedExtraInfo", params: { requestId: "b", headers: { "Clear-Site-Data": '"cache", "cookies"' } }, sessionId: tab.session }]);
     expect(told(taken)).toEqual([[2, "reply", "deleted", "li_at", true]]);
@@ -1593,25 +1624,13 @@ describe("a credential in a recording", () => {
   const message = (opcode: number, payloadData: string) => ({ method: "Network.webSocketFrameSent", params: { requestId: "socket", response: { opcode, payloadData } }, sessionId: tab.session });
   const replaced = (of: Parameters<typeof exchange>[0]) => exchange({ ...of, until: "failed" }).filter(({ method }) => method !== "Network.responseReceived");
   const next = { id: "form", loader: "form", frame: "child", type: "Document" } as const;
-  const downloads = (url: string, frameId = "child") => ({ method: "Page.downloadWillBegin", params: { frameId, guid: "g", url, suggestedFilename: "a.csv" }, sessionId: tab.session });
   const sentOn = (status: number) => ({ redirects: { status, headers: {} } });
   test.each([
-    ["a form with a file whose answer is empty", {}, exchange({ ...upload, status: 204, until: "failed" }), 0],
-    ["a form with a file whose answer is a download", {}, [...exchange({ ...upload, until: "failed" }), downloads(`${site}/api`)], 0],
-    ["a form with a file whose download Chrome reports before the failure", {}, [...exchange({ ...upload, until: "answered" }), downloads(`${site}/api#part`), ...exchange({ ...upload, until: "failed" }).slice(-1)], 0],
-    ["a form with a file that an empty page replaces after its answer, before a link downloads the same address", {}, [...exchange({ ...upload, until: "failed" }), navigated("blank", "child"), downloads(`${site}/api`)], 1],
-    ["a form with a file that another page replaces after its answer, while a link downloads the same address", {}, [...exchange({ ...upload, until: "failed" }), ...exchange({ ...next, id: "other", loader: "other", url: `${site}/other`, until: "answered" }), downloads(`${site}/api`)], 1],
-    ["a form with a file that is replaced after its answer", {}, exchange({ ...upload, until: "failed" }), 1],
-    ["a form with a file that is replaced after its answer, beside a download of another address", {}, [...exchange({ ...upload, until: "failed" }), downloads(`${site}/other`)], 1],
-    ["a form with a file that is replaced after its answer, beside a download in another frame", {}, [...exchange({ ...upload, until: "failed" }), downloads(`${site}/api`, tab.frame)], 1],
-    ["a form with a file that is replaced after its answer, and the same form again with a download", {}, [...exchange({ ...upload, id: "before", loader: "before", until: "failed" }), ...exchange({ ...upload, until: "failed" }), downloads(`${site}/api`)], 1],
+    ["a form with a file whose answer is empty", {}, exchange({ ...upload, status: 204, until: "failed" }), 1],
+    ["a form with a file whose answer is a download", {}, [...exchange({ ...upload, until: "failed" }), { method: "Page.downloadWillBegin", params: { frameId: "child", guid: "g", url: `${site}/api`, suggestedFilename: "a.csv" }, sessionId: tab.session }], 1],
     ["a form with a file that another navigation replaces before its answer", {}, replaced(upload), 1],
-    ["a form with a file that a 303 sends on", {}, [...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(303) })], 0],
-    ["a form with a file that a 302 sends on", {}, [...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(302) })], 0],
-    ["a form with a file that a 303 sends on to a request that is replaced", {}, [...exchange({ ...upload, until: "sent" }), ...replaced({ ...next, ...sentOn(303) })], 1],
-    ["a form with a file that a 307 sends on to a request that is replaced", {}, [...exchange({ ...upload, until: "sent" }), ...replaced({ ...upload, ...sentOn(307) })], 2],
+    ["a form with a file that a 303 sends on", {}, [...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(303) })], 1],
     ["a form with a file that a 307 sends on and that has no answer yet", {}, [...exchange({ ...upload, until: "sent" }), ...exchange({ ...upload, ...sentOn(307), until: "sent" })], 2],
-    ["a form with a file beside another one that a 303 sends on", {}, [...exchange({ ...upload, id: "other", loader: "other", until: "sent" }), ...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(303) })], 1],
     ["a large form without a file that a 303 sends on", {}, [...exchange({ id: "form", ...framed, until: "sent" }), ...exchange({ ...next, ...sentOn(303) })], 1],
     ["a large form without a file whose answer is no document", {}, exchange({ id: "form", ...framed, until: "failed" }), 1],
     ["a request of a script with a file that a 303 sends on", {}, [...exchange({ ...upload, loader: tab.loader, until: "sent" }), ...exchange({ ...next, loader: tab.loader, ...sentOn(303) })], 1],
@@ -1653,20 +1672,39 @@ describe("a credential in a recording", () => {
     expect(taken).toMatchObject({ _tag: "Success", value: { receipt: { unheard: 2 } } });
   });
 
+  test("that a form with a file uses is no text in the recording when Chrome hands over nothing and a 303 sends the form on", async () => {
+    const { requests, receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.answer("issue", JSON.stringify({ t: mixed }));
+        feed.replies.set("Network.getRequestPostData s", neverThere);
+        return yield* recordedOn(feed, {}, () => feed.publish([...exchange({ id: "issue" }), ...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(303) })]));
+      }),
+    );
+    expect([receipt.closed, JSON.stringify(requests).includes(mixed)]).toEqual(["lost", false]);
+  });
+
   const line = "name,city,number\n";
+  const room = searchedAtMost - said.length - 1;
+  const lines = (length: number) => line.repeat(Math.ceil(length / line.length)).slice(-length);
+  const picture = Buffer.concat(Array.from({ length: 2000 }, () => Buffer.from([0xff, 0, 1, 2, ...Buffer.from("plain"), 3])));
   test.each([
-    ["at its start", `${said}\n${line.repeat(600_000)}`],
-    ["at its end", `${line.repeat(600_000)}${said}`],
-  ])("a large body leaves the content of a recording as it is, and what it uses %s is masked", async (_, large) => {
+    ["at the start of 64 KiB", Buffer.from(`${said}\n${lines(room)}`), true],
+    ["in the middle of 64 KiB", Buffer.from(`${lines(room / 2)}${said}\n${lines(room / 2)}`), true],
+    ["at the end of 64 KiB", Buffer.from(`${lines(room)}\n${said}`), true],
+    ["behind a picture", Buffer.concat([...Array.from({ length: 40 }, () => picture), Buffer.from(`\n${said}`)]), true],
+    ["in the middle of more text", Buffer.from(`${lines(room)}${said}\n${lines(room)}`), false],
+  ])("is masked everywhere when a held-back body uses it %s, and the recording keeps only names when the text is too long to search", async (_, body, isWhole) => {
     const { requests, receipt } = await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
         feed.answer("issue", JSON.stringify({ t: mixed, other: "plain" }));
-        feed.replies.set("Network.getRequestPostData s", Effect.succeed({ postData: Buffer.from(large).toString("base64"), base64Encoded: true }));
+        feed.replies.set("Network.getRequestPostData s", Effect.succeed({ postData: body.toString("base64"), base64Encoded: true }));
         return yield* recordedOn(feed, {}, () => feed.publish([...exchange({ id: "issue" }), ...exchange({ id: "use", method: "POST", sent: "omitted" })]));
       }),
     );
-    expect([receipt.unheard, textOf(requests[0]?.received)?.replace(":s:1", "")]).toEqual([0, `{"t":"[redacted:known]","other":"plain"}`]);
+    const received = textOf(requests[0]?.received)?.replace(":s:1", "");
+    expect([receipt.unheard, receipt.closed, received === `{"t":"[redacted:known]","other":"plain"}`, JSON.stringify(requests).includes(mixed)]).toEqual([isWhole ? 0 : 1, isWhole ? "ended" : "lost", isWhole, false]);
   });
 
   const orders = [
@@ -2217,6 +2255,43 @@ test("two bodies of one length with one redacted form leave the same capture, wi
 });
 
 describe("text that the person types", () => {
+  const digits = [..."482913"];
+  const form = { "content-type": "application/x-www-form-urlencoded" };
+  const json = { "content-type": "application/json" };
+
+  const sends = async (sent: string, headers: Readonly<Record<string, string>>, typed: ReadonlyArray<string>, url = `${site}/check`) => {
+    const { requests } = await recorded({ typed, types: false }, [{ id: "r", method: "POST", url, headers, sent, body: "{}" }]);
+    return [String(requests[0]?.address), textOf(requests[0]?.sent)] as const;
+  };
+
+  test.each([
+    ["a list", JSON.stringify({ otp: digits, kind: "sms" }), json],
+    ["a list of numbers", JSON.stringify({ otp: digits.map(Number) }), json],
+    ["fields of an object", JSON.stringify(Object.fromEntries(digits.map((digit, at) => [`d${at}`, digit]))), json],
+    ["a list of objects", JSON.stringify(digits.map((digit, at) => ({ place: `p${at}`, digit }))), json],
+    ["a list in a text of a body", JSON.stringify({ body: JSON.stringify({ otp: digits }) }), json],
+    ["a form", digits.map((digit, at) => `d${at}=${digit}`).join("&"), form],
+    ["a form with brackets", digits.map((digit, at) => `otp%5B${at}%5D=${digit}`).join("&"), form],
+    ["a list in a form", `digits=${encodeURIComponent(JSON.stringify(digits))}`, form],
+  ])("with one character per field is masked where %s carries it", async (_, sent, headers) => {
+    const shown = [await sends(sent, headers, digits), await sends(sent, headers, digits.slice(0, 5)), await sends(sent, headers, ["2", "other", ...digits])].map(([, text]) => text);
+    expect(shown.map((text) => (text?.match(/\[typed(?::\d)?\]/gu) ?? []).length)).toEqual([6, 5, 6]);
+    expect((await sends(sent, headers, digits.slice(0, 3)))[1]).not.toContain("[typed");
+    expect((await sends(sent, headers, digits.toReversed()))[1]).not.toContain("[typed");
+    expect((await sends(sent, headers, [...digits.slice(0, 3), "other", ...digits.slice(3)]))[1]).not.toContain("[typed");
+  });
+
+  test("with one character per field is masked where a body carries a part of the row", async () => {
+    expect((await sends(JSON.stringify({ begun: digits.slice(0, 5), rest: digits.slice(1) }), json, digits))[1]?.match(/\[typed(?::\d)?\]/gu)).toHaveLength(10);
+  });
+
+  test("with one character per field is masked in an address, and other fields of one character stay", async () => {
+    const [address, text] = await sends(JSON.stringify({ rating: ["4", "8", "1", "3"], page: 2 }), json, digits, `${site}/check?${digits.map((digit, at) => `d${at}=${digit}`).join("&")}&page=2`);
+    expect(address.match(/\[typed:\d\]/gu)).toHaveLength(6);
+    expect(address).toEndWith("&page=2");
+    expect(text).toBe(JSON.stringify({ rating: ["4", "8", "1", "3"], page: 2 }));
+  });
+
   const typed = "hello wor";
   const beginnings = Array.from({ length: typed.length }, (_, index) => typed.slice(0, index + 1));
 
@@ -2284,7 +2359,7 @@ describe("text that the person types", () => {
     const next = (...parts: ReadonlyArray<string>) => parts.map((part) => `<script>${opening}${JSON.stringify(part)}${closing}</script>`).join("<b>x</b>");
     const whole = `1:{"id":"${mixed}","password":"hunter2","asked":"${typed}"}`;
     const [first, second, third] = [whole.indexOf(mixed) + 7, whole.indexOf("hunter2") - 1, whole.indexOf(typed) + 4];
-    expect(await received(next(whole.slice(0, first), whole.slice(first, second), whole.slice(second, third), whole.slice(third)), { typed: [typed] }, page)).toBe(next(`1:{"id":"[value:s:1]","password":"[redacted:name]","asked":"[typed:1]"}`, "", "", ""));
+    expect(await received(next(whole.slice(0, first), whole.slice(first, second), whole.slice(second, third), whole.slice(third)), { typed: [typed] }, page)).toBe(next(`1:{"id":"[value:s:2]","password":"[redacted:known:s:1]","asked":"[typed:1]"}`, "", "", ""));
   });
 
   test.each(written)("is not in %s", async (_, type, body, kept) => {
@@ -2382,10 +2457,10 @@ describe("text that the person types", () => {
   });
 
   test("goes also when the site joins what the person types in turns", async () => {
-    const code = await received(`{"code":"482913","part":"8291","other":"482914","last":"13"}`, { typed: [..."482913"] });
+    const code = await received(`{"spelled":"482913","part":"8291","other":"482914","last":"13"}`, { typed: [..."482913"] });
     const line = await recorded({ typed: ["one", "meet me ", "at the pier"] }, [{ id: "r", url: `${site}/find?q=meet+me+at+the+pier&page=2`, body: `{"said":"meet me at the pier","begun":"meet me at"}` }]);
     const name = await received(`{"name":"Ann Lee","other":"Ann Lind"}`, { typed: ["Ann", "Lee"] });
-    expect([code, String(line.requests[0]?.address), textOf(line.requests[0]?.received), name]).toEqual([`{"code":"[typed:1]","part":"[typed:2]","other":"482914","last":"[typed:5]"}`, `${site}/find?q=[typed:2]&page=2`, `{"said":"[typed:2]","begun":"[typed:2]"}`, `{"name":"[typed:1]","other":"Ann Lind"}`]);
+    expect([code, String(line.requests[0]?.address), textOf(line.requests[0]?.received), name]).toEqual([`{"spelled":"[typed:1]","part":"[typed:2]","other":"482914","last":"[typed:5]"}`, `${site}/find?q=[typed:2]&page=2`, `{"said":"[typed:2]","begun":"[typed:2]"}`, `{"name":"[typed:1]","other":"Ann Lind"}`]);
   });
 
   test("goes when the site puts a space between the turns", async () => {
@@ -2393,9 +2468,9 @@ describe("text that the person types", () => {
   });
 
   test("keeps the short end of several turns out of the recording of the last one alone", async () => {
-    const body = `{"code":"482913","last":"13"}`;
-    expect(await received(body, { typed: [..."482913"] })).toBe(`{"code":"[typed:1]","last":"[typed:5]"}`);
-    expect(await received(body, { typed: [..."482913"], types: false })).toBe(`{"code":"[typed:1]","last":"13"}`);
+    const body = `{"spelled":"482913","last":"13"}`;
+    expect(await received(body, { typed: [..."482913"] })).toBe(`{"spelled":"[typed:1]","last":"[typed:5]"}`);
+    expect(await received(body, { typed: [..."482913"], types: false })).toBe(`{"spelled":"[typed:1]","last":"13"}`);
   });
 
   test("goes as a beginning when the next part of a path begins like it too", async () => {
