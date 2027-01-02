@@ -96,6 +96,8 @@ describe("a press that changes something", () => {
     ["already_applied", "already_applied"],
     ["absent", "UpstreamChanged"],
     ["changed", "UpstreamChanged"],
+    ["several", "UpstreamChanged several"],
+    ["draft", "UpstreamChanged draft"],
     ["differs", "RecipientMismatch"],
     ["language", "LanguageUnsupported"],
     ["late", "NetworkUnavailable"],
@@ -147,7 +149,10 @@ describe("a press that changes something", () => {
   });
 });
 
-const stateOf = (outcome: Outcome) => ("value" in outcome && typeof outcome.value === "object" && outcome.value !== null && "state" in outcome.value ? String(outcome.value.state) : tagOf(outcome));
+const stateOf = (outcome: Outcome) => {
+  if ("value" in outcome && typeof outcome.value === "object" && outcome.value !== null && "state" in outcome.value) return String(outcome.value.state);
+  return "page" in outcome && outcome.page !== undefined ? `${tagOf(outcome)} ${outcome.page}` : tagOf(outcome);
+};
 
 type Step = { readonly who?: "second"; readonly after?: After; readonly before?: Before; readonly wait?: number; readonly input?: Input; readonly intent?: true };
 

@@ -42,7 +42,7 @@ export class SessionChanged extends Schema.TaggedError<SessionChanged>()("Sessio
 export class SessionUnavailable extends Schema.TaggedError<SessionUnavailable>()("SessionUnavailable", { account: Schema.String, reason: Schema.optionalKey(SessionUnavailableReason) }) {}
 export const isSilent = (failure: { readonly _tag: string }) => failure instanceof SessionUnavailable && failure.reason === "chromeSilent";
 export class ReplyLost extends Schema.TaggedError<ReplyLost>()("ReplyLost", { operation: Schema.String }) {}
-export class UpstreamChanged extends Schema.TaggedError<UpstreamChanged>()("UpstreamChanged", { operation: Schema.String, derived: Schema.optionalKey(Schema.String) }) {}
+export class UpstreamChanged extends Schema.TaggedError<UpstreamChanged>()("UpstreamChanged", { operation: Schema.String, derived: Schema.optionalKey(Schema.String), page: Schema.optionalKey(Schema.Literals(["several", "draft"])) }) {}
 export class OriginDenied extends Schema.TaggedError<OriginDenied>()("OriginDenied", { operation: Schema.String }) {}
 export class RequestTooLarge extends Schema.TaggedError<RequestTooLarge>()("RequestTooLarge", { operation: Schema.String }) {}
 export class Redirected extends Schema.TaggedError<Redirected>()("Redirected", { operation: Schema.String }) {}

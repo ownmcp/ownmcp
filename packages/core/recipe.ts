@@ -338,6 +338,9 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         return Effect.fail(declaration.row === undefined ? unchanged({ id }) : new Rejected({ operation: id, error: "NotFound" }));
       case "changed":
         return Effect.fail(unchanged({ id }));
+      case "several":
+      case "draft":
+        return Effect.fail(new UpstreamChanged({ operation: id, page: seen.kind }));
       case "late":
       case "unread":
         return Effect.fail(new ReplyLost({ operation: id }));
