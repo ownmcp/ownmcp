@@ -1,0 +1,47 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { startSite } from "./harness.ts";
+
+let fixture: Awaited<ReturnType<typeof startSite>> | undefined;
+
+afterEach(async () => {
+  await fixture?.close();
+  fixture = undefined;
+});
+
+describe.each([["open", {}], ["strict", { strict: true }]] as const)("the rate limit of the %s site", (_, options) => {
+  const started = async () => {
+    fixture = await startSite(options);
+    const { site, run } = fixture;
+    const ask = async (path: string) => {
+      const response = await fetch(`${site.origin}${path}`);
+      return { status: response.status, after: response.headers.get("retry-after"), text: await response.text() };
+    };
+    return { ask, limit: (...limit: Parameters<typeof site.limit>) => run(site.limit(...limit)) };
+  };
+
+  test.each([["retry-after", "60"], ["bare", null]] as const)("answers the page and its button with 429 for the set time, in the form %s", async (form, after) => {
+    const { ask, limit } = await started();
+    await limit("1 minute", form);
+    const [page, more] = [await ask("/unsteady/posts"), await ask("/unsteady/posts/more?from=3")];
+
+    expect(page).toMatchObject({ status: 429, after });
+    expect([more.status, more.after === null]).toEqual([429, after === null]);
+    expect(page.text).not.toContain("Post 1");
+    expect(JSON.parse(more.text)).toEqual({ error: "rate-limited" });
+    expect((await ask("/home")).status).toBe(200);
+  });
+
+  test("starts the set time with the first refusal and answers normally after it", async () => {
+    const { ask, limit } = await started();
+    await limit("300 millis", "retry-after");
+    await Bun.sleep(350);
+    const refused = await ask("/unsteady/posts/more?from=3");
+    await Bun.sleep(350);
+    const [more, page] = [await ask("/unsteady/posts/more?from=3"), await ask("/unsteady/posts")];
+
+    expect(refused).toMatchObject({ status: 429, after: "1" });
+    expect({ ...more, text: JSON.parse(more.text) }).toEqual({ status: 200, after: null, text: { posts: ["Post 4", "Post 5", "Post 6"] } });
+    expect(page).toMatchObject({ status: 200, after: null });
+    expect(page.text).toContain("Post 1");
+  });
+});

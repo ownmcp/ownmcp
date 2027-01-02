@@ -106,4 +106,24 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("an unstead
     );
     expect(seen).toEqual({ asked: "Step 2,Sign in", after: "Step 2,Next step", session: 200 });
   });
+
+  test("adds posts to a list once its rate limit has passed, and nothing before", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page } = yield* at("/unsteady/posts");
+        const posts = page.evaluate(`document.querySelectorAll("#posts li").length`);
+        const more = page.evaluate(`document.querySelector("#more").click()`);
+        yield* site.limit("1 second", "retry-after");
+        yield* page.evaluate(`window.answers = []; const ask = fetch; window.fetch = async (...asked) => { const answer = await ask(...asked); answers.push(answer.status); return answer; }; 1`);
+        yield* more;
+        yield* page.until("answers.length === 1");
+        const before = yield* posts;
+        yield* Effect.sleep(Duration.millis(1050));
+        yield* more;
+        yield* page.until(`document.querySelectorAll("#posts li").length > 3`);
+        return { answers: yield* page.evaluate("answers.join()"), before, after: yield* posts };
+      }),
+    );
+    expect(seen).toEqual({ answers: "429,200", before: 3, after: 6 });
+  });
 });
