@@ -22,7 +22,7 @@ const PlainText = Schema.String.check(Schema.isPattern(/^[\p{L}\p{N}][\p{L}\p{N}
 export const SourceEntry = Schema.Struct({
   id: RecipeDocument.fields.id,
   version: RecipeVersion,
-  source: Schema.Struct({ repository: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/u)), commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u)) }),
+  source: Schema.Struct({ repository: Schema.String.check(Schema.isPattern(/^ownmcp-integrations\/[A-Za-z0-9._-]+$/u)), commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u)) }),
   sameId: Schema.Array(Schema.Struct({ digest: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)), read: Told })),
   accountsWait: Schema.optionalKey(PlainText),
 });
@@ -125,6 +125,8 @@ const brokenRules = (before: Shown, after: Reviewed): ReadonlyArray<Refused> => 
 
 const againstReviewed = (before: Reviewed, after: Reviewed): ReadonlyArray<Refused> => {
   const { id, version } = after.entry;
+  const [from, to] = [before, after].map(({ source }) => source.source.repository);
+  if (from !== to) return [refusal("SourceMoved", id, `the reviewed ${before.entry.version} comes from ${from}, and ${version} from ${to}`)];
   const { accountsWait } = after.source;
   const order = compareVersions(version, before.entry.version);
   if (order < 0) return [refusal("VersionLower", id, `${version} is lower than the reviewed ${before.entry.version}`)];

@@ -81,6 +81,13 @@ describe("taking a recipe", () => {
     expect({ names: await namesIn(stopped), entries: await entriesIn(stopped) }).toEqual({ names: await namesIn(whole), entries: await entriesIn(whole) });
   });
 
+  test("writes nothing for an id that belongs to another repository", async () => {
+    const held = { ...entryOf("1.0.0"), source: { ...source, repository: "ownmcp-integrations/first" } };
+    const registry = await registryWith([held]);
+    await expect(take(hostOf(), registry, source, "1.1.0")).rejects.toThrow("comes from ownmcp-integrations/first");
+    expect({ names: await namesIn(registry), entries: await entriesIn(registry) }).toEqual({ names: ["registry.json"], entries: [held] });
+  });
+
   const refusals: ReadonlyArray<readonly [name: string, host: Host, text: string]> = [
     ["a commit beside main", { status: "diverged" }, "is not on main"],
     ["a commit ahead of main", { status: "ahead" }, "is not on main"],
@@ -120,9 +127,9 @@ describe("checking a registry against the commits that it names", () => {
   });
 });
 
-test("the command asks for a full commit and a version", async () => {
+test("the command asks for a repository of the project, a full commit and a version", async () => {
   const registry = await registryWith([]);
   const run = (...words: ReadonlyArray<string>) => Bun.spawn([process.execPath, "release/registry/take.ts", ...words], { cwd: root, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
-  expect(await Promise.all([run(), run(registry, source.repository, "abcdef0", "1.0.0"), run(registry, source.repository, source.commit, "one"), run("check")])).toEqual([2, 2, 2, 2]);
+  expect(await Promise.all([run(), run(registry, source.repository, "abcdef0", "1.0.0"), run(registry, source.repository, source.commit, "one"), run(registry, "another-owner/fixture", source.commit, "1.0.0"), run("check")])).toEqual([2, 2, 2, 2, 2]);
   expect(await entriesIn(registry)).toEqual([]);
 });
