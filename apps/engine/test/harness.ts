@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { Effect } from "effect";
+import { identitiesOf, windowsListing } from "../../../packages/browser/processes.ts";
 import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
 import { build, buildLaunchers, engineEntry, executable } from "../build.ts";
 import { type System, system } from "../src/system.ts";
@@ -172,17 +174,37 @@ const alive = (pid: number) => {
   }
 };
 
-export const stopPid = async (pid: number) => {
-  if (!alive(pid)) return;
-  process.kill(pid, "SIGTERM");
-  await until(async () => !alive(pid), 5_000, `The exit of process ${pid}`).catch(async () => {
-    process.kill(pid, "SIGKILL");
-    await until(async () => !alive(pid), 5_000, `The exit of process ${pid} after SIGKILL`);
+export const startOf = async (pid: number) => (system === "win32" ? windowsListing().find((entry) => entry.pid === pid)?.created : (await Effect.runPromise(identitiesOf(system, [pid]))).get(pid));
+
+const starts = new Map<number, ReturnType<typeof startOf>>();
+
+export const stopPid = async (pid: number, started = starts.get(pid), limit = 5_000) => {
+  const runs = async () => alive(pid) && (started === undefined || (await startOf(pid)) === (await started));
+  const signal = async (name: "SIGTERM" | "SIGKILL") => {
+    if (!(await runs())) return;
+    try {
+      process.kill(pid, name);
+    } catch {
+      return;
+    }
+  };
+  const ended = (after: string) => until(async () => !(await runs()), limit, `The exit of process ${pid}${after}`);
+  await signal("SIGTERM");
+  await ended("").catch(async () => {
+    await signal("SIGKILL");
+    await ended(" after SIGKILL");
   });
 };
 
 export const tracked = (pid: number) => {
   startedPids.push(pid);
+  starts.set(
+    pid,
+    startOf(pid).catch(() => {
+      starts.delete(pid);
+      return undefined;
+    }),
+  );
   onFinish(() => stopPid(pid));
   return pid;
 };

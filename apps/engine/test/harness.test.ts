@@ -1,9 +1,9 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
-import { isolatedEnvironment, run, scratch, startDaemon, stopPid } from "./harness.ts";
+import { isolatedEnvironment, run, scratch, startDaemon, startOf, stopPid, within } from "./harness.ts";
 
 test("removes a directory right after the harness stops a process whose executable lies there, 3 times", async () => {
   const outcomes: string[] = [];
@@ -30,6 +30,53 @@ test("removes a directory right after the harness stops a process whose executab
     }
   }
   expect(outcomes).toEqual(["removed", "removed", "removed"]);
+});
+
+test("stops the process it noted, and leaves a later one with the same number alone", async () => {
+  const start = () => Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "ignore", "ignore"] });
+  const earlier = start();
+  const noted = startOf(earlier.pid);
+  await noted;
+  await Bun.sleep(1_100);
+  const later = start();
+  try {
+    await stopPid(later.pid, noted);
+    await stopPid(earlier.pid, noted);
+    await within(earlier.exited, 5_000, "The end of the noted process");
+    expect(later.exitCode ?? later.signalCode).toBeNull();
+  } finally {
+    earlier.kill();
+    later.kill();
+    await Promise.all([earlier.exited, later.exited]);
+  }
+});
+
+test.each([
+  ["that ends right before SIGTERM", { SIGTERM: "ends and refuses" }, ["SIGTERM"], undefined],
+  ["that ends right before SIGKILL", { SIGTERM: "goes on", SIGKILL: "ends and refuses" }, ["SIGTERM", "SIGKILL"], undefined],
+  ["that outlives both signals", { SIGTERM: "goes on", SIGKILL: "refuses" }, ["SIGTERM", "SIGKILL"], "after SIGKILL did not happen within 1000 ms."],
+])("tells the truth about a process %s", async (_, answers: Readonly<Record<string, string>>, signals, failure) => {
+  const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "ignore", "ignore"] });
+  const sent: unknown[] = [];
+  const { kill } = process;
+  const stubbed = spyOn(process, "kill").mockImplementation((pid, name = "SIGTERM") => {
+    if (pid !== child.pid || name === 0) return kill.call(process, pid, name);
+    sent.push(name);
+    const answer = answers[name] ?? "";
+    if (answer.startsWith("ends")) kill.call(process, pid, "SIGKILL");
+    if (answer.endsWith("refuses")) throw Object.assign(new Error("kill() failed: EPERM"), { code: "EPERM" });
+    return true;
+  });
+  try {
+    const outcome = await stopPid(child.pid, startOf(child.pid), 1_000).then(() => undefined, (error: Error) => error.message);
+    if (failure === undefined) expect(outcome).toBeUndefined();
+    else expect(outcome).toEndWith(failure);
+    expect(sent).toEqual(signals);
+  } finally {
+    stubbed.mockRestore();
+    child.kill("SIGKILL");
+    await child.exited;
+  }
 });
 
 test("a passed and a failed test leave no scratch directory to the next test, and one for the whole file is gone after its last test", async () => {
