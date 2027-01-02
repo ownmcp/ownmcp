@@ -9,7 +9,7 @@ type Edits = Parameters<typeof siteRecipeWith>[0];
 
 const versionOf = Schema.decodeUnknownSync(RecipeVersion);
 
-const entryOf = (version: string, edits: Edits = {}, sameId: ReadonlyArray<string> = []): RegistryEntry => ({ id: integration, version: versionOf(version), sameId, name: "Fixture site", logo: "<svg/>", recipe: siteTextWith(edits) });
+const entryOf = (version: string, edits: Edits = {}, sameId: ReadonlyArray<string> = []): RegistryEntry => ({ id: integration, version: versionOf(version), publisher: { id: "fixture", name: "Fixture" }, sameId, name: "Fixture site", logo: "<svg/>", recipe: siteTextWith(edits) });
 
 const offered = (version: string, edits: Edits = {}, sameId: ReadonlyArray<string> = []): Offered => ({ entry: entryOf(version, edits, sameId), recipe: siteRecipeWith(edits) });
 

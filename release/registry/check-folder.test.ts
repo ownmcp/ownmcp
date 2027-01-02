@@ -40,6 +40,7 @@ const folderWith = async (files: Files = {}) => {
 };
 
 const hostOf = (folder: string) => async (address: string) => {
+  if (address === `repos/${repository}`) return { id: 7, full_name: repository };
   if (address.includes("/compare/")) return { status: "identical" };
   if (address.includes("/check-runs")) return { total_count: 1, check_runs: [{ name: "check", conclusion: "success" }] };
   const names = ["LICENSE", "recipe/recipe.json", "recipe/cases.json", "recipe/icon.svg", "recipe/README.md"];
@@ -103,8 +104,8 @@ describe("a folder that an author wants to hand in", () => {
     expect(await told(await folderWith(files), registry)).toEqual([...expected]);
   });
 
-  test("is refused when its id belongs to another repository", async () => {
+  test("says from which repository the registry has its id", async () => {
     const registry = await registryWith("1.0.0", await folderWith());
-    expect(await told(await folderWith(), registry, "ownmcp-integrations/another")).toEqual([`${id} comes from ${repository}, and ownmcp-integrations/another holds a recipe with the same id.`]);
+    expect(await told(await folderWith(), registry, "ownmcp-integrations/another")).toEqual(["version 1.0.1", `${id} comes from ${repository} in the registry. If that is another repository, the registry takes this version with the reason of the move alone.`]);
   });
 });

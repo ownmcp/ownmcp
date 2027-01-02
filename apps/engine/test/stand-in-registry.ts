@@ -3,16 +3,17 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { AccountNeeds, AssistantArrival, RegistryState } from "@ownmcp.dev/actions/control";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
+import type { Publisher } from "@ownmcp.dev/format/registry";
 import { Effect } from "effect";
 import type { ShellControl } from "../src/supervised.ts";
 import { siteTextWith } from "./edited-recipe.ts";
 import { fixtureLogo, integration } from "./platform-engine.ts";
 
-export type PublishedEntry = { readonly id: string; readonly version: string; readonly sameId: ReadonlyArray<string>; readonly name: string; readonly logo: string; readonly recipe: string };
+export type PublishedEntry = { readonly id: string; readonly version: string; readonly publisher: Publisher; readonly sameId: ReadonlyArray<string>; readonly name: string; readonly logo: string; readonly recipe: string };
 
 export type PublishedWithdrawal = { readonly id: string; readonly from: string; readonly through: string; readonly reason: string };
 
-export const entryOf = (version: string, edits: Parameters<typeof siteTextWith>[0] = {}, sameId: ReadonlyArray<string> = []): PublishedEntry => ({ id: integration, version, sameId, name: "Fixture site", logo: fixtureLogo, recipe: siteTextWith({ id: integration, ...edits }) });
+export const entryOf = (version: string, edits: Parameters<typeof siteTextWith>[0] = {}, sameId: ReadonlyArray<string> = []): PublishedEntry => ({ id: integration, version, publisher: { id: "fixture", name: "Fixture" }, sameId, name: "Fixture site", logo: fixtureLogo, recipe: siteTextWith({ id: integration, ...edits }) });
 
 export const withdrawal = (from: string, through = from, id = integration): PublishedWithdrawal => ({ id, from, through, reason: "The test withdraws it." });
 
