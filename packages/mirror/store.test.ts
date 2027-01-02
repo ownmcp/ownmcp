@@ -127,6 +127,49 @@ describe("existing-only acquisition", () => {
     });
   });
 
+  const heldAlone = (file: string) => {
+    const other = carrier.openExisting(file, keyOf(1));
+    const ran = (statement: string) => {
+      const prepared = carrier.prepare(other, statement);
+      carrier.all(prepared, []);
+      carrier.finalize(prepared);
+    };
+    ran("PRAGMA journal_mode = DELETE");
+    ran("BEGIN EXCLUSIVE");
+    return () => {
+      ran("COMMIT");
+      carrier.close(other);
+    };
+  };
+
+  test("a store that another connection has for itself opens with its rows once that one lets go, and the thread runs on until then", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "mirror.db");
+      await withStore(optionsOf(file, { generation: "fresh" }), write("kept"));
+      const letGo = heldAlone(file);
+      const steps: Array<string> = [];
+      setTimeout(() => {
+        steps.push("let go");
+        letGo();
+      }, 200);
+      const rows = await withStore(optionsOf(file), Effect.tap(bodies, () => Effect.sync(() => steps.push("open"))));
+      expect({ rows, steps }).toEqual({ rows: ["kept"], steps: ["let go", "open"] });
+    });
+  });
+
+  test("a store that another connection keeps for itself fails as locked at the end of the wait, and opens after it", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "mirror.db");
+      await withStore(optionsOf(file, { generation: "fresh" }), write("kept"));
+      const letGo = heldAlone(file);
+      const baseline = carrier.stats();
+      expect(await refusalOf(optionsOf(file, { within: { opensWithin: 60 } }))).toMatchObject({ _tag: "SqlError", reason: { _tag: "LockTimeoutError", operation: "open" } });
+      expect(carrier.stats()).toEqual(baseline);
+      letGo();
+      expect(await withStore(optionsOf(file), bodies)).toEqual(["kept"]);
+    });
+  });
+
   test("a fresh open in a missing directory fails with its native codes, not as an existing store", async () => {
     await scratch(async (directory) => {
       const refusal = await refusalOf(optionsOf(path.join(directory, "absent", "store.db"), { generation: "fresh" }));

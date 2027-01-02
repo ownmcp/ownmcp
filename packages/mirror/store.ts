@@ -1,7 +1,7 @@
 import { closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Carrier as Native, Connection as Handle, Statement as Prepared, Value } from "@ownmcp.dev/sqlcipher";
-import { Clock, Effect, Layer, Predicate, Schema, type Scope, Semaphore, Stream } from "effect";
+import { Clock, Duration, Effect, Layer, Predicate, Schedule, Schema, type Scope, Semaphore, Stream } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { Migrator, SqlClient, type SqlConnection, SqlError, Statement } from "effect/sql";
 import { Carrier } from "./carrier.ts";
@@ -185,7 +185,7 @@ const validKey = (key: Uint8Array | undefined) => {
   return Effect.succeed(key);
 };
 
-const acquired = (carrier: Native, options: StoreOptions, key: Uint8Array) =>
+const connectedOnce = (carrier: Native, options: StoreOptions, key: Uint8Array) =>
   Effect.acquireRelease(
     Effect.retry(Effect.try({
       try: () => connectionOf(carrier, options.generation === "fresh" ? carrier.create(options.path, key) : carrier.openExisting(options.path, key), () => {
@@ -205,6 +205,17 @@ const acquired = (carrier: Native, options: StoreOptions, key: Uint8Array) =>
     }), { times: 1, while: (error) => error instanceof StoreRefused && (error.reason === "KeyRejected" || error.reason === "Damaged") }),
     ({ close }) => Effect.sync(close),
   );
+
+const betweenOpenings = 20;
+
+const isHeldByAnother = (error: unknown) => error instanceof SqlError.SqlError && error.reason._tag === "LockTimeoutError";
+
+const acquired = (carrier: Native, options: StoreOptions, key: Uint8Array) =>
+  Effect.retry(connectedOnce(carrier, options, key), {
+    while: isHeldByAnother,
+    schedule: Schedule.spaced(Duration.millis(betweenOpenings)),
+    times: Math.ceil((options.within?.opensWithin ?? limits.opensWithin) / betweenOpenings),
+  });
 
 const initialized = ({ values, inTransaction }: Opened, identity: string) =>
   attempt("initialize", () => {
