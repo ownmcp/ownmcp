@@ -51,7 +51,7 @@ export interface Cookies {
   readonly stop: () => void;
 }
 
-const Requested = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, request: Schema.Struct({ url: Schema.String, isSameSite: Schema.optionalKey(Schema.Boolean) }), redirectResponse: Schema.optionalKey(Schema.Unknown), redirectHasExtraInfo: Schema.optionalKey(Schema.Boolean) }));
+const Requested = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, request: Schema.Struct({ url: Schema.String, isSameSite: Schema.optionalKey(Schema.Boolean) }), wallTime: Schema.optionalKey(Schema.Number), redirectResponse: Schema.optionalKey(Schema.Unknown), redirectHasExtraInfo: Schema.optionalKey(Schema.Boolean) }));
 const Navigated = Schema.decodeUnknownOption(Schema.Struct({ frame: Schema.Struct({ url: Schema.String, parentId: Schema.optionalKey(Schema.String) }) }));
 const Responded = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, hasExtraInfo: Schema.optionalKey(Schema.Boolean) }));
 const Reasons = Schema.Array(Schema.String);
@@ -64,11 +64,13 @@ const Sent = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String
 interface Step {
   readonly host: string | undefined;
   readonly folder: string | undefined;
+  readonly began: number | undefined;
   isTold: boolean;
 }
 
 interface Placed extends CookieSeen {
   readonly host: string | undefined;
+  readonly began: number | undefined;
 }
 
 interface Chain {
@@ -128,6 +130,8 @@ const isOneWebsite = (one: string, other: string) => websiteOf(bareDomain(one)) 
 
 const isAround = (at: number, { from, at: until }: Pick<StoreChange, "from" | "at">, within = sameMoment) => at >= from - within && at <= until + within;
 
+const isCause = ({ at, began }: Pick<Placed, "at" | "began">, change: Pick<StoreChange, "from" | "at">) => isAround(at, change) && (began === undefined || began <= change.at);
+
 const isSameEnd = (told: number | undefined, found: number | undefined) => (told === undefined || found === undefined ? told === found : Math.abs(told - found) <= sameEnd);
 
 const explains = (told: Placed, change: StoreChange) =>
@@ -137,7 +141,7 @@ const explains = (told: Placed, change: StoreChange) =>
   (told.change === "deleted" || (told.value === change.value && isSameEnd(told.expires, change.expires))) &&
   (told.domain === undefined || told.domain === "" ? told.host === undefined || told.host === change.domain : bareDomain(told.domain) === bareDomain(change.domain)) &&
   (told.path?.startsWith("/") !== true || told.path === change.path) &&
-  isAround(told.at, change);
+  isCause(told, change);
 
 const distance = (at: number, { from, at: until }: StoreChange) => Math.max(from - at, at - until, 0);
 
@@ -250,7 +254,7 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
     const folder = folderOf(sent.request.url);
     const isKept = folder === undefined || room.take(folder.length);
     if (!isKept) isWhole = false;
-    steps.push({ host: hostOf(sent.request.url), folder: isKept ? folder : undefined, isTold: true });
+    steps.push({ host: hostOf(sent.request.url), folder: isKept ? folder : undefined, began: sent.wallTime === undefined ? undefined : sent.wallTime * 1000, isTold: true });
   };
 
   const responded = (event: Event) => {
@@ -323,8 +327,8 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
       const told = placesIn(chain, messages);
       return messages.flatMap((found, index) => {
         const occurrence = told[index];
-        const { host, folder } = steps[occurrence ?? -1] ?? {};
-        return found.map((one): Placed => ({ asking: occurrence === undefined ? undefined : { session, request, occurrence }, host, ...one, ...(folder === undefined || one.path?.startsWith("/") === true ? {} : { path: folder }) }));
+        const { host, folder, began } = steps[occurrence ?? -1] ?? {};
+        return found.map((one): Placed => ({ asking: occurrence === undefined ? undefined : { session, request, occurrence }, host, began, ...one, ...(folder === undefined || one.path?.startsWith("/") === true ? {} : { path: folder }) }));
       });
     });
   };
@@ -334,22 +338,22 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
     const told = toldIn(chain);
     return cleared.flatMap((at, index) => {
       const occurrence = told[index];
-      const host = steps[occurrence ?? -1]?.host;
-      return at === undefined || occurrence === undefined || host === undefined ? [] : [{ at, host, asking: { session, request, occurrence } }];
+      const { host, began } = steps[occurrence ?? -1] ?? {};
+      return at === undefined || occurrence === undefined || host === undefined ? [] : [{ at, host, began, asking: { session, request, occurrence } }];
     });
   };
 
-  const isCompared = () => isHeard && isWhole && store.isCompared() && dropped === 0;
+  const isKept = () => isHeard && isWhole && store.isKept() && dropped === 0;
 
   const list = (): ReadonlyArray<CookieSeen> => {
     const told = [...chains.values()].flatMap(cookiesIn);
-    if (!isCompared()) return told;
+    if (!isKept()) return told;
     const cleared = [...chains.values()].flatMap(clearedIn);
     const changes = store.changes();
     const explained = new Set(told.flatMap((one) => explainedBy(one, changes)));
     const unexplained = changes.filter((change) => !explained.has(change) && [...hosts].some((host) => isSentTo(change.domain, host)));
     const found = withOneRenewal(unexplained).map(({ isOfLastWindow, isRenewal: _, place: __, ...change }): CookieSeen => {
-      const by = change.change === "deleted" ? cleared.find(({ at, host }) => isOneWebsite(change.domain, host) && isAround(at, change)) : undefined;
+      const by = change.change === "deleted" ? cleared.find((one) => isOneWebsite(change.domain, one.host) && isCause(one, change)) : undefined;
       if (by !== undefined) return { ...change, by: "reply", asking: by.asking };
       return { ...change, ...(isOfLastWindow && closings.some((at) => isAround(at, change, sameLook)) ? { by: "browser", reasons: ["LastWindowClosed"] } : {}), asking: undefined };
     });
@@ -368,7 +372,7 @@ export const makeCookies = (room: Room, page: string, learn: (name: string, valu
     misses: () => {
       isHeard = false;
     },
-    isCompared,
+    isCompared: () => isKept() && !store.hasGap(),
     list,
     sentWith: ({ session, request, occurrence }) => {
       const chain = chains.get(`${session}/${request}`);

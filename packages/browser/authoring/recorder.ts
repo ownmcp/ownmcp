@@ -95,6 +95,8 @@ const lookAtCookies = Duration.millis(250);
 
 const moreLooks = 2;
 
+const allTries = Duration.seconds(3);
+
 const lookAgain = Duration.millis(20);
 
 const escapedSize = 6;
@@ -110,7 +112,8 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     yield* Effect.addFinalizer(() => Effect.ignore(generation.call("Target.detachFromTarget", { sessionId: session })));
     const events = yield* generation.events;
     yield* generation.call("Page.enable", {}, session);
-    const { frame, childFrames = [] } = (yield* Effect.flatMap(generation.call("Page.getFrameTree", {}, session), Tree)).frameTree;
+    const { frameTree: before } = yield* Effect.flatMap(generation.call("Page.getFrameTree", {}, session), Tree);
+    const { frame, childFrames = [] } = before;
     yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
 
     const [bodies, entries, compared] = [makeRoom(bodyLimits.held), makeRoom(bodyLimits.entries), makeCompared()];
@@ -120,12 +123,12 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const hops = makeHops(scope, { bodies, entries }, compared);
     const cookies = makeCookies(entries, session, compared.cookie);
     const readsCookies = (event: Event) => Effect.map(Clock.currentTimeMillis, (now) => (scope.hears(event) ? cookies.see(event, now) : undefined));
-    cookies.visits(frame.url ?? "");
+    for (const [, origin = ""] of framesIn(before)) cookies.visits(origin);
     const listed = Effect.timeoutOrElse(generation.call("Storage.getCookies"), { duration: lastAnswer, orElse: () => Effect.fail(new NoAnswer({ method: "Storage.getCookies" })) });
     const looksAtCookies = (times: number) =>
       Effect.gen(function* () {
-        const answer = yield* Effect.option(Effect.retry(listed, { times }));
-        cookies.look(Option.getOrUndefined(answer), yield* Clock.currentTimeMillis);
+        const answer = yield* Effect.timeoutOption(Effect.option(Effect.retry(listed, { times })), allTries);
+        cookies.look(Option.getOrUndefined(Option.flatten(answer)), yield* Clock.currentTimeMillis);
       });
     const forgets = Effect.sync(() => {
       hops.stop();

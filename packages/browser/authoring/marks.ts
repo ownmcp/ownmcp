@@ -41,7 +41,7 @@ const floor = 8;
 
 const longest = 4096;
 
-const own = /^\[(?:(?:redacted|value):[a-z]+(?::[a-z]+)?(?::\d+)*|typed(?::\d+)?|protected)\]$/u;
+const own = /^\[(?:(?:redacted|value):[a-z]+(?::[a-z]+)?(?::\d+)*|(?:typed|path)(?::\d+)?|protected)\]$/u;
 
 const readOf = (written: string) => {
   const read = decodings(written) ?? [];
@@ -136,12 +136,23 @@ const isLongName = (run: string) => run.length >= nameFloor && (run.match(/\d/gu
 
 const isRandomName = (run: string, word: string) => word.length >= randomNameFloor && (run.split(/[_-]+/u).some((part) => isScattered(part.replace(/\d+/gu, ""))) || isTangled(run) || isTangled(word));
 
+const control = /^(?:[A-Z][a-z]{2,})+\d{1,3}$/u;
+
+const joinsBefore = new RegExp(String.raw`[A-Za-z]\w*(?:\$|${nested}24)$`, "u");
+
+const joinsAfter = new RegExp(String.raw`(?:\$|${nested}24)[A-Za-z]\w{2}`, "uy");
+
+const isControl = (run: string, text: string, start: number, end: number) => {
+  joinsAfter.lastIndex = end;
+  return control.test(run) && (joinsBefore.test(text.slice(Math.max(0, start - 32), start)) || joinsAfter.test(text));
+};
+
 const candidatesIn = (text: string) =>
   [...text.matchAll(words)].flatMap(({ 1: word, index }) => {
     if (word === undefined || word.length < floor) return [];
     return runsIn(word)
       .map(({ text: run, at }) => ({ run, start: index + at, end: index + at + run.length }))
-      .filter(({ run, start, end }) => isLongName(run) || isRandomName(run, word) || !isName(text, start, end));
+      .filter(({ run, start, end }) => isRandomName(run, word) || (!isControl(run, text, start, end) && (isLongName(run) || !isName(text, start, end))));
   });
 
 const base64 = /(?<![\w+/=.:%-])(?!\/)[A-Za-z\d+/]{8,}={0,2}(?![\w+/=-])/gu;

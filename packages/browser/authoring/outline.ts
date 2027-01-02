@@ -2,7 +2,7 @@ import { isList, type Node, NumberText, parsed, textOf } from "@ownmcp.dev/core/
 import type { CustodianUnavailable } from "@ownmcp.dev/core/redact";
 import { Effect } from "effect";
 import { kindOf } from "./body.ts";
-import { isUnmarked } from "./marks.ts";
+import { isUnmarked, makeMarks } from "./marks.ts";
 import { type Part, partsIn } from "./parts.ts";
 
 export interface Outlining {
@@ -12,7 +12,7 @@ export interface Outlining {
 
 type Fields = { readonly [key: string]: Node };
 
-const longestName = 64;
+export const longestShown = 64;
 
 const isFields = (node: Node | undefined): node is Fields => typeof node === "object" && node !== null && !(node instanceof NumberText) && !isList(node);
 
@@ -41,6 +41,7 @@ const namesIn = (node: Node, found = new Set<string>()): ReadonlySet<string> => 
 
 export const outlining = ({ nameOf, markOf }: Outlining) => {
   const names = new Map<string, string>();
+  const parts = makeMarks("path");
 
   const valued = (value: string) => (value === "" ? "" : markOf(value));
 
@@ -48,7 +49,7 @@ export const outlining = ({ nameOf, markOf }: Outlining) => {
     Effect.suspend(() => {
       const before = names.get(name);
       if (before !== undefined) return Effect.succeed(before);
-      return Effect.tap(name.length > longestName ? Effect.succeed(valued(name)) : nameOf(name), (read) => Effect.sync(() => void names.set(name, read)));
+      return Effect.tap(name.length > longestShown ? Effect.succeed(valued(name)) : nameOf(name), (read) => Effect.sync(() => void names.set(name, read)));
     });
 
   const shown = (node: Node): Node => {
@@ -90,7 +91,7 @@ export const outlining = ({ nameOf, markOf }: Outlining) => {
       return parts.length === 0 ? Effect.succeed(valued(text)) : ofParts(text, parts);
     });
 
-  const ofPath = (path: string) => path.split("/").map((part) => valued(decoded(part))).join("/");
+  const ofPath = (path: string) => path.split("/").map((part) => (part === "" ? "" : `[${parts.of(decoded(part))}]`)).join("/");
 
   const ofAddress = (address: string): Effect.Effect<string | undefined, CustodianUnavailable> =>
     Effect.gen(function* () {
