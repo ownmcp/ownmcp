@@ -119,10 +119,10 @@ describe("client grant against its revision", () => {
   const c1 = { kind: "connection", connection: "c1", integration: "site" } as const;
   const held = (resource: Resource, level: Level, exceptions: ReadonlyArray<string> = []): Entry => ({ ...resource, level, exceptions });
   const named = (entries: ReadonlyArray<Entry>): Grant => ({ principal: stdio("default"), selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries });
-  const seamsWith = (resources: ReadonlyArray<Resource>) =>
+  const seamsWith = (resources: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool> = [send]) =>
     Layer.mergeAll(
       accountsOf(resources),
-      Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
+      Layer.succeed(PlatformTools)({ current: Effect.succeed(tools) }),
       Layer.succeed(WriteJournal)({ renewedAt: Effect.succeed(undefined), emptiedAt: () => Effect.succeed(undefined), find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
     );
   const savedFrom = (resources: ReadonlyArray<Resource>, saved: Grant, edited: Grant, edit: GrantEdit = noEdit) =>
@@ -285,6 +285,37 @@ describe("client grant against its revision", () => {
     );
     const tools: ReadonlyArray<CurrentTool> = [{ name: "send_message", effect: "write", integration: "site" }, { name: "whoami", effect: "read", integration: "site" }];
     expect([a1, a2, a3, brandNew].map((account) => listed(saved, [account], tools).map(({ name }) => name))).toEqual([["send_message", "whoami"], ["whoami"], ["whoami"], ["send_message", "whoami"]]);
+  });
+
+  test("a read that a new version turns into a change is off as a new tool while new tools are off, and on once the person accepts it", async () => {
+    const tidy: CurrentTool = { name: "site_messages_tidy", effect: "read", integration: "site" };
+    const became: CurrentTool = { ...tidy, effect: "write" };
+    const accessed = <A, E>(file: string, tools: ReadonlyArray<CurrentTool>, use: (client: Client) => Effect.Effect<A, E>) => served(file, owner, seamsWith([a1], tools), use);
+    const access = (client: Client) => client["client access"]({ principal: stdio("default") });
+    const on = (grant: Grant, tools: ReadonlyArray<CurrentTool>) => listed(grant, [a1], tools).map(({ name }) => name);
+    const turnedOff = (file: string) =>
+      accessed(file, [tidy, send], (client) => Effect.andThen(regranted(grantOf("default", "readWrite")), Effect.flatMap(access(client), ({ grant, revision }) => client["client grant"]({ grant: { ...grant, newTools: "off" }, expectedRevision: revision, edit: noEdit }))));
+    const [file, other] = [store(), store()];
+    const before = await turnedOff(file);
+    const seen = await accessed(file, [became, send], (client) =>
+      Effect.gen(function* () {
+        const after = yield* access(client);
+        const untouched = yield* client["client grant"]({ grant: { ...after.grant, entries: [held(a1, "readWrite")] }, expectedRevision: after.revision, edit: noEdit });
+        const accepted = yield* client["client grant"]({ grant: { ...untouched.grant, known: [...untouched.grant.known, tidy.name] }, expectedRevision: untouched.revision, edit: { accepted: [{ resource: a1, names: [tidy.name] }], removed: [] } });
+        return { known: after.grant.known, after: on(after.grant, [became, send]), untouched: on(untouched.grant, [became, send]), accepted: on(accepted.grant, [became, send]), again: on((yield* access(client)).grant, [became, send]) };
+      }),
+    );
+    const { grant, revision } = await turnedOff(other);
+    const stale = await accessed(other, [became, send], (client) => client["client grant"]({ grant, expectedRevision: revision, edit: noEdit }));
+    expect({ before: on(before.grant, [tidy, send]), ...seen, stale: on(stale.grant, [became, send]) }).toEqual({
+      before: [tidy.name, send.name],
+      known: [send.name],
+      after: [send.name],
+      untouched: [send.name],
+      accepted: [tidy.name, send.name],
+      again: [tidy.name, send.name],
+      stale: [send.name],
+    });
   });
 
   test("K2: two successive Saves, each with the revision the one before returned, both succeed", async () => {

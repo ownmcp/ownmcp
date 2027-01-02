@@ -105,6 +105,7 @@ export const Grant: Schema.Struct<{
     }>]>;
     readonly newTools: Schema.Literals<readonly ["level", "off"]>;
     readonly known: Schema.$Array<Schema.String>;
+    readonly knownReads: Schema.optionalKey<Schema.$Array<Schema.String>>;
     readonly entries: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
         readonly integration: Schema.String;
         readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
@@ -146,6 +147,7 @@ export const GrantAccess: Schema.Struct<{
         }>]>;
         readonly newTools: Schema.Literals<readonly ["level", "off"]>;
         readonly known: Schema.$Array<Schema.String>;
+        readonly knownReads: Schema.optionalKey<Schema.$Array<Schema.String>>;
         readonly entries: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
             readonly integration: Schema.String;
             readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
@@ -216,6 +218,7 @@ export const GrantSave: Schema.Struct<{
         }>]>;
         readonly newTools: Schema.Literals<readonly ["level", "off"]>;
         readonly known: Schema.$Array<Schema.String>;
+        readonly knownReads: Schema.optionalKey<Schema.$Array<Schema.String>>;
         readonly entries: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
             readonly integration: Schema.String;
             readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
@@ -290,6 +293,7 @@ export const GrantSaved: Schema.Struct<{
         }>]>;
         readonly newTools: Schema.Literals<readonly ["level", "off"]>;
         readonly known: Schema.$Array<Schema.String>;
+        readonly knownReads: Schema.optionalKey<Schema.$Array<Schema.String>>;
         readonly entries: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
             readonly integration: Schema.String;
             readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;

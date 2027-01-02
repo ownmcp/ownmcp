@@ -5,7 +5,7 @@ import { type ClientProfile as Profile, ClientProfile } from "@ownmcp.dev/action
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { defaultProfile, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { type Entry, Grant, type GrantAccess, type GrantSave, type Level, type Principal as GrantPrincipal, type Registration } from "@ownmcp.dev/contracts/grant";
-import { type CurrentTool, grantDenied, idOf, type Resource, resourceLevel } from "@ownmcp.dev/core/grant";
+import { type CurrentTool, grantDenied, idOf, type Resource, resourceLevel, withoutNewWrites } from "@ownmcp.dev/core/grant";
 import { fullOf } from "@ownmcp.dev/mirror/storage-authority";
 import { Clock, Context, Data, DateTime, Effect, Exit, Layer, Option, Schema, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { Inventory } from "./accounts.ts";
@@ -333,7 +333,23 @@ const capped = (saved: Grant, grant: Grant, account: Resource): ReadonlyArray<En
   return level === defaultLevel ? [] : [entryAt(account, level, [])];
 };
 
-export const committed = (saved: Grant, save: GrantSave, { resources, tools, unseen, absent }: Inventory): Grant => {
+const readsAmong = (names: ReadonlyArray<string>, tools: ReadonlyArray<CurrentTool>) =>
+  names.filter((name) => {
+    const effects = tools.flatMap((tool) => (tool.name === name ? [tool.effect] : []));
+    return effects.length > 0 && !effects.includes("write");
+  });
+
+const withReads = ({ knownReads: _sent, ...grant }: Grant, saved: Grant, tools: ReadonlyArray<CurrentTool>): Grant => {
+  if (grant.newTools !== "off") return grant;
+  const before = saved.newTools === "off" ? saved : undefined;
+  const held = before?.knownReads?.filter((name) => grant.known.includes(name)) ?? [];
+  const stamped = before?.knownReads === undefined ? grant.known : grant.known.filter((name) => !before.known.includes(name));
+  return { ...grant, knownReads: unionOf(held, readsAmong(stamped, tools)) };
+};
+
+export const committed = (saved: Grant, save: GrantSave, inventory: Inventory): Grant => withReads(regranted(saved, save, inventory), saved, inventory.tools);
+
+const regranted = (saved: Grant, save: GrantSave, { resources, tools, unseen, absent }: Inventory): Grant => {
   const opened = withoutOpening(saved, selected(save), resources);
   const grant = { ...opened, entries: [...opened.entries, ...absent.flatMap((account) => capped(saved, opened, account))] };
   const entries = filled(saved, grant, save, resources);
@@ -390,7 +406,7 @@ export const regrantOf = (saved: Grant, request: GrantSave, inventory: Effect.Ef
     if (firstOfEach(entries).length < entries.length) return yield* Effect.fail(twoEntries);
     if (revisionOf(saved) !== request.expectedRevision) return yield* Effect.fail(conflict);
     const current = yield* inventory;
-    const next = committed(saved, request, current);
+    const next = committed(withoutNewWrites(saved, current.tools), request, current);
     const unnamed = unnamedIn(saved, next, current.uninstalled);
     return unnamed.length > 0 ? yield* Effect.fail(newToolsUnnamed(unnamed)) : next;
   });

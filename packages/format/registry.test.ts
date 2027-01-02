@@ -215,9 +215,10 @@ describe("signInCheck", () => {
     });
   });
 
-  test("names a recipe that needs no sign-in", () => {
+  test("names a recipe that needs no sign-in for an account with one and for one that nothing is saved of, and finds nothing for an account without one", () => {
     const open = Result.getOrThrow(validateRecipe(new TextEncoder().encode(openSource)));
-    expect(signInCheck(open, [digest], saved)).toEqual([{ _tag: "SignInMissing" }]);
+    const missing = [{ _tag: "SignInMissing" as const }];
+    expect([saved, { origins: [], digests: [] }, { origins: [], digests: [signInDigest(open)] }].map((held) => signInCheck(open, [digest], held))).toEqual([missing, missing, []]);
   });
 });
 

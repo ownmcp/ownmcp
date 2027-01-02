@@ -155,7 +155,7 @@ describe("a person who adds an account", () => {
     expect(await engine.list()).toEqual({ accounts: [{ selector: account, label: "Ann at work", integration, executionPlacement: "device", state: "active", integrationInstalled: true }] });
   });
 
-  test("without a usable Chrome, for a site without a sign-in and for an unknown site learns the reason, and no file of a store appears", async () => {
+  test("without a usable Chrome and for an unknown site learns the reason, and no file of a store appears", async () => {
     const chromes = {
       absent: [],
       version: [{ ...stableChrome, version: () => "100.0.0.0" }],
@@ -167,11 +167,33 @@ describe("a person who adds an account", () => {
       seen[reason] = [await engine.send({ integration }), existsSync(path.dirname(mirrorLayout(root).fence)), foldersIn(root)];
     }
     const { root, engine } = await worldOf("no-site");
-    const sites = [await engine.send({ integration: "nowhere" }), await engine.send({ integration: openIntegration })];
-    expect({ seen, sites, fence: existsSync(path.dirname(mirrorLayout(root).fence)) }).toEqual({
+    const site = await engine.send({ integration: "nowhere" });
+    expect({ seen, site, fence: existsSync(path.dirname(mirrorLayout(root).fence)) }).toEqual({
       seen: Object.fromEntries(Object.keys(chromes).map((reason) => [reason, [{ error: "BrowserMissing", reason }, false, []]])),
-      sites: [1, 2].map(() => ({ error: "InputInvalid", paths: ["/integration"] })),
+      site: { error: "InputInvalid", paths: ["/integration"] },
       fence: false,
+    });
+  });
+
+  test("for a site without a sign-in gets the account at once without a window, reads with it, and gets the same one back after a disconnect and a new start of the engine", async () => {
+    const { root, browser, engine } = await worldOf("open-site");
+    const added = await engine.ends(await engine.start({ integration: openIntegration, label: "Radio" }));
+    const account = "account" in added ? added.account : "";
+    const read = await called(engine, "list_stations", account);
+    const again = [await engine.send({ integration: openIntegration }), await engine.send({ account })];
+    await callAction(engine.target, "account disconnect", { account });
+    await engine.stop();
+    const next = await startedOn(root, browser);
+    const back = await next.ends(await next.start({ integration: openIntegration }));
+    const reread = await called(next, "list_stations", account);
+    expect({ state: "state" in added && added.state, read, again, back: "account" in back && back.account, reread, windows: browser.windows.length, listed: (await next.list()).accounts.map(({ selector, label, state }) => ({ selector, label, state })) }).toEqual({
+      state: "connected",
+      read: expect.objectContaining({ result: expect.anything() }),
+      again: [{ error: "AccountLimitReached" }, { error: "InputInvalid", paths: ["/account"] }],
+      back: account,
+      reread: expect.objectContaining({ result: expect.anything() }),
+      windows: 0,
+      listed: [{ selector: account, label: "Radio", state: "active" }],
     });
   });
 

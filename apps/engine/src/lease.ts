@@ -405,6 +405,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           const recipe = known === undefined ? Option.none() : recipes.of(known.integration);
           if (known?.folder === undefined || Option.isNone(recipe)) return yield* unavailable;
           const anonymous = recipe.value.document.auth.kind === "anonymous";
+          if (anonymous && known.bindings.some(({ subject }) => subject !== undefined)) return yield* unavailable;
           const bindings = yield* Effect.forEach([...recipe.value.origins.keys()], (origin) =>
             Effect.gen(function* () {
               const subject = known.bindings.find((binding) => binding.origin === origin)?.subject;

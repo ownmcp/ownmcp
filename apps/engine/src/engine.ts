@@ -52,6 +52,7 @@ import { layerNeeds } from "./need.ts";
 import type { Provider } from "./offered.ts";
 import { layerSavedAccounts } from "./saved-accounts.ts";
 import { layerSettings } from "./settings.ts";
+import { layerPrivateRecipes } from "./private-recipes.ts";
 import { layerRecipeChanges, type RecipeFollower } from "./recipe-changes.ts";
 import { layerArrivals, layerRegistrations } from "./registrations.ts";
 import { recipe } from "./recipe.ts";
@@ -138,9 +139,10 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
     const added = new Map<string, Provider>();
     const reported = new Map<string, string>();
     const addNew = Effect.gen(function* () {
-      const { tools, refused, refusedViews } = yield* platformDefinitions;
+      const { tools, refused, taken, refusedViews } = yield* platformDefinitions;
       const warnings = new Map([
         ...refused.map(({ integration, reason }) => [integration, `The recipe of ${integration} ${reason}. Its tools stay off.`] as const),
+        ...taken.map(({ integration, tool, holder }) => [`${integration}.${tool}`, `The tool ${tool} of ${integration} stays off, because ${holder} has a tool with this name.`] as const),
         ...refusedViews.map(({ integration, entity, reason }) => [`${integration}/${entity}`, `The view of ${entity} in the recipe of ${integration} does not build: ${reason}. Its tools answer with text.`] as const),
       ]);
       for (const source of reported.keys()) if (!warnings.has(source)) reported.delete(source);
@@ -164,7 +166,7 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
 
 export const platformOf = (place: MirrorPlace, installation: OwnInstallation, enrolment: Enrolment, follow: RecipeFollower = followRegistry) =>
   Layer.mergeAll(Layer.provideMerge(layerBusy, layerActions), layerPlatformDispatcher, layerNeeds, layerArrivals, layerFeeds(installation).pipe(Layer.provide(layerGrantAuthority))).pipe(
-    Layer.provideMerge(Layer.mergeAll(layerRegistrations.pipe(Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json")))), layerDeviceActivity(path.join(place.installation, "activity.json")), layerRouteSwitch(path.join(place.installation, "tailscale-route.json")), Layer.provideMerge(Layer.merge(layerAccountData, layerRecipeChanges(follow)), layerConnects))),
+    Layer.provideMerge(Layer.mergeAll(layerRegistrations.pipe(Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json")))), layerDeviceActivity(path.join(place.installation, "activity.json")), layerRouteSwitch(path.join(place.installation, "tailscale-route.json")), Layer.provideMerge(Layer.merge(layerAccountData, Layer.provideMerge(layerPrivateRecipes, layerRecipeChanges(follow))), layerConnects))),
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation, installation))),
     Layer.provideMerge(layerAccountTurns),
     Layer.provideMerge(Layer.provideMerge(withBridges(place.installation, enrolment), Layer.merge(Layer.provideMerge(layerPlatform(place), layerIssuer(place)), layerCandidates))),
