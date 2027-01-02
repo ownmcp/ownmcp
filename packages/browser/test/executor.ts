@@ -697,6 +697,7 @@ describe("the Chrome executor against the fixture site", () => {
         const request = post("message.send", "/api/conversations/c-1/messages", { text: "hello", token }, { cookieHeaders: { "x-csrf-token": { cookie: "csrf", transform: "raw" } } });
         const sends = Effect.map(site.count("send"), ({ requests }) => requests);
         const connectionsTaken = page.evaluate(`globalThis.taken = new AbortController(); Promise.all(Array.from({ length: 6 }, () => fetch("/api/stream", { signal: taken.signal }))).then((held) => (globalThis.held = held).length)`);
+        const connections = page.evaluate(`performance.getEntriesByType("resource").slice(-9).map(({ name, startTime, responseStart, responseEnd }) => [new URL(name).pathname, ...[startTime, responseStart, responseEnd].map(Math.round)].join(" ")).concat("now " + Math.round(performance.now()))`);
         const waiting = (deadline: number) =>
           Effect.gen(function* () {
             let checks = 0;
@@ -704,10 +705,11 @@ describe("the Chrome executor against the fixture site", () => {
             const writing = yield* Effect.forkChild(outcome(executor.write({ ...request, notAfter: Date.now() + deadline, unpaused })));
             yield* Effect.sleep(Duration.seconds(6));
             const before = yield* sends;
+            const early = before === 0 ? {} : { answers: yield* site.streamEnds, connections: yield* connections };
             yield* page.evaluate("taken.abort()");
             const result = yield* Fiber.join(writing);
             yield* Effect.sleep(Duration.seconds(1));
-            return { before, result, after: yield* sends };
+            return { before, ...early, result, after: yield* sends };
           });
         return { passed: yield* waiting(5_000), open: yield* waiting(60_000) };
       }),
