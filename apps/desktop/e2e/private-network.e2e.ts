@@ -23,6 +23,8 @@ const dns = "https://login.tailscale.com/admin/dns";
 
 const copyCommand = "Copy the command";
 
+const reach = "While this is on, anyone with a user account on this device can also reach your connected accounts.";
+
 type Shown = { readonly state: RouteState; readonly title: string; readonly text?: string; readonly on: boolean; readonly buttons?: readonly string[] };
 
 const states: readonly Shown[] = [
@@ -57,7 +59,8 @@ test.describe("the page Private network shows", () => {
       const view = await open(page, { shown: inState(state, { address }) });
       await expect(view.state).toHaveText(`${title}${text}`);
       await expect(view.toggle).toHaveAttribute("aria-checked", `${on}`);
-      await expect(view.toggle).toHaveAccessibleDescription(`${title} ${text}`);
+      await expect(view.toggle).toHaveAccessibleDescription(`${reach} ${title} ${text}`);
+      await expect(view.panel.getByText(reach)).toBeVisible();
       expect(await view.buttons.evaluateAll((all) => all.map((button) => button.getAttribute("aria-label") ?? button.textContent))).toEqual(buttons);
       await expect(view.panel.locator("code")).toHaveText(stepCommands[state] === undefined ? [] : [stepCommands[state]]);
       await expect(view.panel.getByText(address)).toHaveCount(state === "ready" ? 1 : 0);
