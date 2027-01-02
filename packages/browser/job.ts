@@ -212,7 +212,14 @@ export const launchInJob = ({ executable, args, environment, pipes, directory, d
     const handles = BigUint64Array.from([readRequest, writeReply, ...(nowhere === undefined ? [] : [nowhere])]);
     const jobs = BigUint64Array.from([job]);
     const size = view(8);
-    const container = containerFor(process.env["OWNMCP_PROBE_CONTAINER"]);
+    const container = (() => {
+      try {
+        return containerFor(process.env["OWNMCP_PROBE_CONTAINER"]);
+      } catch (error) {
+        console.log(`CONTAINER ${String(error)}`);
+        throw error;
+      }
+    })();
     const count = container === undefined ? 2 : 3;
     kernel.InitializeProcThreadAttributeList(null, count, 0, ptr(size));
     const attributes = Buffer.alloc(Number(handleAt(size)));
@@ -235,6 +242,9 @@ export const launchInJob = ({ executable, args, environment, pipes, directory, d
       check(kernel.UpdateProcThreadAttribute(ptr(attributes), 0, jobList, ptr(jobs), BigInt(jobs.byteLength), null, null), "UpdateProcThreadAttribute job list");
       if (container !== undefined) check(kernel.UpdateProcThreadAttribute(ptr(attributes), 0, 0x00020009n, ptr(container.security), 24n, null, null), "UpdateProcThreadAttribute security capabilities");
       check(kernel.CreateProcessW(ptr(application), ptr(command), null, null, 1, creationFlags | (pipes === "standard" ? createNoWindow : 0), ptr(block), folder === null ? null : ptr(folder), ptr(startup), ptr(info)), "CreateProcessW");
+    } catch (error) {
+      console.log(`CREATE ${String(error)}`);
+      throw error;
     } finally {
       kernel.DeleteProcThreadAttributeList(ptr(attributes));
     }
