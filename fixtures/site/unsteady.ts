@@ -123,3 +123,25 @@ document.querySelector("#confirm").addEventListener("click", async () => {
   document.querySelector("#answer").textContent = answer.ok ? "Confirmed" : "Refused";
 });
 </script>`;
+
+export const checkCookie = "person-check";
+
+export const personCheck = (step: number, isAsked: boolean) =>
+  steps(
+    step,
+    isAsked ? "showCheck" : "showButtons",
+    `const showCheck = () => {
+  place.innerHTML = '<p>Are you a person?</p><button id="person">I am a person</button>';
+};
+place.addEventListener("click", ({ target }) => {
+  if (target.id !== "person") return;
+  document.cookie = "${checkCookie}=; path=/; max-age=0";
+  showButtons();
+});
+const check = async () => {
+  await cue("check");
+  document.cookie = "${checkCookie}=asked; path=/";
+  showCheck();
+};
+check();`,
+  );
