@@ -1149,7 +1149,7 @@ describe("the erasure seam", () => {
   });
 
   test("an erase during a proof that outlasts the end of its store leaves no file, at once or with the next try once the proof is over", async () => {
-    const { worker, proving, release, gone } = outlasting();
+    const { worker, holding, release, gone } = outlasting();
     const { result } = await scenario(
       ab,
       (handles, { fence, root, vault }) =>
@@ -1157,7 +1157,7 @@ describe("the erasure seam", () => {
           Effect.gen(function* () {
             const eraser = eraserAt(handles, fence, root, vault);
             yield* read(handles, "a");
-            yield* Effect.promise(() => proving);
+            yield* Effect.promise(() => holding);
             const first = yield* eraser.erase("a", [mirrorClass]);
             const held = openFilesOf(path.join(root, "a"));
             release();
