@@ -32,6 +32,8 @@ const move = (page: Page, state: Parameters<MockedShell["moveSignIn"]>[0]) => pa
 
 const calls = (page: Page) => page.evaluate(() => window.ownmcpShell.signIns);
 
+const begun = (page: Page, times = 1) => expect.poll(async () => (await calls(page)).starts.length).toBe(times);
+
 const view = (page: Page) => {
   const dialog = page.getByRole("dialog");
   return {
@@ -74,6 +76,7 @@ const linking = async (page: Page) => {
   const shown = await open(page);
   await shown.first.click();
   await expect(shown.dialog).toHaveAccessibleName("Connect WhatsApp");
+  await begun(page);
   await move(page, shows("one"));
   await expect(shown.code).toBeVisible();
   return shown;
@@ -113,14 +116,14 @@ test.describe("a code that runs out", () => {
     await settle(page);
     const place = await dialog.boundingBox();
     await move(page, { state: "expired", source: "provider" });
-    await expect.poll(async () => (await calls(page)).starts).toHaveLength(2);
+    await begun(page, 2);
     await expect(code).toHaveCount(0);
     await expect(dialog).toHaveAccessibleName("Scan with WhatsApp");
     expect(await dialog.boundingBox()).toEqual(place);
     await move(page, shows("two"));
     await expect.poll(() => scanned(page)).toBe(contents.two);
     await move(page, { state: "expired", source: "engine" });
-    await expect.poll(async () => (await calls(page)).starts).toHaveLength(3);
+    await begun(page, 3);
     await move(page, shows("three"));
     await expect.poll(() => scanned(page)).toBe(contents.three);
   });
@@ -128,6 +131,7 @@ test.describe("a code that runs out", () => {
   test("is followed by a sign-in for the same account", async ({ page }) => {
     const { row, dialog, code } = await open(page, [phone("signedOut")]);
     await row("+1 415 555 0132").locator("[data-part=step]").getByRole("button").click();
+    await begun(page);
     await move(page, shows("one"));
     await expect(code).toBeVisible();
     await expect(dialog).toHaveAccessibleDescription(`${scanText} Sign in with your account +1 415 555 0132.`);
@@ -136,11 +140,10 @@ test.describe("a code that runs out", () => {
   });
 
   const expires = async (page: Page, times: number) => {
-    const starts = async () => (await calls(page)).starts.length;
-    const before = await starts();
+    const before = (await calls(page)).starts.length;
     for (let renewals = 1; renewals <= times; renewals += 1) {
       await move(page, { state: "expired", source: "provider" });
-      await expect.poll(starts).toBe(before + renewals);
+      await begun(page, before + renewals);
       await move(page, shows("one"));
       await expect(page.getByRole("img", { name: "QR code" })).toBeVisible();
     }
@@ -156,6 +159,7 @@ test.describe("a code that runs out", () => {
     await page.clock.runFor("08:00:00");
     expect((await calls(page)).starts).toHaveLength(6);
     await press("Try again").click();
+    await begun(page, 7);
     await move(page, shows("one"));
     await expires(page, 5);
   });
@@ -172,6 +176,7 @@ test.describe("a code that runs out", () => {
     const { first, dialog } = await open(page);
     await first.click();
     await expect(dialog).toHaveAccessibleName("Connect WhatsApp");
+    await begun(page);
     await move(page, { state: "expired", source: "engine" });
     await expect(dialog).toHaveAccessibleName("Sign-in to WhatsApp did not finish");
     await expect(dialog).toHaveAccessibleDescription("The time for this sign-in ran out before you were signed in.");
@@ -203,6 +208,7 @@ test.describe("a sign-in that showed a code and", () => {
     await move(page, { state: "refused" });
     await press("Try again").click();
     await expect(dialog).toHaveAccessibleName(/^(?:Connect|Scan with) WhatsApp$/u);
+    await begun(page, 2);
     await move(page, { state: "refused" });
     await expect(dialog).toHaveAccessibleDescription("WhatsApp did not accept this sign-in.");
   });
@@ -259,6 +265,7 @@ test("a code that the engine keeps back has a way out", async ({ page }) => {
   const { first, dialog } = await open(page);
   await set(page, { codes: { one: { refused: { _tag: "GrantDenied" } } } });
   await first.click();
+  await begun(page);
   await move(page, shows("one"));
   await expect(dialog).toHaveAccessibleName("OwnMCP cannot show the code");
   await expect(dialog).toHaveAccessibleDescription("Quit OwnMCP, open it again and repeat the sign-in.");
