@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Effect, Fiber, Option, Result, Schedule } from "effect";
 import { bytesOf, configuratorIn, connectIn, definition, destinationIn, installVendor, type Options, prepareDirectory, type Root, rootIn, vendorCalls, type VendorClient } from "../../test/configurator-fixture.ts";
+import { stopPid } from "../../test/harness.ts";
 import { driveAt } from "../../test/silent-drive.ts";
 import { system } from "../system.ts";
 import type { Configurator, Point } from "./configurator.ts";
@@ -59,6 +60,9 @@ const takenAway = (file: string, how: Away) =>
 const eventually = (isTrue: () => boolean) => Effect.sync(isTrue).pipe(Effect.repeat({ until: (is) => is, schedule: Schedule.spaced("10 millis") }), Effect.timeoutOption("8 seconds"));
 
 const entryIn = (file: string) => (bytesOf(file) ?? "").includes("ownmcp");
+
+const hangingIn = (where: Root): ReadonlyArray<number> =>
+  (bytesOf(vendorCalls(where)) ?? "").split("\n").slice(0, -1).flatMap((line): ReadonlyArray<number> => JSON.parse(line).pids ?? []);
 
 const leftovers = ({ where, file }: { readonly where: Root; readonly file: string }) => fs.readdirSync(path.dirname(destinationIn(where, codex))).filter((name) => name !== path.basename(file));
 
@@ -247,11 +251,16 @@ describe("a settings folder that does not answer", () => {
     await life(({ undo }) =>
       Effect.gen(function* () {
         const clicked = yield* Effect.forkChild(undo({ client }));
-        yield* eventually(() => fs.existsSync(vendorCalls(where)));
+        yield* eventually(() => hangingIn(where).length > 0);
         yield* drive.stop;
         yield* Fiber.interrupt(clicked);
       }),
     );
+    const hanging = hangingIn(where);
+    const end = async () => {
+      for (const pid of hanging) await stopPid(pid);
+    };
+    if (system === "win32") await end();
     installVendor(where, id);
     if (folder === "healthy") await Effect.runPromise(drive.answer);
     const seen = await life(({ registration }) =>
@@ -261,10 +270,11 @@ describe("a settings folder that does not answer", () => {
         const kept = entryIn(file);
         yield* drive.answer;
         const then = yield* page.pipe(Effect.repeat({ until: (state) => state !== "not_answering", schedule: Schedule.spaced("20 millis") }), Effect.timeout("15 seconds"));
-        return { first, kept, then, entry: entryIn(file) };
+        return { hanging: hanging.length, first, kept, then, entry: entryIn(file) };
       }),
     );
-    expect(seen).toEqual({ first: "not_answering", kept: true, then: "absent", entry: false });
+    await end();
+    expect(seen).toEqual({ hanging: 2, first: "not_answering", kept: true, then: "absent", entry: false });
   });
 
   test.skipIf(system === "win32")("missing rights are no silent folder while an undo waits, and the entry goes once the rights are back", async () => {
