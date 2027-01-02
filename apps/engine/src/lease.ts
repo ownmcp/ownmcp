@@ -217,13 +217,13 @@ type Beside = Pick<PageTab, "create" | "prepare">;
 
 const focused = (chrome: Generation) => (sessionId: string) => chrome.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
 
-const hiddenBeside = (chrome: Generation, unavailable: SessionUnavailable): Beside => ({
-  create: Effect.flatMap(ownPages, (own) => Effect.map(hiddenTarget(chrome, unavailable, own), ({ targetId }) => targetId)),
+const hiddenBeside = (chrome: Generation, unavailable: SessionUnavailable, own: OwnPages): Beside => ({
+  create: Effect.map(hiddenTarget(chrome, unavailable, own), ({ targetId }) => targetId),
   prepare: (sessionId) => Effect.andThen(focused(chrome)(sessionId), Effect.mapError(sized(chrome, sessionId), () => unavailable)),
 });
 
-const desktopBeside = (chrome: Generation, unavailable: SessionUnavailable): Beside => ({
-  create: Effect.flatMap(ownPages, (own) => Effect.mapBoth(desktopTarget(chrome, "about:blank", own), { onFailure: () => unavailable, onSuccess: ({ targetId }) => targetId })),
+const desktopBeside = (chrome: Generation, unavailable: SessionUnavailable, own: OwnPages): Beside => ({
+  create: Effect.mapBoth(desktopTarget(chrome, "about:blank", own), { onFailure: () => unavailable, onSuccess: ({ targetId }) => targetId }),
   prepare: focused(chrome),
 });
 
@@ -516,7 +516,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               const tab = yield* Effect.mapError(tabPlace.open(chrome, origin, unavailable, own), unlessLost(unavailable));
               tabs.add(tab.targetId);
               pages ??= watch.heard(tab.sessionId);
-              const reader = pageReader(pages, { account, origin, ...tabPlace.beside(chrome, unavailable) });
+              const reader = pageReader(pages, { account, origin, ...tabPlace.beside(chrome, unavailable, own) });
               if (identity?._tag === "Subject") yield* signIn({ origin, subject: identity.subject, evaluate: tab.evaluate });
               const { identify, executorFor } = yield* bindAppChromeTab({ generation: watch.heard(tab.sessionId), current, target: tab.targetId, targetType: tabPlace.targetType, account, origin, proof, reader, ...watching, moved: Effect.asVoid(Effect.forkIn(end, beside)) });
               identities.set(origin, (pause) => reported(identify(pause.at(origin)), unavailable));
