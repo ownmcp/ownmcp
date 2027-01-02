@@ -2590,10 +2590,10 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
     expect(await cutBefore(limited(), { text: "hello" }, { ...hello, intentId: "intent-2" })).toEqual({ during: throttledWrite(throttledAt), sentDuring: 0, after: sent, mutations: 2 });
   });
 
-  test("a write with an intent id, cut off before its send, gets the advice of an equal one that was throttled meanwhile, refused or unknown, and is sent once after the cooldown", async () => {
+  test("a write with an intent id, cut off before its send, gets the advice of an equal one that was throttled meanwhile, and after the cooldown is sent once if that one was refused, and asks first if it is unknown", async () => {
     const run = (origin: ReturnType<typeof makeOrigin>) => cutBefore(origin, { ...hello, intentId: "intent-0" }, { ...hello, intentId: "intent-2" });
     const expected = { during: throttledWrite(throttledAt), sentDuring: 0, after: sent, mutations: 2 };
-    expect({ refused: await run(limited()), unknown: await run(unclear()) }).toEqual({ refused: expected, unknown: expected });
+    expect({ refused: await run(limited()), unknown: await run(unclear()) }).toEqual({ refused: expected, unknown: { ...expected, after: { error: expect.objectContaining({ class: "AttemptOpen" }) }, mutations: 1 } });
   });
 
   test("a write cut off before its send is only told to wait when other content was throttled meanwhile", async () => {
@@ -2773,19 +2773,22 @@ describe("a repeat of an attempt that is still open", () => {
   const resultOf = (dispatcher: Dispatcher) => (input: Json) =>
     Effect.map(Effect.result(dispatcher.dispatch({ tool: "message_send", input })), (result) => (Result.isSuccess(result) ? "sent" : toToolResult(result.failure)));
 
-  const stillOpen = (attempt: string): ToolResult => ({
+  const aMinuteLater = new Date(start + 60_000).toISOString();
+  const stillOpen = (attempt: string, until?: string): ToolResult => ({
     isError: true,
     content: [
       {
         type: "text",
         text: [
           "AttemptOpen (attempt_open): An earlier attempt at this write is still open.",
-          `Engine diagnostic: "Attempt ${attempt} may have reached the site. Nothing was sent now. Ask the person before you send it again; after a yes, call again with a new intentId and without repeatOf."`,
-          "Engine advice: Ask the user. Call again only if they clearly want a new attempt, with a new intent id.",
+          `Engine diagnostic: "Attempt ${attempt} may have reached the site. Nothing was sent now. Ask the person before you send it again; after a yes${until === undefined ? "" : ` and not before ${until}`}, call again with repeatOf ${attempt} in place of intentId."`,
+          until === undefined
+            ? `Engine advice: Ask the user. Call again only if they clearly want a new attempt.`
+            : `Engine advice: Wait until ${until}. Then check whether the change is already on the site. Call again only if the change is missing and the user clearly agrees.`,
         ].join("\n"),
       },
     ],
-    _meta: { [errorMeta]: { class: "AttemptOpen", code: "attempt_open", nextAction: { kind: "ask_before_new_attempt" } } },
+    _meta: { [errorMeta]: { class: "AttemptOpen", code: "attempt_open", nextAction: { kind: "ask_before_new_attempt", repeatOf: attempt, ...(until === undefined ? {} : { after: until }) } } },
   });
 
   const inTime = <A, E>(work: Effect.Effect<A, E>) => Effect.raceFirst(work, Effect.as(Effect.promise(() => Bun.sleep(10_000)), "still waiting" as const));
@@ -2812,12 +2815,12 @@ describe("a repeat of an attempt that is still open", () => {
       }),
     );
     expect(observed.before.ledger.claims).toEqual([[...state]]);
-    expect(observed.answer).toEqual(stillOpen(observed.attempt));
+    expect(observed.answer).toEqual(stillOpen(observed.attempt, state[0] === "claimed" ? undefined : aMinuteLater));
     expect(observed.after).toEqual(observed.before);
     expect({ first: observed.first, end: observed.end, mutations: observed.mutations }).toEqual({ first: sent, end: { spent: { class: 1, route: 3, day: 3 }, history: [3], claims: [["settled", "committed"]] }, mutations: 1 });
   });
 
-  test("is refused after a lost reply, books and sends nothing, and a new intent id sends the content once", async () => {
+  test("is refused after a lost reply, books and sends nothing, and a yes that names it sends the content once", async () => {
     const observed = await fresh((journal) =>
       Effect.gen(function* () {
         const origin = makeOrigin(site(({ effect }) => (effect === "write" && origin.mutations() === 1 ? "lost" : undefined)));
@@ -2828,17 +2831,18 @@ describe("a repeat of an attempt that is still open", () => {
         const before = { ledger: yield* ledger(journal, sends), requests: origin.sent().length };
         const answer = yield* resultOf(dispatcher)({ ...hello, repeatOf: attempt });
         const after = { ledger: yield* ledger(journal, sends), requests: origin.sent().length };
-        const agreed = [yield* call("message_send", { ...hello, intentId: "after-the-yes" }), yield* call("message_send", { ...hello, intentId: "after-the-yes" })];
+        yield* advance(60_000);
+        const agreed = [yield* call("message_send", { ...hello, repeatOf: attempt }), yield* call("message_send", { ...hello, repeatOf: attempt })];
         return { first, attempt, before, answer, after, agreed, mutations: origin.mutations() };
       }),
     );
     expect(observed.before.ledger.claims).toEqual([["dispatched", "maybe_committed"]]);
-    expect(observed.answer).toEqual(stillOpen(observed.attempt));
+    expect(observed.answer).toEqual(stillOpen(observed.attempt, aMinuteLater));
     expect(observed.after).toEqual(observed.before);
     expect({ first: observed.first, agreed: observed.agreed, mutations: observed.mutations }).toEqual({ first: unknownOutcome, agreed: [sent, { result: { duplicateOf: expect.any(String), outcome: "committed" } }], mutations: 2 });
   });
 
-  test("is refused when the first attempt arrived and its repeat has a lost reply: names the open repeat, books and sends nothing, and a new intent id sends the content once", async () => {
+  test("is refused when the first attempt arrived and its repeat has a lost reply: names the open repeat, books and sends nothing, and a yes that names it sends the content once", async () => {
     const observed = await fresh((journal) =>
       Effect.gen(function* () {
         const origin = makeOrigin(site(({ effect }) => (effect === "write" && origin.mutations() === 2 ? "lost" : undefined)));
@@ -2851,10 +2855,11 @@ describe("a repeat of an attempt that is still open", () => {
         const before = { ledger: yield* ledger(journal, sends), requests: origin.sent().length };
         const answers = [yield* resultOf(dispatcher)({ ...hello, repeatOf: first }), yield* resultOf(dispatcher)({ ...hello, repeatOf: open })];
         const after = { ledger: yield* ledger(journal, sends), requests: origin.sent().length };
-        return { repeated, open, before, answers, after, agreed: yield* call("message_send", { ...hello, intentId: "after-the-yes" }), mutations: origin.mutations() };
+        yield* advance(60_000);
+        return { repeated, open, before, answers, after, agreed: yield* call("message_send", { ...hello, repeatOf: open }), mutations: origin.mutations() };
       }),
     );
-    expect(observed.answers).toEqual([stillOpen(observed.open), stillOpen(observed.open)]);
+    expect(observed.answers).toEqual([stillOpen(observed.open, aMinuteLater), stillOpen(observed.open, aMinuteLater)]);
     expect(observed.after).toEqual(observed.before);
     expect({ repeated: observed.repeated, agreed: observed.agreed, mutations: observed.mutations }).toEqual({ repeated: unknownOutcome, agreed: sent, mutations: 3 });
   });
@@ -2922,7 +2927,7 @@ describe("a repeat of an attempt that is still open", () => {
       ),
     );
     expect(observed.before.claims).toEqual([["dispatched", "maybe_committed"]]);
-    expect({ answer: observed.answer, after: observed.after, mutations: observed.mutations }).toEqual({ answer: stillOpen(observed.attempt), after: observed.before, mutations: 1 });
+    expect({ answer: observed.answer, after: observed.after, mutations: observed.mutations }).toEqual({ answer: stillOpen(observed.attempt, aMinuteLater), after: observed.before, mutations: 1 });
   });
 
   test("answers an open attempt of another scope, account, tool or content as an invented one, and books and sends nothing", async () => {
@@ -2949,10 +2954,10 @@ describe("a repeat of an attempt that is still open", () => {
     const invented: ToolResult = {
       isError: true,
       content: [{ type: "text", text: 'InputInvalid (input_invalid): The input is invalid.\nEngine diagnostic: "The repeated call names no earlier write of this account and action with the same content."\nEngine advice: Correct the input, then call again.' }],
-      _meta: { [errorMeta]: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: [] } } },
+      _meta: { [errorMeta]: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: ["/repeatOf"] } } },
     };
-    const round = { answers: [invented, invented, invented, invented, stillOpen(observed.own), invented], unchanged: true };
-    expect(observed).toEqual({ rounds: [round, round, round], own: expect.any(String), requests: 0 });
+    const round = (until?: string) => ({ answers: [invented, invented, invented, invented, stillOpen(observed.own, until), invented], unchanged: true });
+    expect(observed).toEqual({ rounds: [round(), round(aMinuteLater), round(aMinuteLater)], own: expect.any(String), requests: 0 });
   });
 });
 
@@ -3218,7 +3223,7 @@ describe("the time ceiling", () => {
   });
 
   test("a write has 60,000 ms for its preparation and then 60,000 ms for its send, and a longer preparation had no effect, so the next try sends once", async () => {
-    const written = (preparing: Duration.Input) =>
+    const written = (preparing: Duration.Input, isInTime: boolean) =>
       fresh((journal) =>
         Effect.gen(function* () {
           const origin = makeOrigin(site());
@@ -3235,8 +3240,9 @@ describe("the time ceiling", () => {
           yield* Deferred.await(prepares);
           yield* settles;
           yield* TestClock.adjust(ceilings.timeMs);
+          if (isInTime) yield* Deferred.await(sends);
           yield* settles;
-          yield* TestClock.adjust((yield* Deferred.isDone(sends)) ? ceilings.timeMs : 1);
+          yield* TestClock.adjust(isInTime ? ceilings.timeMs : 1);
           const outcome = yield* Fiber.join(running);
           const first = { outcome, claims: yield* claimsOf(journal), mutations: origin.mutations() };
           slow = false;
@@ -3245,8 +3251,8 @@ describe("the time ceiling", () => {
       );
     const sent = { result: { text: "sent" } };
     const unsent = { first: { outcome: noAnswer, claims: claimed("released", "not_sent"), mutations: 0 }, next: sent, mutations: 1 };
-    expect({ over: await written(ceilings.timeMs + 1), never: await written(Duration.infinity) }).toEqual({ over: unsent, never: unsent });
-    expect((await written(ceilings.timeMs)).first).toEqual({ outcome: sent, claims: claimed("settled", "committed"), mutations: 1 });
+    expect({ over: await written(ceilings.timeMs + 1, false), never: await written(Duration.infinity, false) }).toEqual({ over: unsent, never: unsent });
+    expect((await written(ceilings.timeMs, true)).first).toEqual({ outcome: sent, claims: claimed("settled", "committed"), mutations: 1 });
   });
 });
 
@@ -3553,6 +3559,7 @@ describe("one intent of two registrations and of a stdio profile", () => {
   } as const;
   type Name = keyof typeof holders;
   const hello = { text: "hello", intentId: "intent-1" };
+  const other = { ...hello, text: "other" };
   const reply = (at: number) => ({ result: { text: `reply ${at}` } });
   const receiptOf = (duplicateOf = "") => ({ result: { duplicateOf, outcome: "committed" } });
   const repeatRefused = { error: expect.objectContaining({ class: "InputInvalid" }) };
@@ -3579,7 +3586,8 @@ describe("one intent of two registrations and of a stdio profile", () => {
         const origin = numbered();
         const calls = yield* three((name) => Effect.map(dispatcherOf(journal, origin.executor, {}, boundTo(name), limitsOf({ routeLimit: 30 })), callOf));
         const call = (name: Name, input: Json) => calls[name]("message_send", input);
-        const admitted = { first: yield* call("first", hello), others: [yield* attemptOf(journal, "second"), yield* attemptOf(journal, "named")], second: yield* call("second", hello), named: yield* call("named", hello) };
+        const admitted = { first: yield* call("first", hello), others: [yield* attemptOf(journal, "second"), yield* attemptOf(journal, "named")], second: yield* Effect.andThen(advance(1), call("second", hello)), named: yield* Effect.andThen(advance(1), call("named", hello)) };
+        yield* advance(1);
         const written = yield* writesBy(journal);
         const ids = Object.values(written).flat();
         const readable = yield* three((name) => Effect.map(Effect.forEach(ids, (id) => Effect.orDie(journal.attemptInScope(boundTo(name).scope, id))), (found) => found.map(Option.isSome)));
@@ -3609,7 +3617,7 @@ describe("one intent of two registrations and of a stdio profile", () => {
           journal.admit(counted, { ...boundTo("first"), tool: "message_send", operation: "message.send", effect: "write", origin: fixture, class: "message", route: "send", weight: 1, requests: 3, identity, intent: hello.intentId }),
         );
         const calls = yield* three((name) => Effect.map(dispatcherOf(journal, origin.executor, {}, boundTo(name)), callOf));
-        const others = [yield* calls.second("message_send", hello), yield* calls.named("message_send", hello)];
+        const others = [yield* calls.second("message_send", other), yield* calls.named("message_send", { ...hello, text: "another" })];
         const before = { waiting: yield* attemptOf(journal, "first"), written: yield* writesBy(journal) };
         const resumed = yield* calls.first("message_send", hello);
         return { others, waiting: before.waiting, resumed, done: yield* attemptOf(journal, "first"), sameWrites: Bun.deepEquals(before.written, yield* writesBy(journal)), claims: (yield* Effect.orDie(journal.claims)).length };
@@ -3633,7 +3641,7 @@ describe("one intent of two registrations and of a stdio profile", () => {
         const calls = yield* three((name) => Effect.map(dispatcherOf(journal, paused.executor, {}, boundTo(name)), callOf));
         const late = yield* Effect.forkChild(calls.first("message_send", hello));
         yield* paused.reached;
-        const others = [yield* calls.second("message_send", hello), yield* calls.named("message_send", hello)];
+        const others = [yield* calls.second("message_send", other), yield* calls.named("message_send", { ...hello, text: "another" })];
         const meanwhile = yield* three((name) => attemptOf(journal, name));
         yield* paused.open;
         return { others, meanwhile, late: yield* Fiber.join(late) };

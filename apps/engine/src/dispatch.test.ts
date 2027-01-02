@@ -349,6 +349,18 @@ describe("a repeat with an intent id and without an account", () => {
     expect(seen).toEqual({ repeat: denied, named: denied, sent: 0 });
   });
 
+  test("goes to the account of the attempt that repeatOf names while two accounts fit", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { call, connect, repeat, written } = yield* attempted("sent");
+        yield* connect("a", "b");
+        const repeatOf = String(Reflect.get(Object(yield* repeat), "duplicateOf"));
+        return { answer: yield* call(profile, "send_message", message("hi", { repeatOf })), written };
+      }),
+    );
+    expect(seen).toEqual({ answer: { id: "c-1-m3" }, written: ["a", "a"] });
+  });
+
   test("stays with the first account when it fails there again", async () => {
     const seen = await run(
       Effect.gen(function* () {

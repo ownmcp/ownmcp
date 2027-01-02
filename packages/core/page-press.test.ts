@@ -6,7 +6,7 @@ import { Clock, Effect, Fiber } from "effect";
 import type { Edit } from "../format/test/people.ts";
 import { AccountPaused, ReplyLost, type Unwanted } from "./executor.ts";
 import type { NotSent, Presses, PressSeen, PressVisit } from "./page-press.ts";
-import { assistantsOf, compiledWith, type Input, minute, type Offered, type Outcome, type Parts, reached, second, tagOf } from "./test/changes.ts";
+import { assistantsOf, compiledWith, type Input, minute, namedIn, type Offered, type Outcome, type Parts, reached, second, tagOf } from "./test/changes.ts";
 import { advance, start } from "./test/journal-store.ts";
 
 const scratch = async <A>(use: (file: string) => Promise<A>) => {
@@ -172,18 +172,18 @@ describe("a press that changes something", () => {
 
 const stateOf = (outcome: Outcome) => ("value" in outcome && typeof outcome.value === "object" && outcome.value !== null && "state" in outcome.value ? String(outcome.value.state) : tagOf(outcome));
 
-type Step = { readonly who?: "second"; readonly after?: After; readonly before?: Before; readonly wait?: number; readonly input?: Input; readonly intent?: true };
+type Step = { readonly who?: "second"; readonly after?: After; readonly before?: Before; readonly wait?: number; readonly input?: Input; readonly intent?: true; readonly yes?: true };
 
 describe("an application for the same job", () => {
   const steps = (...all: ReadonlyArray<Step>) =>
     played(({ page, first, second: other }) => Effect.gen(function* () {
       const outcomes: Outcome[] = [];
-      for (const [index, { who, after, before, wait = 0, input = {}, intent }] of all.entries()) {
+      for (const [index, { who, after, before, wait = 0, input = {}, intent, yes }] of all.entries()) {
         yield* advance(wait);
         if (after !== undefined) page.after.push(after);
         if (before !== undefined) page.before.push(before);
         const earlier = page.submitted.length;
-        const fiber = yield* Effect.forkChild((who === "second" ? other : first)("apply", { ...application, ...input, ...(intent === undefined ? {} : { intentId: `intent-${index}` }) }));
+        const fiber = yield* Effect.forkChild((who === "second" ? other : first)("apply", { ...application, ...input, ...(intent === undefined ? {} : { intentId: `intent-${index}` }), ...(yes === undefined ? {} : { repeatOf: namedIn(outcomes.at(-1)) }) }));
         if (after === "hangs") {
           yield* reached(() => page.submitted.length > earlier);
           yield* advance(second);
@@ -206,7 +206,7 @@ describe("an application for the same job", () => {
     ["61 s after the call ended during the press", [{ after: "hangs" }, { wait: 61 * second }], ["AttemptOpen"], 1],
     ["30 s after a lost reply, with a new intent", [{ after: "arrives unseen" }, { wait: 30 * second, intent: true }], ["OutcomeUnknown", "AttemptOpen"], 1],
     ["after a lost reply and a yes, when the page shows it", [{ after: "arrives unseen" }, { wait: 61 * second, intent: true, before: "already_applied" }], ["OutcomeUnknown", "already_applied"], 1],
-    ["after a lost reply and a yes, when the page still takes it", [{ after: "is lost" }, { wait: 61 * second }, { intent: true }], ["OutcomeUnknown", "AttemptOpen", "done"], 1],
+    ["after a lost reply and a yes, when the page still takes it", [{ after: "is lost" }, { wait: 61 * second }, { yes: true }], ["OutcomeUnknown", "AttemptOpen", "done"], 1],
   ])("%s", async (_name, all, states, submitted) => {
     const seen = await steps(...all);
     expect({ states: seen.states, submitted: seen.submitted }).toEqual({ states: [...states], submitted });

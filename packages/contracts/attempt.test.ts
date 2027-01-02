@@ -55,8 +55,8 @@ describe("the attempt contract", () => {
       ["companion", "desktop", "other"].filter((executor) => Result.isSuccess(Schema.decodeUnknownResult(Schema.toCodecJson(AttemptState))({ ...state, executor }, { onExcessProperty: "error" })));
     const both = ["companion", "desktop"];
     expect({
-      pending: accepted({ state: "pending", principal }),
-      maybeCommitted: accepted({ state: "maybe_committed", retry: "check_first", principal, settledAt }),
+      pending: accepted({ state: "pending", attemptId: "h1", principal }),
+      maybeCommitted: accepted({ state: "maybe_committed", retry: "check_first", attemptId: "h1", until: settledAt, principal, settledAt }),
       committed: accepted({ state: "committed", receipt: "r-1", value: null, continuation: null, principal, settledAt }),
       rejected: accepted({ state: "rejected", retry: "never", principal, settledAt }),
       notSent: accepted({ state: "not_sent", retry: "as_is", principal, settledAt }),
@@ -69,9 +69,9 @@ describe("the attempt contract", () => {
     const settledAt = "2026-12-10T09:00:00.000Z";
     const decodes = (input: unknown) => Result.isSuccess(Schema.decodeUnknownResult(Schema.toCodecJson(AttemptState))(input, { onExcessProperty: "error" }));
     expect({
-      pending: decodes({ state: "pending", principal }),
+      pending: decodes({ state: "pending", attemptId: "h1", principal }),
       notSent: decodes({ state: "not_sent", retry: "as_is", principal, settledAt }),
-      maybeCommitted: decodes({ state: "maybe_committed", retry: "check_first", principal, settledAt }),
+      maybeCommitted: decodes({ state: "maybe_committed", retry: "check_first", attemptId: "h1", until: settledAt, principal, settledAt }),
       committed: decodes({ state: "committed", receipt: "r-1", value: null, continuation: null, principal, settledAt }),
       rejected: decodes({ state: "rejected", retry: "never", principal, settledAt }),
       barePending: decodes({ state: "pending" }),

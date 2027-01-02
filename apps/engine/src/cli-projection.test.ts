@@ -113,19 +113,18 @@ describe("the command line projected from declarations", () => {
     expect(await run(["clock", "drift", "--json"])).toEqual({ exitCode: 1, output: { error: { _tag: "OutcomeUnknown", code: "outcome_unknown" } } });
   });
 
-  test("F4: tool call takes its fields, its tool input and its intent id from flags, and refuses --repeat-of and a journaled write without --intent-id before any call", async () => {
+  test("F4: tool call takes its fields, its tool input, its intent id and --repeat-of from flags, and refuses a journaled write without --intent-id before any call", async () => {
     const input = { conversation: "c-1", text: "hi" };
     const flagged = await run(["tool", "call", "--tool", "send_message", "--account", "a", "--input", "-", "--intent-id", "i-1", "--json"], JSON.stringify(input));
-    const repeat = Bun.spawn([process.execPath, ...testEngine, "cli", "tool", "call", "--tool", "send_message", "--repeat-of", "x", "--json"], { env: childEnvironment(made()), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-    const [repeatOut, repeatErr, repeatCode] = await Promise.all([new Response(repeat.stdout).text(), new Response(repeat.stderr).text(), repeat.exited]);
+    const repeat = await run(["tool", "call", "--tool", "send_message", "--account", "a", "--input", "-", "--repeat-of", "x", "--json"], JSON.stringify(input));
     const journaled = await spawned(["note", "keep", "--text", "hi", "--json"]);
     expect({
       flagged,
-      repeat: { exitCode: repeatCode, stdout: repeatOut, refused: repeatErr.includes("Unrecognized flag: --repeat-of") },
+      repeat,
       journaled: { exitCode: journaled.exitCode, refused: journaled.stderr.includes("Missing required flag: --intent-id"), called: journaled.stderr.includes("called") },
     }).toEqual({
       flagged: { exitCode: 0, output: { result: { tool: "send_message", account: "a", input, intentId: "i-1" } } },
-      repeat: { exitCode: 2, stdout: "", refused: true },
+      repeat: { exitCode: 0, output: { result: { tool: "send_message", account: "a", input, repeatOf: "x" } } },
       journaled: { exitCode: 1, refused: true, called: false },
     });
   });

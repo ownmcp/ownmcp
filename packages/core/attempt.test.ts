@@ -36,9 +36,9 @@ const scope = (intentId: string, principal: Grant["principal"] = owner): Scope =
 
 const reading = (authorities: Authorities) => fencedBy(Effect.succeed(authorities));
 
-const committed: AttemptRecord = { state: "committed", receipt: "r-1", value: { id: "m-1" }, continuation: { read: "site_messages_list", id: "m-1" } };
+const committed: Extract<AttemptRecord, { readonly state: "committed" }> = { state: "committed", receipt: "r-1", value: { id: "m-1" }, continuation: { read: "site_messages_list", id: "m-1" } };
 
-const stated = (record: AttemptRecord, principal: Grant["principal"] = owner) => ({ ...record, principal, settledAt: DateTime.makeUnsafe(settledAt) });
+const stated = <Stored extends AttemptRecord>(record: Stored, principal: Grant["principal"] = owner) => ({ ...record, principal, settledAt: DateTime.makeUnsafe(settledAt) });
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(Effect.result(effect));
 
@@ -114,11 +114,19 @@ describe("the attempt read", () => {
     const pending = read(owner, "k1");
     settle(scope("k1"), committed);
     expect({ pending, settled: read(owner, "k1"), unused: read(owner, "k9"), second: read(other, "k1") }).toEqual({
-      pending: { state: "pending", principal: owner },
+      pending: { state: "pending", attemptId: "k1", principal: owner },
       settled: stated(committed),
       unused: { state: "absent" },
       second: { state: "absent" },
     });
+  });
+
+  test("names the attempt of a write whose outcome is unknown and the time from which a yes may repeat it", () => {
+    const unclear: AttemptRecord = { state: "maybe_committed", retry: "check_first" };
+    const { journal } = journalOf([[{ ...scope("k1"), attemptId: "h1" }, unclear]]);
+    const read = (request: AttemptRequest) => outcome(run(readAttempt(reading(current(owner, "readWrite")), request, journal)));
+    const known = { ...stated(unclear), attemptId: "h1", until: DateTime.makeUnsafe(settledAt + 60_000) };
+    expect([read({ tool: send.name, account: "a1", intentId: "k1" }), read({ attemptId: "h1" })]).toEqual([known, known]);
   });
 
   test("says since when the journal knows writes, for an unused id and an unused attempt id alone, once it was started anew", () => {

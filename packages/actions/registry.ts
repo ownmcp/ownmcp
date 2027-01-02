@@ -557,7 +557,7 @@ export const integrationActions = action("integration actions", {
 });
 
 export const attemptShow = action("attempt show", {
-  description: "Returns the state of an earlier write by its tool, account and intent id, or by its attempt id. The caller needs its current write grant for the tool and account of that write, and the read sends nothing to a platform. journalSince is the time when OwnMCP started a new journal, or the time of the last write on an account whose data was deleted. A write up to that time has the state absent here, but it may have reached the site. With journalSince, absent does not mean never sent, so ask the user before you send it again.",
+  description: "Returns the state of an earlier write by its tool, account and intent id, or by its attempt id. An unclear write returns attemptId and until, before which no second copy goes out. The caller needs its current write grant for the tool and account of that write, and the read sends nothing to a platform. journalSince is the time when OwnMCP started a new journal, or the time of the last write on an account whose data was deleted. A write up to that time has the state absent here, but it may have reached the site. With journalSince, absent does not mean never sent, so ask the user before you send it again.",
   effect: "read",
   audience: "client",
   mcp: "client",
@@ -594,12 +594,12 @@ const ToolInput = Schema.Record(Schema.String, Schema.Json);
 
 export const toolCall = action("tool call", {
   description:
-    "Calls one tool of a connected site with its input, on the named account or on the one account that can run it. A write takes an intent id: a retry with the same id and input sends only if no earlier attempt since the start of the journal could have reached the site. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result. fresh: true skips the stored answer and reads the site.",
+    "Calls one tool of a connected site with its input, on the named account or on the one account that can run it. A write takes an intent id: a retry with the same id and input sends only if no earlier attempt since the start of the journal could have reached the site. After the user's yes to a second copy, repeatOf with the named attempt replaces the intent id and sends once. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result. fresh: true skips the stored answer and reads the site.",
   effect: "write",
   audience: "owner",
   mcp: "none",
   envelope: true,
-  payload: Schema.Struct({ tool: Schema.String, account: Schema.optionalKey(Schema.String), input: ToolInput, intentId: Schema.optionalKey(IntentId), fresh: Schema.optionalKey(Schema.Boolean) }),
+  payload: Schema.Struct({ tool: Schema.String, account: Schema.optionalKey(Schema.String), input: ToolInput, intentId: Schema.optionalKey(IntentId), repeatOf: Schema.optionalKey(Schema.String), fresh: Schema.optionalKey(Schema.Boolean) }),
   success: ToolResult,
   error: CatalogError,
 });
@@ -617,12 +617,12 @@ export const catalogList = action("catalog list", {
 
 export const catalogCall = action("catalog call", {
   description:
-    "Calls one tool that catalog list shows, as the desktop, with its input on the named account. A write takes an intent id: a retry with the same id, account and input sends only if no earlier attempt since the start of the journal could have reached the site. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result.",
+    "Calls one tool that catalog list shows, as the desktop, with its input on the named account. A write takes an intent id: a retry with the same id, account and input sends only if no earlier attempt since the start of the journal could have reached the site. After the user's yes to a second copy, repeatOf with the named attempt replaces the intent id and sends once. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result.",
   effect: "write",
   audience: "owner",
   mcp: "none",
   cli: false,
-  payload: Schema.Struct({ tool: Schema.String, account: Schema.String, input: ToolInput, intentId: Schema.optionalKey(IntentId) }),
+  payload: Schema.Struct({ tool: Schema.String, account: Schema.String, input: ToolInput, intentId: Schema.optionalKey(IntentId), repeatOf: Schema.optionalKey(Schema.String) }),
   success: ToolResult,
   error: CatalogError,
 });

@@ -368,11 +368,11 @@ describe("the storage, network, session and settings classes", () => {
   test("tells a caller that repeats an open attempt that nothing was sent, to ask the person and which call sends it after a yes", () => {
     const error: ToolResultError = { _tag: "AttemptOpen", attempt: "claim-1" };
     expect({ meta: toToolResult(error)._meta[errorMeta], text: lines(error) }).toEqual({
-      meta: { class: "AttemptOpen", code: "attempt_open", nextAction: { kind: "ask_before_new_attempt" } },
+      meta: { class: "AttemptOpen", code: "attempt_open", nextAction: { kind: "ask_before_new_attempt", repeatOf: "claim-1" } },
       text: [
         "AttemptOpen (attempt_open): An earlier attempt at this write is still open.",
-        'Engine diagnostic: "Attempt claim-1 may have reached the site. Nothing was sent now. Ask the person before you send it again; after a yes, call again with a new intentId and without repeatOf."',
-        "Engine advice: Ask the user. Call again only if they clearly want a new attempt, with a new intent id.",
+        'Engine diagnostic: "Attempt claim-1 may have reached the site. Nothing was sent now. Ask the person before you send it again; after a yes, call again with repeatOf claim-1 in place of intentId."',
+        "Engine advice: Ask the user. Call again only if they clearly want a new attempt.",
       ],
     });
   });

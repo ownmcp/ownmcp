@@ -11,7 +11,7 @@ import { makeDispatcher, settingsOf } from "./dispatcher.ts";
 import { ExecutorLease, fixedLease } from "./executor.ts";
 import { profileOf, scopeOf } from "./grant.ts";
 import { layerZones } from "./schedule.ts";
-import { answer, assistantsOf, compiledWith, hello, idOf, type Input, makeSite, minute, type Outcome, pat, reached, type Reply, second, tagOf, tokens } from "./test/changes.ts";
+import { answer, assistantsOf, compiledWith, hello, idOf, type Input, makeSite, minute, namedIn, type Outcome, pat, reached, type Reply, second, tagOf, tokens } from "./test/changes.ts";
 import { always, fencedBy, grantedFor, session } from "./test/dispatch.ts";
 import { advance, hour, runAt, start, withJournal } from "./test/journal-store.ts";
 
@@ -102,7 +102,7 @@ describe("a change after a live read", () => {
   });
 });
 
-type Step = { readonly who?: "second" | "elsewhere"; readonly reply?: Reply; readonly wait?: number; readonly tool?: "reply"; readonly input?: Input; readonly control?: "intent" | "repeat newest" | "repeat oldest" };
+type Step = { readonly who?: "second" | "elsewhere"; readonly reply?: Reply; readonly wait?: number; readonly tool?: "reply"; readonly input?: Input; readonly control?: "intent" | "repeat newest" | "repeat oldest" | "yes" };
 
 describe("a message with the same recipient and text", () => {
   const played = (steps: ReadonlyArray<Step>) =>
@@ -112,7 +112,7 @@ describe("a message with the same recipient and text", () => {
       for (const [index, { who, reply, wait = 0, tool, input = {}, control }] of steps.entries()) {
         yield* advance(wait);
         if (reply !== undefined) site.replies.push(reply);
-        const controls = control === undefined ? {} : control === "intent" ? { intentId: `intent-${index}` } : { repeatOf: (control === "repeat newest" ? ids.at(-1) : ids[0]) ?? "" };
+        const controls = control === undefined ? {} : control === "intent" ? { intentId: `intent-${index}` } : { repeatOf: control === "yes" ? namedIn(outcomes.at(-1)) : ((control === "repeat newest" ? ids.at(-1) : ids[0]) ?? "") };
         const asked = callers[who ?? "first"](tool ?? "send_message", { ...(tool === undefined ? hello : "title" in input ? { text: hello.text } : answer), ...input, ...controls });
         const before = site.sent.length;
         const fiber = yield* Effect.forkChild(asked);
@@ -140,7 +140,7 @@ describe("a message with the same recipient and text", () => {
     ["11 min later", [{}, { wait: 11 * minute }], ["sent", "sent"], 2],
     ["on purpose", [{}, { control: "repeat newest" }], ["sent", "sent"], 2],
     ["on purpose from a second assistant", [{}, { who: "second", tool: "reply", control: "repeat newest" }], ["sent", "sent"], 2],
-    ["on purpose after an older one", [{}, { control: "repeat newest" }, { control: "repeat oldest" }], ["sent", "sent", "AttemptHeld"], 2],
+    ["on purpose twice for the same one", [{}, { control: "repeat newest" }, { control: "repeat oldest" }], ["sent", "sent", "sent"], 2],
     ["30 s after a lost reply", [{ reply: "arrives unseen" }, { wait: 30 * second, control: "intent" }], ["OutcomeUnknown", "AttemptOpen"], 1],
     ["after a lost reply with a new intent that nobody asked for", [{ reply: "arrives unseen" }, { wait: 61 * second, control: "intent" }], ["OutcomeUnknown", "AttemptOpen"], 1],
     ["with the yes of another assistant", [{ reply: "arrives unseen" }, { wait: 61 * second }, { who: "second", tool: "reply", control: "intent" }], ["OutcomeUnknown", "AttemptOpen", "AttemptOpen"], 1],
@@ -155,27 +155,28 @@ describe("a message with the same recipient and text", () => {
 
   test("goes out after a yes as the same request, also the third time, and from a second assistant", async () => {
     const wait = 61 * second;
-    const seen = await played([{ reply: "arrives unseen" }, { wait }, { control: "intent", reply: "arrives unseen" }, { wait, who: "second", tool: "reply" }, { who: "second", tool: "reply", control: "intent" }, { wait: 11 * minute }]);
+    const seen = await played([{ reply: "arrives unseen" }, { wait }, { control: "yes", reply: "arrives unseen" }, { wait, who: "second", tool: "reply" }, { who: "second", tool: "reply", control: "yes" }, { wait: 11 * minute }]);
     expect({ outcomes: seen.outcomes.map(tagOf), same: new Set(seen.tokens.slice(0, 3)).size, all: new Set(seen.tokens).size, sent: seen.tokens.length }).toEqual({ outcomes: ["OutcomeUnknown", "AttemptOpen", "OutcomeUnknown", "AttemptOpen", "sent", "sent"], same: 1, all: 2, sent: 4 });
   });
 
   test("needs a new answer and a new yes after a second lost reply", async () => {
     const wait = 61 * second;
-    const seen = await played([{ reply: "arrives unseen" }, { wait }, { control: "intent", reply: "arrives unseen" }, { wait, control: "intent" }, { control: "intent" }]);
+    const seen = await played([{ reply: "arrives unseen" }, { wait }, { control: "yes", reply: "arrives unseen" }, { wait, control: "intent" }, { control: "yes" }]);
     expect({ outcomes: seen.outcomes.map(tagOf), sent: seen.tokens.length }).toEqual({ outcomes: ["OutcomeUnknown", "AttemptOpen", "OutcomeUnknown", "AttemptOpen", "sent"], sent: 3 });
   });
 
-  test("takes no intent as a yes that was held before, and the next new one goes out", async () => {
+  test("takes no intent as a yes, a used one and a new one, and goes out for the attempt that it named", async () => {
     const seen = await withAssistants(({ site, first }) => Effect.gen(function* () {
       site.replies.push("arrives unseen");
       const outcomes = [yield* first("send_message", hello)];
       yield* advance(30 * second);
       outcomes.push(yield* first("send_message", { ...hello, intentId: "mine" }));
       yield* advance(31 * second);
-      for (const intentId of ["mine", "mine", "yes"]) outcomes.push(yield* first("send_message", { ...hello, intentId }));
+      for (const intentId of ["mine", "mine", "new"]) outcomes.push(yield* first("send_message", { ...hello, intentId }));
+      outcomes.push(yield* first("send_message", { ...hello, repeatOf: namedIn(outcomes.at(-1)) }));
       return { outcomes: outcomes.map(tagOf), sent: site.sent.length };
     }));
-    expect(seen).toEqual({ outcomes: ["OutcomeUnknown", "AttemptOpen", "AttemptOpen", "AttemptOpen", "sent"], sent: 2 });
+    expect(seen).toEqual({ outcomes: ["OutcomeUnknown", "AttemptOpen", "AttemptOpen", "AttemptOpen", "AttemptOpen", "sent"], sent: 2 });
   });
 
   test("takes no intent as a yes that waited for an earlier send", async () => {
@@ -193,14 +194,15 @@ describe("a message with the same recipient and text", () => {
     expect(seen).toEqual({ outcomes: ["AttemptHeld", "AttemptOpen", "AttemptOpen"], reason: "underway", sent: 1 });
   });
 
-  test("keeps a yes whose send never left, so the same intent may go out later", async () => {
+  test("keeps a yes whose send never left, so the same one may go out later", async () => {
     const seen = await withAssistants(({ site, first }) => Effect.gen(function* () {
       site.replies.push("arrives unseen");
       const outcomes = [yield* first("send_message", hello)];
       yield* advance(61 * second);
       outcomes.push(yield* first("send_message", hello));
       site.replies.push("finds no browser");
-      for (let calls = 0; calls < 2; calls += 1) outcomes.push(yield* first("send_message", { ...hello, intentId: "yes" }));
+      const repeatOf = namedIn(outcomes[1]);
+      for (let calls = 0; calls < 2; calls += 1) outcomes.push(yield* first("send_message", { ...hello, repeatOf }));
       return { first: outcomes.slice(0, 2).map(tagOf), last: outcomes.slice(3).map(tagOf), sent: site.sent.length };
     }));
     expect(seen).toEqual({ first: ["OutcomeUnknown", "AttemptOpen"], last: ["sent"], sent: 2 });
@@ -208,14 +210,15 @@ describe("a message with the same recipient and text", () => {
 
   test("tells an assistant within 60 s of a lost reply to look, to ask, and when to call again", async () => {
     const { outcomes } = await played([{ reply: "arrives unseen" }, { wait: 30 * second }]);
+    const attempt = namedIn(outcomes[1]);
     const text = outcomes.slice(1).map(said).join("");
     const until = new Date(start + minute).toISOString();
     expect(text).toContain("Look for it with get_messages and tell the person whether it is there.");
-    expect(text).toContain(`after a yes and not before ${until}, call again with a new intentId`);
+    expect(text).toContain(`after a yes and not before ${until}, call again with repeatOf ${attempt} in place of intentId.`);
     expect(text).not.toContain("then call again.");
   });
 
-  test("names the newest copy and its time if repeatOf is called twice, and asks the person", async () => {
+  test("sends one copy for repeatOf called twice, and answers the second call with that copy", async () => {
     const seen = await withAssistants(({ site, first }) => Effect.gen(function* () {
       const one = yield* first("send_message", hello);
       yield* advance(minute);
@@ -223,8 +226,7 @@ describe("a message with the same recipient and text", () => {
       const again = yield* first("send_message", { ...hello, repeatOf: idOf(one) });
       return { again, newest: idOf(two), sent: site.sent.length };
     }));
-    expect(seen).toMatchObject({ again: { _tag: "AttemptHeld", attempt: seen.newest, reason: "sent" }, sent: 2 });
-    expect(said(seen.again)).toContain(`sent the same content at ${new Date(start + minute).toISOString()}. Ask the person whether it goes out once more`);
+    expect(seen).toEqual({ again: expect.objectContaining({ value: { duplicateOf: seen.newest, outcome: "committed" } }), newest: expect.any(String), sent: 2 });
   });
 
   test("names the time, the attempt and a second assistant, but no more", async () => {
@@ -254,7 +256,7 @@ describe("a message with the same recipient and text", () => {
       yield* advance(wait);
       outcomes.push(yield* elsewhere("send_message", hello));
       yield* journal.forget([session.account]);
-      outcomes.push(yield* elsewhere("send_message", { ...hello, intentId: "yes" }));
+      outcomes.push(yield* elsewhere("send_message", { ...hello, repeatOf: namedIn(outcomes[1]) }));
       return { outcomes: outcomes.map(tagOf), sent: site.sent.length, different: new Set(tokens(site)).size };
     }));
     expect(seen).toEqual({ outcomes: ["OutcomeUnknown", "AttemptOpen", "sent"], sent: 2, different: 1 });
@@ -308,8 +310,8 @@ describe("a message with the same recipient and text", () => {
       site.replies.push("arrives unseen");
       yield* first("send_message", hello);
       yield* advance(61 * second);
-      yield* first("send_message", hello);
-      yield* Effect.all(["a", "b", "a"].map((intentId) => first("send_message", { ...hello, intentId })), { concurrency: "unbounded" });
+      const repeatOf = namedIn(yield* first("send_message", hello));
+      yield* Effect.all([first, first, first].map((call) => call("send_message", { ...hello, repeatOf })), { concurrency: "unbounded" });
       return { sent: site.sent.length, different: new Set(tokens(site)).size };
     }));
     expect(seen).toEqual({ sent: 2, different: 1 });
@@ -332,7 +334,7 @@ describe("a message after a restart of the engine", () => {
     [["operations", "send", "request", "slots", "fresh"], { from: "unique", as: "uuid" }],
     [["operations", "send", "request", "body", "value", "fresh"], "{fresh}"],
   ];
-  const restarted = (steps: ReadonlyArray<{ readonly intentId?: string; readonly reply?: Reply; readonly wait?: number; readonly edits?: ReadonlyArray<Edit> }>) =>
+  const restarted = (steps: ReadonlyArray<{ readonly intentId?: string; readonly yes?: true; readonly reply?: Reply; readonly wait?: number; readonly edits?: ReadonlyArray<Edit> }>) =>
     scratch((file) => {
       const site = makeSite();
       const principal = Result.getOrThrow(profileOf("profile-1"));
@@ -340,13 +342,15 @@ describe("a message after a restart of the engine", () => {
       const authorities = fencedBy(Effect.succeed({ ...rights, principal, grant: { ...rights.grant, principal: { entry: "stdio" as const, profile: "profile-1" } } }));
       return runAt(Effect.gen(function* () {
         const outcomes: string[] = [];
-        for (const [index, { intentId, reply, wait = 0, edits = [] }] of steps.entries()) {
+        let named = "";
+        for (const [index, { intentId, yes, reply, wait = 0, edits = [] }] of steps.entries()) {
           yield* advance(wait);
           if (reply !== undefined) site.replies.push(reply);
           const { limits, bindings } = compiledWith({ tools: ["send_message", "get_messages"], reads: ["get_messages"] }, ...edits);
           const called = withJournal(file, (journal) =>
-            Effect.scoped(Effect.flatMap(makeDispatcher<never>(journal, settingsOf(limits, always), bindings, { ...session, scope: scopeOf(principal), authorities }), ({ dispatch }) => Effect.result(dispatch({ tool: "send_message", input: { ...hello, ...(intentId === undefined ? {} : { intentId }) } })))), { generation: index === 0 ? "fresh" : "retained" });
+            Effect.scoped(Effect.flatMap(makeDispatcher<never>(journal, settingsOf(limits, always), bindings, { ...session, scope: scopeOf(principal), authorities }), ({ dispatch }) => Effect.result(dispatch({ tool: "send_message", input: { ...hello, ...(intentId === undefined ? {} : { intentId }), ...(yes === undefined ? {} : { repeatOf: named }) } })))), { generation: index === 0 ? "fresh" : "retained" });
           const result = yield* called;
+          if (Result.isFailure(result)) named = namedIn(result.failure);
           outcomes.push(Result.isSuccess(result) ? "sent" : result.failure._tag);
         }
         return { outcomes, tokens: tokens(site), drawn: site.sent.map(({ body }) => [body["token"], body["fresh"]]) };
@@ -354,8 +358,8 @@ describe("a message after a restart of the engine", () => {
     });
   const wait = 61 * second;
 
-  test("still knows the answer that asked and the intent that it held", async () => {
-    const { outcomes, tokens: seen } = await restarted([{ reply: "arrives unseen" }, { intentId: "mine", wait: 30 * second }, { intentId: "mine", wait }, { intentId: "yes" }]);
+  test("still takes the yes that names the attempt, and no intent for it", async () => {
+    const { outcomes, tokens: seen } = await restarted([{ reply: "arrives unseen" }, { intentId: "mine", wait: 30 * second }, { intentId: "mine", wait }, { yes: true }]);
     expect({ outcomes, sent: seen.length, different: new Set(seen).size }).toEqual({ outcomes: ["OutcomeUnknown", "AttemptOpen", "AttemptOpen", "sent"], sent: 2, different: 1 });
   });
 
@@ -363,7 +367,7 @@ describe("a message after a restart of the engine", () => {
     ["names the one value of a message another way", fresh, [[0, undefined], [1, undefined], [1, undefined]]],
     ["adds a second one", added, [[0, undefined], [0, 1], [0, 1]]],
   ])("goes out after a yes if the new version %s, and a further copy has the values of the last one", async (_, edits, values) => {
-    const { outcomes, drawn } = await restarted([{ reply: "arrives unseen" }, { wait, edits }, { intentId: "yes", edits, reply: "arrives unseen" }, { wait, edits }, { intentId: "again", edits }]);
+    const { outcomes, drawn } = await restarted([{ reply: "arrives unseen" }, { wait, edits }, { yes: true, edits, reply: "arrives unseen" }, { wait, edits }, { yes: true, edits }]);
     const known = [...new Set(drawn.flat())].filter((value) => value !== undefined);
     expect({ outcomes, values: drawn.map((one) => one.map((value) => (value === undefined ? undefined : known.indexOf(value)))) }).toEqual({ outcomes: ["OutcomeUnknown", "AttemptOpen", "OutcomeUnknown", "AttemptOpen", "sent"], values });
   });

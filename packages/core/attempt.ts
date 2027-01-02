@@ -4,12 +4,13 @@ import { DateTime, Effect, Option, Result } from "effect";
 import { tooLarge } from "./dispatcher.ts";
 import { type Authorities, type Authority, authorize, type Call, desktopScope, type Fenced, grantDenied, type GrantDenied, idOf, isWrite, ownerScope, profileOf, registrationIn, type Scope, scopeOf, type Unlisted } from "./grant.ts";
 import type { ListedAttempt, StoredAttempt } from "./journal.ts";
+import { sendSpans } from "./send-rule.ts";
 
 export type { AttemptRecord, ListedAttempt };
 
 export type LookupFailure = Extract<CatalogError, { readonly _tag: "StoreLocked" | "StoreMissing" | "StoreRefused" | "StorageFull" | "OutcomeUnknown" }>;
 
-export type Found = { readonly tool: string | null; readonly record: AttemptRecord; readonly settledAt: number | null; readonly executor?: AttemptExecutor };
+export type Found = { readonly id: string; readonly tool: string | null; readonly record: AttemptRecord; readonly settledAt: number | null; readonly executor?: AttemptExecutor };
 
 export type Resolved = Found & { readonly account: string };
 
@@ -39,14 +40,15 @@ export const writerOf = (scope: string): ScopeWriter => {
   return Result.isSuccess(profileOf(scope)) ? { entry: "stdio", profile: scope } : { entry: "unknown" };
 };
 
-const stateOf = (scope: Scope, { record, settledAt, executor }: Found): Result.Result<AttemptState, LookupFailure> => {
+const stateOf = (scope: Scope, { id, record, settledAt, executor }: Found): Result.Result<AttemptState, LookupFailure> => {
   const principal = writerOf(scope);
   if (principal.entry === "unknown") return Result.fail(outcomeUnknown);
   const sent = executor === undefined ? {} : { executor };
-  if (record.state === "pending") return Result.succeed({ ...record, principal, ...sent });
+  if (record.state === "pending") return Result.succeed({ ...record, attemptId: id, principal, ...sent });
   if (settledAt === null) return Result.fail(outcomeUnknown);
   const stated = { principal, settledAt: DateTime.makeUnsafe(settledAt) };
   if (record.state === "not_sent") return Result.succeed({ ...record, ...stated });
+  if (record.state === "maybe_committed") return Result.succeed({ ...record, attemptId: id, until: DateTime.makeUnsafe(settledAt + sendSpans.underway), ...stated, ...sent });
   return Result.succeed(record.state === "committed" && tooLarge(record.value) ? { ...record, ...stated, ...sent, value: null, valueTooLarge: true } : { ...record, ...stated, ...sent });
 };
 

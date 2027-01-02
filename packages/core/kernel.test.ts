@@ -36,6 +36,7 @@ interface Stage {
   readonly pause: Effect.Effect<void>;
   readonly resume: Effect.Effect<void>;
   readonly reached: Deferred.Deferred<void>;
+  readonly preparing: Deferred.Deferred<void>;
   readonly over: Deferred.Deferred<void>;
 }
 
@@ -80,7 +81,7 @@ const harnessOf = (side: Side) => {
       const first = (journal: Journal) =>
         Effect.gen(function* () {
           let paused = false;
-          const stage: Stage = { site, journal, pause: Effect.sync(() => void (paused = true)), resume: Effect.sync(() => void (paused = false)), reached: yield* Deferred.make<void>(), over: yield* Deferred.make<void>() };
+          const stage: Stage = { site, journal, pause: Effect.sync(() => void (paused = true)), resume: Effect.sync(() => void (paused = false)), reached: yield* Deferred.make<void>(), preparing: yield* Deferred.make<void>(), over: yield* Deferred.make<void>() };
           site.answer(answers(stage));
           const answer = yield* Effect.scoped(
             Effect.gen(function* () {
@@ -194,7 +195,7 @@ describe.each(sides)("on the %s", (side) => {
     ] satisfies ReadonlyArray<readonly [string, Send]>)("stays unknown when the provider's own time limit cuts it off and ends with %s", (_, send) => unknownOnce({ write: () => provider({ send }), answers: hanging, meanwhile: passing(1_000) }));
 
     test("stays unknown when the deadline of the region passes and the provider names another failure", () =>
-      unknownOnce({ write: () => (content, handoff) => toUnavailable(provider({ send: toUnavailable(Effect.andThen(Effect.sleep(1_000), creating)) })(content, handoff)), answers: hanging, meanwhile: (stage) => Effect.andThen(advance(1_000), passing(ceilings.timeMs - 999)(stage)) }));
+      unknownOnce({ write: ({ preparing }) => (content, handoff) => toUnavailable(provider({ send: toUnavailable(Effect.andThen(Effect.andThen(Deferred.succeed(preparing, undefined), Effect.sleep(1_000)), creating)) })(content, handoff)), answers: hanging, meanwhile: (stage) => Effect.andThen(Effect.andThen(Deferred.await(stage.preparing), advance(1_000)), passing(ceilings.timeMs - 999)(stage)) }));
 
     test("stays unknown when a refused read beside it interrupts it", () =>
       unknownOnce({ write: ({ reached }) => provider({ send: toUnavailable(Effect.raceFirst(creating, Effect.andThen(Deferred.await(reached), Effect.as(reading(steps.poll), created)))) }), answers: hanging }));

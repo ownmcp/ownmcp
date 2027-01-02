@@ -430,7 +430,7 @@ describe("the dispatcher over the proof exchange", () => {
   test.each(routes.flatMap((route) => Array.from({ length: beforeWrite.length + 1 }, (_, step) => [route, step + 1] as const)))("%s Chrome: a call cancelled during its request %s sends nothing, and the same intent id sends once", async (route, cancelledAfter) => {
     const answers = cancelledAfter > beforeWrite.length ? [...beforeWrite, signedInA] : beforeWrite;
     const { first, later, attempts, mutations } = await dispatchedOver([...answers, ...wholeSend], sending, probeAt(origin), false, Number.POSITIVE_INFINITY, ["intent-1", "intent-1"], 1, { bound: (double, proof) => executorOver(route, double, proof), cancelledAfter });
-    expect({ first, later, left: attempts[0], mutations }).toMatchObject({ first: { _tag: "NetworkUnavailable" }, later: [{ status: 201 }, { outcome: "committed" }], mutations: 1 });
+    expect({ first, later, left: attempts[0], mutations }).toMatchObject({ first: { _tag: "CallerLeft" }, later: [{ status: 201 }, { outcome: "committed" }], mutations: 1 });
   });
 
   test.each(routes)("%s Chrome: a call cancelled after its send keeps its outcome", async (route) => {

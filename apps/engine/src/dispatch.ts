@@ -206,11 +206,15 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         return { enrolled, offer, reads: effect === "read" };
       });
 
-    const accountFor = (tool: string, intentId: string | undefined, scope: CallerScope, fenced: Fenced) =>
+    const accountFor = (tool: string, { intentId, repeatOf }: Controls, scope: CallerScope, fenced: Fenced) =>
       Effect.gen(function* () {
         const { choices, writing } = yield* fenced((current) => Effect.succeed({ choices: [...new Set(choicesOf(current, tool))], writing: writes(current, tool) })).pipe(Effect.catchTag("Expired", () => Effect.fail(storeLocked)));
         if (choices.length === 0) return yield* Effect.fail(grantDenied);
-        const attempted = writing && intentId !== undefined ? yield* journals.use((journal) => Effect.orDie(journal.accountsOf(scope, intentId))) : [];
+        const earlier = (journal: Journal) =>
+          intentId !== undefined
+            ? journal.accountsOf(scope, intentId)
+            : repeatOf === undefined ? Effect.succeed([]) : Effect.map(journal.attemptInScope(scope, repeatOf), Option.match({ onNone: () => [], onSome: ({ account }) => [account] }));
+        const attempted = writing ? yield* journals.use((journal) => Effect.orDie(earlier(journal))) : [];
         return yield* selected(choices, attempted);
       });
 
@@ -273,7 +277,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
       Effect.gen(function* () {
         const acting = yield* actingFor(caller);
         const { scope, fenced, afterSend } = acting;
-        const chosen = account ?? (yield* accountFor(tool, controls.intentId, scope, fenced).pipe(explained(tool, undefined, afterSend)));
+        const chosen = account ?? (yield* accountFor(tool, controls, scope, fenced).pipe(explained(tool, undefined, afterSend)));
         return yield* journals.use((journal) => asked(acting, tool, chosen, journal, ({ dispatch }) => dispatch({ tool, input: { ...input, ...controls } })));
       });
 

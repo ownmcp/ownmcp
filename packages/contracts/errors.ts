@@ -50,7 +50,7 @@ export const NextAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("check_outcome") }),
   Schema.Struct({ kind: Schema.Literal("call_again") }),
   Schema.Struct({ kind: Schema.Literal("ask_the_user") }),
-  Schema.Struct({ kind: Schema.Literal("ask_before_new_attempt"), after: Schema.optionalKey(Instant) }),
+  Schema.Struct({ kind: Schema.Literal("ask_before_new_attempt"), repeatOf: Schema.optionalKey(Schema.String), after: Schema.optionalKey(Instant) }),
   Schema.Struct({ kind: Schema.Literal("unlock_keyring") }),
   Schema.Struct({ kind: Schema.Literal("read_current_settings"), ...ReadCurrent }),
 ]).pipe(Schema.toTaggedUnion("kind"));
@@ -276,9 +276,9 @@ export const catalog = {
     summary: "An earlier attempt at this write is still open.",
     details: ({ attempt, look, until }) =>
       engineText(
-        `Attempt ${attempt} may have reached the site. Nothing was sent now. ${look === undefined ? "" : `${look.tool === undefined ? "Look on the site" : `Look for it with ${look.tool}`} and tell the person whether it is there. `}Ask the person before you send it again; after a yes${until === undefined ? "" : ` and not before ${DateTime.formatIso(until)}`}, call again with a new intentId and without repeatOf.`,
+        `Attempt ${attempt} may have reached the site. Nothing was sent now. ${look === undefined ? "" : `${look.tool === undefined ? "Look on the site" : `Look for it with ${look.tool}`} and tell the person whether it is there. `}Ask the person before you send it again; after a yes${until === undefined ? "" : ` and not before ${DateTime.formatIso(until)}`}, call again with repeatOf ${attempt} in place of intentId.`,
       ),
-    next: ({ until }) => ({ kind: "ask_before_new_attempt", ...(until === undefined ? {} : { after: until }) }),
+    next: ({ attempt, until }) => ({ kind: "ask_before_new_attempt", repeatOf: attempt, ...(until === undefined ? {} : { after: until }) }),
   },
   AttemptHeld: {
     code: "attempt_held",
@@ -430,10 +430,12 @@ const instructions: { readonly [K in NextAction["kind"]]: (action: Extract<NextA
   check_outcome: () => "Check the outcome of this attempt through its journal entry or receipt. Do not send the call again while its outcome is unknown.",
   call_again: () => "Call again once without asking the user first, and after a second failure stop and ask the user.",
   ask_the_user: () => "Ask the user to act at the device, then call again.",
-  ask_before_new_attempt: ({ after }) =>
-    after === undefined
-      ? "Ask the user. Call again only if they clearly want a new attempt, with a new intent id."
-      : `Wait until ${DateTime.formatIso(after)}. Then check whether the change is already on the site. Call again only if the change is missing and the user clearly agrees, with a new intent id.`,
+  ask_before_new_attempt: ({ repeatOf, after }) => {
+    const control = repeatOf === undefined ? ", with a new intent id" : "";
+    return after === undefined
+      ? `Ask the user. Call again only if they clearly want a new attempt${control}.`
+      : `Wait until ${DateTime.formatIso(after)}. Then check whether the change is already on the site. Call again only if the change is missing and the user clearly agrees${control}.`;
+  },
   unlock_keyring: () => "Ask the user to unlock the keychain or keyring on the device, then call again, no restart.",
   read_current_settings: (action) => `Read the current settings through ${action.read}, then edit from the revision it returns.`,
 };

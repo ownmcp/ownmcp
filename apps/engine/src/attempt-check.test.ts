@@ -25,10 +25,11 @@ const speaking = async (target: Endpoint, account: string) => {
     target,
     outcome,
     send: (intentId: string, text = "hello") => outcome(writing, { account, conversation: "c-1", text, intentId }),
+    repeat: (repeatOf: string) => outcome(writing, { account, conversation: "c-1", text: "hello", repeatOf }),
     check: (intentId: string) => outcome("ownmcp_attempt_check", attempt(intentId)),
     whole: async (intentId: string) => JSON.stringify((await called("ownmcp_attempt_check", attempt(intentId))).result),
     show: (intentId: string) => outcome("ownmcp_attempt_show", attempt(intentId)),
-    owner: { send: (intentId: string) => answerOf(actionOver(target, "tool call", { tool: writing, account, input: { conversation: "c-1", text: "hello" }, intentId })), check: (intentId: string) => answerOf(actionOver(target, "attempt check", attempt(intentId))) },
+    owner: { send: (by: { readonly intentId: string } | { readonly repeatOf: string }, text = "hello") => answerOf(actionOver(target, "tool call", { tool: writing, account, input: { conversation: "c-1", text }, ...by })), check: (intentId: string) => answerOf(actionOver(target, "attempt check", attempt(intentId))) },
     idOf: async () => listed(await outcome("ownmcp_attempt_list", { tool: writing, account })).attempts[0]?.attemptId ?? "",
   };
 };
@@ -65,17 +66,29 @@ describe("a check of a write with an unclear end", () => {
     expect({ sent, before, checked, ...settled }).toEqual({ sent: "OutcomeUnknown", before: maybe, checked: end, counts: { reads: 1, sends: 1 }, shown: end, byId: end, again: end, after: { reads: 1, sends: 1 }, messages: 1 });
   });
 
-  test("answers by attempt id for the message of that write, also beside another one with the same text", async () => {
-    const { service, send, outcome, idOf } = await started("same-text");
+  test("answers by attempt id for the message of that write, also beside a repeated one with the same text", async () => {
+    const { service, send, repeat, outcome, idOf } = await started("same-text");
     service.script.ends = "lost";
     await send("i-1");
     const first = await idOf();
-    await send("i-2");
-    const second = await idOf();
-    const checked = [await outcome("ownmcp_attempt_check", { attemptId: second }), await outcome("ownmcp_attempt_check", { attemptId: first })];
+    const checked = [await outcome("ownmcp_attempt_check", { attemptId: first })];
+    const repeated = [await repeat(first), await repeat(first)];
+    checked.push(await outcome("ownmcp_attempt_check", { attemptId: await idOf() }));
     const [one, two] = service.messages;
     if (one === undefined || two === undefined) throw new Error("The service holds fewer than two messages.");
-    expect({ checked, texts: service.messages.map(({ text }) => text), counts: counted(service) }).toEqual({ checked: [committed(foundOf(two)), committed(foundOf(one))], texts: ["hello", "hello"], counts: { reads: 2, sends: 2 } });
+    expect({ repeated, checked, texts: service.messages.map(({ text }) => text), counts: counted(service) }).toEqual({ repeated: ["AttemptHeld", "OutcomeUnknown"], checked: [committed(foundOf(one)), committed(foundOf(two))], texts: ["hello", "hello"], counts: { reads: 2, sends: 2 } });
+  });
+
+  test("lets the person who found their message on the site send it once more by naming it, over RPC", async () => {
+    const { target, account, service, owner } = await started("owner");
+    service.script.ends = "lost";
+    const sent = await owner.send({ intentId: "i-1" });
+    const shown = await answerOf(actionOver(target, "attempt show", { tool: writing, account, intentId: "i-1" }));
+    const repeatOf = String(Reflect.get(Object(shown), "attemptId"));
+    await owner.check("i-1");
+    service.script.ends = "accepted";
+    const repeated = [await owner.send({ repeatOf }), await owner.send({ repeatOf }), await owner.send({ repeatOf })];
+    expect({ sent, repeated, sends: service.sends() }).toEqual({ sent: "OutcomeUnknown", repeated: ["AttemptHeld", expect.objectContaining({ result: { id: "m-2" } }), expect.objectContaining({ result: expect.objectContaining({ outcome: "committed" }) })], sends: 2 });
   });
 
   test("leaves it unclear when the site has no message, after one read and without a send", async () => {
@@ -164,7 +177,7 @@ describe("a check that reads nothing", () => {
     const { target, account, service, send, check, owner, show } = await started("refused");
     service.script.ends = "lost";
     await send("i-1");
-    await owner.send("i-2");
+    await owner.send({ intentId: "i-2" }, "from the owner");
     await callAction(target, "account pause", { account });
     const paused = [await check("i-1"), await owner.check("i-2")];
     await callAction(target, "account resume", { account });

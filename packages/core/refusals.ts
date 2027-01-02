@@ -18,7 +18,7 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
     case "IntentConflict":
       return { _tag: "InputInvalid", details: [{ origin: "core", text: "The intent id already names a call with other content." }], reason: "intentConflict" };
     case "RepeatInvalid":
-      return { _tag: "InputInvalid", details: [{ origin: "core", text: "The repeated call names no earlier write of this account and action with the same content." }] };
+      return { _tag: "InputInvalid", details: [{ origin: "core", text: "The repeated call names no earlier write of this account and action with the same content." }], paths: ["/repeatOf"] };
     case "RepeatOpen":
       return { _tag: "AttemptOpen", attempt: failure.repeatOf, ...(failure.until === undefined ? {} : { until: instant(failure.until) }) };
     case "AttemptHeld": {
