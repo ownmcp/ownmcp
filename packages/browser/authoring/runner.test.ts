@@ -1085,7 +1085,7 @@ describe("the binding of an action", () => {
     );
     const next = (kind: string) => expect.objectContaining({ kind });
     expect(seen.answers).toEqual([
-      ["notSent", "not-started", "complete", "TargetCovered", next("look_first"), ["scrollInPage"]],
+      ["notSent", "not-started", "complete", "TargetCovered", next("correct_input"), ["scrollInPage"]],
       ["notSent", "not-started", "complete", "OriginDenied", next("look_first"), ["scrollInPage"]],
       ["delivered", "sent", "complete", next("continue"), ["Input.dispatchMouseEvent", "Input.dispatchMouseEvent"]],
     ]);
@@ -1258,6 +1258,63 @@ describe("the binding of an action", () => {
       ),
     );
     expect(seen).toEqual({ looked: ["GrantDenied", "sent"], ends: [{ dispatch: "sent", cause: { _tag: "GrantDenied" } }] });
+  });
+
+  const shop = [{ depth: 0, role: "RootWebArea", name: "Shop" }, { depth: 1, role: "button", name: `Buy ${secret}` }];
+
+  const ways = {
+    "a target that is gone": (browser: Page) => void (browser.page.matches = 0),
+    "a target that is covered": (browser: Page) => void (browser.page.under = "other"),
+    "another document": (browser: Page) => void (browser.during.before = (method) => Effect.sync(() => void (method === "Network.enable" ? (browser.page.loader = "l7") : undefined))),
+    "a skipped event": (browser: Page) => browser.publish([{ method: "Page.frameNavigated", sessionId: tab.session, skipped: true }]),
+  } as const;
+
+  test.each(Object.entries(ways))("answers a click on %s with the page as it is now, without its secrets and inside the recording of the click, and the next click works", async (_, changes) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, entries, opens }) =>
+        Effect.gen(function* () {
+          browser.page.nodes = shop;
+          yield* act(snapshot);
+          const held = { ...browser.page };
+          const before = opens();
+          const open: Array<number> = [];
+          const change = changes(browser);
+          if (Effect.isEffect(change)) yield* change;
+          const answer = yield* told(act(changing.click(own)));
+          open.push(opens() - before);
+          browser.during.before = () => Effect.void;
+          Object.assign(browser.page, held, { loader: browser.page.loader });
+          const after = "id" in answer ? answer.id : own;
+          const next = yield* told(act(changing.click(after)));
+          return { structure: answer.structure, next: answer.next, after, opened: open[0], sent: browser.sent(), worked: brief(next), kinds: "capture" in answer ? (yield* entries(answer.capture.id)).at(-1)?.kind : "outcome" };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ structure: { elements: [{ depth: 0, role: "RootWebArea", name: "Shop" }, { depth: 1, role: "button", name: "Buy [redacted:known]" }], cut: false }, next: { kind: "correct_input", after: seen.after }, after: seen.after, opened: 1, sent: 2, worked: ["delivered", "sent", "complete"], kinds: "outcome" });
+  });
+
+  test("answers without the page when the assistant may not look, loses that right during the look, the account is signed out, or the page does not answer", async () => {
+    const seen = await run(
+      at({}, ({ runner, act, session: own, browser, live }) =>
+        Effect.gen(function* () {
+          browser.page.nodes = shop;
+          browser.page.matches = 0;
+          const blind = yield* runner({ allows: (action) => Effect.succeed(action !== "snapshot") });
+          const notAllowed = yield* told(blind(changing.click(own)));
+          let isAllowed = true;
+          const losing = yield* runner({ allows: (action) => Effect.sync(() => action !== "snapshot" || isAllowed) });
+          browser.during.before = (method) => Effect.sync(() => void (method === "readInPage" ? (isAllowed = false) : undefined));
+          const withdrawn = yield* told(losing(changing.click(own)));
+          browser.during.before = (method) => Effect.sync(() => void (method === "findInPage" ? (live.standing = "signedOut") : undefined));
+          const signedOut = yield* told(act(changing.click(own)));
+          live.standing = "signedIn";
+          browser.during.before = (method) => (method === "readInPage" ? Effect.never : Effect.void);
+          const silent = yield* told(act(changing.click(own)));
+          return { answers: [notAllowed, withdrawn, signedOut, silent].map((answer) => [...brief(answer), answer.next.kind, answer.structure]), wasAllowed: isAllowed, sent: browser.sent() };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ answers: Array.from({ length: 4 }, () => ["TargetMissing", "not-started", "correct_input", undefined]), wasAllowed: false, sent: 0 });
   });
 
   test("names how many elements fit a target, and sends nothing for none, for two, for one that is hidden and for a field that takes no text", async () => {
@@ -1823,16 +1880,19 @@ describe("a tab between two calls", () => {
 
   const moved = (browser: Page) => Effect.andThen(Effect.sync(() => void (browser.page.loader = "l2")), browser.publish([navigated("l2")]));
 
-  test.each(["a snapshot", "a wait", "a new document"] as const)("a page event that was skipped between two calls keeps every input back until %s", async (known) => {
+  test.each(["a snapshot", "a wait", "a new document"] as const)("a page event that was skipped between two calls keeps every input back until %s, when the answer may hold no list", async (known) => {
     const seen = await run(
-      at({}, ({ act, session: own, browser }) =>
+      at({}, ({ runner, session: own, browser }) =>
         Effect.gen(function* () {
+          let isAllowed = false;
+          const act = yield* runner({ allows: (action) => Effect.sync(() => action !== "snapshot" || isAllowed) });
           const first = yield* act(changing.click(own));
           const before = browser.sent();
           yield* browser.publish([skipped("Page.frameNavigated")]);
           const once = yield* told(act(changing.click(first.id)));
           const twice = yield* told(act(changing.click(idOf(once))));
           const sent = browser.sent() - before;
+          isAllowed = true;
           yield* known === "a new document" ? moved(browser) : act(known === "a snapshot" ? snapshot : { action: "wait", upTo: 1 });
           const next = yield* told(act(changing.click(idOf(twice))));
           return { refused: [once, twice].map((receipt) => [...brief(receipt), receipt.next.kind]), sent, next: brief(next) };
