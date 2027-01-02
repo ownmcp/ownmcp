@@ -151,10 +151,10 @@ describe("a tracked job that is archived", () => {
   }, 120_000);
 
   test.each([
-    ["gets another title once its menu is open", "on-menu=title"],
-    ["has two entries to archive it", "second-entry=shown"],
-  ])("is left alone if it %s", async (_, query) => {
-    expect(await archived(query)).toEqual({ label: "changed", presses: [`menu-${planner}`], handed: 0, ...nothingSent });
+    ["gets another title once its menu is open", "changed", "on-menu=title"],
+    ["has two entries to archive it", "several", "second-entry=shown"],
+  ])("is left alone if it %s", async (_, label, query) => {
+    expect(await archived(query)).toEqual({ label, presses: [`menu-${planner}`], handed: 0, ...nothingSent });
   }, 60_000);
 
   test.each(["ignored", "refused"])("has an unknown outcome if the site has %s the change", async (answers) => {

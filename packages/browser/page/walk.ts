@@ -5,13 +5,13 @@ import type { FieldSeen, FormSeen } from "./form.ts";
 
 export type Answers = Readonly<Record<string, string>>;
 
-export type Walked = { readonly fields: ReadonlyArray<FormField>; readonly isReady: boolean };
+export type Walked = { readonly fields: ReadonlyArray<FormField>; readonly isReady: boolean; readonly rewritten: ReadonlyArray<FormField> };
 
 export type Hands<E> = {
   readonly changed: Effect.Effect<never, E>;
   readonly several: Effect.Effect<never, E>;
   readonly look: Effect.Effect<Looked | undefined, E>;
-  readonly settled: Effect.Effect<Looked, E>;
+  readonly settled: (isLast: boolean) => Effect.Effect<Looked, E>;
   readonly pressed: (wanted: Wanted) => Effect.Effect<void, E>;
   readonly typed: (label: string, text: string) => Effect.Effect<void, E>;
   readonly chosen: (label: string, option: string) => Effect.Effect<void, E>;
@@ -47,6 +47,10 @@ const isSame = ({ kind, value }: FieldSeen, answer: string) => {
   return folded(value ?? "") === folded(answer);
 };
 
+const bare = (text: string) => text.normalize("NFKC").replaceAll(/\s+/gu, "").toLowerCase();
+
+const stands = (field: FieldSeen, answer: string) => (field.kind === "text" ? bare(field.value ?? "") === bare(answer) : isSame(field, answer));
+
 const shownAs = ({ label, kind, required, value, options }: Known): FormField => ({ label, kind: kind === "list" ? "choice" : kind, required, ...(value === undefined ? {} : { value }), ...(options === undefined ? {} : { options }) });
 
 const problemOf = ({ kind, required, value, options = [] }: Known, answer: string | undefined): Pick<FormField, "problem" | "options"> | undefined => {
@@ -69,9 +73,10 @@ export const walked = <E>({ changed, several, look, settled, pressed, typed, cho
     const entries = Object.entries(answers ?? {}).map(([label, answer]) => ({ label, answer, name: folded(label) }));
     const given = new Map(entries.toReversed().map((entry) => [entry.name, entry]));
     const isReading = answers === undefined;
+    const rewritten: Array<FormField> = [];
 
     const formIn = (looked: Looked | undefined) => looked?.standing.form;
-    const settledForm = Effect.flatMap(settled, (looked) => {
+    const settledForm = (isLast = false) => Effect.flatMap(settled(isLast), (looked) => {
       const form = formIn(looked);
       const buttons = form === undefined ? 0 : form.nexts + form.submits;
       return form === undefined || buttons === 0 ? changed : buttons > 1 ? several : Effect.succeed(form);
@@ -116,25 +121,26 @@ export const walked = <E>({ changed, several, look, settled, pressed, typed, cho
     });
 
     const answered = Effect.fnUntraced(function* (form: FormSeen, known: ReadonlyArray<Known>) {
-      const fields: Array<FormField> = [];
-      const wanted: Array<string | undefined> = [];
+      const problems: Array<Pick<FormField, "problem" | "options"> | undefined> = [];
       for (const field of known) {
         const answer = given.get(folded(field.label))?.answer;
         const problem = problemOf(field, answer);
         const offers = problem === undefined && answer !== undefined ? yield* filled(field, answer) : undefined;
-        const isPicked = problem === undefined && offers === undefined;
-        wanted.push(isPicked ? answer : undefined);
-        fields.push(offers !== undefined ? { ...shownAs(field), problem: "unknown_option", options: offers } : { ...shownAs(field), ...(isPicked && answer !== undefined && answer.trim() !== "" ? { value: answer.trim() } : {}), ...problem });
+        problems.push(offers === undefined ? problem : { problem: "unknown_option", options: offers });
       }
       if (!isKept && form.boxes.includes(true)) yield* pressed({ as: "unchecks" });
       yield* left;
-      const after = yield* settledForm;
-      const stands = after.fields.every((field, index) => {
-        const [answer, before] = [wanted[index], known[index]];
-        if (answer !== undefined) return isSame(field, answer);
-        return fields[index]?.problem === "unknown_option" && before?.kind === "suggestion" ? field.value === undefined : field.value === before?.value;
+      const after = yield* settledForm(form.submits === 1);
+      if (!isStep(form, after) || (!isKept && after.boxes.includes(true))) return yield* changed;
+      const fields = (yield* knownIn(after)).map((field, index): FormField => {
+        const [shown, problem] = [shownAs(field), problems[index]];
+        const answer = given.get(folded(field.label))?.answer;
+        if (answer === undefined) return { ...shown, ...problemOf(field, undefined) };
+        if (problem !== undefined) return { ...shown, ...problem };
+        if (!stands(field, answer)) return { ...shown, problem: field.value === undefined ? "missing" : "not_named" };
+        if (field.kind === "text" && !isSame(field, answer)) rewritten.push(shown);
+        return field.kind === "checkbox" ? { ...shown, value: field.value ?? "no" } : shown;
       });
-      if (!isStep(form, after) || !stands || (!isKept && after.boxes.includes(true))) return yield* changed;
       return { fields, form: after };
     });
 
@@ -148,14 +154,14 @@ export const walked = <E>({ changed, several, look, settled, pressed, typed, cho
         if (next !== undefined && !isStep(form, next)) break;
         yield* Effect.sleep(between);
       }
-      const next = yield* settledForm;
+      const next = yield* settledForm();
       return isStep(form, next) ? undefined : next;
     });
 
     const isTold = (field: FieldSeen) => all.some(({ label, value }) => value !== undefined && folded(label) === folded(field.label) && isSame(field, value));
     const all: Array<FormField> = [];
-    const problems = () => all.some(({ problem }) => problem !== undefined);
-    for (let form: FormSeen | undefined = yield* settledForm; form !== undefined; ) {
+    const hasProblems = () => all.some(({ problem }) => problem !== undefined);
+    for (let form: FormSeen | undefined = yield* settledForm(); form !== undefined; ) {
       const known = yield* knownIn(form);
       if (known.some(({ label }) => all.some((field) => folded(field.label) === folded(label)))) return yield* changed;
       const step: { readonly fields: ReadonlyArray<FormField>; readonly form: FormSeen } = isReading ? { fields: known.map(shownAs), form } : yield* answered(form, known);
@@ -165,10 +171,10 @@ export const walked = <E>({ changed, several, look, settled, pressed, typed, cho
         const unknown = entries.flatMap((entry): ReadonlyArray<FormField> => (given.get(entry.name) === entry && all.some(({ label }) => folded(label) === entry.name) ? [] : [{ label: entry.label, kind: "text", required: false, problem: "unknown_field" }]));
         all.push(...unknown);
         yield* kept(step.form);
-        return { fields: all, isReady: !problems() } satisfies Walked;
+        return { fields: all, isReady: !hasProblems(), rewritten } satisfies Walked;
       }
       const isOpen = isReading ? step.fields.some(({ required, value }) => required && value === undefined) : step.fields.some(({ required, problem, value }) => required && (problem === "missing" || (problem === "unknown_option" && value === undefined)));
       form = isOpen ? undefined : yield* gone(step.form);
     }
-    return isReading || problems() ? ({ fields: all, isReady: false } satisfies Walked) : yield* changed;
+    return isReading || hasProblems() ? ({ fields: all, isReady: false, rewritten } satisfies Walked) : yield* changed;
   });

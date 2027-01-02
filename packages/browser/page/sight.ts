@@ -6,12 +6,15 @@ export interface Root {
   readonly querySelectorAll: (selector: string) => Iterable<Found>;
   readonly elementFromPoint: (x: number, y: number) => Found | null;
   readonly activeElement: Found | null;
+  readonly host?: Found;
 }
 
 export interface Found extends Pick<Root, "querySelectorAll"> {
   readonly innerText?: string;
   readonly textContent: string | null;
   readonly parentNode: Found | null;
+  readonly previousElementSibling: Found | null;
+  readonly nextElementSibling: Found | null;
   readonly host?: Found;
   readonly shadowRoot: Root | null;
   readonly getAttribute: (name: string) => string | null;

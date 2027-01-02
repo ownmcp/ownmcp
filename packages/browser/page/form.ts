@@ -22,11 +22,15 @@ interface Written {
   readonly nodeType: number;
   readonly data?: string;
   readonly childNodes: Iterable<Written>;
+  readonly shadowRoot?: Written | null;
+  readonly assignedNodes?: () => ReadonlyArray<Written>;
 }
+
+type Style = { readonly display: string; readonly visibility: string; readonly opacity: string; readonly content: string };
 
 declare const document: Root;
 declare const Event: new (type: string, options: { readonly bubbles: true; readonly composed: true }) => object;
-declare const getComputedStyle: (element: Written, part?: "::before" | "::after") => { readonly display: string; readonly content: string };
+declare const getComputedStyle: (element: object, part?: "::before" | "::after") => Style;
 
 export type FieldSeen = {
   readonly label: string;
@@ -54,6 +58,7 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
   type Group = { readonly type: string; readonly place: Found | undefined; readonly question: Found | undefined; readonly members: Array<Control> };
 
   const buttons = new Set(["hidden", "submit", "button", "reset", "image"]);
+  const fields = "input, select, textarea";
   const ticked = new Set(["radio", "checkbox"]);
   const written = new Set(["text", "email", "tel", "url", "search", "textarea"]);
   const drawn = `[contenteditable]:not([contenteditable="false"]), iframe, embed, object, [aria-haspopup="listbox"], [aria-pressed], [aria-checked], ${["textbox", "combobox", "radio", "checkbox", "switch", "slider", "spinbutton"].map((role) => `[role="${role}"]`).join(", ")}`;
@@ -68,16 +73,34 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
       const root = rootOf(dialog);
       return root === undefined ? [] : seenIn(root, { select: dialog.form }).map((form) => ({ index, dialog, root, form }));
     });
-  const wordsIn = (node: Written, isWhole = false): string => {
+  const wordsIn = (node: Written, passes: (element: Found) => boolean): string => {
     if (node.nodeType === 3) return node.data ?? "";
-    if (node.nodeType !== 1 || (node as Written & Found).matches?.(`${isWhole ? "" : `[aria-hidden="true"], `}select, textarea`) === true) return "";
+    if (node.nodeType !== 1 || passes(node as Written & Found)) return "";
     const { display } = getComputedStyle(node);
-    const words = display === "none" ? "" : [...node.childNodes].map((child) => wordsIn(child, isWhole)).join("");
+    const words = display === "none" ? "" : [...node.childNodes].map((child) => wordsIn(child, passes)).join("");
     return display.startsWith("inline") ? words : ` ${words} `;
   };
-  const textOf = (element: Found | undefined) => (element === undefined ? "" : collapsed(wordsIn(element as Found & Written)));
-  const isStarred = (element: Found) =>
-    wordsIn(element as Found & Written, true).includes("*") || [element, ...element.querySelectorAll("*")].some((part) => (["::before", "::after"] as const).some((side) => getComputedStyle(part as Found & Written, side).content.includes("*")));
+  const textOf = (element: Found | undefined) => (element === undefined ? "" : collapsed(wordsIn(element as Found & Written, (part) => part.matches?.(`[aria-hidden="true"], select, textarea`) === true)));
+  const isHidden = ({ display, visibility, opacity }: Style) => display === "none" || visibility !== "visible" || opacity === "0";
+  const hasStar = (text: string) => /^\s*\*|\*\s*$/u.test(text);
+  const drawsStar = (element: Found): boolean =>
+    !isHidden(getComputedStyle(element)) &&
+    (/^\s*\*+\s*$/u.test(element.textContent ?? "") ||
+      (["::before", "::after"] as const).map((side) => getComputedStyle(element, side)).some((style) => !isHidden(style) && /^"\s*\*|\*\s*"$/u.test(style.content)) ||
+      [...element.querySelectorAll(":scope > *")].some(drawsStar));
+  const isStarred = (element: Found) => hasStar(wordsIn(element as Found & Written, (part) => part.matches?.("select, textarea") === true || isHidden(getComputedStyle(part)))) || drawsStar(element);
+  const shownIn = (node: Written, isPassing = false): string => {
+    const element = node as Written & Found;
+    if (element.matches?.("select, textarea") === true) return "";
+    const isQuiet = element.matches?.(`[role="alert"], [aria-live="assertive"]`) !== true && (isPassing || element.matches?.(`[role="status"], [role="timer"], [aria-live="polite"], time, output`) === true);
+    const { display, visibility } = getComputedStyle(node);
+    if (display === "none") return "";
+    const assigned = node.assignedNodes?.() ?? [];
+    const children = assigned.length > 0 ? assigned : (node.shadowRoot ?? node).childNodes;
+    const words = [...children].map((child) => (child.nodeType === 1 ? shownIn(child, isQuiet) : child.nodeType === 3 && !isQuiet && visibility === "visible" ? (child.data ?? "") : "")).join("");
+    return display.startsWith("inline") ? words : ` ${words} `;
+  };
+  const isPresent = (element: Found | null): boolean => element !== null && (isSeen(element) || (element.matches !== undefined && getComputedStyle(element).display === "contents" && isPresent(element.parentNode ?? element.host ?? null)));
   const titled = (elements: ReadonlyArray<Found>): Title => ({ text: collapsed(elements.map(textOf).join(" ")), isStarred: elements.some(isStarred) });
   const attribute = (element: Found | undefined, name: string) => collapsed(element?.getAttribute(name));
 
@@ -90,21 +113,20 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
     const wrapperOf = (control: Control) => (ticked.has(control.type) ? closest(control, `[role="${control.type}"]`) : undefined);
     const labelsOf = (control: Control) => [...(control.labels ?? [])];
     const handlesOf = (control: Control) => (ticked.has(control.type) ? [...[wrapperOf(control)].flatMap((wrapper) => wrapper ?? []), ...labelsOf(control), control] : [control]);
-    const pressedAt = (control: Control) => (isSeen(control) && wrapperOf(control) === undefined ? control : handlesOf(control).find(isSeen));
-    const named = (element: Found | undefined) => {
-      const ids = attribute(element, "aria-labelledby").split(" ").filter((id) => id !== "");
-      return titled(ids.flatMap((id) => [...root.querySelectorAll(`[id="${id.replaceAll(/["\\]/gu, "\\$&")}"]`)].slice(0, 1)));
-    };
-    const said = (text: string): Title => ({ text, isStarred: text.includes("*") });
+    const pressedAt = (control: Control) => [...new Set(wrapperOf(control) === undefined ? [control, ...handlesOf(control)] : handlesOf(control))].filter(isSeen);
+    const pointed = (element: Found | undefined, name: string) =>
+      attribute(element, name).split(" ").filter((id) => id !== "").flatMap((id) => [...root.querySelectorAll(`[id="${id.replaceAll(/["\\]/gu, "\\$&")}"]`)].slice(0, 1));
+    const named = (element: Found | undefined) => titled(pointed(element, "aria-labelledby"));
+    const said = (text: string): Title => ({ text, isStarred: hasStar(text) });
     const { uncheck } = dialog;
     const isBox = (control: Control) => uncheck !== undefined && control.type === "checkbox" && [...within(control), ...handlesOf(control)].some((part) => part.matches?.(uncheck.select));
     const isOff = (control: Control) => control.matches?.(":disabled") === true;
     const isFilled = (control: Control) => (ticked.has(control.type) ? control.checked === true : control.value.trim() !== "");
     const isShown = (control: Control) => control.type !== "file" && handlesOf(control).some(isSeen);
-    const all = ([...form.querySelectorAll("input, select, textarea")] as unknown as ReadonlyArray<Control>).filter((control) => !buttons.has(control.type) && (!isOff(control) || (isShown(control) && isFilled(control))));
+    const all = ([...form.querySelectorAll(fields)] as unknown as ReadonlyArray<Control>).filter((control) => !buttons.has(control.type) && (!isOff(control) || (isShown(control) && isFilled(control))));
     const shownOnes = all.filter(isShown);
     const submits = seenIn(form, dialog.submit);
-    const outerOnes = new Set(submits.flatMap((submit) => [...((submit as Control).form?.elements ?? [])]).filter((control) => !form.contains(control) && control.matches?.("input, select, textarea") === true && !buttons.has(control.type) && !isOff(control)));
+    const outerOnes = new Set(submits.flatMap((submit) => [...((submit as Control).form?.elements ?? [])]).filter((control) => !form.contains(control) && control.matches?.(fields) === true && !buttons.has(control.type) && !isOff(control)));
     const unseenOnes = [...all.filter((control) => control.type !== "file" && !isShown(control)), ...outerOnes];
     const questionOf = (control: Control) => closest(control, dialog.question);
 
@@ -122,6 +144,7 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
       return groups;
     };
     const groups = grouped(shownOnes);
+    const unseenGroups = grouped(unseenOnes);
 
     const areaOf = ({ members }: Group, member: Control) => (members.length === 1 ? handlesOf(member)[0] : within(member).filter((part) => members.every((other) => other === member || !part.contains(other))).at(-1));
     const isShared = ({ members }: Group) => members.length > 1 && new Set(members.map((member) => attribute(member, "aria-label"))).size === 1;
@@ -141,7 +164,7 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
       const [control] = members;
       if (control === undefined) return said("");
       const isMany = kindOf(group) === "choice" || kindOf(group) === "choices";
-      const isAlone = groups.filter((one) => one.question === question).length === 1;
+      const isAlone = (groups.includes(group) ? groups : [...groups, ...unseenGroups]).filter((one) => one.question === question).length === 1;
       const inQuestion = question === undefined || !isAlone ? [] : (dialog.label ?? []).flatMap((select) => [...question.querySelectorAll(select)]).filter((element) => !(isMany && members.some((member) => areaOf(group, member)?.contains(element) === true)) && !all.some((other) => !members.includes(other) && labelsOf(other).some((label) => label.contains(element))));
       const own = isMany ? [() => said(isShared(group) ? attribute(control, "aria-label") : "")] : [...labelsOf(control).map((label) => () => titled([label])), ...[control, wrapperOf(control)].flatMap((part) => [() => said(attribute(part, "aria-label")), () => named(part)])];
       const outer = [() => said(attribute(place, "aria-label")), () => named(place), () => titled([...(place?.querySelectorAll("legend") ?? [])].slice(0, 1))];
@@ -170,25 +193,48 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
       return { ...seen, kind, ...valued(control.value.trim()) };
     };
 
+    const holdsField = (part: Found | undefined) => part !== undefined && shownOnes.some((control) => part.contains(control));
+    const isButton = (element: Found | null) => element !== null && element.matches?.(`button, a[href], [role="button"]`) === true && isSeen(element) && ![dialog.submit, dialog.next].some((known) => fits(element, known));
+    const isSpokenOf = (control: Control) => {
+      if ([...labelsOf(control), ...pointed(control, "aria-labelledby"), ...pointed(control, "aria-describedby")].some(isSeen) || [control.previousElementSibling, control.nextElementSibling].some(isButton)) return true;
+      const place = within(control).slice(1).find((part) => textOf(part) !== "");
+      return place !== undefined && !holdsField(place);
+    };
     const isOpenFile = (control: Control) => {
       if (control.type !== "file" || (control.files?.length ?? 0) > 0) return false;
-      const question = questionOf(control);
-      return question === undefined || !shownOnes.some((other) => question.contains(other));
+      if (!isSeen(control) && (control.required || attribute(control, "aria-required") === "true")) return true;
+      return !holdsField(questionOf(control)) && (isSeen(control) || isSpokenOf(control));
     };
-    const isUnanswerable = (question: Found) => isSeen(question) && !shownOnes.some((control) => question.contains(control)) && [...question.querySelectorAll(`input, select, textarea, button, [role="button"]`)].length > 0;
+    const isUnanswerable = (question: Found) => isSeen(question) && !holdsField(question) && [...question.querySelectorAll(`${fields}, button, [role="button"]`)].length > 0;
     const isForeign = (element: Found) => isSeen(element) && !all.some((control) => element.contains(control) || control.contains(element));
+    const chosenLists = (root: Pick<Root, "querySelectorAll">) => [...root.querySelectorAll(`[role="listbox"]`)].filter((list) => [...list.querySelectorAll(`[role="option"][aria-selected="true"], [role="option"][aria-checked="true"]`)].length > 0);
+    const offered = all.flatMap((control) => [control, closest(control, `[role="combobox"]`)].flatMap((part) => ["aria-controls", "aria-owns"].flatMap((name) => pointed(part, name))));
+    const owners = new Set([around(form).find((part) => part.matches?.("form")), ...form.querySelectorAll("form"), ...[...all, ...submits].map((control) => (control as Control).form)].flatMap((owner) => owner ?? []));
+    const isOwnButton = (element: Control) => {
+      if (element.matches?.(`[role="button"], [type="submit"], [type="button"], [type="reset"]`) === true || [dialog.submit, dialog.next].some((known) => fits(element, known))) return true;
+      const inner = [...(element.shadowRoot?.querySelectorAll(`button, a[href], ${fields}, ${drawn}`) ?? [])];
+      return element.localName.endsWith("-button") && inner.length === 1 && inner[0]?.matches?.(`button:not(${drawn}), a[href]:not(${drawn})`) === true;
+    };
+    const isOwnField = (element: Control) => element.localName.includes("-") && !isOwnButton(element) && isPresent(element) && !all.some((control) => element.contains(control));
+    const ticks = ([...form.querySelectorAll(`input[type="checkbox"]`)] as unknown as ReadonlyArray<Control>).filter(isBox).flatMap((control) => [...within(control), ...handlesOf(control)]);
+    const strays = uncheck === undefined ? [] : [...form.querySelectorAll(uncheck.select)].filter((element) => !ticks.includes(element));
     const foreign = [
       ...all.filter(isOpenFile),
       ...unseenOnes.filter((control) => labelsOf(control).some(isSeen)),
       ...[...form.querySelectorAll(dialog.question)].filter(isUnanswerable),
-      ...[...form.querySelectorAll(drawn)].filter(isForeign),
-      ...rootsIn(form).slice(1).flatMap((inner) => [...inner.querySelectorAll(`input, select, textarea, ${drawn}`)].filter(isSeen)),
+      ...[...form.querySelectorAll(drawn), ...chosenLists(form).filter((list) => !offered.includes(list))].filter(isForeign),
+      ...[...owners].flatMap((owner) => [...((owner as Control["form"] & object).elements ?? [])].filter(isOwnField)),
+      ...strays.filter(isPresent),
+      ...rootsIn(form).slice(1).flatMap((inner) => [
+        ...([...inner.querySelectorAll(fields)] as unknown as ReadonlyArray<Control>).filter(({ type }) => !buttons.has(type) && isPresent((inner as Root).host ?? null)),
+        ...[...inner.querySelectorAll(drawn), ...chosenLists(inner)].filter(isSeen),
+      ]),
     ];
     return {
       fields: () => [...groups.map(fieldOf), ...foreign.map((): FieldSeen => ({ label: "", kind: "unknown", required: true }))],
       boxes: shownOnes.filter(isBox),
-      unseen: () => grouped(unseenOnes).filter(({ members }) => members.some(isFilled)).map(fieldOf),
-      ticksUnseen: unseenOnes.some((control) => isBox(control) && isFilled(control)),
+      unseen: () => unseenGroups.filter(({ members }) => members.some(isFilled)).map(fieldOf),
+      ticksUnseen: unseenOnes.some((control) => isBox(control) && isFilled(control)) || strays.some((element) => !isPresent(element)),
       nexts: seenIn(form, dialog.next).filter((element) => !fits(element, dialog.submit)),
       submits,
       controlsOf: (label: string) => groups.filter((group) => fieldOf(group).label === label).flatMap(({ members }) => members),
@@ -196,7 +242,8 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
         groups
           .filter((group) => fieldOf(group).label === label)
           .flatMap((group) => group.members.filter((member) => option === undefined || optionOf(group, member) === option))
-          .flatMap((member) => pressedAt(member) ?? []),
+          .map(pressedAt)
+          .filter((handles) => handles.length > 0),
       pressedAt,
       optionsOf: (control: Control, label: string) => optionsIn(control, groups.some((group) => fieldOf(group).label === label && fieldOf(group).required)),
     };
@@ -215,7 +262,7 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
     handles: (label: string, option?: string) => only()?.handles(label, option) ?? [],
     ticks: () => {
       const form = only();
-      return form === undefined ? [] : form.boxes.filter(({ checked }) => checked).flatMap((control) => form.pressedAt(control) ?? []);
+      return form === undefined ? [] : form.boxes.filter(({ checked }) => checked).map(form.pressedAt).filter((handles) => handles.length > 0);
     },
     offers: () => {
       const form = only();
@@ -223,7 +270,7 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
     },
     seen: (): FormSeen | undefined => {
       const form = only();
-      return form === undefined ? undefined : { fields: form.fields(), boxes: form.boxes.map(({ checked }) => checked === true), unseen: form.unseen(), ticksUnseen: form.ticksUnseen, nexts: form.nexts.length, submits: form.submits.length, text: collapsed(form.form.innerText) };
+      return form === undefined ? undefined : { fields: form.fields(), boxes: form.boxes.map(({ checked }) => checked === true), unseen: form.unseen(), ticksUnseen: form.ticksUnseen, nexts: form.nexts.length, submits: form.submits.length, text: collapsed(shownIn(form.form as Found & Written)) };
     },
     act: (act: Act) => {
       const form = only();

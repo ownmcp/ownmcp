@@ -2,7 +2,7 @@ import { landsOn, type Page } from "@ownmcp.dev/format/page";
 import { Schema } from "effect";
 import type { Event } from "../supervisor.ts";
 
-const Sent = Schema.Struct({ requestId: Schema.String, loaderId: Schema.String, type: Schema.String, request: Schema.Struct({ url: Schema.String, method: Schema.String }) });
+const Sent = Schema.Struct({ requestId: Schema.String, loaderId: Schema.String, frameId: Schema.optionalKey(Schema.String), type: Schema.String, request: Schema.Struct({ url: Schema.String, method: Schema.String }) });
 const Answered = Schema.Struct({ requestId: Schema.String, loaderId: Schema.String, frameId: Schema.optionalKey(Schema.String), type: Schema.String, response: Schema.Struct({ url: Schema.String, status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String) }) });
 const Ended = Schema.Struct({ requestId: Schema.String, canceled: Schema.optionalKey(Schema.Boolean) });
 
@@ -28,7 +28,8 @@ export type Activity = {
   readonly busy: (loaderId: string, needed: Page["needed"]) => boolean;
   readonly asking: (loaderId: string, needed: Page["needed"], now: number) => boolean;
   readonly failed: (loaderId: string, needed: Page["needed"]) => boolean;
-  readonly unanswered: (needed: Page["needed"], loaderId?: string) => boolean;
+  readonly unanswered: (needed: Page["needed"], passes: (requestId: string, address: string) => boolean, loaderId?: string) => boolean;
+  readonly changes: () => ReadonlyMap<string, string>;
   readonly refusal: (loaderId: string) => Refusal | undefined;
   readonly replies: (loaderId: string) => ReadonlyArray<string>;
 };
@@ -63,7 +64,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
           counted.set(requestId, sent);
         }
         if (card) own.set(requestId, loaderId);
-        if (cards.has(type)) unanswered.set(requestId, unanswered.get(requestId) ?? { loaderId, address: addressOf(request.url), isGet: request.method === "GET", type });
+        if (cards.has(type) || (type === "Document" && params.frameId === frameId)) unanswered.set(requestId, unanswered.get(requestId) ?? { loaderId, address: addressOf(request.url), isGet: request.method === "GET", type });
       }
       if (method === "Network.responseReceived" && isAnswered(params)) {
         const { requestId, loaderId, type, response } = params;
@@ -99,7 +100,8 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
     busy: (loaderId, needed) => [...waiting.values()].some(holds(loaderId, needed)),
     asking: (loaderId, needed, now) => [...waiting].some(([requestId, request]) => now - (answeredAt.get(requestId) ?? now) <= answersWithin && holds(loaderId, needed)(request)),
     failed: (loaderId, needed) => [...failures.values()].some((request) => request.loaderId === loaderId && (needed === undefined ? sameOrigin(request.address, origin) || delivered.has(sourceOf(request)) : request.type !== "Script" && brings(request, needed))),
-    unanswered: (needed, loaderId) => [...unanswered.values()].some((request) => (loaderId === undefined || request.loaderId === loaderId) && (needed === undefined || !request.isGet || (sameOrigin(request.address, origin) && brings(request, needed)))),
+    changes: () => new Map([...unanswered].flatMap(([requestId, { address, isGet }]) => (isGet ? [] : [[requestId, address] as const]))),
+    unanswered: (needed, passes, loaderId) => [...unanswered].some(([requestId, request]) => (request.isGet || !passes(requestId, request.address)) && (loaderId === undefined || request.loaderId === loaderId) && (needed === undefined || !request.isGet || request.type === "Document" || (sameOrigin(request.address, origin) && brings(request, needed)))),
     refusal: (loaderId) => {
       const answer = refusals.get(loaderId);
       return answer === undefined ? undefined : { ...answer, landing: documents.get(loaderId) ?? "" };

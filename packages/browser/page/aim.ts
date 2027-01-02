@@ -10,7 +10,7 @@ interface Pressing {
   readonly stopImmediatePropagation: () => void;
 }
 
-export type Verdict = "none" | "begun" | "clicked" | "stopped" | "cut";
+export type Verdict = "none" | "begun" | "clicked" | "stopped" | "cut" | "missed" | "gone";
 
 interface Armed {
   verdict: Verdict;
@@ -83,21 +83,22 @@ const look = ({ around, collapsed, fits, hitAt, isSeen, rootsIn, seenIn }: Sight
       ...(seen === undefined ? {} : { form: seen }),
     };
   };
-  const wantedOnes = (): ReadonlyArray<Found> => {
+  const single = (found: ReadonlyArray<Found>) => found.map((element) => [element]);
+  const wantedOnes = (): ReadonlyArray<ReadonlyArray<Found>> => {
     switch (wanted?.as) {
       case undefined: return [];
       case "opens":
-      case "submits": return seenIn(document, wanted);
-      case "opens in row": return rows(course).flatMap((row) => seenIn(row, wanted));
+      case "submits": return single(seenIn(document, wanted));
+      case "opens in row": return single(rows(course).flatMap((row) => seenIn(row, wanted)));
       case "discards": {
         const root = form.rootOf(course.dialogs[wanted.dialog]);
-        return root === undefined ? [] : seenIn(root, wanted);
+        return root === undefined ? [] : single(seenIn(root, wanted));
       }
-      case "goes": return form.nexts();
-      case "sends": return form.submits();
+      case "goes": return single(form.nexts());
+      case "sends": return single(form.submits());
       case "unchecks": return form.ticks();
       case "fills": return form.handles(wanted.label, wanted.option);
-      case "picks": return form.offers().filter(({ innerText }) => collapsed(innerText) === wanted.option);
+      case "picks": return single(form.offers().filter(({ innerText }) => collapsed(innerText) === wanted.option));
     }
   };
   const submits = [...course.submits, ...course.dialogs.map(({ submit }) => submit)];
@@ -108,10 +109,7 @@ const look = ({ around, collapsed, fits, hitAt, isSeen, rootsIn, seenIn }: Sight
   };
   const submitsAt = (path: ReadonlyArray<Found>) => wanted?.as !== "submits" && wanted?.as !== "sends" && path.some((part) => submits.some((submit) => fits(part, submit)));
   const places = [[0.5, 0.5], ...[0.25, 0.75, 0.05, 0.95].flatMap((across) => [0.5, 0.2, 0.8].map((down) => [across, down] as const))] as ReadonlyArray<readonly [number, number]>;
-  const spotOf = (found: ReadonlyArray<Found>): Spot => {
-    const [element] = found;
-    if (element === undefined) return { kind: "none" };
-    if (found.length > 1) return { kind: "several" };
+  const spotAt = (element: Found): Spot => {
     if (element.matches?.(`:disabled, [aria-disabled="true"]`) === true) return { kind: "disabled" };
     element.scrollIntoView({ block: "center", behavior: "instant" });
     const { left, top, width, height } = element.getBoundingClientRect();
@@ -122,22 +120,31 @@ const look = ({ around, collapsed, fits, hitAt, isSeen, rootsIn, seenIn }: Sight
     if (submitsAt(around(element)) || submitsAt(point?.path ?? seen[0]?.path ?? [])) return { kind: "submit" };
     return point === undefined ? { kind: "covered" } : { kind: "at", x: point.x, y: point.y };
   };
+  const aimed = (found: ReadonlyArray<ReadonlyArray<Found>>): { readonly spot: Spot; readonly element?: Found } => {
+    const [handles = []] = found;
+    if (found.length > 1) return { spot: { kind: "several" } };
+    let missed: Spot = { kind: "none" };
+    for (const element of handles) {
+      const spot = spotAt(element);
+      if (spot.kind === "at") return { spot, element };
+      if (missed.kind === "none") missed = spot;
+    }
+    return { spot: missed };
+  };
   const shapeOf = ({ form: seen, ...rest }: Standing) => JSON.stringify(isFilling ? [rest, seen?.fields.map(({ label, kind }) => [label, kind])] : [rest, seen]);
-  const found = wantedOnes();
-  const spot = spotOf(found);
+  const { spot, element } = aimed(wantedOnes());
   const inDialogs = course.dialogs.flatMap((dialog) => {
     const root = form.rootOf(dialog);
     return root === undefined ? [] : seenIn(root, dialog.submit);
   });
   const seen = { loaded: document.readyState === "complete", standing: standing(), submits: course.submits.flatMap((submit) => seenIn(document, submit)).length + inDialogs.length, offers: form.offers().map(({ innerText }) => collapsed(innerText)), spot };
   if (!arms) return seen;
-  const [element] = found;
   const before = shapeOf(seen.standing);
   globalThis.ownmcpArmed = {
     verdict: "none",
     holds: (event) => {
       const [again, ...more] = wantedOnes();
-      return spot.kind === "at" && element !== undefined && again === element && more.length === 0 && hits(event.composedPath() as ReadonlyArray<Found>, element) && !submitsAt(around(element)) && shapeOf(standing()) === before;
+      return spot.kind === "at" && element !== undefined && again?.includes(element) === true && more.length === 0 && hits(event.composedPath() as ReadonlyArray<Found>, element) && !submitsAt(around(element)) && shapeOf(standing()) === before;
     },
   };
   return seen;
@@ -154,8 +161,9 @@ const listen = (until: number) => {
   const hear = (event: Pressing) => {
     const armed = globalThis.ownmcpArmed;
     if (!event.isTrusted || armed === "released" || armed?.verdict === "clicked") return;
-    if (armed === undefined) {
+    if (armed === undefined || armed.verdict === "missed") {
       if (Date.now() >= until) return;
+      globalThis.ownmcpArmed = { verdict: "missed", holds: () => false };
       event.preventDefault();
       event.stopImmediatePropagation();
       return;
@@ -174,7 +182,8 @@ const listen = (until: number) => {
 
 const judged = (): Verdict => {
   const armed = globalThis.ownmcpArmed;
-  return armed === undefined || armed === "released" ? "none" : armed.verdict;
+  if (armed === undefined) return "gone";
+  return armed === "released" ? "none" : armed.verdict;
 };
 
 const release = () => {
