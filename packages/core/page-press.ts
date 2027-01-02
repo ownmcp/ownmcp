@@ -28,7 +28,7 @@ export type PressVisit = Pick<SessionRequest, "account" | "operation" | "url" | 
 
 export type PressSeen =
   | { readonly kind: "did"; readonly did: PressRead }
-  | { readonly kind: "absent" | "changed" | "differs" | "language" | "late" | "unread" }
+  | { readonly kind: "absent" | "changed" | "several" | "draft" | "differs" | "language" | "late" | "unread" }
   | { readonly kind: "reply"; readonly reply: SessionReply };
 
 export interface NotSent {

@@ -93,6 +93,8 @@ describe("the mapping to tool results", () => {
     [{ _tag: "OutsideSchedule", opensAt: { until, untilOrigin: "core" } }, { kind: "wait_until", until: "2026-11-27T09:30:00.000Z", untilOrigin: "core" }],
     [{ _tag: "OutsideSchedule", reason: "noRule" }, { kind: "ask_the_user" }],
     [{ _tag: "UpstreamChanged" }, { kind: "repair_integration" }],
+    [{ _tag: "UpstreamChanged", page: "several" }, { kind: "repair_integration" }],
+    [{ _tag: "UpstreamChanged", page: "draft" }, { kind: "ask_the_user" }],
     [{ _tag: "OutcomeUnknown" }, { kind: "check_outcome" }],
     [{ _tag: "AnswerUnreadable" }, { kind: "ask_the_user" }],
     [{ _tag: "EngineStopped" }, { kind: "call_again" }],
@@ -156,6 +158,13 @@ describe("the mapping to tool results", () => {
       'Engine diagnostic: "No rule covers this class."',
       "Engine advice: Ask the user to act at the device, then call again.",
     ]);
+  });
+
+  test.each([
+    ["several", "Two buttons on the page fit the one that submits the form. Nothing was sent."],
+    ["draft", "Nothing was sent, but the site may have kept a draft. Ask the person to look for it on the site."],
+  ] as const)("says what a page with %s means for the person", (page, text) => {
+    expect(lines({ _tag: "UpstreamChanged", page })[1]).toBe(`Engine diagnostic: ${JSON.stringify(text)}`);
   });
 
   test("labels only the engine's instruction as advice when a provider and a caller send the same words", () => {

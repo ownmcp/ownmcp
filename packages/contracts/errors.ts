@@ -76,7 +76,7 @@ export const CatalogError = Schema.Union([
     Cooldown: { ...Deadline, attempted: Schema.optionalKey(Schema.Literal(true)) },
     DeviceBusy: Deadline,
     OriginDenied: {},
-    UpstreamChanged: { derived: Schema.optionalKey(Schema.String) },
+    UpstreamChanged: { derived: Schema.optionalKey(Schema.String), page: Schema.optionalKey(Schema.Literals(["several", "draft"])) },
     OutcomeUnknown: {},
     AnswerUnreadable: {},
     EngineStopped: {},
@@ -208,6 +208,11 @@ const configReasons: { readonly [R in Member<"InvalidConfig">["reason"]]: string
   unsupported_syntax: "The file uses syntax that ownmcp does not edit, such as comments or trailing commas in JSON.",
 };
 
+const pageReasons: { readonly [P in NonNullable<Member<"UpstreamChanged">["page"]>]: string } = {
+  several: "Two buttons on the page fit the one that submits the form. Nothing was sent.",
+  draft: "Nothing was sent, but the site may have kept a draft. Ask the person to look for it on the site.",
+};
+
 const browserReasons: { readonly [R in Member<"BrowserMissing">["reason"]]: string } = {
   absent: "No Google Chrome that ownmcp can use is on this device.",
   version: "The installed Google Chrome is too old.",
@@ -259,8 +264,8 @@ export const catalog = {
   UpstreamChanged: {
     code: "upstream_changed",
     summary: "The site changed, and the integration no longer matches it.",
-    details: (error) => (error.derived === undefined ? [] : engineText(`The page cannot read the value behind ${error.derived}.`)),
-    next: repairIntegration,
+    details: ({ derived, page }) => [...(derived === undefined ? [] : engineText(`The page cannot read the value behind ${derived}.`)), ...(page === undefined ? [] : engineText(pageReasons[page]))],
+    next: ({ page }) => (page === "draft" ? askTheUser() : repairIntegration()),
   },
   OutcomeUnknown: { code: "outcome_unknown", summary: "The call may have taken effect, but its result is not available.", next: checkOutcome },
   AnswerUnreadable: { code: "answer_unreadable", summary: "This copy of OwnMCP cannot read the engine's answer. This was a read, so nothing was changed. It can happen when OwnMCP was updated while it was open. Quit OwnMCP and open it again.", next: askTheUser },
