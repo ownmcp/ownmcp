@@ -465,8 +465,7 @@ describe("a changing action", () => {
   ] as ReadonlyArray<readonly [string, string, (keys: Keys) => void, Partial<Desk>]>)("sends nothing, changes no file and leaves its predecessor free while %s", async (_, cause, breaks, limits) => {
     const root = place();
     const keys = makeKeys();
-    const own = await run(at({ root, keys }, ({ act, session: opened }) => Effect.as(act(snapshot), opened)));
-    const kept = new Map(keys.keys);
+    await run(at({ root, keys }, ({ act }) => act(snapshot)));
     breaks(keys);
     const creates = keys.state.creates;
     const files = async (): Promise<Readonly<Record<string, string>>> => {
@@ -476,17 +475,20 @@ describe("a changing action", () => {
     const before = await files();
     const refused = await run(
       Effect.flatMap(makePage, (browser) =>
-        seated(browser.tab, { root, keys, ...limits }, ({ runner }) => Effect.flatMap(ready(browser, runner()), (act) => Effect.map(Effect.forEach([changing.click(own), snapshot], (input) => told(act(input))), (answered) => ({ answered, calls: [...browser.calls] }))), own),
+        seated(browser.tab, { root, keys, ...limits }, ({ runner, chain, session: own }) =>
+          Effect.gen(function* () {
+            const act = yield* ready(browser, runner());
+            const answered = yield* Effect.forEach([changing.click(own), snapshot], (input) => told(act(input)));
+            return { answered, calls: [...browser.calls], predecessor: (yield* chain.lookup({ session: own, after: own, tool: "page_click", command: {} }))._tag };
+          }),
+        ),
       ),
     );
+    expect(refused.predecessor).toBe("Free");
     expect(refused.answered.map(brief)).toEqual([["CaptureUnavailable", cause, "not-started"], ["CaptureUnavailable", cause, "not-started"]]);
     expect(refused.answered.map(({ next }) => next.read)).toEqual(cause === "storeFull" || cause === "diskFull" ? ["storage show", "storage show"] : [undefined, undefined]);
     expect(new Set(refused.calls)).toEqual(new Set(["Target.attachToTarget", "Page.getFrameTree", "Target.detachFromTarget"]));
     expect([await files(), keys.state.creates]).toEqual([before, creates]);
-    keys.state.service = "open";
-    for (const [name, key] of kept) keys.keys.set(name, key);
-    const after = await run(Effect.flatMap(makePage, (browser) => seated(browser.tab, { root, keys }, ({ runner }) => Effect.flatMap(runner(), (act) => told(act(changing.click(own)))), own)));
-    expect(brief(after)).toEqual(["delivered", "sent", "complete"]);
   });
 
   test("sends nothing when the journal has no room for its marker, is locked or gives no acknowledgement, and its predecessor stays usable", async () => {
@@ -730,7 +732,7 @@ describe("a changing action", () => {
         ),
       ),
     );
-    expect(later).toEqual({ id: idOf(cut.again), step: { kind: "check_outcome", after: idOf(cut.again) }, again: ["OutcomeUnknown", "unknown", "complete"], attempt: { state: "maybe_committed", retry: "check_first" }, calls: [], next: ["delivered", "sent", "complete"] });
+    expect(later).toEqual({ id: idOf(cut.again), step: { kind: "check_outcome", after: idOf(cut.again) }, again: ["OutcomeUnknown", "unknown", "complete"], attempt: { state: "maybe_committed", retry: "check_first" }, calls: [], next: ["SessionEnded", "not-started"] });
   });
 
   test("whose caller goes away during the send keeps its recording, reads unknown and is not sent again", async () => {
@@ -2176,7 +2178,7 @@ describe("the text of a page", () => {
     console.error("console line");
     for (const spy of spies) spy.mockRestore();
     const [said, logged, stored] = [JSON.stringify(seen.answers), lines.join("\n"), JSON.stringify(seen.kept)];
-    expect([seen.looked.structure?.elements.map(({ role }) => role), said.includes("Shop"), logged.includes("control line"), logged.includes("console line"), stored.includes("textbox"), stored.includes("/suggest?q=[typed]")]).toEqual([["RootWebArea", "button", "textbox"], true, true, true, true, true]);
+    expect([seen.looked.structure?.elements.map(({ role }) => role), said.includes("Shop"), logged.includes("control line"), logged.includes("console line"), stored.includes("textbox"), stored.includes("/suggest?q=[typed:1]")]).toEqual([["RootWebArea", "button", "textbox"], true, true, true, true, true]);
     for (const marker of [secret, typed]) expect([said.includes(marker), logged.includes(marker), stored.includes(marker)]).toEqual([false, false, false]);
     expect([said.includes("address-marker"), logged.includes("address-marker")]).toEqual([false, false]);
   });

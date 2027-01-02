@@ -1,10 +1,11 @@
 import type { PageStructure } from "@ownmcp.dev/contracts/authoring";
-import { type Custodian, establish, type Established, memoryCustodian, redact, type RedactedJson, type RedactedText } from "@ownmcp.dev/core/redact";
+import { type Credential, type Custodian, establish, type Established, memoryCustodian, redact, type RedactedJson, type RedactedText } from "@ownmcp.dev/core/redact";
 import { Effect, Schema } from "effect";
 import type { Apart, Bare, World } from "./binding.ts";
 import { markerOf, type Marks, withMarks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { isProtectedText, protectedMark } from "./protected.ts";
+import type { Taught } from "./taught.ts";
 
 export type Copied = (text: string) => Effect.Effect<string | undefined>;
 
@@ -12,7 +13,7 @@ const own = "action";
 
 const withheld = "[withheld]";
 
-const comparing = (required: ReadonlyArray<string>, custodians: ReadonlyArray<Custodian>) => establish([own, ...required], [memoryCustodian(own, []), ...custodians]);
+const comparing = (required: ReadonlyArray<string>, custodians: ReadonlyArray<Custodian>, known: ReadonlyArray<Credential> = []) => establish([own, ...required], [memoryCustodian(own, known), ...custodians]);
 
 const empty: Effect.Effect<Established> = Effect.flatMap(comparing([], []), (comparison) => (comparison._tag === "Established" ? Effect.succeed(comparison) : Effect.die(new Error("A comparison without credentials is always established."))));
 
@@ -20,15 +21,17 @@ export interface Redaction {
   readonly required: ReadonlyArray<string>;
   readonly custodians: Effect.Effect<ReadonlyArray<Custodian>>;
   readonly marks: Marks;
+  readonly taught: Taught;
 }
 
-export const makeRedacted = ({ required, custodians, marks }: Redaction) =>
+export const makeRedacted = ({ required, custodians, marks, taught }: Redaction) =>
   Effect.gen(function* () {
-    const comparison = yield* comparing(required, yield* custodians);
-    const marker = markerOf(marks, () => false);
+    const learnt = taught.learnt();
+    const comparison = yield* comparing(required, yield* custodians, learnt?.credentials);
+    const marker = markerOf(marks, learnt?.isNamed ?? (() => false));
     const nothing = Effect.flatMap(empty, (bare) => Effect.orDie(redact(withheld, bare, credentialNames, marker)));
     const page: Copied = (text) => {
-      if (comparison._tag === "Unavailable") return Effect.succeed(undefined);
+      if (comparison._tag === "Unavailable" || learnt === undefined) return Effect.succeed(undefined);
       if (isProtectedText(text)) return Effect.succeed(protectedMark);
       return Effect.match(redact(text, comparison, credentialNames, marker), { onFailure: () => undefined, onSuccess: (copy) => withMarks(copy, marks) });
     };
@@ -111,10 +114,12 @@ function readInPage(this: Names, limits: typeof structureLimits): typeof Read.Ty
   return { nodes, cut };
 }
 
-export const structureOf = (world: World, copied: Copied) =>
+export type PageRead = typeof Read.Type;
+
+export const readPage = (world: World) => Effect.andThen(world.named, world.ask(readInPage, Read, [{ value: structureLimits }]));
+
+export const structureOf = (read: PageRead, copied: Copied) =>
   Effect.gen(function* () {
-    yield* world.named;
-    const read = yield* world.ask(readInPage, Read, [{ value: structureLimits }]);
     const elements: Array<PageStructure["elements"][number]> = [];
     let characters = 0;
     for (const { depth, role, name } of read.nodes) {

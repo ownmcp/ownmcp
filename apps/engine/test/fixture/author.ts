@@ -91,7 +91,7 @@ const inEngine = <A, E>(use: (given: Given) => Effect.Effect<A, E>, more: More =
                   begin: ({ account, scope }) => journal.openSession({ account, scope }),
                   end: (owner, id) => journal.endSession(owner, id),
                 },
-                store: { openIn: (held, _, opening) => Effect.tap(captures.open(held.account === account ? owner : { _tag: "Site", site: new URL(held.account.slice("website:".length)).hostname }, opening), ({ id }) => Effect.sync(() => opened.push(id))), step: () => Effect.void },
+                store: { openIn: (held, _, opening) => Effect.tap(captures.open(held.account === account ? owner : { _tag: "Site", site: new URL(held.account.slice("website:".length)).hostname }, opening), ({ id }) => Effect.sync(() => opened.push(id))), mask: () => Effect.void, step: () => Effect.void },
                 lease,
                 accounts: Effect.succeed(more.origins === undefined ? [] : [{ account, origins: new Set(more.origins(site)) }]),
                 websiteAccount: (origin) => Effect.succeed(siteAccount(origin)),

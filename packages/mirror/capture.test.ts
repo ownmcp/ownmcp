@@ -132,6 +132,7 @@ const absent = { state: "absent" } as const;
 
 const request = (overrides: Partial<RecordedRequest> = {}): RecordedRequest => ({
   reference: 1,
+  at: 7,
   evidence: "unlinked",
   method: redacted("GET"),
   address: redacted("https://shop.example:8443/items"),
@@ -467,7 +468,7 @@ test("a capture gives back its requests, its actions and the state of each body"
       Effect.gen(function* () {
         const recording = yield* captures.open(account);
         yield* recording.action({ kind: "navigate", address: redacted("https://shop.example:8443/") });
-        yield* recording.action({ kind: "type", role: redacted("searchbox") });
+        yield* recording.action({ kind: "type", role: redacted("searchbox"), number: 2 });
         yield* recording.action({ kind: "click", target: json({ role: "button" }) });
         yield* recording.request(request({ sent: body(3), received: { state: "unavailable" } }));
         const [open] = yield* captures.list(account);
@@ -480,9 +481,29 @@ test("a capture gives back its requests, its actions and the state of each body"
   expect(seen.after).toBe("closed");
   expect(seen.entries?.map(({ at: _at, ...entry }) => entry)).toEqual([
     { kind: "navigate", detail: { address: "https://shop.example:8443/" } },
-    { kind: "type", detail: { role: "searchbox", text: "[typed]" } },
+    { kind: "type", detail: { role: "searchbox", text: "[typed:2]" } },
     { kind: "click", detail: { role: "button" } },
     { kind: "request", detail: { reference: 1, evidence: "unlinked", method: "GET", address: "https://shop.example:8443/items", status: 200, headers: { accept: "application/json" } }, sent: { state: "complete", text: "xxx" }, received: { state: "unavailable" } },
+  ]);
+});
+
+test("a capture gives back a cookie, a redirect and a failure with the time each one had", async () => {
+  const change = { by: "browser", change: "refused", request: 2, name: redacted("li_at"), value: redacted("[value:s:1]"), domain: redacted("shop.example"), path: redacted("/"), expires: 9_000, httpOnly: false, reasons: ["SecureOnly"] } as const;
+  const gone = { by: "unheard", change: "deleted", name: redacted("li_at"), httpOnly: true, reasons: [] } as const;
+  const seen = await within(({ captures }) =>
+    Effect.gen(function* () {
+      const recording = yield* captures.open(account);
+      yield* recording.request(request({ at: 1_000, until: 1_250, kind: "Fetch", size: 12, reference: 2, cookies: [redacted("li_at")], redirectedFrom: 1, failed: { error: "net::ERR_FAILED", canceled: true } }));
+      yield* recording.cookie({ at: 2_000, ...change });
+      yield* recording.cookie({ at: 3_000, ...gone });
+      yield* recording.end;
+      return (yield* captures.read(account, recording.id)) ?? [];
+    }),
+  );
+  expect(seen).toMatchObject([
+    { at: 1_000, kind: "request", detail: { until: 1_250, kind: "Fetch", size: 12, reference: 2, cookies: ["li_at"], redirectedFrom: 1, failed: { error: "net::ERR_FAILED", canceled: true } } },
+    { at: 2_000, kind: "cookie", detail: change },
+    { at: 3_000, kind: "cookie", detail: gone },
   ]);
 });
 
@@ -493,14 +514,14 @@ test("a capture gives back what a recording observed, and each state of a body",
       const recording = yield* captures.open(account);
       yield* recording.request(request({ reference: 7, evidence: "batch", positions: 2, sent: { state: "cut", text: redacted("half") }, address: null, headers: null }));
       yield* Effect.forEach(withheld, (state) => recording.request(request({ received: { state } })));
-      yield* recording.observed({ sockets: { sent: 3, received: 1 }, excluded: 2, closed: "lost" });
+      yield* recording.observed({ sockets: { sent: 3, received: 1 }, excluded: 2, closed: "lost", cookies: "unread" });
       yield* recording.end;
       return (yield* captures.read(account, recording.id)) ?? [];
     }),
   );
   expect(seen[0]).toMatchObject({ detail: { reference: 7, evidence: "batch", positions: 2, address: null, headers: null }, sent: { state: "cut", text: "half" } });
   expect(seen.slice(1, -1).map(({ received }) => received)).toEqual(withheld.map((state) => ({ state })));
-  expect(seen.at(-1)).toMatchObject({ kind: "observed", detail: { sockets: { sent: 3, received: 1 }, excluded: 2, closed: "lost" } });
+  expect(seen.at(-1)).toMatchObject({ kind: "observed", detail: { sockets: { sent: 3, received: 1 }, excluded: 2, closed: "lost", cookies: "unread" } });
 });
 
 test("a recording names its browser first and how its action ended last, and a detail of neither kind that it does not know is refused", async () => {
@@ -673,7 +694,7 @@ test("the content of a capture is redacted text alone", () => {
     readonly method: Takes<string, RecordedRequest["method"]>;
     readonly headers: Takes<{ readonly accept: string }, RecordedRequest["headers"]>;
     readonly body: Takes<{ readonly state: "complete"; readonly text: string }, RecordedRequest["received"]>;
-    readonly typed: Takes<{ readonly kind: "type"; readonly role: RedactedText; readonly text: RedactedText }, Required<Extract<RecordedAction, { readonly kind: "type" }>> & { readonly text: never }>;
+    readonly typed: Takes<{ readonly kind: "type"; readonly role: RedactedText; readonly number: number; readonly text: RedactedText }, Required<Extract<RecordedAction, { readonly kind: "type" }>> & { readonly text: never }>;
     readonly target: Takes<{ readonly kind: "click"; readonly target: string }, RecordedAction>;
   } = { address: false, method: false, headers: false, body: false, typed: false, target: false };
   expect(Object.values(raw)).not.toContain(true);

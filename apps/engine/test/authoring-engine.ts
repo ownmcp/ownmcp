@@ -16,6 +16,7 @@ export const recordedEnds = () => {
     begin: () => Effect.void,
     end: (_, id, ended) => Effect.sync(() => void ends.set(id, ended)),
     openIn: () => Effect.fail({ cause: "unreadable" }),
+    mask: () => Effect.void,
     step: () => Effect.void,
   };
   return { ends, store };

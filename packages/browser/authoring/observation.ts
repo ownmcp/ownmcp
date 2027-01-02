@@ -4,10 +4,13 @@ import { Effect } from "effect";
 import type { Evidence } from "./attribution.ts";
 import { bodyLimits, type HeldBody, kindOf, type ObservedBody } from "./body.ts";
 import { type Headers, keptAnswers, keptHeaders, typeOf } from "./headers.ts";
-import type { Hop } from "./hops.ts";
-import { isUnmarked, type Marks, withMarks } from "./marks.ts";
+import type { CookieChange, CookieChanger, CookieTold } from "./cookies.ts";
+import { cookieIn, type CookieSent, isSimple } from "./header-values.ts";
+import type { Failure, Hop } from "./hops.ts";
+import { isUnmarked, type Marks, valueMark, withMarks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { isApart, isApartIn, isApartText, isProtectedFields, isProtectedText, protectedMark, withoutProtected } from "./protected.ts";
+import { outlining } from "./outline.ts";
 import { type Part, partsIn, scalar } from "./parts.ts";
 import { isReleasedHeader } from "./released.ts";
 import { rejoined } from "./rejoined.ts";
@@ -16,14 +19,35 @@ import { type Typed, typedMark } from "./typed.ts";
 
 export interface Observation {
   readonly reference: number;
+  readonly at: number;
+  readonly until?: number;
+  readonly kind?: string;
+  readonly size?: number;
+  readonly redirectedFrom?: number;
+  readonly failed?: Failure;
   readonly evidence: Evidence;
   readonly positions?: number;
   readonly method: RedactedText;
   readonly address: RedactedText | null;
   readonly status: number | null;
   readonly headers: RedactedJson | null;
+  readonly cookies?: ReadonlyArray<RedactedText>;
   readonly sent: ObservedBody;
   readonly received: ObservedBody;
+}
+
+export interface CookieObservation {
+  readonly at: number;
+  readonly by: CookieChanger;
+  readonly change: CookieChange;
+  readonly request?: number;
+  readonly name: RedactedText;
+  readonly value?: RedactedText;
+  readonly domain?: RedactedText;
+  readonly path?: RedactedText;
+  readonly expires?: number;
+  readonly httpOnly: boolean;
+  readonly reasons: ReadonlyArray<string>;
 }
 
 const positionsIn = (hop: Hop): number | undefined => {
@@ -44,9 +68,18 @@ const longValue = "abcdefghijklmnopqrstuvwx";
 
 const unreadMark = "[redacted:shape]";
 
+const longestName = 4096;
+
 const maskedHeader = "[redacted:header]";
 
 const marked = (text: string) => text as RedactedText;
+
+const linked = (headers: RedactedJson, links: Readonly<Record<string, RedactedText>>): RedactedJson => {
+  const copy: unknown = structuredClone(headers);
+  const sent = Object(Reflect.get(Object(copy), "sent"));
+  for (const [name, link] of Object.entries(links)) if (Object.hasOwn(sent, name)) sent[name] = link;
+  return copy as RedactedJson;
+};
 
 const methodOf = (method: string) => marked(/^[A-Z]{1,16}$/u.test(method) ? method : "OTHER");
 
@@ -54,12 +87,20 @@ const partsOf = (address: string): ReadonlyArray<string> => /^([^?#]*)(\?[^#]*)?
 
 const fieldsOf = (form: string) => [...new URLSearchParams(form)].map(([name, value]) => [name.split(/[.[\]]/u).findLast((part) => part !== "") ?? name, value] as const);
 
-const withheld = (state: Exclude<ObservedBody["state"], "complete" | "cut">): ObservedBody => ({ state });
+const withheld = (state: Exclude<ObservedBody["state"], "complete" | "cut" | "outline">): ObservedBody => ({ state });
 
 const bareBody = (body: HeldBody): ObservedBody => withheld(body.state === "held" ? "unavailable" : body.state);
 
+const sizeOf = ({ size }: Hop, { state }: ObservedBody) => (size !== undefined && (state === "unsupported" || state === "overLimit") ? { size } : {});
+
 export const bareOf = (hop: Hop, evidence: Evidence): Observation => ({
   reference: hop.reference,
+  at: Math.round(hop.at),
+  ...(hop.ended === undefined ? {} : { until: Math.round(hop.ended) }),
+  ...(/^[A-Za-z]{1,32}$/u.test(hop.type) ? { kind: hop.type } : {}),
+  ...sizeOf(hop, bareBody(hop.received)),
+  ...(hop.redirectedFrom === undefined ? {} : { redirectedFrom: hop.redirectedFrom }),
+  ...(hop.failure === undefined ? {} : { failed: hop.failure }),
   evidence,
   method: methodOf(hop.method),
   address: null,
@@ -74,9 +115,10 @@ export interface Observing {
   readonly marker: Marker;
   readonly marks: Marks;
   readonly typed: Typed;
+  readonly cookies: { readonly sentWith: (hop: Hop) => ReadonlyArray<CookieSent> | undefined; readonly values: () => ReadonlySet<string> | undefined };
 }
 
-export const observing = ({ comparison, marker, marks, typed }: Observing) => {
+export const observing = ({ comparison, marker, marks, typed, cookies }: Observing) => {
   const redacted = (text: string) => redact(text, comparison, credentialNames, marker);
 
   const markOf = (value: string) => `[value:${marks.of(value)}]`;
@@ -159,27 +201,135 @@ export const observing = ({ comparison, marker, marks, typed }: Observing) => {
       return observed;
     }).pipe(Effect.catchDefect(() => Effect.succeed(withheld("invalid"))));
 
-  const headersOf = (headers: Headers, keeps: (name: string) => boolean) =>
+  const inMasked = (name: string, value: string) =>
+    Effect.gen(function* () {
+      const values = cookies.values();
+      if (values === undefined || !isSimple(name, value, values)) return maskedHeader;
+      return typed.inText(value) === value && (yield* redacted(value)) === value ? value : maskedHeader;
+    });
+
+  const linksIn = (hop: Hop) =>
+    Effect.gen(function* () {
+      const links: Record<string, RedactedText> = {};
+      const sent = cookies.sentWith(hop) ?? [];
+      for (const [name, value] of Object.entries(hop.headers)) {
+        const found = keptHeaders.has(name.toLowerCase()) ? undefined : cookieIn(value, sent);
+        if (found !== undefined) links[name] = marked(`${found.scheme}[cookie:${yield* inName(found.cookie, "=x")}:${found.form}]`);
+      }
+      return links;
+    });
+
+  const headersOf = (headers: Headers, keeps: (name: string) => boolean, other: (name: string, value: string) => Effect.Effect<string, CustodianUnavailable> = () => Effect.succeed(maskedHeader)) =>
     Effect.map(
       Effect.forEach(
         Object.entries(headers),
-        ([name, value]) => (keeps(name.toLowerCase()) ? Effect.map(inHeader(name, value), (copy) => [name, copy] as const) : Effect.succeed([name, maskedHeader] as const)),
+        ([name, value]) => (keeps(name.toLowerCase()) ? Effect.map(inHeader(name, value), (copy) => [name, copy] as const) : Effect.map(other(name, value), (copy) => [name, copy] as const)),
       ),
       (entries) => Object.fromEntries(entries),
     );
 
-  return (hop: Hop, evidence: Evidence, positions: number | undefined): Effect.Effect<Observation, CustodianUnavailable> =>
+  const inName = (text: string, after = ""): Effect.Effect<RedactedText, CustodianUnavailable> => {
+    if (text.length > longestName) return Effect.succeed(marked(unreadMark));
+    return Effect.map(Effect.map(redacted(text), typed.inText), (copy) => {
+      if (copy === undefined) return marked(typedMark);
+      const read = withMarks(copy + after, marks);
+      return marked(read === undefined ? unreadMark : read.slice(0, read.length - after.length));
+    });
+  };
+
+  const outline = outlining({ nameOf: (name) => inName(name, "=x"), markOf: (value) => valueMark(marks, value) });
+
+  const cookie = ({ at, by, change, name, value, domain, path, expires, httpOnly, reasons }: CookieTold, request: number | undefined, isOutline: boolean): Effect.Effect<CookieObservation> => {
+    const bare: CookieObservation = {
+      at,
+      by,
+      change,
+      ...(request === undefined ? {} : { request }),
+      name: marked(unreadMark),
+      httpOnly,
+      reasons: reasons.filter((reason) => /^[A-Za-z]{1,40}$/u.test(reason)),
+    };
+    return Effect.gen(function* () {
+      return {
+        ...bare,
+        name: isOutline ? marked(yield* outline.named(name)) : yield* inName(name, "=x"),
+        ...(change === "deleted" ? {} : { value: marked(valueMark(marks, value)) }),
+        ...(domain === undefined ? {} : { domain: yield* inName(domain) }),
+        ...(path === undefined ? {} : { path: isOutline ? marked(outline.ofPath(path)) : yield* inName(path) }),
+        ...(expires === undefined ? {} : { expires: Math.round(expires) }),
+      };
+    }).pipe(
+      Effect.catchTag("CustodianUnavailable", () => Effect.succeed(bare)),
+      Effect.catchDefect(() => Effect.succeed(bare)),
+    );
+  };
+
+  const names = new Map<string, RedactedText>();
+
+  const namesOf = (sent: ReadonlyArray<CookieSent>) =>
+    Effect.forEach([...new Set(sent.map(({ name }) => name))], (name) => {
+      const before = names.get(name);
+      return before === undefined ? Effect.tap(inName(name, "=x"), (read) => Effect.sync(() => void names.set(name, read))) : Effect.succeed(before);
+    });
+
+  const request = (hop: Hop, evidence: Evidence, positions: number | undefined): Effect.Effect<Observation, CustodianUnavailable> =>
     Effect.gen(function* () {
-      const sent = yield* headersOf(hop.headers, (name) => keptHeaders.has(name));
+      const sent = yield* headersOf(hop.headers, (name) => keptHeaders.has(name), inMasked);
       const { address, argument } = yield* inAddress(hop.address);
+      const withCookies = cookies.sentWith(hop);
       const received = yield* headersOf(hop.answered, (name) => keptAnswers.has(name));
+      const body = yield* bodyOf(hop.received, typeOf(hop.answered), isRemote(hop.address), argument);
       return {
         ...bareOf(hop, evidence),
+        ...sizeOf(hop, body),
         ...(positions === undefined ? {} : { positions }),
         address,
-        headers: yield* redact({ sent, received }, comparison, [], marker),
+        headers: linked(yield* redact({ sent, received }, comparison, [], marker), yield* linksIn(hop)),
+        ...(withCookies === undefined ? {} : { cookies: yield* namesOf(withCookies) }),
         sent: yield* bodyOf(hop.sent, typeOf(hop.headers), isRemote(hop.address)),
-        received: yield* bodyOf(hop.received, typeOf(hop.answered), isRemote(hop.address), argument),
+        received: body,
       };
     }).pipe(Effect.catchDefect(() => Effect.succeed(bareOf(hop, evidence))));
+
+  const outlineOf = (body: HeldBody, type: string | undefined) =>
+    Effect.gen(function* () {
+      if (body.state !== "held") return withheld(body.state);
+      const text = yield* outline.ofBody(body.text, type);
+      if (text === undefined) return withheld("unsupported");
+      const shown: ObservedBody = Buffer.byteLength(text) > bodyLimits.retained ? withheld("overLimit") : { state: "outline", text: marked(text) };
+      return shown;
+    });
+
+  const learns = (hops: ReadonlyArray<Hop>, others: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      for (const value of [...others, ...(cookies.values() ?? [])]) outline.learn(value);
+      yield* Effect.forEach(
+        hops,
+        (hop) =>
+          Effect.sync(() => {
+            outline.learnAddress(hop.address);
+            for (const value of [...Object.values(hop.headers), ...Object.values(hop.answered)]) outline.learn(value);
+            if (hop.sent.state === "held") outline.learnBody(hop.sent.text, typeOf(hop.headers));
+            if (hop.received.state === "held") outline.learnBody(hop.received.text, typeOf(hop.answered));
+          }).pipe(Effect.catchDefect(() => Effect.void)),
+        { discard: true },
+      );
+    });
+
+  const outlined = (hop: Hop, evidence: Evidence): Effect.Effect<Observation, CustodianUnavailable> =>
+    Effect.gen(function* () {
+      const address = yield* outline.ofAddress(hop.address);
+      const withCookies = cookies.sentWith(hop);
+      const headers = { sent: yield* outline.ofHeaders(hop.headers), received: yield* outline.ofHeaders(hop.answered) };
+      return {
+        ...bareOf(hop, evidence),
+        address: address === undefined ? null : marked(address),
+        headers: yield* redact(headers, comparison, [], marker),
+        ...(withCookies === undefined ? {} : { cookies: (yield* Effect.forEach([...new Set(withCookies.map(({ name }) => name))], outline.named)).map(marked) }),
+        sent: yield* outlineOf(hop.sent, typeOf(hop.headers)),
+        received: yield* outlineOf(hop.received, typeOf(hop.answered)),
+      };
+    }).pipe(Effect.catchDefect(() => Effect.succeed(bareOf(hop, evidence))));
+
+  return { request, learns, outlined, cookie };
 };

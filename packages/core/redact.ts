@@ -179,7 +179,15 @@ const listed = [...headerNames, ...["passphrase", "secret", "client_secret", "ac
 
 const lengthy = /^(?:token|session)$/u;
 
-export type CredentialName = string | RegExp;
+export interface CodeName {
+  readonly name: RegExp;
+  readonly value: RegExp;
+  readonly numbers: boolean;
+}
+
+export type CredentialName = string | RegExp | CodeName;
+
+const isCodeName = (name: CredentialName): name is CodeName => typeof name === "object" && !(name instanceof RegExp);
 
 const lengthFloor = 16;
 
@@ -194,6 +202,7 @@ type Names = {
   readonly inline: (name: string) => boolean;
   readonly strongest: (labels: ReadonlyArray<string>) => string | undefined;
   readonly covers: (name: string, value: () => string) => boolean;
+  readonly numbers: (name: string) => boolean;
 };
 
 const once = <A>(find: (name: string) => A) => {
@@ -210,6 +219,8 @@ const namesKept = 4096;
 const naming = (credentials: ReadonlyArray<CredentialName>): Names => {
   const extra = credentials.filter((name) => typeof name === "string");
   const patterns = credentials.filter((name) => name instanceof RegExp);
+  const codes = credentials.filter(isCodeName);
+  const codesOf = once((name) => codes.filter((code) => namesIn(name).some((key) => code.name.test(key))));
   const floorOf = once((name) => {
     const keys = namesIn(name);
     if (keys.some((key) => patterns.some((pattern) => pattern.test(key)))) return nameFloor;
@@ -221,12 +232,14 @@ const naming = (credentials: ReadonlyArray<CredentialName>): Names => {
   const always = once((name) => listedOrCsrf(name) || isPasswordName(name));
   const covers = (name: string, value: () => string) => {
     if (always(name)) return true;
-    const floor = floorOf(name);
-    if (floor === undefined) return false;
+    const [floor, ofCode] = [floorOf(name), codesOf(name)];
+    if (floor === undefined && ofCode.length === 0) return false;
     const text = value();
+    if (ofCode.some((code) => code.value.test(text.trim()))) return true;
+    if (floor === undefined) return false;
     return text.length >= floor && !/\s/u.test(text);
   };
-  return { always, inline: once(within(inline)), strongest: (labels) => labels.find(always) ?? labels.find((label) => floorOf(label) !== undefined), covers };
+  return { always, inline: once(within(inline)), strongest: (labels) => labels.find(always) ?? labels.find((label) => floorOf(label) !== undefined) ?? labels.find((label) => codesOf(label).length > 0), covers, numbers: once((name) => always(name) || codesOf(name).some(({ numbers }) => numbers)) };
 };
 
 const decoded = (text: string) => {
@@ -322,6 +335,11 @@ const redirectCodes = (text: string): ReadonlyArray<Mark> =>
       return { start: end - (match[1]?.length ?? 0), end, rule: "param" };
     });
   });
+
+const spokenCode = /(?:code|(?<![\p{L}\p{N}])(?:pin|otp|tan))(?![\p{L}\p{N}])[^\p{N}\r\n"]{0,24}(?<![\p{N}.,])(\p{N}{3}[ -]?\p{N}{3}|\p{N}{7,8})(?![\p{N}])/giu;
+
+const spokenCodes = (text: string): ReadonlyArray<Mark> =>
+  [...text.matchAll(spokenCode)].map(({ 0: whole, 1: code = "", index }): Mark => ({ start: index + whole.length - code.length, end: index + whole.length, rule: "param" }));
 
 const multipart = (text: string, { covers }: Names) =>
   underNames(text, covers, {
@@ -421,6 +439,17 @@ const members = (text: string, { covers }: Names) => {
       if (match[4] !== undefined) return closing(match[4], start);
       return match[3] === undefined ? number(start) : list(`${match[1] ?? ""}"`, start);
     },
+  });
+};
+
+const numbered = (text: string, { numbers }: Names) => {
+  const [number, list] = [firstOf(text, /[^\d.eE+-]/gu), firstOf(text, /\]/gu)];
+  return underNames(text, numbers, {
+    heads: /(?<![\w\\$-])(?:\\*["'])?([\w-]{1,128})(?:\\*["'])?\s*:\s*(\[\s*)?(?=-?\d)/gu,
+    rule: "name",
+    name: (match) => match[1] ?? "",
+    value: (written) => written,
+    endOf: (start, match) => (match[2] === undefined ? number : list)(start),
   });
 };
 
@@ -603,13 +632,14 @@ const tooDeep = new RegExp(`%(?:25){${percentLevels},}`, "u");
 const unreadRuns = (text: string): ReadonlyArray<Mark> =>
   tooDeep.test(text) ? [...text.matchAll(/[^\s"'<>]+/gu)].filter(({ 0: run }) => tooDeep.test(run)).map(({ 0: run, index }) => ({ start: index, end: index + run.length, rule: "shape" })) : [];
 
-const recognizable = /[:=.%&<\\\n]|bearer|basic|-----BEGIN/iu;
+const recognizable = /[:=.%&<\\\n]|bearer|basic|code\b|\b(?:pin|otp|tan)\b|-----BEGIN/iu;
 
 const recognized = (text: string, names: Names) => [
   ...unreadRuns(text),
   ...(recognizable.test(text) ? readings(text) : []).flatMap(({ text: read, original }) =>
     [
       ...members(read, names),
+      ...numbered(read, names),
       ...pairs(read, names),
       ...underValue(read, names),
       ...belowPasswords(read),
@@ -617,6 +647,7 @@ const recognized = (text: string, names: Names) => [
       ...literals(read, names),
       ...params(read, names),
       ...redirectCodes(read),
+      ...spokenCodes(read),
       ...multipart(read, names),
       ...fields(read, names),
       ...elements(read, names),
@@ -781,7 +812,7 @@ const redactor = (comparison: Established, names: Names, marker: Marker, found: 
         const [first] = joined(yield* known(text));
         if (first !== undefined && first.start === 0 && first.end === text.length) return marker("known", text);
       }
-      if (!(node instanceof NumberText) || name === undefined || !names.always(name)) return node;
+      if (!(node instanceof NumberText) || name === undefined || !names.numbers(name)) return node;
       found(spelling);
       return marker("name", spelling);
     });

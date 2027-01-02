@@ -1,5 +1,5 @@
 import type { AuthorCause, AuthorFailure, AuthorInput, AuthorNext, AuthorReceipt, CaptureCause, ChangingAction } from "@ownmcp.dev/contracts/authoring";
-import { makeMarks, type Marks } from "@ownmcp.dev/browser/authoring/recorder";
+import { makeMarks, makeTaught, type Marks, type Masking, type Taught } from "@ownmcp.dev/browser/authoring/recorder";
 import { makeRunner, type OpenRecording, type Opening, type Runner, type RunnerOptions } from "@ownmcp.dev/browser/authoring/runner";
 import { makeRedacted } from "@ownmcp.dev/browser/authoring/snapshot";
 import type { AccountPaused, Cooldown, LeaseFailure, RecipeWithdrawn } from "@ownmcp.dev/core/executor";
@@ -24,6 +24,7 @@ interface RecordingStoreShape {
   readonly begin: (owner: RecordingOwner, recording: { readonly id: string; readonly website: string; readonly tasks: ReadonlyArray<string> }) => Effect.Effect<void, { readonly cause: CaptureCause }>;
   readonly end: (owner: RecordingOwner, recording: string, ended: Ended) => Effect.Effect<void, { readonly cause: CaptureCause }>;
   readonly openIn: (owner: RecordingOwner, recording: string, opening: Opening) => Effect.Effect<OpenRecording, { readonly cause: CaptureCause }, Scope.Scope>;
+  readonly mask: (owner: RecordingOwner, recording: string, masking: Masking) => Effect.Effect<void, { readonly cause: CaptureCause }>;
   readonly step: (owner: RecordingOwner, recording: string, told: { readonly step: RedactedText; readonly answer: RedactedText }) => Effect.Effect<void>;
 }
 
@@ -50,7 +51,7 @@ export type Recognized = "own" | "other" | "unknown";
 
 export interface AuthorParts<E> {
   readonly rows: RecordingRows<E>;
-  readonly store: Pick<RecordingStoreShape, "openIn" | "step">;
+  readonly store: Pick<RecordingStoreShape, "openIn" | "mask" | "step">;
   readonly lease: Pick<AccountLease["Service"], "recording" | "siteRecording">;
   readonly accounts: Effect.Effect<ReadonlyArray<AccountSite>>;
   readonly websiteAccount: (origin: string) => Effect.Effect<string, E>;
@@ -129,6 +130,7 @@ interface Held {
   readonly scope: Scope.Scope;
   readonly lease: RecordingLease;
   readonly marks: Marks;
+  readonly taught: Taught;
   readonly named: ReadonlySet<string>;
   readonly opens: (address: string) => boolean;
   address: string;
@@ -177,7 +179,7 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
       });
 
     const runnerFor = (held: Held, id: string, tab: RecordingTab, origin: string) => {
-      const { author, rights, account, marks } = held;
+      const { author, rights, account, marks, taught } = held;
       const owner = { account, scope: author.scope };
       return makeRunner({
         chain: rights.chain,
@@ -192,6 +194,8 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
         required,
         custodians: custodiansOf(account),
         marks,
+        taught,
+        masksEarlier: (masking) => store.mask(owner, id, masking),
         isSessionOpen: (session) => isOpen(owner, session),
         cools: (cooldown) => cools(account, cooldown),
       });
@@ -281,7 +285,7 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
           }
           const [page, refusedByGate] = [yield* pageOf(held.seat), seat === undefined ? [] : yield* seat.tab.refused];
           if (page !== undefined && page.origin !== undefined) held.address = page.address;
-          const { text } = yield* makeRedacted({ required, custodians: custodiansOf(held.account), marks: held.marks });
+          const { text } = yield* makeRedacted({ required, custodians: custodiansOf(held.account), marks: held.marks, taught: held.taught });
           const shut = [...new Set([...refusedByGate, ...(input.action === "navigate" && !held.opens(input.address) ? [input.address] : [])])];
           held.line += 1;
           const told: Told = { at, line: held.line, ...(page === undefined ? {} : { address: yield* text(page.address) }), ...(shut.length === 0 ? {} : { closed: yield* Effect.forEach(shut, text) }) };
@@ -331,7 +335,7 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
           const rights = yield* author.rightsIn({ account, isSite: signedIn === undefined });
           const lease = yield* signedIn === undefined ? leases.siteRecording(site) : leases.recording(signedIn);
           const opens = signedIn === undefined ? opensOnWebsite({ start: address, named: registered, ofAccounts: () => held.ofAccounts, isSealed: () => held.isSealed }) : opensInAccount({ origins, named: registered });
-          const held: Held = { author, rights, account, isSite: signedIn === undefined, scope, lease, marks: makeMarks(), named: registered, opens, start: address, address, line: 0, seat: undefined, raises: undefined, asks: false, isSealed: yield* lease.holdsSignIn, ofAccounts: yield* originsOfAccounts };
+          const held: Held = { author, rights, account, isSite: signedIn === undefined, scope, lease, marks: makeMarks(), taught: makeTaught(), named: registered, opens, start: address, address, line: 0, seat: undefined, raises: undefined, asks: false, isSealed: yield* lease.holdsSignIn, ofAccounts: yield* originsOfAccounts };
           return held;
         });
         return yield* recordings.start({ account, isSite: signedIn === undefined, profile: signedIn ?? siteFolder(site), scope: author.scope, website, tasks }, make);
