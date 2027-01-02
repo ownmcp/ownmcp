@@ -5,31 +5,11 @@ import { Effect, Fiber, Latch, Result } from "effect";
 import type { BridgeNews, Intake } from "../../src/bridge/intake-commit.ts";
 import type { BridgeCalls } from "../../src/bridge/remote.ts";
 import { concealed, created, deleted, edited, text } from "./changes.ts";
-import { endsBefore, scratch } from "./folder.ts";
 import { batch, coverage, news, page, question, step } from "./intake-desk.ts";
-import { notes, plans, type ReportingEngine, reportingEngine, type ReportingOptions, reportingPlace } from "./reporting.ts";
+import type { ReportingEngine } from "./reporting.ts";
 import type { Plan } from "./reporting-bridge.ts";
-import { carrierWith } from "./saved.ts";
+import { endsOf, placeWith, refusals, refusingOnce } from "./reporting-place.ts";
 import { isAlive, linesOf, settled } from "./worker.ts";
-
-const placeWith = async (plan?: Partial<Plan>) => {
-  const root = scratch("reporting");
-  await reportingPlace(root, plan);
-  const engine = async (options?: ReportingOptions) => {
-    const started = await reportingEngine(root, options);
-    endsBefore(root, started.close);
-    return started;
-  };
-  const during = async <A>(use: (engine: ReportingEngine) => Promise<A>, options?: ReportingOptions) => {
-    const started = await engine(options);
-    try {
-      return await use(started);
-    } finally {
-      await started.close();
-    }
-  };
-  return { root, engine, during, plan: (next: Partial<Plan>) => plans(root, next), notes: () => notes(root) };
-};
 
 const numbers = (count: number) => Array.from({ length: count }, (_, index) => `n${index + 1}`);
 
@@ -257,23 +237,6 @@ test("a bridge that can repeat what was not saved has no gap after a clean end, 
   });
   expect(after).toEqual({ ids: numbers(100), lost: [] });
 }, 60_000);
-
-const refusals = {
-  "the disk is full": { message: "database or disk is full", code: 13 },
-  "the store is locked": { message: "database is locked", code: 5 },
-};
-
-const refusingOnce = ({ message, code }: { readonly message: string; readonly code: number }) => {
-  let isRefusing = false;
-  const carrier = carrierWith((text, run) => {
-    if (!isRefusing || text !== "COMMIT") return run();
-    isRefusing = false;
-    throw Object.assign(new Error(message), { code, extendedCode: code, errno: code, operation: "step" });
-  });
-  return { carrier, arm: () => void (isRefusing = true) };
-};
-
-const endsOf = ({ logs }: ReportingEngine) => logs.filter((line) => line.includes(" ended: ")).map((line) => line.slice(line.indexOf("ended: ")));
 
 describe("a worker ends, and the next one goes on behind what is saved,", () => {
   test.each(Object.entries(refusals))("when %s", async (_, refusal) => {

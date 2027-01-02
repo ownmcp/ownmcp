@@ -4,7 +4,7 @@ import { HistoryAnswer } from "@ownmcp.dev/bridge-sdk/history";
 import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 import type { Lifetime } from "@ownmcp.dev/mirror/lifetime";
 import type { Mirror } from "@ownmcp.dev/mirror/mirror";
-import { Effect, Exit, Logger, Schema, Scope } from "effect";
+import { Effect, Exit, Layer, Logger, References, Schema, Scope } from "effect";
 import type { SqlClient } from "effect/sql";
 import type { BridgeNews, Intake } from "../../src/bridge/intake-commit.ts";
 import { makePool, type PoolOptions } from "../../src/bridge/pool.ts";
@@ -57,7 +57,7 @@ export const reportingEngine = async (root: string, { rule = "checkpointed", aro
   };
   const borrow: typeof saved.handles.borrow = (id, use) => saved.handles.borrow(id, (lifetime) => use(changed(lifetime)));
   const logs: Array<string> = [];
-  const logger = Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))]);
+  const logger = Layer.merge(Logger.layer([Logger.make(({ message, cause }) => void logs.push(`${String(message)}${cause.reasons.length === 0 ? "" : JSON.stringify(cause)}`))]), Layer.succeed(References.MinimumLogLevel)("All"));
   const scope = Scope.makeUnsafe();
   const { keeper } = memoryKeeper();
   const declared = rule === "checkpointed" ? reported : confirmedEarly;
@@ -102,6 +102,8 @@ export const reportingEngine = async (root: string, { rule = "checkpointed", aro
     held: () => inStore((sql) => inspected(sql).held),
     lost: () => inStore((sql) => inspected(sql).lost),
     ranges: () => inStore((sql) => inspected(sql).ranges),
+    waiting: () => inStore((sql) => Effect.map(sql<{ readonly request: string; readonly sent: number }>`SELECT request, sent FROM intake_post ORDER BY request`, (rows) => rows.map(({ request, sent }) => `${request} ${sent}`))),
+    columns: (text: string) => inStore((sql) => inspected(sql).columns(text)),
     close: () =>
       (ending ??= (async () => {
         await Effect.runPromise(Scope.close(scope, Exit.void));

@@ -20,7 +20,7 @@ import { standInRegistry } from "../stand-in-registry.ts";
 import { endsBefore, scratch } from "./folder.ts";
 import { bridge, target } from "./library.ts";
 import { type Plan, planIn } from "./reporting-bridge.ts";
-import { type Session, savedAt, sessionInFile, twoFormats } from "./saved.ts";
+import { inFile, savedAt, type Session, sessionInFile, twoFormats } from "./saved.ts";
 import { appOf, type EntryOptions, isAlive, linesOf, placeOf, programWith } from "./worker.ts";
 
 export type BridgedOptions = {
@@ -35,6 +35,7 @@ export type BridgedOptions = {
   readonly home?: string;
   readonly restartMillis?: number;
   readonly plans?: ReadonlyArray<Partial<Plan>>;
+  readonly postedAt?: number;
   readonly paused?: ReadonlyArray<number>;
   readonly fixtureAt?: (root: string) => FixtureOptions;
   readonly heldRetry?: Duration.Duration;
@@ -48,7 +49,7 @@ export const forgettingDeclared: Declared = { ...probeDeclared, deliveries: [{ s
 
 type Inside = { readonly connects: Connects; readonly person: PersonSteps; readonly connections: BridgeConnections; readonly lease: AccountLease["Service"]; readonly candidates: Candidates["Service"] };
 
-export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved, declared = { [bridge]: probeDeclared }, development = false, folders = {}, browser = {}, browserEnds = Effect.void, home, restartMillis, plans = [], paused = [], fixtureAt = () => ({}), heldRetry = Duration.seconds(30) }: BridgedOptions = {}) => {
+export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved, declared = { [bridge]: probeDeclared }, development = false, folders = {}, browser = {}, browserEnds = Effect.void, home, restartMillis, plans = [], postedAt, paused = [], fixtureAt = () => ({}), heldRetry = Duration.seconds(30) }: BridgedOptions = {}) => {
   const root = scratch("bridged");
   const { release } = await placeOf([appOf("export default () => null;")], {}, root);
   const notes = scratch("bridged-notes");
@@ -68,6 +69,11 @@ export const bridgedEngine = async ({ integrations = [bridge], entry = {}, saved
     const disk = await savedAt(root, { accounts });
     await Promise.all(accounts.map((account) => disk.plant(account, saved)));
     await disk.close();
+  }
+
+  if (postedAt !== undefined) {
+    await (await savedAt(root, { accounts })).close();
+    for (const account of accounts) await inFile(root, account, (sql) => sql`INSERT INTO intake_post (request, thread, content, asked_at) VALUES ('w1', 'garden', '{}', ${postedAt})`);
   }
 
   const registry = standInRegistry(path.join(notes, "registry"));

@@ -23,6 +23,8 @@ export const limits = {
   startsAtOnce: 6,
   startsWithinMillis: 600_000,
   restartMillis: 1_000,
+  lapseMillis: 3_600_000,
+  idleLapseMillis: 86_400_000,
 };
 
-export type WorkerLimits = Pick<typeof limits, "readyMillis" | "siteMillis" | "lockMillis" | "cleanEndMillis" | "hardEndMillis">;
+export type WorkerLimits = Pick<typeof limits, "readyMillis" | "siteMillis" | "lockMillis" | "cleanEndMillis" | "hardEndMillis" | "lapseMillis" | "idleLapseMillis">;

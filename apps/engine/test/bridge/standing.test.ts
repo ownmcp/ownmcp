@@ -79,6 +79,22 @@ describe("an account that nobody calls", () => {
   }, 120_000);
 });
 
+test("a post that waited for more than seven days goes with one gap at the start of the engine, for a paused account too, and a younger one stays", async () => {
+  const stateIn = async (engine: Engine, account: string) => ({
+    gaps: (await gapsIn(engine, account)).length,
+    waiting: (await inFile(engine.root, account, (sql) => sql`SELECT request FROM intake_post`)).length,
+  });
+  const after = async (days: number) => {
+    const engine = await bridgedEngine({ ...reporting, integrations: [bridge, bridge], paused: [1], postedAt: Date.now() - days * 86_400_000 });
+    const [account = "", paused = ""] = engine.accounts;
+    await isSaved(engine, account, 1);
+    for (const deadline = performance.now() + (days > 7 ? 20_000 : 1_000); performance.now() < deadline && (await stateIn(engine, paused)).waiting > 0; await Bun.sleep(50));
+    return { running: await stateIn(engine, account), paused: await stateIn(engine, paused), starts: startsOf(engine, paused) };
+  };
+  const [gone, kept] = [{ gaps: 1, waiting: 0 }, { gaps: 0, waiting: 1 }];
+  expect({ old: await after(7.1), young: await after(6.9) }).toEqual({ old: { running: gone, paused: gone, starts: 0 }, young: { running: kept, paused: kept, starts: 0 } });
+}, 90_000);
+
 describe("an account that is paused during a read", () => {
   const duringRead = async (options: BridgedOptions = {}) => {
     const engine = await bridgedEngine({ ...reporting, ...options, integrations: [bridge, bridge] });

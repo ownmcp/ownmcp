@@ -45,7 +45,7 @@ type Leaving = { readonly over: Latch.Latch; readonly slot: Slot | undefined; is
 
 type Visit = { readonly mayRun: () => boolean; readonly over: Latch.Latch; readonly turn: Semaphore.Semaphore; readonly scope: Scope.Closeable };
 
-type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Leaving | undefined; signIn: Visit | undefined; retirements: number; deletions: number; restart: Fiber.Fiber<void> | undefined; looksAgain: boolean };
+type Held = { generation: number; starts: ReadonlyArray<number>; health: Health; slot: Slot | undefined; leaving: Leaving | undefined; signIn: Visit | undefined; retirements: number; deletions: number; restart: Fiber.Fiber<void> | undefined; looksAgain: boolean; lapse: Latch.Latch | undefined };
 
 type Reason = Pick<Health, "state" | "symptom">;
 
@@ -80,7 +80,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
     let isStopping = false;
 
     const heldOf = (account: string): Held => {
-      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), slot: undefined, leaving: undefined, signIn: undefined, retirements: 0, deletions: 0, restart: undefined, looksAgain: false };
+      const held = accounts.get(account) ?? { generation: 0, starts: [], health: stateOf("disconnected"), slot: undefined, leaving: undefined, signIn: undefined, retirements: 0, deletions: 0, restart: undefined, looksAgain: false, lapse: undefined };
       accounts.set(account, held);
       return held;
     };
@@ -145,6 +145,7 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         if (isStopped(id)) return "disconnected";
         const session = yield* Effect.result(Scope.provide(keeper.opened, slot.scope));
         if (Result.isFailure(session)) return session.failure.health;
+        if (held.lapse !== undefined) yield* held.lapse.await;
         const now = yield* Clock.currentTimeMillis;
         held.starts = [...recent(held, now), now];
         held.generation += 1;
@@ -195,6 +196,20 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
         const { ready } = yield* begun(account, held);
         yield* Deferred.await(ready);
       }).pipe(Effect.scoped, Effect.ignore);
+
+    const lapsed = (account: string): Effect.Effect<void> =>
+      Effect.flatMap(accountOf(account), (plan) => {
+        if (plan === undefined) return Effect.void;
+        const held = heldOf(account);
+        if (held.slot !== undefined || held.leaving !== undefined) return Effect.void;
+        const lapse = Latch.makeUnsafe();
+        held.lapse = lapse;
+        const over = Effect.sync(() => {
+          held.lapse = undefined;
+          lapse.openUnsafe();
+        });
+        return Effect.asVoid(Effect.exit(Effect.ensuring(plan.intake.lapses, over)));
+      });
 
     const standsAgain = (account: string) => Effect.asVoid(Effect.forkIn(stand(account), lifetime, { startImmediately: true }));
 
@@ -382,6 +397,8 @@ export const makePool = ({ accountOf, admits = isAdmitted, isStopped = () => fal
       checkSites,
       away,
       stand,
+      lapsing: (accountsNow: Effect.Effect<ReadonlyArray<string>>): Effect.Effect<never> =>
+        Effect.forever(Effect.andThen(Effect.flatMap(accountsNow, (all) => Effect.forEach(all, lapsed, { discard: true })), Effect.sleep(Duration.millis(options.limits?.idleLapseMillis ?? standard.idleLapseMillis)))),
       retire,
       rest,
       renew: (accountsToRenew: ReadonlyArray<string>, change: () => void = () => {}, within: Duration.Duration = leaveWithin) =>

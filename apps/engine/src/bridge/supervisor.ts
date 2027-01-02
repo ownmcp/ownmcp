@@ -208,6 +208,7 @@ export const startWorker = (options: WorkerOptions): Effect.Effect<RunningWorker
         },
       })),
     );
+    yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(Duration.millis(limits.lapseMillis)), Effect.exit(intake.lapses))));
     return { pid, end, ready: Effect.raceFirst(Deferred.await(ready), Effect.flatMap(end, (reason) => Effect.fail(failed(reason)))), isFull: remote.isFull, retire: remote.retire };
   });
 

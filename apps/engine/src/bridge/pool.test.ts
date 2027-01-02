@@ -14,6 +14,7 @@ import { fileFence } from "../fence-file.ts";
 import { bridges } from "./bridges.ts";
 import { isAdmitted } from "./admitted.ts";
 import { fetchLibrary } from "./intake.ts";
+import { IntakeRefused } from "./intake-commit.ts";
 import { limits as standard } from "./limits.ts";
 import type { BridgeAccount, PoolOptions } from "./pool.ts";
 import type { BridgeCalls, Health } from "./remote.ts";
@@ -614,6 +615,52 @@ describe("the end of the worker of an account", () => {
     await close();
     expect({ alive: pids().filter(isAlive), ended: notes().filter((note) => note === "end Success").length, isSoon: performance.now() - from < 6_000 }).toEqual({ alive: [], ended: 5, isSoon: true });
   }, 60_000);
+});
+
+describe("the posts that wait too long", () => {
+  const sweeping = (lapses: (account: string, time: number) => Effect.Effect<void, IntakeRefused>, limits: PoolOptions["limits"]) => {
+    const times = new Map<string, number>();
+    const change = (held: BridgeAccount): BridgeAccount => {
+      const account = path.basename(held.folders.directory);
+      const counted = Effect.suspend(() => {
+        const time = (times.get(account) ?? 0) + 1;
+        times.set(account, time);
+        return lapses(account, time);
+      });
+      return { ...held, intake: { ...held.intake, lapses: counted } };
+    };
+    return Effect.promise(() => pooled({ ...(limits === undefined ? {} : { limits }) }, change)).pipe(Effect.map((held) => ({ ...held, times: (account: string) => times.get(account) ?? 0 })), Effect.runPromise);
+  };
+  const failing = (time: number) => (time === 1 ? Effect.fail(new IntakeRefused({ reason: "store" })) : time === 2 ? Effect.die("planted") : Effect.void);
+
+  test("are looked at again and again beside a worker, also after a failure, and the worker stays", async () => {
+    const { use, times, starts } = await sweeping((_, time) => failing(time), { lapseMillis: 50 });
+    await Effect.runPromise(use("a", read("echo")));
+    expect({ isRepeated: await settled(() => times("a") > 3), answer: await Effect.runPromise(use("a", read("echo", 2))), starts: starts("a") }).toEqual({ isRepeated: true, answer: 2, starts: 1 });
+  }, 30_000);
+
+  test("are looked at again and again without a worker, also after a failure, and an account with a worker is left alone", async () => {
+    const { pool, use, times, starts } = await sweeping((_, time) => failing(time), { idleLapseMillis: 50 });
+    await Effect.runPromise(use("b", read("echo")));
+    const sweep = Effect.runFork(pool.lapsing(Effect.succeed(["a", "b"])));
+    const isRepeated = await settled(() => times("a") > 3);
+    await Effect.runPromise(Fiber.interrupt(sweep));
+    expect({ isRepeated, beside: times("b"), starts: [starts("a"), starts("b")] }).toEqual({ isRepeated: true, beside: 0, starts: [0, 1] });
+  }, 30_000);
+
+  test("hold back a worker that is wanted meanwhile until the look is over", async () => {
+    const [reached, open] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
+    const { pool, use, starts } = await sweeping(() => Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(open)), {});
+    const sweep = Effect.runFork(pool.lapsing(Effect.succeed(["a"])));
+    await Effect.runPromise(Deferred.await(reached));
+    const call = Effect.runPromise(use("a", read("echo", 1)));
+    await Bun.sleep(300);
+    const during = starts("a");
+    await Effect.runPromise(Deferred.succeed(open, undefined));
+    const answer = await call;
+    await Effect.runPromise(Fiber.interrupt(sweep));
+    expect({ during, answer, starts: starts("a") }).toEqual({ during: 0, answer: 1, starts: 1 });
+  }, 30_000);
 });
 
 describe("the work on an account while its worker is away", () => {

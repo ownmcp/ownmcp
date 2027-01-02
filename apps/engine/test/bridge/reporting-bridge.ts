@@ -4,6 +4,7 @@ import type { Bridge } from "@ownmcp.dev/bridge-sdk";
 import { BridgeEvent, type BridgeFailure } from "@ownmcp.dev/bridge-sdk/connect";
 import { HistoryAnswer } from "@ownmcp.dev/bridge-sdk/history";
 import type { Binding } from "@ownmcp.dev/bridge-sdk/identity";
+import { Posted, type WriteOutcome, type WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { type Cause, Effect, Queue, Schema, Stream } from "effect";
 import { ChatError } from "effect/chat";
 import { personBridge } from "./person-bridge.ts";
@@ -15,13 +16,15 @@ const takenFile = "taken";
 
 export const goOnFile = "go-on";
 
-const Plan = Schema.Struct({ rule: Schema.Literals(["checkpointed", "acknowledged_early"]), messages: Schema.Int, connects: Schema.Literals(["well", "quietly", "never", "too late"]) });
+const postedFile = "posted";
+
+const Plan = Schema.Struct({ rule: Schema.Literals(["checkpointed", "acknowledged_early"]), messages: Schema.Int, connects: Schema.Literals(["well", "quietly", "never", "too late"]), posts: Schema.Literals(["named", "unnamed", "unanswered", "refused"]), finds: Schema.Boolean });
 
 export type Plan = typeof Plan.Type;
 
-export const planIn = (directory: string, { rule = "checkpointed", messages = 0, connects = "well" }: Partial<Plan>) => {
+export const planIn = (directory: string, { rule = "checkpointed", messages = 0, connects = "well", posts = "named", finds = true }: Partial<Plan>) => {
   mkdirSync(directory, { recursive: true });
-  writeFileSync(path.join(directory, planFile), JSON.stringify({ rule, messages, connects }));
+  writeFileSync(path.join(directory, planFile), JSON.stringify({ rule, messages, connects, posts, finds }));
 };
 
 const decodePlan = Schema.decodeUnknownSync(Schema.fromJsonString(Plan));
@@ -41,6 +44,10 @@ const arrival = ({ account }: Binding, id: string, text: string, checkpoint?: { 
     changes: [{ _tag: "MessageCreated", message: { id, thread: { platform: "invented", account, id: "garden" }, timestamp: "2026-12-01T10:00:00.000Z", contentState: "normal", author: { id: "ada", isSelf: false }, text, mentions: [], attachments: [] } }],
     ...(checkpoint === undefined ? {} : { checkpoint: { scope: "all", epoch: "first", ...checkpoint } }),
   });
+
+const decodePosted = Schema.decodeUnknownSync(Posted);
+
+export const postedAs = (account: string, request: WriteRequestId) => decodePosted({ id: `own-${request}`, thread: { platform: "invented", account, id: "garden" }, timestamp: "2026-12-01T10:30:00.000Z", authorId: "me", contentState: "normal" });
 
 const numbered = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index + 1);
 
@@ -85,6 +92,16 @@ export const reportingBridge = (mark: string): Bridge => ({
             if (message === undefined) throw new Error("no such message was prepared");
             return message;
           }),
+        post: ({ id: request }) =>
+          Effect.suspend((): Effect.Effect<WriteOutcome> => {
+            noted(`post ${request}`);
+            if (plan?.posts === "refused") return Effect.succeed({ _tag: "Rejected", request, reason: new ChatError.Transport({ retry: "retry" }) });
+            appendFileSync(path.join(directory, postedFile), `${request}\n`);
+            if (plan?.posts === "unanswered") return Effect.never;
+            if (plan?.posts !== "unnamed") reports({ _tag: "PostLinked", request, posted: postedAs(binding.account, request) });
+            return Effect.succeed({ _tag: "Submitted", request });
+          }),
+        findPost: (request) => Effect.sync(() => (plan?.finds !== false && linesOf(path.join(directory, postedFile)).includes(request) ? postedAs(binding.account, request) : null)),
         operations: {
           echo: { effect: "read", run: Effect.succeed },
           wait: {

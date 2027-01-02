@@ -122,6 +122,7 @@ export const withBridges = <R>(installation: string, enrolment: Layer.Layer<Acco
         yield* Scope.fork(ends, "sequential"),
       );
       yield* Effect.forkIn(Effect.andThen(mirror.opened, standingWith(pool, source, scope)), scope);
+      yield* Effect.forkIn(Effect.andThen(mirror.opened, pool.lapsing(Effect.map(source.current, (rows) => rows.map(({ account }) => account)))), scope);
       const signInOf = (bridge: string, { accounts, signIn }: Declared): SignInSource => ({
         accounts,
         places: signIn,

@@ -30,7 +30,7 @@ class Lost extends Data.TaggedError("Lost")<{}> {}
 
 type Settled<Output> = Effect.Effect<Output, CallFailure | Lost>;
 type Waiting = { readonly settle: (outcome: Effect.Effect<Schema.Json, CallFailure>) => Effect.Effect<void, IntakeRefused>; readonly lose: () => void; readonly givenUp: Effect.Effect<void>; readonly files: ReadonlyArray<OutgoingFile>; readonly size: number; hasLeft: boolean; isAnswered: boolean };
-type Kept<Output> = { readonly before?: Effect.Effect<void, IntakeRefused>; readonly after: (output: Output) => Effect.Effect<Output, CallFailure | IntakeRefused>; readonly givenUp?: Effect.Effect<void> };
+type Kept<Output> = { readonly before: Effect.Effect<void, IntakeRefused>; readonly after: (output: Output) => Effect.Effect<Output, CallFailure | IntakeRefused>; readonly givenUp: Effect.Effect<void>; readonly notes: (output: Output) => Effect.Effect<void, IntakeRefused> };
 type Reply = Extract<FromWorker, { readonly _tag: "Answer" | "Refusal" | "Event" }>;
 type Question = Extract<FromWorker, { readonly _tag: "Read" | "List" | "Save" | "Convert" }>;
 
@@ -69,7 +69,7 @@ export const makeRemote = ({ platform, keeper, steps, hears, intake }: RemoteOpt
 
     const lost = (op: string) => failed(platform, op, new ChatError.Transport({ retry: "retry" }));
 
-    const entered = <Input, Output>(operation: OperationName, { input, output }: Operation<Input, Output>, value: Input, files: ReadonlyArray<OutgoingFile> = [], { before = Effect.void, after = Effect.succeed, givenUp = Effect.void }: Partial<Kept<Output>> = {}) =>
+    const entered = <Input, Output>(operation: OperationName, { input, output }: Operation<Input, Output>, value: Input, files: ReadonlyArray<OutgoingFile> = [], { before = Effect.void, after = Effect.succeed, givenUp = Effect.void, notes = () => Effect.void }: Partial<Kept<Output>> = {}) =>
       Effect.gen(function* () {
         const json = yield* Effect.orDie(Effect.fromResult(Schema.encodeResult(input)(value)));
         const size = Buffer.byteLength(JSON.stringify(json));
@@ -82,7 +82,7 @@ export const makeRemote = ({ platform, keeper, steps, hears, intake }: RemoteOpt
           );
         const settle: Waiting["settle"] = (outcome) =>
           Effect.matchEffect(given(outcome), {
-            onSuccess: (shown) => Effect.asVoid(Deferred.succeed(answer, shown)),
+            onSuccess: (shown) => Effect.ensuring(notes(shown), Deferred.succeed(answer, shown)),
             onFailure: (failure) => (failure._tag === "IntakeRefused" ? Effect.fail(failure) : Effect.asVoid(Deferred.fail(answer, failure))),
           });
         const waiting: Waiting = { settle, lose, givenUp, files, size, hasLeft: false, isAnswered: false };
@@ -112,14 +112,18 @@ export const makeRemote = ({ platform, keeper, steps, hears, intake }: RemoteOpt
 
     const answerTo = <Output>(op: string, answer: Settled<Output>): Effect.Effect<Output, CallFailure> => Effect.catchTag(answer, "Lost", () => Effect.fail(lost(op)));
 
-    const asked = <Input, Output>(operation: OperationName, schemas: Operation<Input, Output>, value: Input, op: string = operation, kept?: Kept<Output>): Effect.Effect<Output, BridgeFailure> =>
+    const asked = <Input, Output>(operation: OperationName, schemas: Operation<Input, Output>, value: Input, op: string = operation, kept?: Partial<Kept<Output>>): Effect.Effect<Output, BridgeFailure> =>
       Effect.scoped(Effect.flatMap(entered(operation, schemas, value, [], kept), ({ answer }) => answerTo(op, answer))).pipe(Effect.catch((failure) => Effect.fail(isBridgeFailure(failure) ? failure : lost(op))));
 
-    const written = <Input extends { readonly id: WriteRequestId }>(operation: OperationName, schemas: Operation<Input, WriteOutcome>, value: Input, files?: ReadonlyArray<OutgoingFile>): Effect.Effect<WriteOutcome> =>
+    const written = <Input extends { readonly id: WriteRequestId }>(operation: OperationName, schemas: Operation<Input, WriteOutcome>, value: Input, files?: ReadonlyArray<OutgoingFile>, kept: Partial<Kept<WriteOutcome>> = {}): Effect.Effect<WriteOutcome> =>
       Effect.scoped(
         Effect.gen(function* () {
-          const { waiting, answer } = yield* entered(operation, schemas, value, files);
-          return yield* Effect.catch(answer, () => Effect.succeed(waiting.hasLeft ? uncertain(value.id) : notSent(value.id)));
+          const { waiting, answer } = yield* entered(operation, schemas, value, files, kept);
+          return yield* Effect.catch(answer, () => {
+            if (waiting.hasLeft) return Effect.succeed(uncertain(value.id));
+            const outcome = notSent(value.id);
+            return Effect.as(Effect.ignore(kept.notes?.(outcome) ?? Effect.void), outcome);
+          });
         }),
       );
 
@@ -144,7 +148,10 @@ export const makeRemote = ({ platform, keeper, steps, hears, intake }: RemoteOpt
       post: (request) => {
         const { files = [], ...content } = request.content;
         const named = files.map(({ name, contentType, size, sha256 }) => ({ name, contentType, size, sha256 }));
-        return written("post", operations.post, { ...request, content: { ...content, ...(files.length === 0 ? {} : { files: named }) } }, files);
+        return written("post", operations.post, { ...request, content: { ...content, ...(files.length === 0 ? {} : { files: named }) } }, files, {
+          before: Effect.tapError(intake.posts(request, isCurrent), () => (isRetired() ? Effect.void : intakeFailed)),
+          notes: intake.settles,
+        });
       },
       edit: (request) => written("edit", operations.edit, request),
       delete: (request) => written("delete", operations.delete, request),
@@ -158,7 +165,7 @@ export const makeRemote = ({ platform, keeper, steps, hears, intake }: RemoteOpt
         }),
       download,
       getThread: (thread) => asked("getThread", operations.getThread, thread),
-      findPost: (id) => asked("findPost", operations.findPost, id),
+      findPost: (id) => asked("findPost", operations.findPost, id, "findPost", { after: (posted) => (posted === null ? Effect.succeed(posted) : Effect.as(intake.found(id, posted, isCurrent), posted)) }),
     };
 
     const connectionOf = ({ chat: offered, own: named }: Offers): BridgeCalls => ({
