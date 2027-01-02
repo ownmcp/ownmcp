@@ -13,7 +13,7 @@ const PublicBase = Schema.Struct({ version: RecipeVersion, digest: Schema.String
 
 const PrivateVersion = Schema.Struct({ recipe, logo, sameId, base: Schema.optionalKey(PublicBase) });
 
-const KeptVersion = Schema.Struct({ ...PrivateVersion.fields, releasedAt: Schema.Int });
+const KeptVersion = Schema.Struct({ ...PrivateVersion.fields, releasedAt: Schema.Int, shared: Schema.optionalKey(Schema.Array(Schema.String)) });
 
 const PrivateRecipe = Schema.Struct({
   id,
@@ -33,7 +33,7 @@ const PrivateFile = Schema.Struct({
   recipes: Schema.Array(PrivateRecipe),
   off: Schema.Record(Schema.String, Schema.Array(SwitchedOff)),
   published: Schema.Array(PublicRead),
-  lost: Schema.optionalKey(Schema.Literal(true)),
+  lost: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 export type PrivateVersion = typeof PrivateVersion.Type;
@@ -69,7 +69,7 @@ export const readPrivate = (installation: string): Effect.Effect<PrivateRead> =>
         const copied = error._tag === "FileUnread" ? undefined : yield* Effect.exit(keepCopy(file));
         const state = copied !== undefined && Exit.isSuccess(copied) ? "damaged" : "unreadable";
         yield* Effect.logWarning(`The private recipes in ${file} cannot be read, so their tools are missing${state === "damaged" ? ". A copy of the file stays beside it" : ""}: ${traceOf(error)}.`);
-        return { recipes: [], off: {}, published: [], lost: true, state } satisfies PrivateRead;
+        return { recipes: [], off: {}, published: [], lost: [], state } satisfies PrivateRead;
       });
     }),
   );

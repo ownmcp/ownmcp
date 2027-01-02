@@ -30,29 +30,34 @@ const slotted = (path: string) => path.replaceAll(/\{[^{}]*\}/gu, slot).split("/
 
 const spelledIn = (path: string) => slotted(path.replace(/\/$/u, "")).map((segment) => decoded(segment) ?? segment);
 
-const reachedBy = (path: string) =>
-  slotted(path)
-    .flatMap(servedIn)
-    .map((segment) => segment.toLowerCase())
-    .filter((segment) => segment !== "")
-    .map((segment) => (segment.includes(slot) ? undefined : segment));
+const plain = (segments: ReadonlyArray<string>): Segments => segments.map((segment) => segment.toLowerCase()).filter((segment) => segment !== "").map((segment) => (segment.includes(slot) ? undefined : segment));
+
+const readingsOf = (path: string): ReadonlyArray<Segments> => [plain(slotted(path).map((segment) => decoded(segment) ?? segment)), plain(slotted(path).flatMap(servedIn))];
+
+const holdsSlash = (path: string) => slotted(path).some((segment) => servedIn(segment).length > 1);
 
 export type ChangingRequest = readonly [kind: string, origin: string, path: string];
 
 type Segments = ReadonlyArray<string | undefined>;
 
-const fits = ([, origin, path]: ChangingRequest, [, otherOrigin, otherPath]: ChangingRequest, segmentsIn: (path: string) => Segments, areAlike: (segment: string | undefined, other: string | undefined) => boolean) => {
-  const [segments, others] = [segmentsIn(path), segmentsIn(otherPath)];
-  return (normalizeOrigin(origin) ?? origin) === (normalizeOrigin(otherOrigin) ?? otherOrigin) && segments.length === others.length && segments.every((segment, index) => areAlike(segment, others[index]));
+const areOfOneSite = ([, one]: ChangingRequest, [, other]: ChangingRequest) => (normalizeOrigin(one) ?? one) === (normalizeOrigin(other) ?? other);
+
+const meets = (one: ChangingRequest, other: ChangingRequest) =>
+  areOfOneSite(one, other) && readingsOf(one[2]).some((segments) => readingsOf(other[2]).some((others) => segments.length === others.length && segments.every((segment, index) => segment === undefined || others[index] === undefined || segment === others[index])));
+
+const spans = ([first, ...rest]: Segments, others: Segments): boolean => {
+  if (others.length === 0) return false;
+  const counts = first === undefined ? others.map((_, index) => index + 1) : others[0] === undefined || others[0] === first ? [1] : [];
+  return counts.some((count) => (rest.length === 0 ? count === others.length : spans(rest, others.slice(count))));
 };
 
-const meets = (one: ChangingRequest, other: ChangingRequest) => fits(one, other, reachedBy, (segment, met) => segment === undefined || met === undefined || segment === met);
+const canSpan = (one: ChangingRequest, other: ChangingRequest) => one[0] === other[0] && areOfOneSite(one, other) && readingsOf(one[2]).some((segments) => readingsOf(other[2]).some((others) => segments.length > 0 && spans(segments, others)));
 
 const opens = ([kind]: ChangingRequest) => kind === "GET" || kind === "page";
 
 const reaches = (one: ChangingRequest, other: ChangingRequest) => (one[0] === other[0] || (opens(other) && (opens(one) || one[0] === "press"))) && meets(one, other);
 
-const isSameAddress = (one: ChangingRequest, other: ChangingRequest) => one[0] === other[0] && fits(one, other, spelledIn, (segment, met) => segment === met);
+const isSameAddress = (one: ChangingRequest, other: ChangingRequest) => one[0] === other[0] && areOfOneSite(one, other) && JSON.stringify(spelledIn(one[2])) === JSON.stringify(spelledIn(other[2]));
 
 const isSameRequest = (one: Charged, other: Charged) => one.request === other.request && isSameAddress(one.address, other.address);
 
@@ -72,9 +77,22 @@ const checksIn = (document: RecipeDocument) => chargesIn(document).filter(({ at:
 
 const originOf = ({ address: [, origin] }: Charged) => normalizeOrigin(origin) ?? origin;
 
-export const changingChecks = (document: RecipeDocument, released?: RecipeDocument): ReadonlyArray<string> => {
+const nameOf = ({ at }: Charged) => at.join("/");
+
+const isSamePrice = (one: Charged, other: Charged) =>
+  one.writes === other.writes && one.charge.route === other.charge.route && one.charge.weight === other.charge.weight && classesOf(one).toSorted().join() === classesOf(other).toSorted().join();
+
+const isKnown = (charged: Charged, released: ReadonlyArray<Charged>, shared: ReadonlyArray<string>) =>
+  released.some((other) => isSameRequest(charged, other) || (shared.includes(nameOf(charged)) && isSameAddress(charged.address, other.address) && isSamePrice(charged, other)));
+
+export const sharedWith = (document: RecipeDocument, released: RecipeDocument): ReadonlyArray<string> => {
+  const known = chargesIn(released);
+  return chargesIn(document).filter((charged) => known.some((other) => isSameRequest(charged, other) && isSamePrice(charged, other))).map(nameOf);
+};
+
+export const changingChecks = (document: RecipeDocument, released?: RecipeDocument, shared: ReadonlyArray<string> = []): ReadonlyArray<string> => {
   const known = released === undefined ? [] : checksIn(released);
-  return [...new Set(checksIn(document).flatMap((check) => (known.some((other) => isSameRequest(check, other)) ? [] : [originOf(check)])))];
+  return [...new Set(checksIn(document).flatMap((check) => (isKnown(check, known, shared) ? [] : [originOf(check)])))];
 };
 
 export const changingRequests = (document: RecipeDocument, tool: RecipeDocument["tools"][string]): ReadonlyArray<ChangingRequest> => {
@@ -84,7 +102,15 @@ export const changingRequests = (document: RecipeDocument, tool: RecipeDocument[
 
 export const canMeet = (one: ChangingRequest, other: ChangingRequest) => one[0] === other[0] && meets(one, other);
 
-export type Above = { readonly at: ReadonlyArray<string>; readonly why: "more" | "changes" | "writes" | "check" };
+export const slashlessBeside = (document: RecipeDocument, released: RecipeDocument, shared: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const known = chargesIn(released);
+  return chargesIn(document).filter((charged) => !isKnown(charged, known, shared)).map(nameOf);
+};
+
+export const spansIn = (document: RecipeDocument, name: string, asked: ReadonlyArray<ChangingRequest>) =>
+  chargesIn(document).some((charged) => nameOf(charged) === name && asked.some((request) => canSpan(charged.address, request) && !canMeet(charged.address, request)));
+
+export type Above = { readonly at: ReadonlyArray<string>; readonly why: "more" | "changes" | "writes" | "check" | "slash" };
 
 const more = (...at: ReadonlyArray<string>): Above => ({ at, why: "more" });
 
@@ -95,11 +121,11 @@ const isForReads = (released: ReadonlyArray<Charged>, { classes }: Limits, name:
   return users.length === 0 ? name === "read" : users.every(({ writes }) => !writes);
 };
 
-export const limitsAbove = (document: RecipeDocument, released?: RecipeDocument): ReadonlyArray<Above> => {
+export const limitsAbove = (document: RecipeDocument, released?: RecipeDocument, shared: ReadonlyArray<string> = []): ReadonlyArray<Above> => {
   const { limits } = document;
   const bound = released?.limits ?? standardLimits;
   const charges = released === undefined ? [] : chargesIn(released);
-  const checks = changingChecks(document, released);
+  const checks = changingChecks(document, released, shared);
   const above = (charged: Charged): Above["why"] | undefined => {
     const isForChanges = classesOf(charged).some((name) => !isForReads(charges, limits, name));
     if (checks.includes(originOf(charged)) && !isForChanges) return "check";
@@ -109,10 +135,14 @@ export const limitsAbove = (document: RecipeDocument, released?: RecipeDocument)
       if (paid.length === 0) return "more";
       return charged.writes || paid.some(({ writes }) => !writes) ? undefined : "writes";
     }
+    if (isKnown(charged, charges, shared)) return undefined;
+    if (charges.length > 0 && holdsSlash(charged.address[2])) return "slash";
     if (charged.mayChange && !isForChanges) return "changes";
     const reached = charges.filter(({ address }) => reaches(charged.address, address));
     if (!charged.mayChange && reached.some(({ writes }) => writes)) return "writes";
-    return reached.length === 0 || (reached.every((bound) => covers(charged, bound)) && slowestOf(reached, bound.routes).includes(charged.charge.route)) ? undefined : "more";
+    const same = charged.mayChange ? [] : reached.filter(({ address }) => isSameAddress(charged.address, address));
+    const priced = same.length > 0 ? same : reached;
+    return priced.length === 0 || (priced.every((bound) => covers(charged, bound)) && slowestOf(priced, bound.routes).includes(charged.charge.route)) ? undefined : "more";
   };
   return [
     ...Object.entries(limits.classes).flatMap(([name, limit]) => (isLooser(limit, own(bound.classes, name) ?? own(standardLimits.classes, name)) ? [more("limits", "classes", name)] : [])),

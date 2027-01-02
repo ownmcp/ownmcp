@@ -152,6 +152,8 @@ export interface CompiledRecipe {
     readonly pages: ReadonlyMap<string, CompiledPage>;
     // (undocumented)
     readonly presses: ReadonlyMap<string, CompiledPress>;
+    // (undocumented)
+    readonly takesNoSlash?: (request: string) => boolean;
 }
 
 // @public (undocumented)

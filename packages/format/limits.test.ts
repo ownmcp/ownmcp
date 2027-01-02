@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Result } from "effect";
 import { mayChange, type RecipeDocument, validateRecipe } from "./document.ts";
-import { canMeet, changingChecks, limitsAbove, standardLimits } from "./limits.ts";
+import { canMeet, changingChecks, limitsAbove, sharedWith, slashlessBeside, spansIn, standardLimits } from "./limits.ts";
 
 const released = Result.getOrThrow(validateRecipe(readFileSync(new URL("../../fixtures/site/recipe/recipe.json", import.meta.url)))).document;
 
@@ -122,8 +122,6 @@ test("fixed text beside a placeholder belongs to the address, so a request pays 
 
 test.each([
   ["an empty segment", "/api//receipts/{id}"],
-  ["an encoded slash", "/api%2Freceipts/{id}"],
-  ["an encoded backslash", "/api%5Creceipts/{id}"],
   ["capital letters", "/api/Receipts/{id}"],
   ["an encoded letter", "/api/%72eceipts/{id}"],
 ])("an address of the public version written with %s costs the same, and a switched off request stays the same one", (_, path) => {
@@ -159,4 +157,69 @@ test("behind a sign-in check of its own that is no GET, each request counts as a
     second: [changing(second, released), refused(second, released)],
     counted: [refused(own, released).includes("readReceipt"), refused({ ...own, operations: charged({ session: posted }) }, released), refused(own, own)],
   }).toEqual({ own: [["whoami", "read_receipt"], ["whoami", "read_receipt"], ["whoami"], []], second: [["elsewhere"], ["other", "elsewhere"]], counted: [true, [], []] });
+});
+
+test("an address with an encoded slash or backslash is refused beside a public version, unless that one has the same request, and meets both addresses a website may read in it", () => {
+  const read = operationOf("readReceipt");
+  const issues = { ...read, path: "/api/projects/{id}/issues", class: "issues" };
+  const than: RecipeDocument = { ...released, limits: { ...limits, classes: { ...limits.classes, issues: { window: "utcDay", recommended: 2, maximum: 3 } } }, operations: { session, issues } };
+  const why = (path: string, name: string, beside = than) => limitsAbove({ ...than, operations: { added: { ...issues, path, class: name } } }, beside).map((found) => found.why);
+  const split = "/api/projects/{group}%2F{project}/issues";
+  const spelled = [split, "/api/projects/{group}%5C{project}/issues", "/api/projects/team%2Fapp/issues"];
+  const meets = (path: string, ...others: ReadonlyArray<string>) => others.map((other) => canMeet(["POST", read.origin, path], ["POST", read.origin, other]));
+  expect({
+    beside: spelled.map((path) => why(path, "read")),
+    paid: [why(split, "issues"), why("/api/projects%2F{id}/issues", "issues")],
+    same: why(split, "issues", { ...than, operations: { session, issues: { ...issues, path: split } } }),
+    meets: meets(split, "/api/projects/{id}/issues", "/api/projects/{group}/{project}/issues", "/api/projects/{id}"),
+  }).toEqual({ beside: [["slash"], ["slash"], ["slash"]], paid: [["slash"], ["slash"]], same: [], meets: [true, true, false] });
+});
+
+test("a read at the address of a public one with another query pays what that one pays, although a dearer request lies within its reach", () => {
+  const read = operationOf("readReceipt");
+  const query = [{ name: "fields", value: "id" }];
+  const feed = { ...read, path: "/graphql", request: { query: [{ name: "queryId", value: "feed" }] } };
+  const than: RecipeDocument = { ...released, limits: { ...limits, classes: { ...limits.classes, latest: { window: "utcDay", recommended: 2, maximum: 3 } } }, operations: { session, readReceipt: read, latest: { ...read, path: "/api/receipts/latest", class: "latest" }, feed, people: { ...feed, class: "latest", request: { query: [{ name: "queryId", value: "people" }] } } } };
+  const why = (changed: object) => limitsAbove({ ...than, operations: { added: { ...read, ...changed } } }, than).map((found) => found.why);
+  const improved = { request: { ...read.request, query } };
+  expect({
+    improved: why(improved),
+    cheaper: why({ ...improved, route: "send" }),
+    wider: why({ ...improved, path: "/api/receipts/{kind}", request: { query, slots: { kind: { from: "input", field: "id" } } } }),
+    elsewhere: why({ ...improved, path: "/api/{kind}/{id}" }),
+    shared: why({ ...feed, request: { query: [{ name: "queryId", value: "others" }] } }),
+  }).toEqual({ improved: [], cheaper: ["more"], wider: [], elsewhere: ["more"], shared: ["more"] });
+});
+
+test("a request that a version took over from the public one stays known while that one only changes what it asks for, and no longer once it changes its price", () => {
+  const document: RecipeDocument = { ...released, operations: { session, findConversation: search, own: { ...search, path: "/api/own", class: "message" } } };
+  const shared = sharedWith(document, released);
+  const body = { kind: "json", value: { with: "{with}", limit: 20 } } as const;
+  const than = (changed: object): RecipeDocument => ({ ...released, operations: { ...operations, findConversation: { ...search, request: { ...search.request, body }, ...changed } } });
+  const why = (changed: object, known = shared) => limitsAbove(document, than(changed), known).map(({ at, why: reason }) => [at[1], reason]);
+  const posted = { ...released, operations: { ...operations, session: { ...session, method: "POST" } } } as const;
+  const checked = { ...posted, operations: { ...posted.operations, session: { ...posted.operations.session, request: { body } } } } as const;
+  expect({
+    shared,
+    later: [why({}), why({}, [])],
+    dearer: [why({ class: "message" }), why({ weight: 2 }), why({ route: "send" }), why({ path: "/api/conversations/find" })],
+    check: [changingChecks(posted, checked, sharedWith(posted, posted)), changingChecks(posted, checked)],
+  }).toEqual({
+    shared: ["operations/session", "operations/findConversation"],
+    later: [[], [["findConversation", "changes"]]],
+    dearer: Array.from({ length: 4 }, () => [["findConversation", "changes"]]),
+    check: [[], [session.origin]],
+  });
+});
+
+test("the requests that take no slash in a value are all but those of the public version, and each one whose value could then reach what was turned off", () => {
+  const read = operationOf("readReceipt");
+  const added = { ...read, path: "/api/{kind}" };
+  const document: RecipeDocument = { ...released, operations: { session, readReceipt: read, added } };
+  const posting = (path: string, asked: string, method: "POST" | "GET" = "POST") => spansIn({ ...released, operations: { posted: { ...search, method, path } } }, "operations/posted", [["POST", search.origin, asked]]);
+  expect({
+    beside: slashlessBeside(document, released, []),
+    reaches: [posting("/api/{kind}", "/api/receipts/{id}"), posting("/{kind}/r1", "/api/receipts/{id}"), posting("/api/{a}/{b}", "/api/x/y/z/end")],
+    keeps: [posting("/api/{kind}", "/api/{id}"), posting("/api/x-{kind}/end", "/api/receipts/{id}"), posting("/other/{kind}", "/api/receipts/{id}"), posting("/api/{kind}", "/api/receipts/{id}", "GET")],
+  }).toEqual({ beside: ["operations/added"], reaches: [true, true, true], keeps: [false, false, false, false] });
 });

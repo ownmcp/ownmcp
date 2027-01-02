@@ -37,6 +37,7 @@ export const makeRecipes = Effect.gen(function* () {
     sameIdOf: (recipe) => sameIds.get(recipe) ?? [],
     isWithdrawn: (recipe) => withdrawn.has(recipe),
     isOff: () => false,
+    hasPublic: (integration) => !Option.exists(heldBy(integration), ({ recipe }) => recipe.isPrivate === true),
     missing: () => ({ _tag: "RecipeRemoved" }),
     remember,
     install: (integration, next) => {

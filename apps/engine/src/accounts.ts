@@ -92,6 +92,7 @@ export class Recipes extends Context.Service<
     readonly sameIdOf: (recipe: CompiledRecipe) => ReadonlyArray<string>;
     readonly isWithdrawn: (recipe: CompiledRecipe) => boolean;
     readonly isOff: (integration: string, tool: string) => boolean;
+    readonly hasPublic: (integration: string, tool: string) => boolean;
     readonly missing: (integration: string) => ToolResultError;
     readonly remember: (integration: string, former: KnownIntegration) => void;
     readonly install: (integration: string, next: Integration) => void;
@@ -107,7 +108,7 @@ export const Installed = Context.Reference<Installed>("ownmcp/engine/Installed",
 
 export const accountsRead = Effect.flatMap(Installed, ({ known }) => known);
 
-export const layerNoRecipes = Layer.succeed(Recipes)({ ids: () => [], of: () => Option.none(), logoOf: () => Option.none(), known: () => Option.none(), sameIdOf: () => [], isWithdrawn: () => false, isOff: () => false, missing: () => ({ _tag: "RecipeRemoved" }), remember: () => {}, install: () => {}, withdraw: () => {}, announced: Effect.void, changes: Stream.empty });
+export const layerNoRecipes = Layer.succeed(Recipes)({ ids: () => [], of: () => Option.none(), logoOf: () => Option.none(), known: () => Option.none(), sameIdOf: () => [], isWithdrawn: () => false, isOff: () => false, hasPublic: () => true, missing: () => ({ _tag: "RecipeRemoved" }), remember: () => {}, install: () => {}, withdraw: () => {}, announced: Effect.void, changes: Stream.empty });
 
 export const layerNoSource: Layer.Layer<AccountSource | Recipes> = Layer.merge(
   Layer.succeed(AccountSource)({ device: "", known: Effect.succeed([]), current: Effect.succeed([]), changes: Stream.make([]) }),

@@ -5,7 +5,7 @@ import { type CatalogError, isToolResultError, type ToolResultError } from "@own
 import type { CurrentTool } from "@ownmcp.dev/core/grant";
 import { checkRecipe } from "@ownmcp.dev/core/recipe-check";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
-import { changingChecks, limitsAbove } from "@ownmcp.dev/format/limits";
+import { canMeet, changingChecks, changingRequests, type ChangingRequest, limitsAbove, slashlessBeside, spansIn } from "@ownmcp.dev/format/limits";
 import { compareVersions, type RecipeVersion, type Registry, type RegistryEntry, registryLine, type SavedSignIn, validateRegistry, type WithdrawnRange, withdrawnBy } from "@ownmcp.dev/format/registry";
 import { Clock, Context, Duration, Effect, Exit, Fiber, FiberMap, Layer, Option, Queue, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect";
 import { AccountRegistry, type Integration, Recipes, toolsOf } from "./accounts.ts";
@@ -13,7 +13,7 @@ import { Bridges, type BridgeStops, type BridgeVersion } from "./bridge/stops.ts
 import { sharesChrome } from "./chrome-parts.ts";
 import { DeviceStores, FenceStore } from "./platform.ts";
 import type { RecipeFollower } from "./recipe-changes.ts";
-import { type PrivateKept, type PrivateRead, type PrivateRecipe, type KeptVersion, type PrivateVersion, type PublicRead, readPrivate, writePrivate } from "./private-recipe-file.ts";
+import { type PrivateKept, type PrivateRead, type PrivateRecipe, type KeptVersion, type PrivateVersion, type PublicRead, readPrivate, type SwitchedOff, writePrivate } from "./private-recipe-file.ts";
 import { readCopy, type RecipeCopy, type Site, writeCopy } from "./recipe-file.ts";
 import { makeRecipes, named } from "./recipes.ts";
 import { decide } from "./registry-decision.ts";
@@ -27,7 +27,7 @@ export type RegistrySite = { readonly integration: string; readonly name: string
 
 export type RegistryRound = { readonly count: number; readonly checkedAt?: number; readonly failure?: RegistryFailure; readonly sites: ReadonlyArray<RegistrySite>; readonly stopped: ReadonlyMap<string, CatalogError>; readonly newer: ReadonlyMap<string, string> };
 
-type RecipeEntry = Pick<RegistryEntry, "id" | "recipe" | "logo" | "sameId"> & { readonly isPrivate?: true; readonly changingChecks?: ReadonlyArray<string> };
+type RecipeEntry = Pick<RegistryEntry, "id" | "recipe" | "logo" | "sameId"> & { readonly isPrivate?: true; readonly changingChecks?: ReadonlyArray<string>; readonly slashless?: ReadonlyArray<string> };
 
 export type Held = {
   readonly installation: string;
@@ -75,16 +75,17 @@ const settleWithin = Duration.seconds(5);
 
 const encoder = new TextEncoder();
 
-const makeCompiled = () => {
+const makeCompiled = (offIn: (integration: string) => ReadonlyArray<SwitchedOff>) => {
   const known = new Map<string, Result.Result<Integration, string>>();
-  return ({ id, recipe, logo, sameId, isPrivate, changingChecks = [] }: RecipeEntry): Result.Result<Integration, string> => {
-    const entry = { id, recipe, logo, sameId, isPrivate, changingChecks };
+  return ({ id, recipe, logo, sameId, isPrivate, changingChecks = [], slashless = [] }: RecipeEntry): Result.Result<Integration, string> => {
+    const entry = { id, recipe, logo, sameId, isPrivate, changingChecks, slashless };
+    const ruled = (read: CompiledRecipe): CompiledRecipe => ({ ...read, isPrivate: true, changingChecks, takesNoSlash: (request) => slashless.includes(request) || spansIn(read.document, request, offIn(id).flatMap(({ requests }) => requests)) });
     const key = JSON.stringify(entry);
     const made =
       known.get(key) ??
       Result.match(checkRecipe({ recipe: encoder.encode(entry.recipe), logo: encoder.encode(entry.logo) }), {
         onFailure: (refusals): Result.Result<Integration, string> => Result.fail(named(refusals)),
-        onSuccess: (recipe) => (recipe.document.id === entry.id ? Result.succeed({ recipe: isPrivate === true ? { ...recipe, isPrivate, changingChecks } : recipe, logo: entry.logo, sameId: entry.sameId }) : Result.fail(`Its recipe names itself ${recipe.document.id}.`)),
+        onSuccess: (recipe) => (recipe.document.id === entry.id ? Result.succeed({ recipe: isPrivate === true ? ruled(recipe) : recipe, logo: entry.logo, sameId: entry.sameId }) : Result.fail(`Its recipe names itself ${recipe.document.id}.`)),
       });
     known.set(key, made);
     return made;
@@ -125,12 +126,13 @@ const aboveTexts = {
   more: "This allows more than the public version, or than a new integration gets. Keep its limits, and the class, weight and route of each request it has too. A request that can reach more of its addresses counts in the class of each of them, with furtherClasses, and takes the slowest of their routes.",
   changes: "This request can change something on the website, so it counts in the class for changes.",
   writes: "The public version treats this request as one that changes something, so its effect stays write.",
+  slash: "This address has an encoded slash in it, which a website may read as another address. Write it as the public version does, or without the encoded slash.",
   check: "The sign-in check of this website is no GET, so it may change something. Each request behind it counts in the class for changes too, with furtherClasses.",
 };
 
 type Unfit = { readonly at: ReadonlyArray<string>; readonly text: string; readonly released?: RecipeVersion };
 
-export const fittingIn = (held: Released, integration: string, version: PrivateVersion): Result.Result<Integration, Unfit> =>
+export const fittingIn = (held: Released, integration: string, version: PrivateVersion & Pick<KeptVersion, "shared">): Result.Result<Integration, Unfit> =>
   Result.gen(function* () {
     const unread = (text: string): Unfit => ({ at: ["recipe"], text });
     const { document } = (yield* Result.mapError(held.compiled({ id: integration, ...version, isPrivate: true }), unread)).recipe;
@@ -138,17 +140,38 @@ export const fittingIn = (held: Released, integration: string, version: PrivateV
     const limiting = newest && { released: newest.entry.version };
     if (newest !== undefined && Result.isFailure(newest.made)) return yield* Result.fail<Unfit>({ at: ["integration"], text: "This version of OwnMCP cannot read the limits of the public version, so no private version runs. Update OwnMCP.", ...limiting });
     const released = newest !== undefined && Result.isSuccess(newest.made) ? newest.made.success.recipe.document : undefined;
-    const [above] = limitsAbove(document, released);
+    const [above] = limitsAbove(document, released, version.shared);
     if (above !== undefined) return yield* Result.fail<Unfit>({ at: ["recipe", ...above.at], text: aboveTexts[above.why], ...limiting });
-    return yield* Result.mapError(held.compiled({ id: integration, ...version, isPrivate: true, changingChecks: changingChecks(document, released) }), unread);
+    return yield* Result.mapError(held.compiled({ id: integration, ...version, isPrivate: true, changingChecks: changingChecks(document, released, version.shared), slashless: released === undefined ? [] : slashlessBeside(document, released, version.shared ?? []) }), unread);
   });
 
+export const toolOf = (recipe: CompiledRecipe | undefined, name: string) => (recipe !== undefined && Object.hasOwn(recipe.document.tools, name) ? recipe.document.tools[name] : undefined);
+
+export const requestsIn = (recipe: CompiledRecipe | undefined, name: string) => {
+  const tool = toolOf(recipe, name);
+  return recipe === undefined || tool === undefined ? [] : changingRequests(recipe.document, tool);
+};
+
+export const sharing = (off: ReadonlyArray<SwitchedOff>, recipe: CompiledRecipe, earlier: ReadonlyArray<CompiledRecipe>): ReadonlyArray<SwitchedOff> =>
+  Object.keys(recipe.document.tools).flatMap((tool) => {
+    if (off.some((switched) => switched.tool === tool)) return [];
+    const requests = requestsIn(recipe, tool);
+    const reaches = (asked: ReadonlyArray<ChangingRequest>, request: ChangingRequest) => asked.some((one) => canMeet(one, request));
+    const isNew = (request: ChangingRequest) => reaches(requests, request) && !earlier.some((former) => reaches(requestsIn(former, tool), request));
+    return off.some((switched) => switched.requests.some(isNew)) ? [{ tool, requests }] : [];
+  });
+
+const authKindOf = ({ recipe }: PrivateVersion): unknown => Reflect.get(Object(Reflect.get(Object(Result.getOrUndefined(Result.try((): unknown => JSON.parse(recipe)))), "auth")), "kind");
+
 export const chosenOf = (held: Released, { id, current, before }: PrivateRecipe): Choice | undefined => {
-  for (const [runs, version] of [["current", current], ["before", before]] as const) {
-    const made = version && fittingIn(held, id, version);
-    if (version !== undefined && made !== undefined && Result.isSuccess(made)) return { runs, version, integration: made.success };
-  }
-  return undefined;
+  const fitting = fittingIn(held, id, current);
+  if (Result.isSuccess(fitting)) return { runs: "current", version: current, integration: fitting.success };
+  const signsIn = authKindOf(current);
+  if (before === undefined || (signsIn !== undefined && signsIn !== authKindOf(before))) return undefined;
+  const made = Result.getOrUndefined(fittingIn(held, id, before));
+  const latest = Result.getOrUndefined(held.compiled({ id, ...current, isPrivate: true }))?.recipe;
+  const isHeld = made !== undefined && sharing(held.own.off[id] ?? [], made.recipe, latest === undefined ? [] : [latest]).some(({ tool }) => toolOf(latest, tool) !== undefined);
+  return made === undefined || isHeld ? undefined : { runs: "before", version: before, integration: made };
 };
 
 export const ownOf = (held: Released, integration: string) => {
@@ -227,7 +250,7 @@ export const layerRegistryRecipes = (installation: string) =>
     Effect.gen(function* () {
       const copy = yield* readCopy(installation);
       const own = yield* readPrivate(installation);
-      const compiled = makeCompiled();
+      const compiled = makeCompiled((integration) => held.own.off[integration] ?? []);
       const withdrawn = copy.withdrawn ?? [];
       const line = yield* RegistryLine;
       const known: Released = { copy, compiled, own, published: [], withdrawn, line };
@@ -244,7 +267,9 @@ export const layerRegistryRecipes = (installation: string) =>
         return error === undefined || (wasThere && error !== outdated) ? removed : error;
       };
       const isOff: Recipes["Service"]["isOff"] = (integration, tool) => held.own.off[integration]?.some((off) => off.tool === tool) === true && Option.exists(recipes.of(integration), ({ isPrivate }) => isPrivate === true);
-      const recipes = Recipes.of({ ...(yield* makeRecipes), missing, isOff });
+      const made = yield* makeRecipes;
+      const hasPublic: Recipes["Service"]["hasPublic"] = (integration, tool) => made.hasPublic(integration, tool) || publicToolsIn(held, integration).includes(tool);
+      const recipes = Recipes.of({ ...made, missing, isOff, hasPublic });
       for (const site of copy.sites) {
         recipes.remember(site.id, { name: site.name, tools: Object.entries(site.tools).map(([name, effect]): CurrentTool => ({ name, effect, integration: site.id })) });
         if (ownOf(known, site.id) !== undefined || !isOn(copy, line, site)) continue;

@@ -152,11 +152,10 @@ export const makeOffered = (source: AccountSource["Service"], recipes: Recipes["
     return offer;
   };
   const isOn = (provider: Provider, tool: string) => !recipes.isOff(provider.id, tool);
-  const isPrivate = (integration: string) => Option.exists(recipes.of(integration), (recipe) => recipe.isPrivate === true);
   const takenFrom = (provider: Provider) =>
     provider.tools.filter(({ name }) => isOn(provider, name)).flatMap(({ name: tool }): ReadonlyArray<Taken> => {
       const holder = holders.get(tool) ?? provider.id;
-      return holder === provider.id || (isPrivate(holder) && !isPrivate(provider.id)) ? [] : [{ tool, holder }];
+      return holder === provider.id || (recipes.hasPublic(provider.id, tool) && !recipes.hasPublic(holder, tool)) ? [] : [{ tool, holder }];
     });
   const checked = (provider: Provider) => {
     const taken = takenFrom(provider);
@@ -170,7 +169,11 @@ export const makeOffered = (source: AccountSource["Service"], recipes: Recipes["
       return { provider, tools, taken, isWithdrawn: () => recipe !== undefined && recipes.isWithdrawn(recipe) };
     });
   return {
-    current: Effect.map(source.current, (enrolled) => [...new Set(enrolled.map(({ integration }) => integration))].toSorted((one, other) => Number(isPrivate(one)) - Number(isPrivate(other))).flatMap((integration) => Option.toArray(offerOf(integration)))),
+    current: Effect.map(source.current, (enrolled) => {
+      const integrations = [...new Set(enrolled.map(({ integration }) => integration))];
+      for (const integration of integrations) offerOf(integration);
+      return integrations.flatMap((integration) => Option.toArray(offerOf(integration)));
+    }),
     holderOf: (tool) => holders.get(tool),
     isUsable: (provider) => Result.match(checked(provider).tools, { onFailure: () => false, onSuccess: ({ length }) => length > 0 }),
     compiles: (provider) => Result.isSuccess(offeredBy(provider)),

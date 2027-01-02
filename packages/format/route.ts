@@ -10,7 +10,10 @@ export const decoded = (text: string) => Result.getOrUndefined(Result.try(() => 
 
 export const servedIn = (segment: string) => (decoded(segment) ?? segment).split(/[\\/]/u);
 
-const isDot = (segment: string) => segment === "." || segment === "..";
+const isDot = (segment: string) => {
+  const [name = ""] = segment.replaceAll(/\p{Cc}/gu, "").split(";");
+  return name === "." || name === "..";
+};
 
 export const isOdd = (segment: string) => {
   const text = decoded(segment.replaceAll(placeholder, "slot"));

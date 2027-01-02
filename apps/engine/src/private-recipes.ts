@@ -1,14 +1,17 @@
 import { type CatalogError, pointerOf } from "@ownmcp.dev/contracts/errors";
+import type { CurrentTool } from "@ownmcp.dev/core/grant";
 import { type CompiledRecipe, mayChange } from "@ownmcp.dev/format/document";
-import { canMeet, type ChangingRequest, changingRequests } from "@ownmcp.dev/format/limits";
+import { type ChangingRequest, sharedWith } from "@ownmcp.dev/format/limits";
 import { compareVersions, type RecipeVersion } from "@ownmcp.dev/format/registry";
 import { Clock, Context, Effect, Fiber, Layer, Option, Queue, Result } from "effect";
 import { AccountRegistry, type Integration, Recipes, toolsOf } from "./accounts.ts";
 import { sharesChrome } from "./chrome-parts.ts";
 import { InstalledBridges } from "./offered.ts";
-import type { PrivateRecipe, PrivateVersion, SwitchedOff } from "./private-recipe-file.ts";
+import { FenceStore } from "./platform.ts";
+import type { KeptVersion, PrivateKept, PrivateRecipe, PrivateVersion, SwitchedOff } from "./private-recipe-file.ts";
 import { RecipeChanges } from "./recipe-changes.ts";
-import { chosenOf, fittingIn, isBaseOff, keptIn, publicOf, publicToolsIn, RecipeRegistry, releasedIn, unmarkedIn } from "./registry.ts";
+import { chosenOf, fittingIn, isBaseOff, keptIn, publicOf, publicToolsIn, RecipeRegistry, releasedIn, requestsIn, sharing, toolOf, unmarkedIn } from "./registry.ts";
+import { needsNoSignIn } from "./sign-in-finding.ts";
 
 export type PrivateTool = { readonly name: string; readonly description: string; readonly changes: boolean; readonly isOff: boolean; readonly isPublic: boolean };
 
@@ -16,7 +19,7 @@ export type PrivateState = { readonly integration: string; readonly name: string
 
 export type PrivateStates = { readonly file: "whole" | "damaged" | "unreadable"; readonly recipes: ReadonlyArray<PrivateState> };
 
-export type Released = { readonly rests: boolean; readonly off: ReadonlyArray<string> };
+export type Released = { readonly rests: boolean; readonly off: ReadonlyArray<string>; readonly lost?: true };
 
 export type PrivateRecipes = {
   readonly release: (integration: string, version: PrivateVersion) => Effect.Effect<Released, CatalogError>;
@@ -25,6 +28,10 @@ export type PrivateRecipes = {
   readonly turn: (integration: string, tool: string, isOn: boolean) => Effect.Effect<void, CatalogError>;
   readonly states: Effect.Effect<PrivateStates>;
 };
+
+type Decided = { readonly next: PrivateRecipe | undefined; readonly runs: Option.Option<Integration>; readonly made?: CompiledRecipe; readonly refused?: () => CatalogError | undefined; readonly switched?: () => ReadonlyArray<SwitchedOff> };
+
+const isLost = (lost: PrivateKept["lost"], integration: string) => lost !== undefined && !lost.includes(integration);
 
 const notSaved: CatalogError = { _tag: "NotSaved" };
 
@@ -46,10 +53,14 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
     const registry = yield* AccountRegistry;
     const lifetime = yield* Effect.scope;
     const installed = yield* InstalledBridges;
+    const fence = yield* FenceStore;
     const unmarked = unmarkedIn(registry);
 
-    const stored = (integration: string, next: PrivateRecipe | undefined, switched?: ReadonlyArray<SwitchedOff>) =>
+    const stored = (integration: string, { next, refused, switched: switchedNow }: Decided) =>
       keptIn(held, (own) => {
+        const refusal = refused?.();
+        if (refusal !== undefined) return Result.fail(refusal);
+        const switched = switchedNow?.();
         const others = own.recipes.filter(({ id }) => id !== integration);
         return Result.succeed({ ...own, recipes: next === undefined ? others : [...others, next], off: switched === undefined ? own.off : { ...own.off, [integration]: switched } });
       });
@@ -60,33 +71,24 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
       Effect.gen(function* () {
         const chosen = former && chosenOf(held, former)?.integration.recipe;
         const before = Option.getOrUndefined(recipes.of(integration)) ?? chosen ?? Option.getOrUndefined(Option.map(publicOf(held, integration), ({ recipe }) => recipe));
-        const isSame = before === undefined || next.every(({ document }) => document.auth.kind === before.document.auth.kind);
-        if (!isSame && (yield* accountsOf(integration)).length > 0) return yield* Effect.fail(otherSignIn);
+        const accounts = yield* accountsOf(integration);
+        const identities = accounts.length === 0 ? [] : yield* Effect.orElseSucceed(fence.use((stored) => stored.identities), () => []);
+        const isOpen = (account: string) => {
+          const identity = identities.find((saved) => saved.account === account);
+          if (identity === undefined || identity.bindings.length + identity.probes.length === 0) return before && needsNoSignIn(before);
+          return identity.bindings.length === 0;
+        };
+        const loses = (wasOpen: boolean | undefined) => wasOpen !== undefined && next.some((recipe) => needsNoSignIn(recipe) !== wasOpen);
+        if (accounts.some(({ account }) => loses(isOpen(account)))) return yield* Effect.fail(otherSignIn);
       });
-
-    const toolOf = (recipe: CompiledRecipe | undefined, name: string) => (recipe !== undefined && Object.hasOwn(recipe.document.tools, name) ? recipe.document.tools[name] : undefined);
-
-    const requestsIn = (recipe: CompiledRecipe | undefined, name: string) => {
-      const tool = toolOf(recipe, name);
-      return recipe === undefined || tool === undefined ? [] : changingRequests(recipe.document, tool);
-    };
 
     const joined = (...lists: ReadonlyArray<ReadonlyArray<ChangingRequest>>) => [...new Map(lists.flat().map((request) => [JSON.stringify(request), request])).values()];
 
-    const sharing = (off: ReadonlyArray<SwitchedOff>, recipe: CompiledRecipe, earlier: ReadonlyArray<CompiledRecipe>): ReadonlyArray<SwitchedOff> =>
-      Object.keys(recipe.document.tools).flatMap((tool) => {
-        if (off.some((switched) => switched.tool === tool)) return [];
-        const requests = requestsIn(recipe, tool);
-        const reaches = (asked: ReadonlyArray<ChangingRequest>, request: ChangingRequest) => asked.some((one) => canMeet(one, request));
-        const isNew = (request: ChangingRequest) => reaches(requests, request) && !earlier.some((former) => reaches(requestsIn(former, tool), request));
-        return off.some((switched) => switched.requests.some(isNew)) ? [{ tool, requests }] : [];
-      });
-
     const switchedOff = (integration: string, former: PrivateRecipe | undefined, recipe: CompiledRecipe): ReadonlyArray<SwitchedOff> => {
       const { off, lost } = held.own;
-      const known = off[integration];
-      if (known === undefined && former === undefined && lost === true) return toolsOf(integration, recipe).flatMap(({ name, effect }) => (effect === "write" ? [{ tool: name, requests: requestsIn(recipe, name) }] : []));
-      const kept = (known ?? []).map(({ tool, requests }) => ({ tool, requests: joined(requests, requestsIn(recipe, tool)) }));
+      const known = (off[integration] ?? []).map(({ tool, requests }) => ({ tool, requests: joined(requests, requestsIn(recipe, tool)) }));
+      const isUnsure = ({ name, effect }: CurrentTool) => effect === "write" && former?.tools[name] !== "write" && !known.some(({ tool }) => tool === name);
+      const kept = [...known, ...(isLost(lost, integration) ? toolsOf(integration, recipe).filter(isUnsure).map(({ name }) => ({ tool: name, requests: requestsIn(recipe, name) })) : [])];
       const earlier = [former && chosenOf(held, former)?.integration.recipe, Option.getOrUndefined(publicOf(held, integration))?.recipe].filter((known) => known !== undefined);
       return [...kept, ...sharing(kept, recipe, earlier)];
     };
@@ -110,7 +112,7 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
     const baseOff = (integration: string, { base, ...version }: PrivateVersion) =>
       base === undefined || !isBaseOff(held, integration, { base, ...version }) ? undefined : refusedAt("/version", `The public version ${base.version}, which this one started from, was withdrawn. Start again from a public version that runs.`);
 
-    const swapped = (integration: string, decide: (former: PrivateRecipe | undefined) => Result.Result<{ readonly next: PrivateRecipe | undefined; readonly runs: Option.Option<Integration>; readonly made?: CompiledRecipe; readonly switched?: ReadonlyArray<SwitchedOff> }, CatalogError>) => {
+    const swapped = (integration: string, decide: (former: PrivateRecipe | undefined) => Result.Result<Decided, CatalogError>) => {
       const work = Effect.gen(function* () {
         let renewed: ReadonlyArray<{ readonly account: string }> = [];
         let gone: ReadonlyArray<CompiledRecipe> = [];
@@ -118,12 +120,13 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
           integration,
           Effect.gen(function* () {
             const former = held.own.recipes.find(({ id }) => id === integration);
-            const { next, runs, made, switched } = yield* Effect.fromResult(decide(former));
+            const decided = yield* Effect.fromResult(decide(former));
+            const { runs, made } = decided;
             yield* signInKept(integration, former, [...Option.toArray(runs).map(({ recipe }) => recipe), ...(made === undefined ? [] : [made])]);
             const before = recipes.of(integration);
             if (!Option.exists(runs, ({ recipe }) => Option.exists(before, (former) => sharesChrome(former, recipe)))) renewed = yield* accountsOf(integration);
             yield* unmarked(renewed);
-            yield* stored(integration, next, switched);
+            yield* stored(integration, decided);
             if (Option.isNone(runs)) gone = Option.toArray(before);
             return runs;
           }),
@@ -142,12 +145,20 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
       return isBaseOff(held, recipe.id, choice.version) ? Option.none() : Option.some(choice.integration);
     };
 
+    const startedFrom = (integration: string, version: PrivateVersion, former: PrivateRecipe | undefined, { document }: CompiledRecipe): PrivateVersion & Pick<KeptVersion, "shared"> => {
+      const newest = releasedIn(held, integration);
+      if (newest === undefined || Result.isFailure(newest.made)) return version;
+      const base = version.base ?? former?.current.base ?? { version: newest.entry.version, digest: new Bun.CryptoHasher("sha256").update(newest.entry.recipe).digest("hex") };
+      return { ...version, base, shared: sharedWith(document, newest.made.success.recipe.document) };
+    };
+
     const noPrivate = Result.fail(refusedAt("/integration", "This integration has no private version."));
 
-    const release: PrivateRecipes["release"] = (integration, version) => {
+    const release: PrivateRecipes["release"] = (integration, given) => {
       const saved = Effect.flatMap(Clock.currentTimeMillis, (releasedAt) =>
         swapped(integration, (former) =>
-          Result.flatMap(Result.mapError(fittingIn(held, integration, version), ({ at, text }) => refusedAt(pointerOf(at), text)), (made) => {
+          Result.flatMap(Result.mapError(fittingIn(held, integration, given), ({ at, text }) => refusedAt(pointerOf(at), text)), (made) => {
+            const version = startedFrom(integration, given, former, made.recipe);
             const refused = baseOff(integration, version) ?? takenIn(integration, made.recipe);
             if (refused !== undefined) return Result.fail(refused);
             const ran = former && chosenOf(held, former)?.version;
@@ -155,11 +166,11 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
             const before = ran === undefined || isSame ? former?.before : ran;
             const tools = { ...former?.tools, ...Object.fromEntries(toolsOf(integration, made.recipe).map(({ name, effect }) => [name, effect])) };
             const next: PrivateRecipe = { id: made.recipe.document.id, name: made.recipe.document.name, tools, current: isSame ? ran : { ...version, releasedAt }, ...(before === undefined ? {} : { before }), ...(former?.rests === true ? { rests: true } : {}) };
-            return Result.succeed({ next, runs: runsOf(next), made: made.recipe, switched: switchedOff(integration, former, made.recipe) });
+            return Result.succeed({ next, runs: runsOf(next), made: made.recipe, refused: () => takenIn(integration, made.recipe), switched: () => switchedOff(integration, former, made.recipe) });
           }),
         ),
       );
-      return Effect.map(saved, () => ({ rests: held.own.recipes.some(({ id, rests }) => id === integration && rests === true), off: (held.own.off[integration] ?? []).map(({ tool }) => tool) }));
+      return Effect.map(saved, () => ({ rests: held.own.recipes.some(({ id, rests }) => id === integration && rests === true), off: (held.own.off[integration] ?? []).map(({ tool }) => tool), ...(isLost(held.own.lost, integration) ? { lost: true as const } : {}) }));
     };
 
     const withdraw: PrivateRecipes["withdraw"] = (integration) =>
@@ -167,8 +178,9 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
         if (former === undefined) return noPrivate;
         const { before, ...rest } = former;
         const next = before === undefined || chosenOf(held, former)?.runs !== "current" ? undefined : { ...rest, current: before };
-        if (next === undefined || chosenOf(held, next) === undefined || isBaseOff(held, integration, next.current)) return Result.succeed({ next: undefined, runs: publicOf(held, integration) });
-        return Result.succeed({ next, runs: runsOf(next) });
+        const back = next && chosenOf(held, next);
+        if (next === undefined || back === undefined || isBaseOff(held, integration, next.current)) return Result.succeed({ next: undefined, runs: publicOf(held, integration) });
+        return Result.succeed({ next, runs: runsOf(next), switched: () => switchedOff(integration, former, back.integration.recipe) });
       });
 
     const use: PrivateRecipes["use"] = (integration, version) =>
@@ -193,7 +205,8 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
           const [current, before] = [recipe.current, recipe.before].map((version) => version && Result.getOrUndefined(held.compiled({ id: integration, ...version, isPrivate: true }))?.recipe);
           const switched = [...others, { tool, requests: joined(requestsIn(current, tool), requestsIn(before, tool)) }];
           const off = isOn ? others : [...switched, ...(before === undefined ? [] : sharing(switched, before, current === undefined ? [] : [current]).filter((shared) => toolOf(current, shared.tool) === undefined))];
-          return Result.succeed({ ...own, off: { ...own.off, [integration]: off } });
+          const lost = isLost(own.lost, integration) ? { lost: [...(own.lost ?? []), integration] } : {};
+          return Result.succeed({ ...own, ...lost, off: { ...own.off, [integration]: off } });
         }),
       );
 

@@ -2,6 +2,7 @@ import { pointerOf, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import type { Attribution, RowAttribution } from "@ownmcp.dev/contracts/result";
 import { authorshipOf, changes, type CompiledOperation, type CompiledPage, type CompiledPress, type CompiledRecipe, type Entity, mayChange, type Operand, pagesOfTask, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, signInMayHaveChanged, statusErrorOf, type Tool, translateInput } from "@ownmcp.dev/format/document";
 import { pageOf } from "@ownmcp.dev/format/evidence";
+import { placeholders } from "@ownmcp.dev/format/address-check";
 import type { Invalidates } from "@ownmcp.dev/format/page";
 import { endOf, rowsOf as matchingRows, sentInput, targetOf, withOthers } from "@ownmcp.dev/format/change";
 import { chosenTask, toolInputOf } from "@ownmcp.dev/format/input";
@@ -110,6 +111,12 @@ const objectRooted = (schema: AuthorSchema): schema is AuthorSchema & { readonly
 const refusalOf = (refused: Refused): ToolResultError =>
   refused === "InputInvalid" ? { _tag: "InputInvalid", details: [{ origin: "core", text: "The input does not fit the recipe's request for this tool." }] } : { _tag: refused };
 
+type AddressSlot = NonNullable<NonNullable<(CompiledOperation | CompiledPage)["declaration"]["request"]>["slots"]>[string];
+
+const enteredAt = (slot: AddressSlot | undefined, input: JsonObject) => (slot?.from === "input" ? slotValueOf(slot, input) : undefined);
+
+const slashRefusal = (field: string): ToolResultError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: `The value of ${field} contains a slash, and this tool takes a value without one there.` }], paths: [pointerOf([field])] });
+
 const unreadable = (error: "InputInvalid" | "CursorExpired"): ToolResultError => (error === "InputInvalid" ? refusalOf(error) : { _tag: error });
 
 const builtParts: ReadonlySet<Part["name"]> = new Set(["page", "sections", "write", "press", "exclusive_session", "unique", "refused", "empty", "repeatable", "furtherClasses", "apartSeconds", "notFound"] as const);
@@ -148,6 +155,9 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     if (press === undefined) throw new Error(`The compiled recipe holds no press ${id}.`);
     return press;
   };
+
+  const slashedIn = (request: string, paths: ReadonlyArray<string>, valueOf: (slot: string) => Json | undefined): string | undefined =>
+    recipe.takesNoSlash?.(request) === true ? paths.flatMap(placeholders).find((slot) => /[\\/]/u.test(textOf(valueOf(slot) ?? ""))) : undefined;
 
   const probes = new Set([...recipe.origins.values()].map(({ probe }) => probe));
   const none: ReadonlyMap<RoleName, Json> = new Map();
@@ -189,6 +199,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           return undefined;
       }
     };
+    if (slashedIn(`operations/${operation.id}`, [declaration.path], (name) => (own(slots, name)?.from === "input" ? undefined : valueOf(name))) !== undefined) return Result.fail("OriginDenied");
     const built = buildRequest({ ...declaration, request: { ...declaration.request, headers } }, operation.origin, valueOf);
     if (Result.isFailure(built)) return Result.fail(built.failure._tag === "RouteRefused" && built.failure.reason === "foreignOrigin" ? "OriginDenied" : "InputInvalid");
     const { method, url, body } = built.success;
@@ -443,6 +454,25 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
   const withRows = (rows: ((output: Json) => ReadonlyArray<RowAttribution>) | undefined, outputOf: (value: Json) => ReadonlyArray<Json>) =>
     rows === undefined ? {} : { rows: (value: Json) => outputOf(value).flatMap(rows) };
 
+  const addressesOf = (task: Tool["task"]): ReadonlyArray<{ readonly request: string; readonly paths: ReadonlyArray<string>; readonly slots: { readonly [name: string]: AddressSlot } }> => [
+    ...rolesOf(task).map(([, id]) => ({ request: `operations/${id}`, declaration: operationOf(id).declaration, further: [] })),
+    ...pagesOfTask(task).map((id) => ({ request: `pages/${id}`, declaration: declaredPage(id).declaration, further: [] })),
+    ...(task.kind === "press" ? [declaredPress(task.press)].map(({ id, declaration }) => ({ request: `presses/${id}`, declaration, further: declaration.proof === undefined ? [] : [declaration.proof.path] })) : []),
+  ].map(({ request, declaration, further }) => ({ request, paths: [declaration.path, ...further], slots: declaration.request?.slots ?? {} }));
+
+  const compileTask = (name: string, tool: Tool, whole: Tool): Result.Result<Binding, CompileFailure> => {
+    const unslashed = (raw: Json): Result.Result<void, ToolResultError> => {
+      const input = Result.getOrUndefined(translateInput(whole, raw));
+      if (!isObject(input)) return Result.succeed(undefined);
+      for (const { request, paths, slots } of addressesOf(tool.task)) {
+        const slashed = own(slots, slashedIn(request, paths, (name) => enteredAt(own(slots, name), input)) ?? "");
+        if (slashed?.from === "input") return Result.fail(slashRefusal(slashed.field));
+      }
+      return Result.succeed(undefined);
+    };
+    return Result.map(compiledTask(name, tool, whole), (binding): Binding => (recipe.takesNoSlash === undefined ? binding : { ...binding, screen: (raw) => Result.flatMap(unslashed(raw), () => binding.screen?.(raw) ?? Result.succeed(undefined)) }));
+  };
+
   const compileTool = (name: string, { given, ...tool }: Tool): Result.Result<Binding, CompileFailure> => {
     const first = compileTask(name, tool, { ...tool, ...(given === undefined ? {} : { given }) });
     if (given === undefined) return first;
@@ -453,7 +483,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     });
   };
 
-  const compileTask = (name: string, tool: Tool, whole: Tool): Result.Result<Binding, CompileFailure> => {
+  const compiledTask = (name: string, tool: Tool, whole: Tool): Result.Result<Binding, CompileFailure> => {
     const summarized = summarizeTask(recipe, name, tool, policy);
     if (Result.isFailure(summarized)) return Result.fail(summarized.failure);
     const summary: ToolSummary = summarized.success;
@@ -753,6 +783,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         const inputOn = (input: JsonObject, subject: Json) => ({ ...input, [head.input]: "operation" in head ? (isObject(subject) ? (own(subject, head.id) ?? null) : null) : subject });
         const pagesAt = (input: JsonObject) => askedPages(task, askedSections(task, input));
         const whole = pageOfSubject(recipe.pages, task);
+        const isSlashed = (subject: Json | undefined) => pages.some(({ id, declaration }) => slashedIn(`pages/${id}`, [declaration.path], (slot) => enteredAt(own(declaration.request?.slots ?? {}, slot), subject === undefined ? {} : { [head.input]: subject })) !== undefined);
         const pageInput = (raw: Json, subject: Json) => inputOn(sure(inputAt(raw), "the input"), subject);
         const read: PagesRead = {
           asked: (raw) => {
@@ -765,7 +796,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
             : {
                 head: {
                   request: firstOf(headOperation),
-                  decode: (reply: SessionReply) => Effect.flatMap(decodeRead(headOperation)(reply), (value) => (isObject(value) && own(value, head.id) !== undefined ? Effect.succeed(value) : Effect.fail(unchanged(headOperation)))),
+                  decode: (reply: SessionReply) => Effect.flatMap(decodeRead(headOperation)(reply), (value) => (isObject(value) && own(value, head.id) !== undefined && !isSlashed(own(value, head.id)) ? Effect.succeed(value) : Effect.fail(unchanged(headOperation)))),
                 },
               }),
           rules: (raw, subject) => pages.flatMap((page) => pageRuleOf(page, pageInput(raw, subject))),

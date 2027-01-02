@@ -284,6 +284,7 @@ export interface CompiledRecipe {
   readonly hints: ReadonlyArray<Hint>;
   readonly isPrivate?: true;
   readonly changingChecks?: ReadonlyArray<string>;
+  readonly takesNoSlash?: (request: string) => boolean;
 }
 
 export type Refusals = readonly [Refusal, ...Refusal[]];

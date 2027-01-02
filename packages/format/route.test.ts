@@ -23,7 +23,8 @@ describe("routeOf", () => {
     expect(routed("/api/{id}", "..")).toBe("dotSegment");
     expect(routed("/api/{id}", ".")).toBe("dotSegment");
     expect(routed("/api/{id}/x", "")).toBe("emptySegment");
-    for (const value of ["x/../receipts", "..\\receipts", "./receipts"]) expect(routed("/api/{id}", value)).toBe("dotSegment");
+    for (const value of ["x/../receipts", "..\\receipts", "./receipts", "..;", "..;/receipts", "x/..;v=1/receipts", ".\t./receipts"]) expect(routed("/api/{id}", value)).toBe("dotSegment");
+    expect(routed("/api/{id}", "a;b/c..;d")).toBe("https://site.example/api/a%3Bb%2Fc..%3Bd");
     expect(routed("/api/x%2F{id}", "..")).toBe("dotSegment");
     expect(routed("/api/{id}", "a..b/c")).toBe("https://site.example/api/a..b%2Fc");
   });

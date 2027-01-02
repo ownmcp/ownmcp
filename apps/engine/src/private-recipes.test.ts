@@ -9,7 +9,7 @@ import { chromeBrowser, type ConnectEngine, connectedAs, connectEngineAt, type C
 import { siteTextWith } from "../test/edited-recipe.ts";
 import { scratch } from "../test/harness.ts";
 import { chat, chatWith } from "../test/bridge/chat.ts";
-import { actionOver, callAction, fixtureLogo, fixtureRecipe, integration, openRecipe } from "../test/platform-engine.ts";
+import { actionOver, callAction, fixtureLogo, fixtureRecipe, integration, json, openRecipe, type Special } from "../test/platform-engine.ts";
 import { probedBrowser } from "../test/probed-browser.ts";
 import { answerOf, assistantAt, closeAll, grantedIn, until } from "../test/registered-accounts.ts";
 import { absentShell, entryOf, standInRegistry, withdrawal } from "../test/stand-in-registry.ts";
@@ -37,9 +37,9 @@ const withTool = (...names: ReadonlyArray<string>) => Object.fromEntries(names.m
 
 const ownWith = (names: ReadonlyArray<string>, base = "1.0.0"): PrivateVersion => ({ recipe: siteTextWith({ id: integration, ...withTool(...names) }), logo: fixtureLogo, sameId: [], base: { version: version(base), digest: "0" } });
 
-const deviceOf = (label: string, installed: ReadonlyMap<string, Provider> = new Map()) => {
+const deviceOf = (label: string, installed: ReadonlyMap<string, Provider> = new Map(), special?: Special) => {
   const root = scratch(`private-${label}`);
-  const browser = scriptedBrowser(root);
+  const browser = scriptedBrowser(root, special);
   const registry = standInRegistry(path.join(scratch(`private-files-${label}`), "1"));
   const start = async ({ lease = browser, ...options }: ConnectOptions & { readonly lease?: Parameters<typeof connectEngineAt>[1] } = {}, changed: (changes: RecipeChanges["Service"]) => RecipeChanges["Service"] = (changes) => changes) => {
     const made = Promise.withResolvers<PrivateRecipes>();
@@ -505,6 +505,35 @@ describe("the names of a private recipe", () => {
     const expected = { site: ann, taken: "GrantDenied", own: { id: "bob" }, listed: [fixtureRecipe.document.tools["whoami"]?.description] };
     expect({ before, later, restarted: await seen(next) }).toEqual({ before: { id: "bob" }, later: expected, restarted: expected });
   });
+
+  test("stay with the public integration that has them while its private version runs, also after a new start", async () => {
+    const { registry, start, browser } = deviceOf("names-kept");
+    registry.publish([]);
+    const engine = await start();
+    await engine.refresh();
+    await engine.release(named("whoami"), ownSite);
+    const bob = await connectedAs(engine, browser, "bob", undefined, ownSite);
+    registry.publish([entryOf("1.0.0")]);
+    await engine.refresh();
+    const site = await connectedAs(engine, browser, "ann");
+    const seen = async (at: typeof engine) => [await at.call(site, "whoami"), await at.call(site, "own_tool"), await at.call(bob, "whoami")];
+    await engine.release(ownWith(["own_tool"]));
+    const released = await seen(engine);
+    await engine.stop();
+    const next = await start();
+    await next.refresh();
+    expect({ released, restarted: await seen(next) }).toEqual({ released: [ann, ann, "GrantDenied"], restarted: [ann, ann, "GrantDenied"] });
+  });
+
+  test("go to one of two integrations that release the same one at once, and the other one is refused", async () => {
+    const { registry, start } = deviceOf("names-at-once");
+    registry.publish([]);
+    const engine = await start();
+    await engine.refresh();
+    const site = (id: string) => refusalOf(engine.release({ ...named("the_tool"), recipe: named("the_tool").recipe.replace(`"${ownSite}"`, `"${id}"`) }, id));
+    const answers = await Promise.all([site("one-site"), site("two-site")]);
+    expect({ answers, released: (await engine.shown()).recipes.length }).toEqual({ answers: expect.arrayContaining(["done", ["/recipe/tools/the_tool"]]), released: 1 });
+  });
 });
 
 describe("the sign-in of an account", () => {
@@ -527,6 +556,44 @@ describe("the sign-in of an account", () => {
     registry.publish([entryOf("1.0.0", { ...newLimits })]);
     await engine.refresh();
     expect({ back, released, answer: await engine.call(account, "own_tool") }).toEqual({ back: ["/recipe/auth/kind"], released: ["/recipe/auth/kind"], answer: ann });
+  });
+
+  test("is not given up for a version before that needs none: the public one runs, and the person can choose it, step back and release again", async () => {
+    const { registry, start, browser } = deviceOf("sign-in-fallback");
+    registry.publish([entryOf("1.0.0", newLimits)]);
+    const engine = await start();
+    await engine.refresh();
+    await engine.release({ ...open("1.0.0"), recipe: open().recipe.replace(/"change":\{[^}]*\}/u, '"change":{"window":"utcDay","recommended":5,"maximum":10}') });
+    await engine.release(basedOn({ ...newLimits, ...withTool("own_tool") }));
+    const account = await connectedAs(engine, browser, "ann");
+    const before = await answersOf(engine, account, ["whoami", "own_tool"]);
+    const lower = { ...newLimits, limits: { ...newLimits.limits, classes: { ...standardLimits.classes, change: { window: "utcDay", recommended: 5, maximum: 10 } } } };
+    registry.publish([entryOf("1.1.0", lower)]);
+    await engine.refresh();
+    const after = [await engine.states(), await answersOf(engine, account, ["whoami", "own_tool"])];
+    const chosen = await refusalOf(engine.use("public"));
+    const released = await refusalOf(engine.release({ ...basedOn({ ...lower, ...withTool("own_tool") }) }));
+    await engine.use("private");
+    expect({ before, after, chosen, released, again: await answersOf(engine, account, ["own_tool"]) }).toEqual({
+      before: { whoami: true, own_tool: true },
+      after: [["whole", ["public", undefined, undefined]], { whoami: true, own_tool: false }],
+      chosen: "done",
+      released: "done",
+      again: { own_tool: true },
+    });
+  });
+
+  test("decides after the last private version is gone too, so a version without one is refused until the account is deleted", async () => {
+    const { registry, start, browser } = deviceOf("sign-in-gone");
+    registry.publish([]);
+    const engine = await start();
+    await engine.refresh();
+    await engine.release(aloneWith(withTool("own_tool")));
+    const account = await connectedAs(engine, browser, "ann");
+    await engine.withdraw();
+    const refused = await refusalOf(engine.release(open()));
+    await engine.release(aloneWith(withTool("own_tool")));
+    expect({ refused, answer: await engine.call(account, "own_tool") }).toEqual({ refused: ["/recipe/auth/kind"], answer: ann });
   });
 
   test("stays in the Chrome profile, whatever recipe runs", async () => {
@@ -717,6 +784,42 @@ describe("a tool that sends what the person turned off", () => {
     expect({ same: same.off, moved: moved.off }).toEqual({ same: ["own_post"], moved: ["own_post", "posts"] });
   });
 
+  test("stays off however close the person turns it off to a release", async () => {
+    const { engine } = await connectedDevice("close");
+    const lost: Array<number> = [];
+    for (let round = 0; round < 8; round += 1) {
+      await engine.release(basedOn({ ...posting("own_post"), ...withTool(`reading_${round}`) }));
+      await engine.turn("own_post", true);
+      await Promise.all([engine.turn("own_post", false), engine.release(basedOn({ ...posting("own_post"), ...withTool(`reading_${round}`, "further") }))]);
+      if (!(await offIn(engine)).includes("own_post")) lost.push(round);
+    }
+    expect(lost).toEqual([]);
+  });
+
+  test("is off after a step back to a version whose tool of the same name still sends it", async () => {
+    const { engine, account } = await connectedDevice("split");
+    await engine.release(basedOn(posting("talk")));
+    await engine.release(basedOn({ ...withTool("talk"), ...posting("search") }));
+    await engine.turn("search", false);
+    const reads = await engine.call(account, "talk");
+    await engine.withdraw();
+    expect({ reads, off: await offIn(engine), back: await engine.call(account, "talk", { with: "bo" }) }).toEqual({ reads: ann, off: ["talk"], back: "GrantDenied" });
+  });
+
+  test("keeps a version before from taking over when its tool of the same name still sends it", async () => {
+    const { registry, engine, account } = await connectedDevice("split-fallback");
+    const perDay = (most: number) => ({ "limits.accountPerDay": most });
+    await engine.release(basedOn({ ...posting("talk"), ...perDay(100) }));
+    await engine.release(basedOn({ ...withTool("talk"), ...posting("search"), ...perDay(300) }));
+    await engine.turn("search", false);
+    registry.publish([entryOf("1.1.0", perDay(200))]);
+    await engine.refresh();
+    const held = [await engine.states(), await engine.call(account, "talk", { with: "bo" })];
+    await engine.turn("search", true);
+    await engine.refresh();
+    expect({ held, free: await engine.states() }).toEqual({ held: [["whole", ["public", undefined, undefined]], "GrantDenied"], free: ["whole", ["before", "1.0.0", "1.1.0"]] });
+  });
+
   test("is off in the version before too", async () => {
     const { engine, account } = await connectedDevice("before");
     await engine.release(basedOn(posting("own_post")));
@@ -772,9 +875,10 @@ test("a release, a change and a step back answer at once while a sign-in window 
 test.each([
   ["cut", (text: string) => text.slice(0, -3)],
   ["of a newer app", (text: string) => text.replace('"format":1', '"format":2')],
-])("the first release of an integration after a file that is %s starts its changing tools off and names them, the next one leaves them to the person", async (_, edit) => {
+])("after a file that is %s, each release of an integration starts its new changing tools off and says why, until the person turns one of its tools on or off", async (_, edit) => {
   const { root, start, engine, account } = await connectedDevice("lost");
-  const wanted = basedOn({ ...posting("own_post"), ...withTool("reading") });
+  const noting = (...names: ReadonlyArray<string>) => Object.fromEntries(names.flatMap((name) => [[`operations.${name}`, { ...fixtureRecipe.document.operations["findConversation"], path: `/api/${name}`, class: "message" }], [`tools.${name}`, { description: "Writes a note.", task: { kind: "single", operation: name } }]]));
+  const wanted = basedOn({ ...noting("own_post"), ...withTool("reading") });
   await engine.release(wanted);
   await engine.turn("own_post", false);
   await engine.stop();
@@ -784,10 +888,88 @@ test.each([
   await damaged.release(aloneWith({ tools: { elsewhere: { description: "Reads.", task: { kind: "single", operation: "session" } } } }, ownSite), ownSite);
   await damaged.stop();
   const next = await start();
-  const { off } = await next.release(wanted);
+  const ofPublic = ["read_conversation", "send_message", "post_message", "send_transport"];
+  const first = await next.release(ownWith(["reading"]));
+  const second = await next.release(wanted);
   const answers = [await next.call(account, "own_post", { with: "bo" }), await next.call(account, "reading")];
-  for (const tool of off) await next.turn(tool, true);
-  await next.withdraw();
-  const again = await next.release(wanted);
-  expect({ off, answers, again: again.off }).toEqual({ off: ["read_conversation", "send_message", "post_message", "send_transport", "own_post"], answers: ["GrantDenied", ann], again: [] });
+  for (const tool of second.off) await next.turn(tool, true);
+  const further = await next.release(basedOn({ ...noting("own_post", "further_post"), ...withTool("reading") }));
+  expect({ first, second, answers, further }).toEqual({
+    first: { rests: false, off: ofPublic, lost: true },
+    second: { rests: false, off: [...ofPublic, "own_post"], lost: true },
+    answers: ["GrantDenied", ann],
+    further: { rests: false, off: [] },
+  });
+});
+
+test("a version that names no base starts from the newest public one, and goes off when that one is withdrawn", async () => {
+  const { registry, engine, account } = await connectedDevice("no-base");
+  await engine.release({ recipe: siteTextWith({ id: integration, ...withTool("own_tool") }), logo: fixtureLogo, sameId: [] });
+  const before = [await engine.states(), await engine.call(account, "own_tool")];
+  registry.publish([entryOf("1.1.0", withTool("public_tool"))], [withdrawal("1.0.0")]);
+  await engine.refresh();
+  expect({ before, after: [await engine.states(), await engine.call(account, "own_tool")] }).toEqual({ before: [["whole", ["current", "1.0.0", undefined]], ann], after: [["whole", ["off", "1.0.0", "1.1.0"]], "RecipeRemoved"] });
+});
+
+test("a newer public version that only changes what a search asks for leaves a private one running that still asks the old way, also after a new start", async () => {
+  const { registry, start, engine, account } = await connectedDevice("public-search");
+  await engine.release(ownWith(["own_tool"]));
+  registry.publish([entryOf("1.1.0", { "operations.findConversation.request.body.value": { with: "{with}", limit: 20 } })]);
+  await engine.refresh();
+  const looked = await engine.states();
+  await engine.stop();
+  const next = await start();
+  await next.refresh();
+  const states = ["whole", ["current", "1.0.0", "1.1.0"]];
+  expect({ looked, restarted: await next.states(), answer: await next.call(account, "own_tool") }).toEqual({ looked: states, restarted: states, answer: ann });
+});
+
+describe("a value with a slash", () => {
+  const sending = (id: string, path: string, method: "GET" | "POST", name = "message") => ({
+    [`operations.${id}`]: { ...fixtureRecipe.document.operations["readReceipt"], method, path, class: name, input: { type: "object", properties: { id: { type: "string" } }, required: ["id"] }, request: { slots: { id: { from: "input", field: "id" } } } },
+    [`tools.${id}`]: { description: `Asks ${id}.`, task: { kind: "single", operation: id } },
+  });
+
+  const refused = ["InputInvalid", ["/id"]];
+
+  const openedDevice = (label: string) => {
+    const sent: Array<string> = [];
+    const device = deviceOf(label, new Map(), ({ url }) => {
+      const { pathname } = new URL(url);
+      if (!pathname.startsWith("/api/projects")) return undefined;
+      sent.push(pathname);
+      return json(200, { account: "ann", messageId: "m", conversationId: "c" });
+    });
+    return { ...device, sent };
+  };
+
+  test("is refused with its field in a request of a private version, and passes in one that the public version has too", async () => {
+    const { registry, start, browser, sent } = openedDevice("slash-beside");
+    const issues = sending("issues", "/api/projects/{id}/issues", "GET", "read");
+    registry.publish([entryOf("1.0.0", issues)]);
+    const engine = await start();
+    const account = await connectedAs(engine, browser, "ann");
+    await engine.release(basedOn({ ...issues, ...sending("anything", "/api/{id}", "GET", "read") }));
+    const answers = [await engine.call(account, "anything", { id: "projects/7/issues" }), await engine.call(account, "anything", { id: "projects\\7" })];
+    await engine.call(account, "issues", { id: "team/app" });
+    await engine.call(account, "anything", { id: "projects" });
+    expect({ answers, sent }).toEqual({ answers: [refused, refused], sent: ["/api/projects/team%2Fapp/issues", "/api/projects"] });
+  });
+
+  test("is refused without a public version only while it could reach what the person turned off", async () => {
+    const { registry, start, browser, sent } = openedDevice("slash-alone");
+    registry.publish([]);
+    const engine = await start();
+    await engine.refresh();
+    await engine.release(aloneWith({ ...sending("delete_issue", "/api/projects/{id}/delete", "POST", "change"), ...sending("anything", "/api/{id}", "POST", "change") }));
+    const account = await connectedAs(engine, browser, "ann");
+    const asked = async () => await engine.call(account, "anything", { id: "projects/7/delete" });
+    await asked();
+    await engine.turn("delete_issue", false);
+    const off = await asked();
+    const single = await engine.call(account, "anything", { id: "projects" });
+    await engine.turn("delete_issue", true);
+    await asked();
+    expect({ off, single, sent }).toEqual({ off: refused, single: { id: "m", conversationId: "c" }, sent: ["/api/projects%2F7%2Fdelete", "/api/projects", "/api/projects%2F7%2Fdelete"] });
+  });
 });
