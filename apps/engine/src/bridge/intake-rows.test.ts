@@ -7,76 +7,8 @@ import type { SourceGap } from "@ownmcp.dev/mirror/changelog";
 import type { EndedClaim, Marker, Recorded, SavedAlias, SavedEntity, Trace } from "@ownmcp.dev/mirror/intake";
 import { DateTime, Schema } from "effect";
 import { caseFiles, caseNamed, eventsOf, readCases } from "../../test/bridge/case-events.ts";
+import { account, address, alias, at, chat, concealed, created, decodeChange, decodeEvent, decodeMessage, deleted, edited, emptied, type Happened, hidden, operation, person, reacted, row, rowGone, said, text, unreacted } from "../../test/bridge/changes.ts";
 import { type Account, applyBounds, lacksProof, mayShow, type Question, type Saved, savedOf, takeAlias, takeChange, takeGap, type Taken } from "./intake-rows.ts";
-
-const operation = { name: "list_rooms", effect: "read", input: {}, output: {}, entities: ["room"] } as const;
-
-const account: Account = { platform: "invented", id: "account-1", capabilities: { messageIds: "account", operations: [operation] } };
-
-const at = (time: string) => `2026-12-01T${time}:00.000Z`;
-
-const address = (id: string) => ({ platform: account.platform, account: account.id, id });
-
-const decodeChange = Schema.decodeUnknownSync(Change, { onExcessProperty: "error" });
-
-const decodeMessage = Schema.decodeUnknownSync(Message, { onExcessProperty: "error" });
-
-const decodeAlias = Schema.decodeUnknownSync(Alias);
-
-const decodeEvent = Schema.decodeUnknownSync(BridgeEvent, { onExcessProperty: "error" });
-
-interface Happened {
-  readonly at?: string;
-  readonly occurrence?: string;
-}
-
-const happened = ({ at: time, occurrence }: Happened) => ({ ...(time === undefined ? {} : { timestamp: at(time) }), ...(occurrence === undefined ? {} : { occurrence }) });
-
-const files = (names: ReadonlyArray<string>) => names.map((id) => ({ id }));
-
-const authorId = (by: string | null | undefined) => (by === undefined || by === null ? {} : { authorId: by });
-
-interface Said {
-  readonly chat?: string;
-  readonly by?: string | null;
-  readonly sent?: string;
-  readonly files?: ReadonlyArray<string>;
-}
-
-const text = (id: string, words: string, { chat = "garden", by = "ada", sent = "10:00", files: names = [] }: Said = {}) =>
-  decodeMessage({ id, thread: address(chat), timestamp: at(sent), contentState: "normal", author: { id: by, isSelf: false }, text: words, mentions: [], attachments: files(names) });
-
-const hidden = (id: string, contentState: "expiring" | "view_once" | "withheld", { chat = "garden", by, sent = "10:00" }: Said = {}) => decodeMessage({ id, thread: address(chat), timestamp: at(sent), contentState, ...authorId(by) });
-
-const created = (message: Message, { occurrence }: Happened = {}): Change => ({ ...decodeChange({ _tag: "MessageCreated", message: Schema.encodeSync(Message)(message), ...happened({ ...(occurrence === undefined ? {} : { occurrence }) }) }) });
-
-const said = (id: string, words: string, options: Said & Happened = {}) => created(text(id, words, options), options);
-
-const concealed = (id: string, state: "expiring" | "view_once" | "withheld", options: Said & Happened = {}) => created(hidden(id, state, options), options);
-
-const edited = (messageId: string, words: string, { chat = "garden", by, files: names, ...when }: Said & Happened = {}) =>
-  decodeChange({ _tag: "MessageEdited", thread: address(chat), messageId, ...authorId(by), ...happened(when), content: { text: words, mentions: [], ...(names === undefined ? {} : { attachments: files(names) }) } });
-
-const deleted = (messageId: string, { chat = "garden", by, isChatNamed = true, ...when }: Said & Happened & { readonly isChatNamed?: boolean } = {}) =>
-  decodeChange({ _tag: "MessageDeleted", messageId, ...(isChatNamed ? { thread: address(chat) } : {}), ...authorId(by), ...happened(when) });
-
-const reacted = (messageId: string, userId: string | null, emoji: string, { chat = "garden", ...when }: Said & Happened = {}) => decodeChange({ _tag: "ReactionAdded", thread: address(chat), messageId, userId, emoji, ...happened(when) });
-
-const unreacted = (messageId: string, userId: string | null, emoji?: string, { chat = "garden", ...when }: Said & Happened = {}) =>
-  decodeChange({ _tag: "ReactionRemoved", thread: address(chat), messageId, userId, ...(emoji === undefined ? {} : { emoji }), ...happened(when) });
-
-const chat = (id: string, name: string, when: Happened = {}) => decodeChange({ _tag: "ThreadUpdated", info: { thread: address(id), kind: "channel", name }, ...happened(when) });
-
-const person = (id: string, name: string, when: Happened = {}) => decodeChange({ _tag: "PersonUpdated", person: { id, name, isSelf: false }, ...happened(when) });
-
-const row = (key: string, name: string, when: Happened = {}) => decodeChange({ _tag: "RowObserved", entity: "room", key, row: { name }, ...happened(when) });
-
-const rowGone = (key: string, when: Happened = {}) => decodeChange({ _tag: "RowRemoved", entity: "room", key, ...happened(when) });
-
-const emptied = (_tag: "ThreadCleared" | "ThreadDeleted", id: string, { last, ...rest }: Happened & { readonly last?: string; readonly keepsStarred?: true } = {}) =>
-  decodeChange({ _tag, thread: address(id), ...happened(rest), ...(last === undefined ? {} : { lastMessageAt: at(last) }), ...(rest.keepsStarred === undefined ? {} : { keepsStarred: true }) });
-
-const alias = (kind: Alias["kind"], from: string, to: string) => decodeAlias({ kind, from, to, evidence: "event" });
 
 type Table = SavedEntity & { readonly scope: string; readonly text: string | null; readonly author: string | null };
 
