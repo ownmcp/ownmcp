@@ -107,6 +107,8 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
   let until = notAfter;
   let rewritten: Pick<PressRead, "fields"> = {};
   let held: ReadonlySet<string> = new Set();
+  let rested = 0;
+  const actedAt: Array<number> = [];
 
   let left: ReadonlySet<string> = new Set();
 
@@ -114,7 +116,11 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
   const refused = (kind: Exclude<Unpressed["kind"], "status">) => ended({ kind, landing });
   const unread = Effect.suspend(() => refused("unread"));
   const inTime = Effect.flatMap(Clock.currentTimeMillis, (now) => (now >= until ? refused("late") : Effect.void));
-  const isBusy = (loaderId: string, now: number) => activity.asking(loaderId, press.needed, now) || (isAccepted && activity.unanswered(press.needed, (_, address) => held.has(address), loaderId));
+  const passed = () => activity.renewals(held, (from, to) => actedAt.some((at) => from <= at && at <= to));
+  const begun = (loaderId: string) => activity.begun(loaderId, press.needed, passed());
+  const isBusy = (loaderId: string, now: number) => activity.asking(loaderId, press.needed, now) || (isAccepted && activity.unanswered(press.needed, passed(), loaderId));
+  const isRestless = (loaderId: string, now: number) => isBusy(loaderId, now) || begun(loaderId) > rested;
+  const timed = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.andThen(Effect.map(Clock.currentTimeMillis, (now) => actedAt.push(now)), work);
 
   const onCourse = (loaderId: string, { asks, language, rows, compared, ends: shown, forms, form }: Standing, isAwaited = false) => {
     const refusal = activity.refusal(loaderId);
@@ -165,7 +171,8 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
       if (isQuiet || now - started >= quietWithin) {
         if (seen === undefined) return yield* unread;
         yield* onCourse(seen.loaderId, seen.answer.standing);
-        if (!isAccepted) held = new Set([...activity.changes()].flatMap(([requestId, address]) => (open.has(requestId) ? [address] : [])));
+        if (!isAccepted) held = open;
+        rested = begun(seen.loaderId);
         return yield* isQuiet ? Effect.succeed(seen.answer) : refused(isReady(seen.answer) ? "unread" : "changed");
       }
       yield* Effect.sleep(between);
@@ -175,7 +182,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
   const reached = Effect.fnUntraced(function* (wanted: Wanted) {
     let { spot } = (yield* sighted(wanted, false)).answer;
     for (let round = 0; round < looksBeforePress && spot.kind === "at"; round += 1) {
-      yield* Effect.catch(mouse(tab, "mouseMoved", spot), () => unread);
+      yield* Effect.catch(timed(mouse(tab, "mouseMoved", spot)), () => unread);
       const { loaderId, answer } = yield* sighted(wanted, true);
       if (answer.spot.kind === "at" && answer.spot.x === spot.x && answer.spot.y === spot.y) return { loaderId, spot: answer.spot };
       spot = answer.spot;
@@ -183,7 +190,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
     return yield* refused(spot.kind === "several" && wanted.as === "submits" ? "several" : "changed");
   });
 
-  const clicked = (point: Point) => Effect.uninterruptible(Effect.ensuring(Effect.ignore(mouse(tab, "mousePressed", point)), Effect.ignore(mouse(tab, "mouseReleased", point))));
+  const clicked = (point: Point) => Effect.uninterruptible(Effect.ensuring(timed(Effect.ignore(mouse(tab, "mousePressed", point))), timed(Effect.ignore(mouse(tab, "mouseReleased", point)))));
 
   const judged = Effect.map(asked(tab, judging, Verdict), (seen) => seen?.answer);
 
@@ -221,12 +228,12 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
     }
   });
 
-  const acted = (act: Act) => Effect.flatMap(asked(tab, acting(dialogs, act), Schema.Boolean), (seen) => (seen === undefined ? unread : seen.answer ? Effect.void : refused("changed")));
+  const acted = (act: Act) => Effect.flatMap(timed(asked(tab, acting(dialogs, act), Schema.Boolean)), (seen) => (seen === undefined ? unread : seen.answer ? Effect.void : refused("changed")));
 
   const typed = Effect.fnUntraced(function* (label: string, text: string) {
     yield* opened({ as: "fills", label });
     yield* acted({ label });
-    yield* Effect.catch(text === "" ? key(tab, "Backspace") : tab.session.send("Input.insertText", { text }, answerWithin), () => unread);
+    yield* Effect.catch(timed(text === "" ? key(tab, "Backspace") : tab.session.send("Input.insertText", { text }, answerWithin)), () => unread);
   });
 
   const walkedForm = walked<Ended | PageFailure | Refused>(
@@ -281,9 +288,9 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
   const stilled = Effect.fnUntraced(function* (wanted: Wanted) {
     for (;;) {
       const seen = yield* look(wanted);
-      if (seen !== undefined && isBusy(seen.loaderId, yield* Clock.currentTimeMillis)) yield* settled(wanted, isShown, formQuietFor);
+      if (seen !== undefined && isRestless(seen.loaderId, yield* Clock.currentTimeMillis)) yield* settled(wanted, isShown, formQuietFor, quietFor);
       const found = yield* reached(wanted);
-      if (!isBusy(found.loaderId, yield* Clock.currentTimeMillis)) return found;
+      if (!isRestless(found.loaderId, yield* Clock.currentTimeMillis)) return found;
     }
   });
 
@@ -295,7 +302,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
         until = Math.min(within, notAfter);
         const checked = Effect.tap(stilled(wanted), () => Effect.andThen(inTime, stillWanted));
         const { spot } = yield* Effect.mapError(restore(whileOpen(checked)), (failure) => new NotPressed({ operation, reason: failure._tag === "Ended" ? failure.pressed : failure }));
-        left = new Set(activity.changes().keys());
+        left = activity.changes();
         isSent = true;
         yield* clicked(spot);
         const seen = yield* Effect.exit(restore(Effect.raceFirst(verdict, tab.over)));
@@ -313,7 +320,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
     const shown: Course = { ...("row" in shows ? { row: shows.row, ends: [] } : { ends: [shows] }), compare: [], submits: [], dialogs: [] };
     const started = yield* Clock.currentTimeMillis;
     for (let [now, since] = [started, started]; now - since < quietFor && now - started < answeredWithin && now < notAfter; now = yield* Clock.currentTimeMillis) {
-      if (activity.unanswered(press.needed, (requestId) => left.has(requestId))) since = now;
+      if (activity.unanswered(press.needed, left)) since = now;
       yield* Effect.sleep(between);
     }
     if ((yield* navigated(tab, { operation, url: proof.url }, Duration.millis(quietWithin))) !== undefined) return yield* lost;

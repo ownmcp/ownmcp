@@ -211,7 +211,7 @@ describe("a tracked job that is archived", () => {
   test.each(Object.entries(changes).filter(([name]) => !name.includes("another e")))("is left alone if %s while the press is handed over", async (_, script) => {
     const seen = await archived("", { handOver: (submit, targetId) => Effect.andThen(evaluated(targetId, script), submit(late())) });
     expect({ ...seen, label: "" }).toEqual({ label: "", presses: [`menu-${planner}`], handed: 1, ...nothingSent });
-    expect(seen.label).toBe({ "the page speaks another language": "language", "the page has another address": "elsewhere" }[_] ?? "changed");
+    expect(seen.label).toBe({ "a second entry shows": "several", "the page speaks another language": "language", "the page has another address": "elsewhere" }[_] ?? "changed");
   }, 60_000);
 
   test.each([
@@ -371,13 +371,15 @@ describe("a page with a row", () => {
     return Effect.orDie(waitFor(`the page ${pathname}`, asked, Option.exists(isThere)));
   };
 
+  const drawn = (chrome: Generation, sessionId: string | undefined) => Effect.ignore(chrome.call("Runtime.evaluate", { expression: "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))", awaitPromise: true }, sessionId));
+
   const covering = `<!doctype html><html lang="en"><body><button style="position:fixed;inset:0;width:100%;height:100%" onclick="fetch('/wrong', { method: 'POST' })">Archive</button></body></html>`;
 
   test.each([
     ["menu", 1, "elsewhere", []],
     ["change", 2, "ReplyLost", ["/menu"]],
   ] as const)("is pressed nowhere on a page that takes its place right before the press for its %s", async (_, nth, label, posts) => {
-    const chrome = (same: Generation) => around(same, nth, (sent, sessionId) => Effect.andThen(Effect.andThen(inPage(same, sessionId, `location.assign("/covering")`), isAt(same, sessionId, "/covering")), sent));
+    const chrome = (same: Generation) => around(same, nth, (sent, sessionId) => Effect.andThen(Effect.andThen(inPage(same, sessionId, `location.assign("/covering")`), Effect.andThen(isAt(same, sessionId, "/covering"), drawn(same, sessionId))), sent));
     expect(await served({ "/": tracker(), "/covering": covering }, {}, { chrome })).toEqual([label, [...posts]]);
   }, 60_000);
 
