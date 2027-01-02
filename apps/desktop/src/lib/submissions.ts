@@ -1,6 +1,6 @@
 import { Option, Schema } from "effect";
 
-const Stored = Schema.Struct({ digest: Schema.String, account: Schema.String, intentId: Schema.String, state: Schema.Literals(["first", "open", "refused"]), at: Schema.Number });
+const Stored = Schema.Struct({ digest: Schema.String, account: Schema.String, intentId: Schema.String, attempt: Schema.optionalKey(Schema.String), state: Schema.Literals(["first", "open", "refused"]), at: Schema.Number });
 
 export type Stored = typeof Stored.Type;
 
