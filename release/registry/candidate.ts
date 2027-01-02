@@ -1,6 +1,7 @@
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Result, Schema, SemVer } from "effect";
+import { privatePrefix } from "../../apps/engine/src/bridge/private-record.ts";
 import { oneLine } from "../../apps/engine/src/terminal.ts";
 import { checkRecipe } from "../../packages/core/recipe-check.ts";
 import { logoFile } from "../../packages/format/brand.ts";
@@ -51,6 +52,7 @@ const readable: Check = ({ recipe }) => Result.mapError(validateRecipe(recipe), 
 const checkEntry = (source: SourceEntry, files: RecipeFiles | undefined, check: Check): Result.Result<Checked, ReadonlyArray<Refused>> => {
   const { id } = source;
   if (isBridgeId(id)) return Result.fail([refusal("IdReserved", id, "the id belongs to a bridge of the desktop app")]);
+  if (id.startsWith(privatePrefix)) return Result.fail([refusal("IdReserved", id, `an id with ${privatePrefix} belongs to a bridge that a person has written for their own device`)]);
   if (files === undefined) return Result.fail([refusal("FilesMissing", id, `recipes/${id} has no ${recipeFile} or no ${logoFile}`)]);
   const recipe = check(files);
   if (Result.isFailure(recipe)) return Result.fail(recipe.failure.map(({ file, pointer, reason }) => refusal(file === logoFile ? "LogoInvalid" : "RecipeInvalid", id, `${pointer} ${reason}`.trim())));

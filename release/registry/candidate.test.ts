@@ -181,10 +181,12 @@ describe("a release against the last reviewed state", () => {
     expect(summaryOf(stateOf(described, { version: "1.0.4" }), reviewed, served, "served")).toContain("| 1.0.4 | new |");
   });
 
-  test("refuses a recipe with the id of a bridge and accepts a withdrawal of that id", () => {
-    const recipe = recipeWith((document) => void (document.id = "whatsapp"));
-    const state: State = { source: encode(JSON.stringify({ recipes: [{ id: "whatsapp", version: "1.0.0", source, sameId: [] }], withdrawn: [] })), recipes: new Map([["whatsapp", { recipe: encode(recipe), logo: encode(logo) }]]) };
-    expect(reasonsOf(state, undefined, undefined)).toEqual(["IdReserved"]);
+  test("refuses a recipe with the id of a bridge or of a private bridge, and accepts a withdrawal of a bridge", () => {
+    const called = (name: string): State => ({
+      source: encode(JSON.stringify({ recipes: [{ id: name, version: "1.0.0", source, sameId: [] }], withdrawn: [] })),
+      recipes: new Map([[name, { recipe: encode(recipeWith((document) => void (document.id = name))), logo: encode(logo) }]]),
+    });
+    expect(["whatsapp", "private-notes", "privateer"].map((name) => reasonsOf(called(name), undefined, undefined))).toEqual([["IdReserved"], ["IdReserved"], []]);
     expect(reasonsOf(stateOf(recipeWith(), {}, [{ ...withdrawal("1.0.0"), id: "whatsapp" }]), undefined, undefined)).toEqual([]);
   });
 
