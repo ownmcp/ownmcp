@@ -27,7 +27,7 @@ export type { ActionSeen, Evidence, Listener } from "./attribution.ts";
 export type { ObservedBody } from "./body.ts";
 export { makeTaught, type Masking, maskingOf, type StoredEntry, type Taught } from "./taught.ts";
 export type { Candidate } from "./candidates.ts";
-export { makeMarks, type Marks } from "./marks.ts";
+export { makeMarks, type MarkKey, type Marks } from "./marks.ts";
 export type { CookieObservation, Observation } from "./observation.ts";
 
 export interface Observed {
@@ -399,7 +399,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       if (known === undefined) return undefined;
       const comparison = yield* establish([own, ...required], [memoryCustodian(own, known.credentials), ...(yield* custodians)]);
       if (comparison._tag === "Unavailable") return undefined;
-      const marks = isLost ? makeMarks() : options.marks;
+      const marks = isLost && !options.marks.isKept ? makeMarks() : options.marks;
       const marker = markerOf(marks, known.isNamed);
       const masked = yield* Effect.orElseSucceed(Effect.forEach(typed, (text) => redact(text, comparison, credentialNames, marker)), () => undefined);
       return masked === undefined ? undefined : observing({ comparison, marker, marks, typed: taught.entered.hides(typedText([typed, masked], types ? typed.length : undefined)), cookies });

@@ -53,6 +53,7 @@ import type { Provider } from "./offered.ts";
 import { layerSavedAccounts } from "./saved-accounts.ts";
 import { layerSettings } from "./settings.ts";
 import { layerRecipeChanges, type RecipeFollower } from "./recipe-changes.ts";
+import { layerRecordingAge } from "./recording-age.ts";
 import { layerArrivals, layerRegistrations } from "./registrations.ts";
 import { recipe } from "./recipe.ts";
 import { layerRecipes, type RecipeSource } from "./recipes.ts";
@@ -164,7 +165,7 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
 
 export const platformOf = (place: MirrorPlace, installation: OwnInstallation, enrolment: Enrolment, follow: RecipeFollower = followRegistry) =>
   Layer.mergeAll(Layer.provideMerge(layerBusy, layerActions), layerPlatformDispatcher, layerNeeds, layerArrivals, layerFeeds(installation).pipe(Layer.provide(layerGrantAuthority))).pipe(
-    Layer.provideMerge(Layer.mergeAll(layerRegistrations.pipe(Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json")))), layerDeviceActivity(path.join(place.installation, "activity.json")), layerRouteSwitch(path.join(place.installation, "tailscale-route.json")), Layer.provideMerge(Layer.merge(layerAccountData, layerRecipeChanges(follow)), layerConnects))),
+    Layer.provideMerge(Layer.mergeAll(layerRegistrations.pipe(Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json")))), layerDeviceActivity(path.join(place.installation, "activity.json")), layerRouteSwitch(path.join(place.installation, "tailscale-route.json")), Layer.provideMerge(Layer.mergeAll(layerAccountData, layerRecordingAge, layerRecipeChanges(follow)), layerConnects))),
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation, installation))),
     Layer.provideMerge(layerAccountTurns),
     Layer.provideMerge(Layer.provideMerge(withBridges(place.installation, enrolment), Layer.merge(Layer.provideMerge(layerPlatform(place), layerIssuer(place)), layerCandidates))),

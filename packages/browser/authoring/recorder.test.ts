@@ -920,6 +920,13 @@ describe("a request in a recording that missed something", () => {
     expect(textOf(again.requests[0]?.received)).toMatch(/^\["\[value:(?!s:)[a-z]+:\d\]"\]$/u);
   });
 
+  test("has the marks of the whole recordings when they come from a kept key", async () => {
+    const marks = makeMarks(undefined, undefined, { label: "kept", key: new Uint8Array(32).fill(1) });
+    const exchanges = [{ id: "a", body: JSON.stringify([mixed]) }];
+    const [whole, outline] = [await recorded({ marks }, exchanges), await lost(exchanges, { marks })];
+    expect([outline.requests[0]?.received.state, textOf(outline.requests[0]?.received)]).toEqual(["outline", textOf(whole.requests[0]?.received)]);
+  });
+
   const shapes: ReadonlyArray<readonly [place: string, exchange: Omit<Exchange, "id">]> = [
     ["a segment of the path", { url: `${site}/a/${word}/b` }],
     ["an encoded segment", { url: `${site}/a/${encodeURIComponent(`${word} ü`)}` }],

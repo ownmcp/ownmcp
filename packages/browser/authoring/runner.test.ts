@@ -7,6 +7,7 @@ import { setImmediate } from "node:timers/promises";
 import { AuthorInput, AuthorReceipt } from "@ownmcp.dev/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp.dev/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
+import type { RedactedJson } from "@ownmcp.dev/core/redact";
 import { Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, PubSub, References, Result, Schema, Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
@@ -1410,6 +1411,38 @@ describe("the binding of an action", () => {
       ),
     );
     expect(seen).toEqual([...expected]);
+  });
+
+  test.each([
+    ["is masked in the earlier actions of the recording", (taught: ReturnType<typeof makeTaught>) => taught.add({ credentials: [{ value: "a name of this shop", identified: true }], isNamed: () => false }), { answer: ["complete", true], text: [false, true], actions: 2, aged: [false, true] }],
+    ["that stays unknown leaves only names of them", (taught: ReturnType<typeof makeTaught>) => taught.misses(), { answer: ["lost", false], text: [false, false], actions: 0, aged: [false, false] }],
+  ] as const)("a secret %s, in the store as in the answer", async (_, learns, expected) => {
+    const pressed: Readonly<Record<string, string>> = { role: "button", name: "Open a name of this shop beside the door" };
+    const seen = await run(
+      at({}, ({ runner, captures, browser }) =>
+        Effect.gen(function* () {
+          browser.page.nodes = shop;
+          const recording = "one";
+          yield* captures.begin(owner, { id: recording, profile: "desk", website: "shop.example", tasks: [] });
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const earlier = yield* captures.openIn(owner, recording, { purpose: "observation" });
+              yield* earlier.action({ kind: "click", target: pressed as RedactedJson });
+              yield* earlier.end;
+            }),
+          );
+          const taught = makeTaught();
+          const act = yield* runner({ taught, open: (opening) => Effect.catchTag(captures.openIn(owner, recording, opening), "RecordingGone", Effect.die), masksEarlier: (masking) => captures.mask(owner, recording, masking) });
+          learns(taught);
+          const answer = yield* told(act(snapshot));
+          const texts = Effect.map(Effect.flatMap(captures.list(owner), (all) => Effect.forEach(all, ({ id }) => captures.read(owner, id))), (all) => ["a name of this shop", "beside the door"].map((text) => JSON.stringify(all).includes(text)));
+          const [text, actions] = [yield* texts, (yield* captures.list(owner)).length];
+          yield* captures.age(() => ({ kind, detail }) => Effect.succeed({ kind, detail: kind === "click" ? {} : detail }));
+          return { answer: [brief(answer)[2], "structure" in answer && answer.structure !== undefined], text, actions, aged: yield* texts };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ ...expected, answer: [...expected.answer], text: [...expected.text], aged: [...expected.aged] });
   });
 
   test("answers without the page when the assistant may not look, loses that right during the look, another account is signed in, or the page does not answer", async () => {

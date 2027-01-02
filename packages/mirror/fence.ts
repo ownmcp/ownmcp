@@ -37,6 +37,12 @@ export const fenceMigrations = {
     yield* sql`CREATE TABLE file (id TEXT PRIMARY KEY, account TEXT NOT NULL, generation TEXT NOT NULL, source TEXT NOT NULL, version TEXT, class TEXT NOT NULL CHECK (class IN ('retained', 'cache')), type TEXT NOT NULL, size INTEGER NOT NULL, committed INTEGER NOT NULL CHECK (committed BETWEEN 0 AND size), sha256 TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('incomplete', 'publishing', 'ready')), path TEXT NOT NULL, inode TEXT, modified TEXT, progressed INTEGER NOT NULL, CHECK ((state = 'incomplete') = (inode IS NULL)), CHECK ((inode IS NULL) = (modified IS NULL)))`;
     yield* sql`CREATE UNIQUE INDEX file_unfinished ON file (account, source) WHERE state <> 'ready'`;
   }),
+  "0008_capture_profiles": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE capture ADD COLUMN profile TEXT NOT NULL DEFAULT ''`;
+    yield* sql`DROP INDEX capture_site`;
+    yield* sql`CREATE UNIQUE INDEX capture_site ON capture (site, profile) WHERE state <> 'deleting'`;
+  }),
 } satisfies Migrations;
 
 const Selection = Schema.fromJsonString(Schema.Array(Schema.String));
@@ -105,11 +111,13 @@ export interface Removal {
   readonly generation: string | null;
 }
 
-const CaptureRow = Schema.Struct({ kind: Schema.Literals(["account", "site"]), id: Schema.String, generation: Schema.String, site: Schema.NullOr(Schema.String), state: Schema.Literals(["new", "open", "deleting"]) });
+const CaptureRow = Schema.Struct({ kind: Schema.Literals(["account", "site"]), id: Schema.String, generation: Schema.String, site: Schema.NullOr(Schema.String), profile: Schema.String, state: Schema.Literals(["new", "open", "deleting"]) });
 export type CaptureRow = typeof CaptureRow.Type;
 const decodeCapture = Schema.decodeUnknownSync(CaptureRow);
 
-export type CaptureOwner = { readonly _tag: "Account"; readonly account: string } | { readonly _tag: "Site"; readonly site: string };
+export type CaptureOwner = { readonly _tag: "Account"; readonly account: string } | { readonly _tag: "Site"; readonly site: string; readonly profile: string };
+
+export type CaptureSelection = CaptureOwner | { readonly _tag: "Site"; readonly site: string };
 
 const FileSource = Schema.TaggedUnion({
   Attachment: { conversation: Schema.String, message: Schema.String, attachment: Schema.String },
@@ -355,11 +363,14 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
       ([row]) => (row === undefined ? undefined : unnamed(row)),
     );
 
-  const captures = Effect.map(sql<object>`SELECT kind, id, generation, site, state FROM capture ORDER BY kind, id, generation`, (rows) => rows.map((row) => decodeCapture(row)));
+  const captures = Effect.map(sql<object>`SELECT kind, id, generation, site, profile, state FROM capture ORDER BY kind, id, generation`, (rows) => rows.map((row) => decodeCapture(row)));
 
-  const ownedBy = (owner: CaptureOwner) => (owner._tag === "Account" ? sql`kind = 'account' AND id = ${owner.account}` : sql`kind = 'site' AND site = ${owner.site}`);
+  const ownedBy = (owner: CaptureSelection) => {
+    if (owner._tag === "Account") return sql`kind = 'account' AND id = ${owner.account}`;
+    return "profile" in owner ? sql`kind = 'site' AND site = ${owner.site} AND profile = ${owner.profile}` : sql`kind = 'site' AND site = ${owner.site}`;
+  };
 
-  const capturesOf = (owner: CaptureOwner) => Effect.map(sql<object>`SELECT kind, id, generation, site, state FROM capture WHERE ${ownedBy(owner)} ORDER BY generation`, (rows) => rows.map((row) => decodeCapture(row)));
+  const capturesOf = (owner: CaptureSelection) => Effect.map(sql<object>`SELECT kind, id, generation, site, profile, state FROM capture WHERE ${ownedBy(owner)} ORDER BY generation`, (rows) => rows.map((row) => decodeCapture(row)));
 
   const captureProposed = (owner: CaptureOwner, fresh: { readonly id: string; readonly generation: string }) =>
     sql.withTransaction(
@@ -368,15 +379,15 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
         const rows = yield* capturesOf(owner);
         const kept = rows.find(({ state }) => state === "open");
         if (kept !== undefined) return kept;
-        const row: CaptureRow = { ...(owner._tag === "Account" ? { kind: "account", id: owner.account, site: null } : { kind: "site", id: rows[0]?.id ?? fresh.id, site: owner.site }), generation: fresh.generation, state: "new" };
-        yield* sql`INSERT INTO capture (kind, id, generation, site, state) VALUES (${row.kind}, ${row.id}, ${row.generation}, ${row.site}, ${row.state})`;
+        const row: CaptureRow = { ...(owner._tag === "Account" ? { kind: "account", id: owner.account, site: null, profile: "" } : { kind: "site", id: rows[0]?.id ?? fresh.id, site: owner.site, profile: owner.profile }), generation: fresh.generation, state: "new" };
+        yield* sql`INSERT INTO capture (kind, id, generation, site, profile, state) VALUES (${row.kind}, ${row.id}, ${row.generation}, ${row.site}, ${row.profile}, ${row.state})`;
         return row;
       }),
     );
 
   const captureOpened = ({ kind, id, generation }: CaptureRow) => Effect.asVoid(sql`UPDATE capture SET state = 'open' WHERE kind = ${kind} AND id = ${id} AND generation = ${generation} AND state = 'new'`);
 
-  const capturesDeleting = (owner: CaptureOwner) => Effect.asVoid(sql`UPDATE capture SET state = 'deleting' WHERE ${ownedBy(owner)}`);
+  const capturesDeleting = (owner: CaptureSelection) => Effect.asVoid(sql`UPDATE capture SET state = 'deleting' WHERE ${ownedBy(owner)}`);
 
   const capturesAbandoned = Effect.asVoid(sql`UPDATE capture SET state = 'deleting' WHERE state = 'new'`);
 

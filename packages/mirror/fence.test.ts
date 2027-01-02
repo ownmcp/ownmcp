@@ -110,6 +110,31 @@ test("a store of an earlier version keeps file records with every kind of source
   expect(observed).toEqual({ saved: { known: true, unknown: false }, files: [ready, started[1], started[2]] });
 });
 
+test("a store of an earlier version keeps the recordings of a website, and each assistant gets its own beside them", async () => {
+  const [host, place] = ["shop.example", { _tag: "Site", site: "shop.example" }] as const;
+  const observed = await scratch((root) =>
+    runLifetime(
+      makeLog(),
+      vaultOf([]),
+      Effect.gen(function* () {
+        const file = path.join(root, "fence.db");
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sql = yield* open({ path: file, key: fenceKey, identity: "fence", generation: "fresh", migrations: before(fenceMigrations, "0008_capture_profiles") });
+            yield* sql`INSERT INTO capture (kind, id, generation, site, state) VALUES ('site', 's1', 'g1', ${host}, 'open'), ('account', 'ann', 'g1', NULL, 'open')`;
+          }),
+        );
+        const fence = makeFence(yield* open({ path: file, key: fenceKey, identity: "fence", generation: "retained", migrations: fenceMigrations }));
+        for (const [profile, id] of [["desk", "s2"], ["phone", "s3"]] as const) yield* fence.captureProposed({ ...place, profile }, { id, generation: "g2" });
+        const kept = yield* fence.capturesOf(place);
+        yield* fence.capturesDeleting(place);
+        return { kept: kept.map(({ id, profile, state }) => [id, profile, state]), after: (yield* fence.captures).map(({ id, state }) => [id, state]) };
+      }),
+    ),
+  );
+  expect({ kept: observed.kept.toSorted(), after: observed.after }).toEqual({ kept: [["s1", "", "open"], ["s2", "desk", "new"], ["s3", "phone", "new"]], after: [["ann", "open"], ["s1", "deleting"], ["s2", "deleting"], ["s3", "deleting"]] });
+});
+
 test("one source of an account has one unfinished file, and two uploads of a principal have one each", async () => {
   const observed = await within((fence) =>
     Effect.gen(function* () {

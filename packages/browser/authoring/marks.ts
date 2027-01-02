@@ -5,7 +5,13 @@ import { isWord } from "./plain.ts";
 import { releasedIn } from "./released.ts";
 import { decodings } from "./typed.ts";
 
+export interface MarkKey {
+  readonly label: string;
+  readonly key: Uint8Array;
+}
+
 export interface Marks {
+  readonly isKept: boolean;
   readonly of: (value: string) => string;
   readonly clear: () => void;
 }
@@ -16,19 +22,21 @@ const letters = "bcdfghjklmnpqrstvwxz";
 
 const session = () => Array.from({ length: 5 }, () => letters[randomInt(letters.length)]).join("");
 
-export const makeMarks = (label = session(), limit = bound): Marks => {
+export const makeMarks = (label = session(), limit = bound, kept?: MarkKey): Marks => {
   const key = randomBytes(32);
   const numbers = new Map<string, number>();
   let open = true;
+  const counted = (value: string) => {
+    if (!open) return label;
+    const digest = createHmac("sha256", key).update(value).digest("base64");
+    const number = numbers.get(digest) ?? (numbers.size < limit ? numbers.size + 1 : undefined);
+    if (number === undefined) return label;
+    numbers.set(digest, number);
+    return `${label}:${number}`;
+  };
   return {
-    of: (value) => {
-      if (!open) return label;
-      const digest = createHmac("sha256", key).update(value).digest("base64");
-      const number = numbers.get(digest) ?? (numbers.size < limit ? numbers.size + 1 : undefined);
-      if (number === undefined) return label;
-      numbers.set(digest, number);
-      return `${label}:${number}`;
-    },
+    isKept: kept !== undefined,
+    of: kept === undefined ? counted : (value) => (open ? `${kept.label}:${createHmac("sha256", kept.key).update(value).digest().readBigUInt64BE()}` : kept.label),
     clear: () => {
       open = false;
       key.fill(0);
@@ -44,6 +52,8 @@ const namedFloor = 4;
 const longest = 4096;
 
 const own = /^\[(?:(?:redacted|value):[a-z]+(?::[a-z]+)?(?::\d+)*|(?:typed|path)(?::\d+)?|protected)\]$/u;
+
+export const isMark = (text: string) => own.test(text);
 
 const readOf = (written: string) => {
   const read = decodings(written) ?? [];

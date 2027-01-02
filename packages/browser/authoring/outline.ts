@@ -7,6 +7,8 @@ import { type Part, partsIn } from "./parts.ts";
 
 export interface Outlining {
   readonly nameOf: (name: string) => Effect.Effect<string, CustodianUnavailable>;
+  readonly hostOf?: (host: string) => Effect.Effect<string, CustodianUnavailable>;
+  readonly partOf?: (part: string) => string;
   readonly markOf: (value: string) => string;
 }
 
@@ -39,9 +41,13 @@ const namesIn = (node: Node, found = new Set<string>()): ReadonlySet<string> => 
   return found;
 };
 
-export const outlining = ({ nameOf, markOf }: Outlining) => {
+const numbered = () => {
+  const marks = makeMarks("path");
+  return (part: string) => `[${marks.of(part)}]`;
+};
+
+export const outlining = ({ nameOf, hostOf = nameOf, partOf = numbered(), markOf }: Outlining) => {
   const names = new Map<string, string>();
-  const parts = makeMarks("path");
 
   const valued = (value: string) => (value === "" ? "" : markOf(value));
 
@@ -91,7 +97,7 @@ export const outlining = ({ nameOf, markOf }: Outlining) => {
       return parts.length === 0 ? Effect.succeed(valued(text)) : ofParts(text, parts);
     });
 
-  const ofPath = (path: string) => path.split("/").map((part) => (part === "" ? "" : `[${parts.of(decoded(part))}]`)).join("/");
+  const ofPath = (path: string) => path.split("/").map((part) => (part === "" ? "" : partOf(decoded(part)))).join("/");
 
   const ofAddress = (address: string): Effect.Effect<string | undefined, CustodianUnavailable> =>
     Effect.gen(function* () {
@@ -99,10 +105,10 @@ export const outlining = ({ nameOf, markOf }: Outlining) => {
       const { protocol, host, pathname, search, hash } = new URL(address);
       if (!/^(?:https?|wss?):$/u.test(protocol)) return undefined;
       const query = search === "" ? "" : `?${yield* ofFields(search)}`;
-      return `${protocol}//${yield* nameOf(host)}${ofPath(pathname)}${query}${hash === "" ? "" : `#${valued(decoded(hash.slice(1)))}`}`;
+      return `${protocol}//${yield* hostOf(host)}${ofPath(pathname)}${query}${hash === "" ? "" : `#${valued(decoded(hash.slice(1)))}`}`;
     });
 
   const ofHeaders = (headers: Readonly<Record<string, string>>) => Effect.map(Effect.forEach(Object.entries(headers), ([name, value]) => Effect.map(named(name), (copy) => [copy, valued(value)] as const)), Object.fromEntries);
 
-  return { ofAddress, ofPath, ofBody, ofHeaders };
+  return { ofAddress, ofPath, ofBody, ofHeaders, ofNode };
 };

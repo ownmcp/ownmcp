@@ -14,7 +14,7 @@ import { servicesAt } from "../test/mirror-start.ts";
 import { openFence } from "./daemon.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 
-const owner: CaptureOwner = { _tag: "Site", site: "shop.example" };
+const owner: CaptureOwner = { _tag: "Site", site: "shop.example", profile: "desk" };
 
 const credential = "Ab+9/known value=1";
 
