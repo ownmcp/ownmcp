@@ -34,6 +34,7 @@ bun --no-install scripts/release/registry-drill.ts apps/desktop/target/debug/exa
 | `bytes.ts` | Builds `recipes.json` bytes with zero packages. |
 | `candidate.ts` | Validates `registry.json` and `recipes/<id>/`, builds `recipes.json`, writes `summary.md`, and refuses broken rules by name. |
 | `take.ts` | Copies a released recipe from a commit of its repository into a checkout of the registry, and compares the registry with those commits (`check`). |
+| `check-folder.ts` | Checks the repository of a recipe on the computer of its author with the rules of a release, and names the version that the registry takes it as. |
 | `licences.ts` | Compares `recipes/LICENSE` with the reviewed text, and finds the licence of each logo in `NOTICE.md`. |
 | `sign.ts` | Signs a release (`release`), signs a new `timestamp.json` (`renew`), and checks days until expiry (`expiry`). |
 | `site.ts` | Defines the served layout (`1/metadata/`, `1/targets/`, `404.html`), verifies signatures and tree wholeness, enforces rising versions, and checks `timestamp.json` age (`age`). |
