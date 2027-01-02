@@ -1,7 +1,7 @@
 import { invalidInputFor, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { type Catalog, makeCatalog } from "@ownmcp.dev/core/catalog";
 import type { Dispatched, ToolCall } from "@ownmcp.dev/core/dispatcher";
-import type { ToolDefinition } from "@ownmcp.dev/core/tool";
+import type { ToolDefinition, View } from "@ownmcp.dev/core/tool";
 import { Effect, Schema } from "effect";
 import type { Principal } from "./profiles.ts";
 
@@ -38,6 +38,7 @@ export type Toolbox = {
   readonly desktopControl: (name: string) => boolean;
   readonly provider: (name: string) => boolean;
   readonly reads: (name: string) => boolean;
+  readonly isWithdrawn: (view: View) => boolean;
 };
 
 export const makeToolbox = Effect.fnUntraced(function* (contents: { readonly tools: readonly EngineTool[] }) {
@@ -71,6 +72,7 @@ export const makeToolbox = Effect.fnUntraced(function* (contents: { readonly too
     desktopControl: (name) => controlled.has(name),
     provider: (name) => providers.has(name),
     reads: (name) => reading.has(name),
+    isWithdrawn: () => false,
   };
   return toolbox;
 });

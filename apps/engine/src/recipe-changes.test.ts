@@ -8,7 +8,7 @@ import { Clock, Duration, Effect, Schema } from "effect";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { savedNewTools } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";
-import { actionOver, callAction, fixtureRecipe, fixtureSite, integration, mcpAt, scriptedLease } from "../test/platform-engine.ts";
+import { actionOver, callAction, fixtureRecipe, fixtureSite, grantOver, integration, json, mcpAt, scriptedLease } from "../test/platform-engine.ts";
 import { changesOf, described, renamed, withTool } from "../test/recipe-changes.ts";
 import { answerOf, assistantAt, closeAll, enrolmentWith, gate, grantedIn, inRegistry, joinedIn, startedOn, until } from "../test/registered-accounts.ts";
 import { freshSelector, registryFile } from "./account-registry.ts";
@@ -356,5 +356,71 @@ describe("the new tools of an assistant that has them off", () => {
       byAssistant: expect.anything(),
       owner: leaves ? expect.anything() : { id: world.account },
     });
+  });
+});
+
+test("a position in a list that an earlier recipe gave is CursorExpired and sends nothing, and the one of the same recipe goes on after a restart", async () => {
+  const world = await worldOf("positions");
+  const site = fixtureSite(({ operation, url, account }) => {
+    if (operation !== "listConversations") return undefined;
+    const isFirst = new URL(url).searchParams.get("cursor") === null;
+    return json(200, { account: { id: account }, items: [{ id: isFirst ? "c-1" : "c-2", title: "Pat" }], next: isFirst ? "2" : null, end: !isFirst, epoch: 1 });
+  });
+  const engine = await engineOn(world, site.executor);
+  const first = await engine.byAssistant("list_conversations");
+  const continuation = typeof first === "object" && first !== null && "continuation" in first ? String(first.continuation) : "";
+  await engine.stop();
+  const later = await engineOn(world, site.executor);
+  const second = await later.byAssistant("list_conversations", { continuation });
+  const sent = site.requests().length;
+  await later.replace(siteRecipeWith({ "operations.listConversations.projection": "#/items", "tools.list_conversations.description": "Lists conversations." }));
+  const old = await later.byAssistant("list_conversations", { continuation });
+  expect({ second, old, sent: site.requests().length - sent }).toEqual({ second: { items: [{ id: "c-2", title: "Pat" }] }, old: "CursorExpired", sent: 0 });
+});
+
+describe("the view of an answer that an open client got before its recipe was replaced", () => {
+  const nextView = siteRecipeWith({ "views.conversation": { html: "<h1>{{ title }}</h1>", bindings: { title: "#/title" } } });
+
+  const replaced = async (label: string) => {
+    const world = await worldOf(label);
+    const engine = await engineOn(world, fixtureSite().executor);
+    const client = await assistantAt(engine.target);
+    const address = async () => {
+      const meta = (await client.tools()).find(({ name }) => name === "get_conversation")?.["_meta"];
+      return JSON.stringify(meta ?? {}).match(/ui:[^"]+/)?.[0] ?? "";
+    };
+    const read = async (uri: string) => (await client.request("resources/read", { uri })).result?.["contents"];
+    const old = await address();
+    const before = await read(old);
+    await engine.replace(nextView);
+    await until(async () => (await address()) !== old);
+    return { world, engine, address, read, old, before, client };
+  };
+
+  test("stays readable, is listed no more, and ends with the right to its tools", async () => {
+    const { world, engine, client, address, read, old, before } = await replaced("old-view");
+    const listed = JSON.stringify((await client.request("resources/list")).result);
+    const after = await read(old);
+    const next = await address();
+    await grantOver(engine.target, { principal: { entry: "stdio", profile: "default" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ kind: "account", account: world.account, integration, level: "readWrite", exceptions: ["get_conversation", "read_conversation"] }] }, [world.account]);
+    await until(async () => !(await client.listed()).includes("get_conversation"));
+    expect({ before: before !== undefined, after, listed: [listed.includes(old), listed.includes(next)], refused: [await read(old), await read(next)] }).toEqual({ before: true, after: before, listed: [false, true], refused: [undefined, undefined] });
+  });
+
+  test("ends when its recipe is withdrawn after the replacement", async () => {
+    const { engine, address, read, old } = await replaced("withdrawn-late");
+    const before = (await read(old)) !== undefined;
+    await engine.withdraw(fixtureRecipe);
+    expect({ before, old: await read(old), now: (await read(await address())) !== undefined }).toEqual({ before: true, old: undefined, now: true });
+  });
+
+  test("ends with a withdrawal, also when a repaired recipe brings the tool back", async () => {
+    const { engine, address, read, old } = await replaced("withdrawn-view");
+    await engine.withdraw(nextView);
+    await until(async () => (await address()) === "");
+    const off = await read(old);
+    await engine.replace(nextView);
+    await until(async () => (await address()) !== "");
+    expect({ off, back: await read(old), now: (await read(await address())) !== undefined }).toEqual({ off: undefined, back: undefined, now: true });
   });
 });
