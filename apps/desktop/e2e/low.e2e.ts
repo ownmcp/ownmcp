@@ -2,6 +2,9 @@ import type { Locator, Page } from "@playwright/test";
 import { account, enroll } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 import { schedules } from "./schedules.ts";
+import { workplace } from "./workplace.ts";
+
+test.use({ given: workplace });
 
 const twelve = Array.from({ length: 12 }, (_, index) => index + 1);
 

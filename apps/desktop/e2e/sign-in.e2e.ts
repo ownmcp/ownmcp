@@ -483,7 +483,7 @@ test.describe("a hidden sign-in", () => {
   });
 
   test("lets every other page load while its follow waits", async ({ page }) => {
-    await page.addInitScript(() => (window.ownmcpShell.followsWithin = 25_000));
+    await page.addInitScript(() => Object.assign(window.ownmcpShell, { followsWithin: 25_000, profiles: [{ id: "claude-desktop", label: "Claude Desktop", desktopControl: false }] }));
     await repairing(page);
     await page.keyboard.press("Escape");
     await visit(page, "Assistants");
@@ -1060,7 +1060,7 @@ test.describe("an engine that stops in order", () => {
       const shell = window.ownmcpShell;
       shell.interrupting = ["account connect", "account list"];
       shell.release();
-      shell.moveSignIn({ state: "waiting", finish: "close_window" });
+      if (shell.runningAttempts().length > 0) shell.moveSignIn({ state: "waiting", finish: "close_window" });
       setTimeout(() => {
         shell.restartEngine();
         shell.interrupting = [];
@@ -1221,6 +1221,10 @@ test.describe("the sentence of a failed sign-in", () => {
     await page.clock.runFor("01:00");
     await expect(step("alex-morgan")).toHaveText("Try again");
   });
+});
+
+test("a test that moves a sign-in before the first attempt fails with a sentence", async ({ page }) => {
+  await expect(move(page, connected("linkedin-1"))).rejects.toThrow("No sign-in has started yet, so nothing can move.");
 });
 
 test("the first account shows soon after its sign-in although the list failed once, and the empty page does not come back meanwhile", async ({ page }) => {
