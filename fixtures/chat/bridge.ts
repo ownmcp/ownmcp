@@ -33,6 +33,10 @@ const renewalLimit = Duration.seconds(30);
 
 const renewalAfterTheEnd = Duration.seconds(3);
 
+const firstPause = Duration.millis(20);
+
+const longestPause = Duration.seconds(1);
+
 const readOnly = ["history", "fetchMessage", "download", "getThread"] as const;
 
 const covered = capabilities.reads.flatMap((read) => read.covered);
@@ -57,6 +61,8 @@ const failure = (op: string, reason: ChatError.ChatErrorReason) => new ChatError
 
 const away = (op: string) => failure(op, new ChatError.PlatformUnavailable({ retry: "retry" }));
 
+const readFrame = Schema.decodeUnknownOption(Frame);
+
 const opened = (host: Host, hello: (typeof Hello.Type)["hello"], origin = socketOrigin) =>
   Effect.gen(function* () {
     const frames = yield* Queue.unbounded<Frame, Cause.Done>();
@@ -64,7 +70,7 @@ const opened = (host: Host, hello: (typeof Hello.Type)["hello"], origin = socket
       Effect.sync(() => {
         const made = host.webSocket(`${origin}/socket`, { headers: { [clientHeader]: "1" } });
         made.addEventListener("open", () => made.send(JSON.stringify({ hello })));
-        made.addEventListener("message", ({ data }) => Queue.offerUnsafe(frames, Schema.decodeUnknownSync(Frame)(data)));
+        made.addEventListener("message", ({ data }) => Option.match(readFrame(data), { onNone: () => Queue.endUnsafe(frames), onSome: (frame) => Queue.offerUnsafe(frames, frame) }));
         for (const end of ["close", "error"]) made.addEventListener(end, () => Queue.endUnsafe(frames));
         return made;
       }),
@@ -355,6 +361,8 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
       return checkpoint;
     };
 
+    let pause = firstPause;
+
     const listen = Effect.gen(function* () {
       const given = token;
       const { frames, send } = yield* opened(host, { token: given, after, signsIn: false }, origin);
@@ -363,6 +371,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
         if (Option.isNone(taken)) return "lost" as const;
         const frame = taken.value;
         if ("welcome" in frame) {
+          pause = firstPause;
           yield* host.store.transact([renewalKey], () => (renewing === undefined ? { remove: [renewalKey], result: undefined } : { result: undefined }));
           yield* reportHealth("ready");
           if (after !== null && after.numbering !== frame.numbering) {
@@ -392,7 +401,8 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
       yield* Deferred.await(begun);
       while ((yield* listen) === "lost") {
         yield* reportHealth("disconnected", ["ready"]);
-        yield* Effect.sleep("20 millis");
+        yield* Effect.sleep(pause);
+        pause = Duration.min(Duration.times(pause, 2), longestPause);
       }
     }).pipe(Effect.catch((error) => Effect.die(error)), Effect.forkScoped);
 

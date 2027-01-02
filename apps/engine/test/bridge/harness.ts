@@ -46,10 +46,11 @@ const networkOver = ({ capabilities }: Bridge, reach: Reach, site: SiteAddress |
   };
   const send = async (request: Request): Promise<Response> => {
     let { method, url: address } = request;
+    const given = new Headers(request.headers);
     let body = request.body === null ? undefined : await request.arrayBuffer();
     for (let followed = 0; ; followed += 1) {
       const url = pass(method, address);
-      const response = await fetch(reach(url), { method, headers: headersOf(request.headers, url.host), redirect: "manual", signal: request.signal, ...(body === undefined ? {} : { body }) });
+      const response = await fetch(reach(url), { method, headers: headersOf(given, url.host), redirect: "manual", signal: request.signal, ...(body === undefined ? {} : { body }) });
       const location = response.headers.get("location");
       if (!redirectStatuses.includes(response.status) || request.redirect === "manual") return response;
       if (request.redirect === "error") throw new TypeError("the answer is a redirect");

@@ -4,7 +4,8 @@ import { ChatError } from "../packages/bridge-sdk/index.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { KeyUnread, WriterRetired } from "../packages/bridge-sdk/session-store.ts";
 import { calls, stopped, withPatience } from "./bridge-conformance-calls.ts";
-import { apart, type Asked, fetched, held, isDownloading, isObject, isSoon, judged, known, lateAfter, type NamedProbe, outgoing, said, shared, streamOf, withoutStalls, wrongCount, wrongOutcome, wrongReason } from "./bridge-conformance-files.ts";
+import { apart, type Asked, besideAFile, fetched, held, isDownloading, isObject, isSoon, judged, known, lateAfter, type NamedProbe, outgoing, said, shared, stalled, streamOf, uncounted, wrongCount, wrongOutcome, wrongReason } from "./bridge-conformance-files.ts";
+import { turnsOf, withinTurns } from "./bridge-conformance-time.ts";
 
 const text = "An invented text at the end";
 
@@ -12,7 +13,7 @@ const early = Duration.millis(500);
 
 const written = ({ engine, sample }: Asked) => ({ id: WriteRequestId.make("write-1"), thread: engine.address(sample.chat) });
 
-const answerOf = ({ longest }: Asked, writing: Fiber.Fiber<Answered>) => Effect.map(Effect.timeoutOption(Fiber.join(writing), longest), Option.getOrElse((): Answered => ({ refused: lateAfter(longest) })));
+const answerOf = ({ longest }: Asked, writing: Fiber.Fiber<Answered>) => Effect.map(withinTurns(Fiber.join(writing), longest), Option.getOrElse((): Answered => ({ refused: lateAfter(longest) })));
 
 const endsQuietly = (asked: Asked, when: string, next: Effect.Effect<unknown> = Effect.void) =>
   Effect.gen(function* () {
@@ -20,7 +21,7 @@ const endsQuietly = (asked: Asked, when: string, next: Effect.Effect<unknown> = 
     const before = engine.traffic.asked();
     const late = yield* stopped(asked, when);
     yield* next;
-    yield* Effect.sleep(resendWatch);
+    yield* turnsOf(resendWatch);
     const sent = engine.traffic.asked() - before;
     return [...late, ...(sent === 0 ? [] : [`${when}: the bridge called the service ${sent} times after the end began, and only 0 is right`])];
   });
@@ -32,8 +33,8 @@ const endsAnUpload = (asked: Asked) =>
     const [reached, going] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
     const waiting = Stream.drain(Stream.fromEffect(Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(going))));
     const content = Stream.concat(Stream.take(streamOf(known), 1), Stream.concat(waiting, Stream.drop(streamOf(known), 1)));
-    const posting = yield* apart(engine.post({ ...written(asked), content: { text, files: [outgoing(content)] } }));
-    if (Option.isNone(yield* Effect.timeoutOption(Deferred.await(reached), longest))) return judged([`${when}: the bridge did not ask for the second chunk within ${Duration.toSeconds(longest)} s`]);
+    const posting = yield* apart(engine.post({ ...written(asked), content: { text: besideAFile(asked, text), files: [outgoing(content)] } }));
+    if (Option.isNone(yield* withinTurns(Deferred.await(reached), longest))) return judged([`${when}: the bridge did not ask for the second chunk within ${Duration.toSeconds(longest)} s`]);
     const late = yield* endsQuietly(asked, when, Deferred.succeed(going, undefined));
     const answer = yield* answerOf(asked, posting);
     return judged([...wrongOutcome(answer, when, "Rejected"), ...wrongReason(answer, when), ...late, ...wrongCount(asked, 0, when)]);
@@ -46,7 +47,7 @@ const endsAMessage = (asked: Asked) =>
     yield* stage.play({ _tag: "NextWrite", ends: "held" });
     const posting = yield* apart(engine.post({ ...written(asked), content: { text } }));
     if (!(yield* isSoon(() => stage.count("writes") > 0, longest))) return judged([`${when}: no message reached the service within ${Duration.toSeconds(longest)} s`]);
-    if (Option.isSome(yield* Effect.timeoutOption(Fiber.join(posting), early))) return judged([], ["the write ended before the connection, although the service holds its answer after NextWrite with held"]);
+    if (Option.isSome(yield* withinTurns(Fiber.join(posting), early))) return judged([], ["the write ended before the connection, although the service holds its answer after NextWrite with held"]);
     const late = yield* endsQuietly(asked, when);
     const answer = yield* answerOf(asked, posting);
     return judged([...wrongOutcome(answer, when, "Unknown"), ...late, ...wrongCount(asked, 1, when)]);
@@ -77,7 +78,7 @@ const endsADownload = (asked: Asked) =>
     if (problems.length > 0) return judged(problems);
     const before = stage.count("open downloads");
     const reading = yield* apart(fetched(asked));
-    if (!(yield* isDownloading(asked, before))) return judged([], [withoutStalls]);
+    if (!(yield* isDownloading(asked, before))) return uncounted(asked, "open downloads", stalled);
     const late = yield* endsQuietly(asked, when);
     const open = stage.open();
     const isOver = reading.pollUnsafe() !== undefined;
