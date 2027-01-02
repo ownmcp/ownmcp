@@ -78,14 +78,16 @@ const settledEnd = <A, E>(call: Effect.Effect<A, E>) => Effect.runPromise(Effect
 
 describe("a declared name that leads to this device", () => {
   test("is the symptom of the account until it is ready", async () => {
-    const { use, mark, shown, tried } = await reaching({}, { restartMillis: 300 });
+    const { use, pool, mark, shown, tried } = await reaching({}, { restartMillis: 300 });
     writeFileSync(`${mark}-fails`, "");
     await settledEnd(use("a", () => Effect.void));
     const during = await shown();
     rmSync(`${mark}-fails`);
     await settled(() => tried().length > 1);
     await Effect.runPromise(use("a", () => Effect.void));
-    expect({ during, after: await shown(), tried: [...new Set(tried())] }).toEqual({ during: { state: "disconnected", symptom: "local_address" }, after: { state: "ready", symptom: undefined }, tried: ["connect: refused, refused"] });
+    const after = await shown();
+    await Effect.runPromise(pool.retire("a"));
+    expect({ during, after, later: await shown(), tried: [...new Set(tried())] }).toEqual({ during: { state: "disconnected", symptom: "local_address" }, after: { state: "ready", symptom: undefined }, later: { state: "disconnected", symptom: undefined }, tried: ["connect: refused, refused"] });
   }, 30_000);
 
   test("is in the reason of a failed sign-in and of a failed check", async () => {
