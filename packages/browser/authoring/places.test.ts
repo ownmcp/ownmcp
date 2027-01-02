@@ -225,13 +225,13 @@ describe("a password is not where a site has it under", () => {
       const { requests } = await recorded({}, [
         { id: "a", method: "POST", headers: form, sent: new URLSearchParams({ user: "ann", [name]: value, next: "kept" }).toString() },
         { id: "b", method: "POST", headers: json, sent: JSON.stringify({ user: "ann", [name]: value, next: "kept" }) },
-        { id: "c", method: "POST", headers: { "content-type": "multipart/form-data; boundary=x" }, sent: `--x\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n--x--` },
+        { id: "c", method: "POST", headers: { "content-type": "multipart/form-data; boundary=x" }, sent: `--x\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n--x\r\nContent-Disposition: form-data; name="next"\r\n\r\nkept\r\n--x--` },
         { id: "d", answered: page, body: `<input name="${name}" value="${value}"><b>kept</b>` },
         ...(/^\w+$/u.test(name) ? [{ id: "e", answered: { "content-type": "text/xml" }, body: `<o:${name} Type="text">${value}</o:${name}><o:next>kept</o:next>` }] : []),
       ]);
       const stored = requests.map(({ sent, received }) => JSON.stringify([sent, received]));
       expect(stored.map((text) => ["hunter2", "correct", "sunshine", '"7"', "=7", ">7<"].some((part) => text.includes(part)))).toEqual(stored.map(() => false));
-      expect(stored.map((text) => text.includes("kept"))).toEqual(stored.map((_, index) => index !== 2));
+      expect(stored.map((text) => text.includes("kept"))).toEqual(stored.map(() => true));
     }
   });
 });

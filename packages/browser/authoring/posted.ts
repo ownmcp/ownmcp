@@ -2,8 +2,10 @@ import { Duration, Effect, Option, Schedule, Schema } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
 
+export type Keeps = (body: Uint8Array | "tooLarge") => void;
+
 export interface Posted {
-  readonly see: (event: Event) => Effect.Effect<void> | undefined;
+  readonly see: (event: Event, keeps?: Keeps) => Effect.Effect<void> | undefined;
   readonly missing: () => number;
 }
 
@@ -46,7 +48,7 @@ export const makePosted = ({ ask, sessionOf, learn, document }: PostedOptions): 
   const missing = new Set<{ readonly request?: string; readonly document: string }>();
   const [empty, failed, redirected] = [new Set<string>(), new Set<string>(), new Set<string>()];
 
-  const reads = (event: Event): Effect.Effect<void> | undefined => {
+  const reads = (event: Event, keeps: Keeps): Effect.Effect<void> | undefined => {
     const sent = Option.getOrUndefined(Unsaid(event.params));
     if (sent === undefined || sent.request.postData !== undefined || !/^https?:/iu.test(sent.request.url)) return undefined;
     const { requestId: request, loaderId, frameId } = sent;
@@ -63,14 +65,19 @@ export const makePosted = ({ ask, sessionOf, learn, document }: PostedOptions): 
     return asked.pipe(
       Effect.retry({ schedule: untilCommitted, while: (failure) => isAbsent(failure) && !isLast }),
       Effect.flatMap(Answer),
-      Effect.map(({ postData, base64Encoded = false }) => learnable(base64Encoded ? Buffer.from(postData, "base64").toString() : postData)),
-      Effect.flatMap((text) => (text.length > searchedAtMost ? Effect.void : Effect.andThen(learn(text), Effect.sync(() => void missing.delete(body))))),
+      Effect.flatMap(({ postData, base64Encoded = false }) => {
+        const bytes = Buffer.from(postData, base64Encoded ? "base64" : "utf8");
+        keeps(bytes);
+        const text = learnable(base64Encoded ? bytes.toString() : postData);
+        return text.length > searchedAtMost ? Effect.void : Effect.andThen(learn(text), Effect.sync(() => void missing.delete(body)));
+      }),
+      Effect.catchTag("AnswerTooLarge", () => Effect.sync(() => keeps("tooLarge"))),
       Effect.ignore,
     );
   };
 
   return {
-    see: (event) => {
+    see: (event, keeps = () => {}) => {
       switch (event.method) {
         case "Network.requestWillBeSentExtraInfo": {
           const onWire = Option.getOrUndefined(Emptied(event.params));
@@ -85,7 +92,7 @@ export const makePosted = ({ ask, sessionOf, learn, document }: PostedOptions): 
           return undefined;
         case "Network.requestWillBeSent":
           Option.map(Redirected(event.params), ({ requestId }) => redirected.add(requestId));
-          return reads(event);
+          return reads(event, keeps);
         default:
           return undefined;
       }

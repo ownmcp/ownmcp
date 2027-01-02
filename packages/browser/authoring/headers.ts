@@ -8,6 +8,11 @@ const headerIn = (headers: Headers, name: string) => Object.entries(headers).fin
 
 export const typeOf = (headers: Headers) => headerIn(headers, "content-type");
 
+export const lengthOf = (headers: Headers) => {
+  const length = headerIn(headers, "content-length")?.trim();
+  return length !== undefined && /^\d{1,15}$/u.test(length) ? Number(length) : undefined;
+};
+
 export const declaresBody = (headers: Headers) => {
   const length = headerIn(headers, "content-length");
   return length !== undefined && Number(length) !== 0;

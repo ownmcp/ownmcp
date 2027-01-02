@@ -82,6 +82,7 @@ export interface RecordedRequest {
   readonly until?: number;
   readonly kind?: string;
   readonly size?: number;
+  readonly sentSize?: number;
   readonly streamed?: true;
   readonly redirectedFrom?: number;
   readonly failed?: RecordedFailure;
@@ -232,6 +233,7 @@ const RequestDetail = Schema.Struct({
   until: Schema.optionalKey(Count),
   kind: Schema.optionalKey(Schema.String),
   size: Schema.optionalKey(Count),
+  sentSize: Schema.optionalKey(Count),
   streamed: Schema.optionalKey(Schema.Literal(true)),
   redirectedFrom: Schema.optionalKey(Count),
   failed: Schema.optionalKey(Failed),
@@ -459,8 +461,8 @@ export const makeCaptures = (options: CaptureOptions) =>
         return {
           id,
           action: (action) => Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, action.kind, actionDetail(action)))),
-          request: ({ sent, received, at, until, kind, size, streamed, reference, evidence, positions, redirectedFrom, failed, method, address, status, headers, cookies }) =>
-            inTurn(entry(at, "request", JSON.stringify({ reference, until, kind, size, streamed, evidence, positions, redirectedFrom, failed, method, address, status, headers, cookies }), { sent, received })),
+          request: ({ sent, received, at, until, kind, size, sentSize, streamed, reference, evidence, positions, redirectedFrom, failed, method, address, status, headers, cookies }) =>
+            inTurn(entry(at, "request", JSON.stringify({ reference, until, kind, size, sentSize, streamed, evidence, positions, redirectedFrom, failed, method, address, status, headers, cookies }), { sent, received })),
           cookie: ({ at, by, change, request, name, value, domain, path: of, expires, httpOnly, reasons }) =>
             inTurn(entry(at, "cookie", JSON.stringify({ by, change, request, name, value, domain, path: of, expires, httpOnly, reasons }))),
           message: ({ socket, at, size, sent, received }) => inTurn(entry(at, "message", JSON.stringify({ socket, size }), { sent, received })),

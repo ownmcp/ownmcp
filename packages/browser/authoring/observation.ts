@@ -17,6 +17,7 @@ import { isReleasedHeader } from "./released.ts";
 import { rejoined } from "./rejoined.ts";
 import { type Argument, argumentIn, isRemote, namesIn, withoutArgumentsInAddress, withoutArgumentsInBody } from "./remote.ts";
 import { type Typed, typedMark } from "./typed.ts";
+import { sentType, writtenFields } from "./uploads.ts";
 
 export interface Observation {
   readonly reference: number;
@@ -24,6 +25,7 @@ export interface Observation {
   readonly until?: number;
   readonly kind?: string;
   readonly size?: number;
+  readonly sentSize?: number;
   readonly streamed?: true;
   readonly redirectedFrom?: number;
   readonly failed?: Failure;
@@ -61,7 +63,7 @@ export interface CookieObservation {
 }
 
 const positionsIn = (hop: Hop): number | undefined => {
-  if (hop.sent.state !== "held" || !/^\s*\[/u.test(hop.sent.text)) return undefined;
+  if (hop.sent.state !== "held" || hop.isForm === true || !/^\s*\[/u.test(hop.sent.text)) return undefined;
   const batch = parsed(hop.sent.text);
   return batch !== undefined && isList(batch) && batch.length > 0 && batch.every((element) => typeof element === "object" && element !== null) ? batch.length : undefined;
 };
@@ -101,7 +103,11 @@ const withheld = (state: Exclude<ObservedBody["state"], "complete" | "cut" | "ou
 
 const bareBody = (body: HeldBody): ObservedBody => withheld(body.state === "held" ? "unavailable" : body.state);
 
-const sizeOf = ({ size }: Pick<Hop, "size">, { state }: ObservedBody) => (size !== undefined && (state === "unsupported" || state === "overLimit") ? { size } : {});
+const isLeftOut = ({ state }: ObservedBody) => state === "unsupported" || state === "overLimit";
+
+const sizeOf = ({ size }: Pick<Hop, "size">, body: ObservedBody) => (size !== undefined && isLeftOut(body) ? { size } : {});
+
+const sentSizeOf = ({ sentSize }: Pick<Hop, "sentSize">, body: ObservedBody) => (sentSize !== undefined && isLeftOut(body) ? { sentSize } : {});
 
 export const bareOf = (hop: Hop, evidence: Evidence): Observation => ({
   reference: hop.reference,
@@ -109,6 +115,7 @@ export const bareOf = (hop: Hop, evidence: Evidence): Observation => ({
   ...(hop.ended === undefined ? {} : { until: Math.round(hop.ended) }),
   ...(/^[A-Za-z]{1,32}$/u.test(hop.type) ? { kind: hop.type } : {}),
   ...sizeOf(hop, bareBody(hop.received)),
+  ...sentSizeOf(hop, bareBody(hop.sent)),
   ...(hop.streamed === undefined ? {} : { streamed: hop.streamed }),
   ...(hop.redirectedFrom === undefined ? {} : { redirectedFrom: hop.redirectedFrom }),
   ...(hop.failure === undefined ? {} : { failed: hop.failure }),
@@ -294,14 +301,16 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
       const withCookies = cookies.sentWith(hop);
       const received = yield* headersOf(hop.answered, (name) => keptAnswers.has(name));
       const body = yield* bodyOf(hop.received, typeOf(hop.answered), isRemote(hop.address), argument);
+      const sentBody: ObservedBody = hop.sent.state === "held" && hop.isForm === true && isProtectedFields(fieldsOf(writtenFields(hop.sent.text))) ? { state: "complete", text: marked(protectedMark) } : yield* bodyOf(hop.sent, sentType(hop), isRemote(hop.address));
       return {
         ...bareOf(hop, evidence),
         ...sizeOf(hop, body),
+        ...sentSizeOf(hop, sentBody),
         ...(positions === undefined ? {} : { positions }),
         address,
         headers: linked(yield* redact({ sent, received }, comparison, [], marker), yield* linksIn(hop)),
         ...(withCookies === undefined ? {} : { cookies: yield* namesOf(withCookies, false) }),
-        sent: yield* bodyOf(hop.sent, typeOf(hop.headers), isRemote(hop.address)),
+        sent: sentBody,
         received: body,
       };
     }).pipe(Effect.catchDefect(() => Effect.succeed(bareOf(hop, evidence))));
@@ -325,7 +334,7 @@ export const observing = ({ comparison, marker, marks, typed, cookies }: Observi
         address: address === undefined ? null : marked(address),
         headers: yield* redact(headers, comparison, [], marker),
         ...(withCookies === undefined ? {} : { cookies: yield* namesOf(withCookies, true) }),
-        sent: yield* outlineOf(hop.sent, typeOf(hop.headers)),
+        sent: yield* outlineOf(hop.sent, sentType(hop)),
         received: yield* outlineOf(hop.received, typeOf(hop.answered)),
       };
     }).pipe(Effect.catchDefect(() => Effect.succeed(bareOf(hop, evidence))));

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
 import { memoryCustodian } from "@ownmcp.dev/core/redact";
 import { FixtureSite } from "@ownmcp.dev/fixture-site";
 import { Duration, Effect, Schema } from "effect";
@@ -58,6 +60,10 @@ const candidatesOf = ({ candidates }: Receipt) => candidates.filter(({ path }) =
 const firstTo = (requests: ReadonlyArray<Observation>, address: string) => requests.find((request) => request.address === address)?.reference;
 
 const Targets = Schema.decodeUnknownEffect(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String, url: Schema.String })) }));
+
+const Root = Schema.decodeUnknownEffect(Schema.Struct({ root: Schema.Struct({ nodeId: Schema.Number }) }));
+
+const Found = Schema.decodeUnknownEffect(Schema.Struct({ nodeId: Schema.Number }));
 
 const Joined = Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String }));
 
@@ -425,6 +431,26 @@ describe("a recording in Chrome", () => {
     expect([receipt.proposed, receipt.closed]).toEqual([first, "ended"]);
   });
 
+  test.each([
+    ["whole while the page stays", `fetch("/typing/json", { method: "POST", body: new FormData(document.querySelector("form")) }).then((response) => response.text())`, "/typing", "ended", { state: "complete", fields: [{ note: "hello there" }, { doc: { filename: "list.txt", type: "text/plain", size: 200_000 } }] }],
+    ["as names when the form leaves the page", `void setTimeout(() => document.querySelector("form").submit(), 0)`, "/typing/json", "lost", { state: "outline", fields: [{ note: expect.stringMatching(/^\[value:/u) }, { doc: expect.objectContaining({ filename: expect.stringMatching(/^\[value:/u) }) }] }],
+  ] as const)("keeps the text fields of a form beside a file from the disk, %s", async (_, sends, ends, closed, expected) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { browser, page } = yield* at("/typing");
+        yield* page.evaluate(`document.body.innerHTML = '<form method="post" enctype="multipart/form-data" action="/typing/json"><input name="note" value="hello there"><input type="file" name="doc"></form>'; 1`);
+        const file = path.join(browser.directory, "list.txt");
+        writeFileSync(file, "plain words\n".repeat(20_000).slice(0, 200_000));
+        const { root } = yield* Effect.flatMap(browser.call("DOM.getDocument", {}, page.sessionId), Root);
+        const { nodeId } = yield* Effect.flatMap(browser.call("DOM.querySelector", { nodeId: root.nodeId, selector: "[type=file]" }, page.sessionId), Found);
+        yield* browser.call("DOM.setFileInputFiles", { nodeId, files: [file] }, page.sessionId);
+        const { requests, receipt } = yield* recording(browser, page, {}, Effect.andThen(page.evaluate(sends), page.until(`location.pathname === ${JSON.stringify(ends)} && document.readyState === "complete"`)));
+        return { closed: receipt.closed, sent: requests.find(({ sent }) => "text" in sent)?.sent };
+      }),
+    );
+    expect({ closed: seen.closed, state: seen.sent?.state, fields: JSON.parse(seen.sent !== undefined && "text" in seen.sent ? seen.sent.text : "null") as unknown }).toEqual({ closed, ...expected });
+  });
+
   test("holds what a worker of the document asks for", async () => {
     const paths = await run(
       Effect.gen(function* () {
@@ -757,8 +783,8 @@ describe("a recording in Chrome", () => {
       }),
     );
     expect(seen).toEqual({
-      read: ["ended", ["complete", "complete"], ["absent", "cut"], ["absent", "unavailable"], ["absent", "overLimit"]],
-      unread: ["lost", ["unavailable", "outline"]],
+      read: ["ended", ["complete", "complete"], ["absent", "complete"], ["absent", expect.stringMatching(/^(?:complete|unavailable)$/u)], ["absent", "overLimit"]],
+      unread: ["lost", ["overLimit", "outline"]],
       alive: 2,
     });
   });

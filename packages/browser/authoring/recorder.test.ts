@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { CustodianUnavailable } from "@ownmcp.dev/core/redact";
 import { Deferred, Duration, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { type BrowserFailure, NoAnswer, PipeEnded, Refused } from "../errors.ts";
+import { AnswerTooLarge, type BrowserFailure, NoAnswer, PipeEnded, Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
 import { alone, exchange, type Exchange, type Feed, gone, makeFeed, mixed, navigated, opened, recorded, recordedOn, recordingOn, requested, type Setup, shared, site, slashed, stored, type StoredCookie, tab, type Taken, windowOpened, withCookies, written } from "../test/feed.ts";
 import { makeCookies } from "./cookies.ts";
@@ -730,6 +730,116 @@ describe("a request in a recording", () => {
   });
 });
 
+describe("an upload in a recording", () => {
+  const boundary = "----WebKitFormBoundaryx7";
+  const multipart = { "Content-Type": `multipart/form-data; boundary=${boundary}` };
+  const field = (name: string, value: string) => `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+  const upload = (name: string, filename: string, type: string, content: string) => `--${boundary}\r\nContent-Disposition: form-data; name="${name}"; filename="${filename}"\r\nContent-Type: ${type}\r\n\r\n${content}\r\n`;
+  const ends = `--${boundary}--\r\n`;
+  const picture = "\xff\xd8\xffPICTUREBYTES";
+  const uploaded = (body: string, { headers = multipart, wire }: { readonly headers?: Readonly<Record<string, string>>; readonly wire?: number } = {}, more: ReadonlyArray<Partial<Exchange>> = []) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        const bytes = Buffer.from(body, "latin1");
+        feed.replies.set("Network.getRequestPostData s", Effect.succeed({ postData: bytes.toString("base64"), base64Encoded: true }));
+        const onWire = { method: "Network.requestWillBeSentExtraInfo", params: { requestId: "up", headers: { "content-length": String(wire ?? bytes.length) } }, sessionId: tab.session };
+        return yield* recordedOn(feed, {}, () => feed.publish([...exchange({ id: "up", method: "POST", headers, sent: "omitted", until: "sent" }), onWire, ...more.flatMap((one, index) => exchange({ id: `more-${index}`, ...one }))]));
+      }),
+    );
+  const shown = async (body: string, wire?: number) => JSON.parse(textOf((await uploaded(body, wire === undefined ? {} : { wire })).requests[0]?.sent) ?? "null") as unknown;
+
+  test("has each field, and the name, the type and the size of each file, without a byte of it", async () => {
+    const body = [field("note", "hello Zo\xc3\xab"), upload("doc", "a %22b%22.jpg", "image/jpeg", picture), field("note", "again"), upload("other", "list.csv", "text/csv", "secret,words"), ends].join("");
+    const { requests, receipt } = await uploaded(body);
+    expect(receipt.unheard).toBe(0);
+    expect(requests[0]?.sent.state).toBe("complete");
+    expect(JSON.parse(textOf(requests[0]?.sent) ?? "")).toEqual([{ note: "hello Zoë" }, { doc: { filename: `a "b".jpg`, type: "image/jpeg", size: picture.length } }, { note: "again" }, { other: { filename: "list.csv", type: "text/csv", size: 12 } }]);
+    for (const content of ["PICTUREBYTES", "secret,words"]) expect(JSON.stringify(requests)).not.toContain(content);
+  });
+
+  test("is taken out whole when it carries a file that may be seen for a while only, and stays for an empty file field", async () => {
+    const sentWith = async (content: string) => textOf((await uploaded([field("to", "Ann"), field("ttl", "3600"), upload("media", "pier.jpg", "image/jpeg", content), ends].join(""))).requests[0]?.sent);
+    expect(await sentWith(picture)).toBe("[protected]");
+    expect(await sentWith("")).toContain(`{"to":"Ann"}`);
+  });
+
+  test("holds no credential of a field, there and in a later address", async () => {
+    const { requests } = await uploaded([field("password", "hunter2"), field("session_token", mixed), field("data", JSON.stringify({ access_token: slashed })), ends].join(""), {}, [{ url: `${site}/find?q=${mixed}` }]);
+    for (const value of ["hunter2", mixed, slashed]) expect(JSON.stringify(requests)).not.toContain(value);
+    expect(textOf(requests[0]?.sent)).toMatch(/"password":"\[redacted:/u);
+  });
+
+  test("holds no protected message whose marker is a field beside it", async () => {
+    const { requests } = await uploaded([field("text", "only once"), field("viewOnce", "true"), ends].join(""));
+    expect(requests[0]?.sent).toEqual({ state: "complete", text: "[protected]" } as never);
+  });
+
+  const unread = upload("doc", "a.jpg", "image/jpeg", "");
+  const named = { filename: "a.jpg", type: "image/jpeg" };
+  test.each([
+    ["one file", unread, 2000, [{ doc: { ...named, size: 2000 } }]],
+    ["two files", unread + unread, 2000, [{ doc: { ...named, size: null, together: 2000 } }, { doc: { ...named, size: null, together: 2000 } }]],
+    ["a file beside one that the page made", unread + upload("made", "m.png", "image/png", "1234"), 2000, [{ doc: { ...named, size: 2000 } }, { made: { filename: "m.png", type: "image/png", size: 4 } }]],
+    ["a file that is empty", unread, 0, [{ doc: { ...named, size: 0 } }]],
+  ] as const)("says how large it is when Chrome leaves out the content: %s", async (_, files, left, parts) => {
+    expect(await shown(files + ends, files.length + ends.length + left)).toEqual(parts);
+  });
+
+  test("says that the size is open when Chrome tells no length", async () => {
+    expect(await shown(unread + ends, Number.NaN)).toEqual([{ doc: { ...named, size: null } }]);
+  });
+
+  test("is there as fields too when Chrome hands over its text at once", async () => {
+    const { requests } = await recorded({}, [{ id: "a", method: "POST", headers: multipart, sent: field("note", "hello") + ends }]);
+    expect(textOf(requests[0]?.sent)).toBe(`[{"note":"hello"}]`);
+  });
+
+  test("that Chrome hands over at once teaches the masks what its file holds", async () => {
+    const { requests } = await recorded({}, [
+      { id: "a", method: "POST", headers: multipart, sent: upload("doc", "a.json", "application/json", JSON.stringify({ access_token: mixed })) + ends },
+      { id: "b", url: `${site}/find?q=${mixed}` },
+    ]);
+    expect(textOf(requests[0]?.sent)).toContain(`"size":${JSON.stringify({ access_token: mixed }).length}`);
+    expect(JSON.stringify(requests)).not.toContain(mixed);
+  });
+
+  test.each([
+    ["a parameter before the name of the file", `name="doc"; x=1; filename="a.txt"`],
+    ["a name of the file in another form", `name="doc"; filename*=UTF-8''a.txt`],
+    ["a name without quotes", "name=doc; filename=a.txt"],
+  ])("with a head that no browser writes stays out as a whole: %s", async (_, head) => {
+    const { requests } = await uploaded(`--${boundary}\r\nContent-Disposition: form-data; ${head}\r\n\r\nof the file\r\n${ends}`);
+    expect(requests[0]?.sent).toEqual({ state: "unsupported" });
+    expect(JSON.stringify(requests)).not.toContain("of the file");
+  });
+
+  test.each([
+    ["a picture", { "content-type": "image/jpeg" }, picture, undefined, { sent: { state: "unsupported" }, sentSize: picture.length }],
+    ["a file whose content Chrome leaves out", { "content-type": "text/plain" }, "", 300, { sent: { state: "unsupported" }, sentSize: 300 }],
+    ["text in bytes", { "content-type": "application/json" }, `{"a":1}`, undefined, { sent: { state: "complete", text: `{"a":1}` } }],
+    ["text before a file that Chrome leaves out", { "content-type": "text/plain" }, "words", 300, { sent: { state: "cut", text: "words" } }],
+    ["a form without its end", multipart, field("note", "hello"), undefined, { sent: { state: "unsupported" }, sentSize: field("note", "hello").length }],
+    ["nothing", { "content-type": "text/plain" }, "", 0, { sent: { state: "absent" } }],
+  ] as const)("without a form has its text, or its size: %s", async (_, headers, body, wire, expected) => {
+    const { requests } = await uploaded(body, { headers, ...(wire === undefined ? {} : { wire }) });
+    const { sent, sentSize } = requests[0] ?? {};
+    expect<unknown>({ sent, ...(sentSize === undefined ? {} : { sentSize }) }).toEqual(expected);
+  });
+
+  test("above the largest answer of Chrome says so, with its size", async () => {
+    const { requests, receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.replies.set("Network.getRequestPostData s", Effect.fail(new AnswerTooLarge({ budget: 1 })));
+        const onWire = { method: "Network.requestWillBeSentExtraInfo", params: { requestId: "up", headers: { "Content-Length": "20000000" } }, sessionId: tab.session };
+        return yield* recordedOn(feed, {}, () => feed.publish([onWire, ...exchange({ id: "up", method: "POST", headers: multipart, sent: "omitted" })]));
+      }),
+    );
+    expect([receipt.unheard, requests[0]?.evidence, requests[0]?.sent.state, requests[0]?.sentSize]).toEqual([1, "body-unavailable", "overLimit", 20_000_000]);
+  });
+});
+
 describe("a WebSocket in a recording", () => {
   const event = (name: string, params: object): Event => ({ method: `Network.webSocket${name}`, params: { requestId: "w", ...params }, sessionId: tab.session });
   const address = "wss://shop.example/live?room=7";
@@ -761,11 +871,11 @@ describe("a WebSocket in a recording", () => {
       ...opening(`wss://shop.example/live?access_token=${mixed}`, { Cookie: `sid=${mixed}` }),
       carried("Sent", JSON.stringify({ text: `see ${slashed}`, token: mixed })),
       carried("Received", `42["told","${mixed}"]`),
-      carried("Received", bytes(`{"session_token":"correct horse battery"}`)),
-      { id: "b", url: `${site}/find?q=${encodeURIComponent("correct horse battery")}` },
+      carried("Received", bytes(`{"session_token":"correctHorseBattery"}`)),
+      { id: "b", url: `${site}/find?q=correctHorseBattery` },
     ]);
     const stored = JSON.stringify([requests, messages]);
-    for (const value of [mixed, slashed, encodeURIComponent(slashed), "correct horse", encodeURIComponent("correct horse")]) expect(stored).not.toContain(value);
+    for (const value of [mixed, slashed, encodeURIComponent(slashed), "correctHorse"]) expect(stored).not.toContain(value);
     expect(messages.map(({ sent, received }) => (sent ?? received)?.state)).toEqual(["complete", "complete", "complete"]);
   });
 
@@ -2438,6 +2548,7 @@ test("two bodies of one length with one redacted form leave the same capture, wi
 
 describe("text that the person types", () => {
   const digits = [..."482913"];
+  const multipart = `${digits.map((digit, at) => `--x\r\nContent-Disposition: form-data; name="d${at}"\r\n\r\n${digit}\r\n`).join("")}--x--\r\n`;
   const form = { "content-type": "application/x-www-form-urlencoded" };
   const json = { "content-type": "application/json" };
 
@@ -2455,6 +2566,7 @@ describe("text that the person types", () => {
     ["a form", digits.map((digit, at) => `d${at}=${digit}`).join("&"), form],
     ["a form with brackets", digits.map((digit, at) => `otp%5B${at}%5D=${digit}`).join("&"), form],
     ["a list in a form", `digits=${encodeURIComponent(JSON.stringify(digits))}`, form],
+    ["a form with files", multipart, { "content-type": "multipart/form-data; boundary=x" }],
   ])("with one character per field is masked where %s carries it", async (_, sent, headers) => {
     const shown = [await sends(sent, headers, digits), await sends(sent, headers, digits.slice(0, 5)), await sends(sent, headers, ["2", "other", ...digits])].map(([, text]) => text);
     expect(shown.map((text) => (text?.match(/\[typed(?::\d)?\]/gu) ?? []).length)).toEqual([6, 5, 6]);

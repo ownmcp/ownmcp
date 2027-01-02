@@ -59,7 +59,7 @@ export const attribute = (hops: ReadonlyArray<Hop>, batches: ReadonlyMap<number,
 
   const evidenceOf = (hop: Hop): Evidence => {
     if (batches.has(hop.reference)) return "batch";
-    if (hop.sent.state === "unavailable") return "body-unavailable";
+    if (hop.sent.state === "unavailable" || hop.sent.state === "overLimit") return "body-unavailable";
     if (!inWindow(hop)) return "unlinked";
     if (hop.loader === loader && hop.frame === frame && hop.stack.some((place) => active.some((listener) => isIn(listener, place)))) return "listener";
     return isStart && onNavigation(hop) ? "navigation-traffic" : "unlinked";

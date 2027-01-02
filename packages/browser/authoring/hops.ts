@@ -2,7 +2,7 @@ import { Option, Schema } from "effect";
 import type { Event } from "../supervisor.ts";
 import { bodyLimits, type HeldBody, kindOf } from "./body.ts";
 import type { Compared } from "./compared.ts";
-import { declaresBody, HeaderFields, type Headers, typeOf } from "./headers.ts";
+import { declaresBody, HeaderFields, type Headers, lengthOf, typeOf } from "./headers.ts";
 import { frameIn, type Message } from "./messages.ts";
 import type { Room } from "./room.ts";
 import type { Scope, Source } from "./scope.ts";
@@ -39,6 +39,9 @@ export interface Hop {
   headers: Headers;
   readonly stack: ReadonlyArray<Place>;
   sent: HeldBody;
+  isForm?: true;
+  sentSize?: number;
+  wire?: number;
   status: number | null;
   answered: Headers;
   charset: string | undefined;
@@ -82,6 +85,7 @@ const Requested = Schema.decodeUnknownOption(
     frameId: Schema.optionalKey(Schema.String),
   }),
 );
+const OnWire = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, headers: HeaderFields }));
 const Responded = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, response: Schema.Struct({ status: Schema.Number, headers: HeaderFields, mimeType: Schema.optionalKey(Schema.String), charset: Schema.optionalKey(Schema.String) }) }));
 const Arrived = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, dataLength: Schema.Number }));
 const Ended = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String }));
@@ -150,6 +154,7 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
   const messages: Array<Message> = [];
   const open = new Map<string, Hop>();
   const occurrences = new Map<string, number>();
+  const early = new Map<string, number>();
   const sockets = { sent: 0, received: 0 };
   let [excluded, stopped] = [0, false];
 
@@ -225,8 +230,21 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
       ended: undefined,
       size: undefined,
     };
+    const wire = early.get(key);
+    if (wire !== undefined) hop.wire = wire;
+    early.delete(key);
     hops.push(hop);
     open.set(key, hop);
+  };
+
+  const onWire = (event: Event) => {
+    const seen = Option.getOrUndefined(OnWire(event.params));
+    const length = seen === undefined ? undefined : lengthOf(seen.headers);
+    if (seen === undefined || length === undefined) return;
+    const key = keyOf(event, seen.requestId);
+    const hop = open.get(key);
+    if (hop !== undefined && hop.wire === undefined) hop.wire = length;
+    else early.set(key, length);
   };
 
   const connects = (event: Event, requestId: string, address: string, now: number): Hop | undefined => {
@@ -329,6 +347,9 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
       case "Network.requestWillBeSent":
         requested(event);
         return undefined;
+      case "Network.requestWillBeSentExtraInfo":
+        onWire(event);
+        return undefined;
       case "Network.webSocketHandshakeResponseReceived":
       case "Network.responseReceived": {
         const seen = Option.getOrUndefined(Responded(event.params));
@@ -387,6 +408,7 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
     messages.length = 0;
     open.clear();
     occurrences.clear();
+    early.clear();
     bodies.clear();
     entries.clear();
     compared.clear();

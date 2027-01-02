@@ -14,7 +14,7 @@ import { heldIn, type Hop, isStreamed, makeHops, socketKind } from "./hops.ts";
 import { makeMarks, markerOf, type Marks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { bareMessage, bareOf, batchesIn, type CookieObservation, type MessageObservation, type Observation, observing } from "./observation.ts";
-import { makePosted } from "./posted.ts";
+import { type Keeps, makePosted } from "./posted.ts";
 import { type Document, makeProofs } from "./proofs.ts";
 import { framesIn, reportedTypes, unreported } from "./reported.ts";
 import { makeRoom } from "./room.ts";
@@ -23,6 +23,7 @@ import { makeStreams } from "./streams.ts";
 import { type Earlier, makeTabs } from "./tabs.ts";
 import { makeTaught, type Taught } from "./taught.ts";
 import { typedText } from "./typed.ts";
+import { endsPosted, readsPosted } from "./uploads.ts";
 
 export type { ActionSeen, Evidence, Listener } from "./attribution.ts";
 export type { ObservedBody } from "./body.ts";
@@ -222,9 +223,17 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       learn: compared.posted,
       document: scope.document,
     });
+    const keepsIn = (hop: Hop | undefined): Keeps | undefined =>
+      hop === undefined
+        ? undefined
+        : (body) => {
+            if (hops.list()[hop.reference - 1] !== hop) return;
+            if (body === "tooLarge") hop.sent = { state: "overLimit" };
+            else readsPosted(hop, body, (text) => heldIn(bodies, text));
+          };
     const reads = (event: Event) =>
       Effect.suspend(() => {
-        const read = scope.hears(event) ? posted.see(event) : undefined;
+        const read = scope.hears(event) ? posted.see(event, keepsIn(hops.openAt(event))) : undefined;
         return read === undefined ? Effect.void : Effect.asVoid(FiberSet.run(work, read));
       });
 
@@ -279,11 +288,11 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         }
         tabs.see(event);
         yield* leftBy(event);
-        yield* reads(event);
         yield* readsCookies(event);
         yield* followsWindows(event);
         yield* followsFields(event);
         const finished = hops.see(event, yield* Clock.currentTimeMillis);
+        yield* reads(event);
         yield* streamed(event);
         if (finished !== undefined) yield* FiberSet.run(work, fetched(finished));
       });
@@ -441,6 +450,10 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         const missed = yield* settled;
         keepsMessages();
         const list = [...hops.list()];
+        for (const hop of list) {
+          const replaced = endsPosted(hop);
+          if (replaced !== undefined) yield* compared.posted(replaced);
+        }
         const positions = batchesIn(list);
         const { evidence, proposed } = attribute(list, positions, { ...action, frame: frame.id, loader: frame.loaderId }, automatic);
         const isLost = missed > 0;
