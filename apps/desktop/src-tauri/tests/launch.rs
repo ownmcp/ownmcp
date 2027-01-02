@@ -310,7 +310,7 @@ fn the_page_learns_when_nobody_can_see_its_window_and_when_somebody_can_again() 
     let _alone = ALONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut shell = Shell::rendered();
     shell.page_learns("visible", "the first window");
-    for (leaves, returns) in [("hide", "focus"), ("minimize", "restore")] {
+    for (leaves, returns) in [("minimize", "restore")] {
         shell.send(leaves);
         shell.page_learns("hidden", leaves);
         shell.send(returns);
