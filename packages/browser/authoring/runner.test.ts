@@ -17,7 +17,8 @@ import type { Event } from "../supervisor.ts";
 import { type Desk, type Keys, makeKeys, noRoom, owner, type Post, refusing, seated, secret, told, without } from "../test/author.ts";
 import { exchange, makeFeed, navigated, tab } from "../test/feed.ts";
 import { looks as settling } from "./listener.ts";
-import type { PathFor, Press } from "./path.ts";
+import type { Press } from "../pointer/path.ts";
+import type { PathFor } from "./path.ts";
 import { reconcile } from "./reconciliation.ts";
 import type { Runner, Tab } from "./runner.ts";
 import { makeTaught } from "./taught.ts";
@@ -1320,6 +1321,42 @@ describe("the binding of an action", () => {
     expect(seen).toEqual({ answer: ["delivered", "sent", "complete"], pressed: [27] });
   });
 
+  test("takes a path to the middle when every other end lies on something beside it", async () => {
+    const asked: Array<number> = [];
+    const pathFor: PathFor = ({ target }) => Effect.sync(() => ({ steps: [{ x: asked.push(target.width) && target.width === 1 ? target.left + 0.5 : 27, y: 20, at: 0 }], rest: 0, hold: 0 }));
+    const seen = await run(
+      at({}, ({ runner, session: own, browser }) =>
+        Effect.gen(function* () {
+          const act = yield* runner({ pathFor });
+          const sent = pointed(browser);
+          const marks = browser.during.before;
+          browser.during.before = (method, index, params, sessionId) =>
+            Effect.andThen(Effect.sync(() => void (method === "DOM.getNodeForLocation" ? (browser.page.under = Reflect.get(params ?? {}, "x") === 20 ? "target" : "beside") : undefined)), marks(method, index, params, sessionId));
+          return { answer: brief(yield* act(changing.click(own))), sent: sent.map(({ type, x }) => `${type} ${x}`) };
+        }),
+      ),
+    );
+    expect({ ...seen, asked }).toEqual({ answer: ["delivered", "sent", "complete"], sent: ["mouseMoved 20", "mousePressed 20", "mouseReleased 20"], asked: [20, 20, 20, 20, 20, 1] });
+  });
+
+  test("presses nothing where another element came under the pointer, and takes a new path from there", async () => {
+    const asked: Array<Press> = [];
+    const pathFor: PathFor = (press) => Effect.sync(() => ({ steps: [{ x: asked.push(press) === 1 ? 27 : 14, y: 20, at: 0 }], rest: 0, hold: 0 }));
+    const seen = await run(
+      at({}, ({ runner, session: own, browser }) =>
+        Effect.gen(function* () {
+          const act = yield* runner({ pathFor });
+          const sent = pointed(browser);
+          const marks = browser.during.before;
+          browser.during.before = (method, index, params, sessionId) =>
+            Effect.andThen(Effect.sync(() => void (method === "DOM.getNodeForLocation" ? (browser.page.under = Reflect.get(params ?? {}, "x") === 27 && sent.length > 0 ? "beside" : "target") : undefined)), marks(method, index, params, sessionId));
+          return { answer: brief(yield* act(changing.click(own))), sent: sent.map(({ type, x }) => `${type} ${x}`) };
+        }),
+      ),
+    );
+    expect({ ...seen, from: asked.map(({ from }) => from) }).toEqual({ answer: ["delivered", "sent", "complete"], sent: ["mouseMoved 27", "mouseMoved 14", "mousePressed 14", "mouseReleased 14"], from: [undefined, { x: 27, y: 20 }] });
+  });
+
   test.each(["click", "hover", "scroll"] as const)("starts no %s without a path, and names why", async (name) => {
     const seen = await run(
       at({}, ({ runner, session: own, browser }) =>
@@ -1334,7 +1371,7 @@ describe("the binding of an action", () => {
   });
 
   test("leaves its path and presses nothing once the recording closes", async () => {
-    const pathFor: PathFor = () => Effect.succeed({ steps: Array.from({ length: 50 }, (_, index) => ({ x: 20, y: 20, at: 20 * index })), rest: 0, hold: 0 });
+    const pathFor: PathFor = () => Effect.succeed({ steps: [{ x: 20, y: 20, at: 0 }, ...Array.from({ length: 49 }, (_, index) => ({ x: 20, y: 20, at: 20 * (index + 1) }))], rest: 0, hold: 0 });
     const seen = await run(
       at({}, ({ runner, captures, session: own, browser }) =>
         Effect.gen(function* () {

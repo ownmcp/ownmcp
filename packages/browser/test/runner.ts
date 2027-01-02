@@ -14,6 +14,8 @@ import { focusing } from "../authoring/actions.ts";
 import { bind, worldOf } from "../authoring/binding.ts";
 import { copyLimits, copyOf, type PageCopy, readCopy } from "../authoring/copy.ts";
 import { makeMarks } from "../authoring/marks.ts";
+import type { PathFor } from "../authoring/path.ts";
+import { pathTo } from "../pointer/path.ts";
 import type { Runner, Tab } from "../authoring/runner.ts";
 import { makeRedacted } from "../authoring/snapshot.ts";
 import { makeTaught, type Taught } from "../authoring/taught.ts";
@@ -925,6 +927,49 @@ describe("an author action in Chrome", () => {
       }),
     );
     expect(seen).toEqual({ answer: [...answer], hits });
+  });
+
+  const scattered = (seed: number): PathFor => {
+    let state = seed;
+    const random = () => (state = (state * 48_271) % 2_147_483_647) / 2_147_483_647;
+    return ({ target: { left, top, width, height } }) => Effect.sync(() => ({ steps: [{ x: Math.round(left + random() * width), y: Math.round(top + random() * height), at: 0 }], rest: 0, hold: 0 }));
+  };
+
+  const personal = (seed: number): PathFor => (press) => Effect.sync(() => pathTo({ ...press, habits: seed, seed, used: [] }));
+
+  const cross = `<span id="x" style="position:absolute;top:0;right:0;width:45%;height:100%"`;
+
+  test.each([
+    ["holds an x with a name", "", `${cross} role="button" aria-label="Close"></span>`, "", "", "go"],
+    ["holds an x without a name", "", `${cross} role="button"></span>`, "", "", "go"],
+    ["holds an x that only listens", "", `${cross}></span>`, "", "", "go"],
+    ["has round corners", "border-radius:50%", "", "", "", "go"],
+    ["is covered on one side of its middle", "", "", `<div id="over" style="position:absolute;left:188px;top:0;width:200px;height:200px"></div>`, "", "go"],
+    ["moves with its x under the pointer", "", `${cross}></span>`, "", `addEventListener("pointermove", () => { if (!hasMoved) go.style.left = go.offsetLeft === 100 ? "170px" : "100px"; hasMoved = true; })`, "go"],
+    ["has four pixels on each side", "width:4px;height:4px;border:0;padding:0", "", "", "", "go"],
+    ["is covered in its middle", "", "", `<div id="over" style="position:absolute;left:170px;top:70px;width:20px;height:24px"></div>`, "", ""],
+  ])("presses the button itself from every random place when it %s", async (_, style, inside, beside, change, reached) => {
+    const seeds = Array.from({ length: 8 }, (_, index) => 7_919 * (index + 1));
+    const ways = [...seeds.slice(0, 3).map(personal), ...seeds.map(scattered)];
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(`<button id="go" style="position:absolute;left:100px;top:60px;width:160px;height:44px;${style}">${inside}</button>${beside}`)}; window.hits = []; window.hasMoved = false; document.onclick = (event) => { hits.push(event.composedPath()[0].id); hasMoved = false; }; ${change}; 1`);
+        return yield* desk(({ runner, session: own }) =>
+          Effect.gen(function* () {
+            const causes: Array<unknown> = [];
+            let after = own;
+            for (const pathFor of ways) {
+              const receipt = yield* Effect.scoped(Effect.flatMap(runner({ pathFor }), (act) => act(click(after, "#go"))));
+              after = receipt.id;
+              causes.push(receipt.cause?._tag);
+            }
+            return { causes, hits: yield* page.evaluate("hits.join()") };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual(reached === "" ? { causes: ways.map(() => "TargetCovered"), hits: "" } : { causes: ways.map(() => undefined), hits: ways.map(() => reached).join() });
   });
 
   test("reads and hits a page the same when its form fields and forms take the names of the properties it reads", async () => {

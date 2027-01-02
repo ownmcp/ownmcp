@@ -3,7 +3,8 @@ import { Clock, Duration, Effect, Schema } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { Apart, Bare, Bound, Given, World } from "./binding.ts";
 import { type Look, looks, type Watch } from "./listener.ts";
-import { type Box, middleOf, type Path, type Place, type Press } from "./path.ts";
+import type { Box, Path, Place, Press, Step } from "../pointer/path.ts";
+import { middleOf, pixelAt } from "./path.ts";
 import type { Kept, Places } from "./place.ts";
 
 const navigationWithin = Duration.seconds(30);
@@ -72,7 +73,7 @@ interface PageElement extends PageNode {
   readonly getClientRects: Boxed["getClientRects"];
   readonly getBoundingClientRect: () => Box;
   readonly assignedSlot: PageElement | null;
-  readonly getRootNode: () => { readonly host?: PageElement };
+  readonly getRootNode: () => { readonly host?: PageElement; readonly elementsFromPoint?: (x: number, y: number) => ReadonlyArray<PageNode> };
   readonly scrollIntoView: (options: object) => void;
   readonly scrollTo: (options: object) => void;
   readonly scrollTop: number;
@@ -116,7 +117,7 @@ interface Held {
   scroller?: PageElement;
 }
 
-declare const document: PageRoot & { readonly scrollingElement: PageElement | null; readonly documentElement: PageElement; readonly visibilityState: string; readonly hasFocus: () => boolean; readonly createRange: () => Boxed & { readonly selectNodeContents: (text: PageText) => void } };
+declare const document: PageNode & PageRoot & { readonly scrollingElement: PageElement | null; readonly documentElement: PageElement; readonly visibilityState: string; readonly hasFocus: () => boolean; readonly createRange: () => Boxed & { readonly selectNodeContents: (text: PageText) => void } };
 declare const getComputedStyle: (element: PageElement) => { readonly display: string; readonly visibility: string; readonly contentVisibility: string; readonly overflow: string; readonly overflowY: string };
 declare const innerWidth: number;
 declare const innerHeight: number;
@@ -253,7 +254,7 @@ function areaInPage(this: Held) {
   return place;
 }
 
-function hitInPage(this: Held, node: PageNode) {
+function hitInPage(this: Held, node: PageNode, x?: number, y?: number) {
   const hit = this.bare(node).element ?? node;
   this.landed = hit;
   const { contentWindow, contentDocument, localName } = this.bare(hit);
@@ -271,11 +272,16 @@ function hitInPage(this: Held, node: PageNode) {
     if (name !== "") return name !== this.called;
     return acts.has(role) ? this.bare(element).getRootNode().host !== this.found : !holdsField.has(this.role(this.found) ?? "");
   };
+  const isTaken = () => {
+    if (x === undefined || y === undefined || hit === this.found) return true;
+    const root = (this.bare(hit) as PageElement).getRootNode();
+    return this.bare(hit).ownerDocument === document && this.bare(root).elementsFromPoint?.(x, y).includes(hit) === true;
+  };
   let isPassedOn = true;
   for (let node: PageNode | null = slotted?.assignedSlot ?? hit; node !== null; ) {
     const element: PageNode = this.bare(node);
     const { control, assignedSlot, parentNode, host, defaultView } = element;
-    if (node === this.found || (isPassedOn && control != null && control === this.found)) return "target";
+    if (node === this.found || (isPassedOn && control != null && control === this.found)) return isTaken() ? "target" : "beside";
     if (element.matches !== undefined && isAnother(node as PageElement)) return "other";
     if (element.matches?.(takesClicks) === true) isPassedOn = false;
     node = assignedSlot ?? parentNode ?? host ?? defaultView?.frameElement ?? null;
@@ -432,11 +438,19 @@ const isIn = ({ left, top, width, height }: Box, { x, y }: Place) => x >= left &
 
 const Located = Schema.decodeUnknownEffect(Schema.Struct({ backendNodeId: Schema.Number }));
 
-const hitAt = ({ bound, world }: Handoff, { x, y }: Place, { left, top }: Pick<Area, "left" | "top">) =>
+const hitAt = ({ bound, world }: Handoff, { x, y }: Place, { left, top }: Pick<Area, "left" | "top">, beside?: Place) =>
   Effect.gen(function* () {
     const { backendNodeId } = yield* Effect.flatMap(bound.call("DOM.getNodeForLocation", { x: x + left, y: y + top }), Located);
     const hit = yield* world.node(backendNodeId);
-    return hit === undefined ? "foreign" : yield* world.ask(hitInPage, Schema.Literals(["target", "other", "foreign"]), [hit]);
+    return hit === undefined ? "foreign" : yield* world.ask(hitInPage, Schema.Literals(["target", "beside", "other", "foreign"]), [hit, ...(beside === undefined ? [] : [{ value: beside.x }, { value: beside.y }])]);
+  });
+
+const takes = (handoff: Handoff, end: Place, area: Area) =>
+  Effect.gen(function* () {
+    const middle = middleOf(area.box);
+    if (end.x === middle.x && end.y === middle.y) return yield* hitAt(handoff, end, area);
+    const held = yield* hitAt(handoff, middle, area);
+    return held === "target" ? yield* hitAt(handoff, end, area, middle) : held;
   });
 
 const pathInto = ({ pointer: { from }, pathFor, left }: Handoff, { box, view }: Area) =>
@@ -444,12 +458,12 @@ const pathInto = ({ pointer: { from }, pathFor, left }: Handoff, { box, view }: 
 
 const wayTo = (handoff: Handoff, area: Area) =>
   Effect.gen(function* () {
-    let held: "other" | "foreign" = "other";
-    for (let attempt = 0; attempt < endsTried; attempt += 1) {
-      const path = yield* pathInto(handoff, area);
+    let held = "other";
+    for (let attempt = 0; attempt <= endsTried; attempt += 1) {
+      const path = yield* pathInto(handoff, attempt < endsTried ? area : { ...area, box: pixelAt(middleOf(area.box)) });
       const end = path.steps.at(-1);
       if (end === undefined) continue;
-      const hit = yield* hitAt(handoff, end, area);
+      const hit = yield* takes(handoff, end, area);
       if (hit === "target") return { ...path, end: { x: end.x, y: end.y } };
       held = hit;
     }
@@ -560,7 +574,7 @@ const brought = (handoff: Handoff) =>
     return yield* aim(handoff);
   });
 
-const travels = <E>({ pointer, halted }: Handoff, steps: Path["steps"], moves: (method: string, params: object) => Effect.Effect<unknown, E>) =>
+const travels = <E>({ pointer, halted }: Handoff, steps: ReadonlyArray<Step>, moves: (method: string, params: object) => Effect.Effect<unknown, E>) =>
   Effect.gen(function* () {
     const begun = yield* Clock.currentTimeMillis;
     for (const { x, y, at } of steps) {
@@ -570,7 +584,7 @@ const travels = <E>({ pointer, halted }: Handoff, steps: Path["steps"], moves: (
     }
   }).pipe(Effect.raceFirst(halted));
 
-const nears = (handoff: Handoff, steps: Path["steps"]) => travels(handoff, steps, (method, params) => handoff.preparing(handoff.bound.call(method, params)));
+const nears = (handoff: Handoff, steps: ReadonlyArray<Step>) => travels(handoff, steps, (method, params) => handoff.preparing(handoff.bound.call(method, params)));
 
 const presses = ({ acting }: Handoff, { end, hold }: { readonly end: Place; readonly hold: number }, held: Effect.Effect<void>) =>
   Effect.gen(function* () {
@@ -609,7 +623,7 @@ export const click = (handoff: Handoff, target: Wanted) =>
       yield* Effect.all([painted(world), Effect.sleep(way.rest)], { concurrency: 2, discard: true });
       yield* sought(world, target);
       const area = yield* visible(world);
-      if (isIn(area.box, way.end) && (yield* hitAt(handoff, way.end, area)) === "target") return yield* guarded(handoff, way);
+      if (isIn(area.box, way.end) && (yield* takes(handoff, way.end, area)) === "target") return yield* guarded(handoff, way);
       way = yield* wayTo(handoff, area);
     }
     return yield* Effect.fail<AuthorCause>({ _tag: "TargetCovered" });
