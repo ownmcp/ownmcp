@@ -16,7 +16,7 @@ import { Carrier } from "../../../../packages/mirror/carrier.ts";
 import { Credentials } from "../../../../packages/mirror/credential.ts";
 import { carrier } from "../../../../packages/mirror/test/support.ts";
 import { AccountRegistry, unreadRegistry } from "../../src/accounts.ts";
-import { type Author, type AuthorParts, makeAuthor, type Recognized, siteAccount, toolOf } from "../../src/author.ts";
+import { type Author, type AuthorParts, makeAuthor, type Recognized, toolOf } from "../../src/author.ts";
 import { AccountLease } from "../../src/dispatch.ts";
 import type { Instrument } from "../../src/lease.ts";
 import type { Ended } from "../../src/recordings.ts";
@@ -36,6 +36,8 @@ const rooted = () => {
 };
 
 const account = "a";
+
+const siteAccount = (origin: string) => `website:${origin}`;
 
 const rights = { ...grantedFor(Object.fromEntries([...every].map((action) => [toolOf(action), "write" as const]))), accounts: [{ kind: "account" as const, account, integration: "fixture" }] };
 
@@ -89,9 +91,10 @@ const inEngine = <A, E>(use: (given: Given) => Effect.Effect<A, E>, more: More =
                   begin: ({ account, scope }) => journal.openSession({ account, scope }),
                   end: (owner, id) => journal.endSession(owner, id),
                 },
-                store: { openIn: (held, _, opening) => Effect.tap(captures.open(held.account === account ? owner : { _tag: "Site", site: new URL(held.account.slice("site:".length)).hostname }, opening), ({ id }) => Effect.sync(() => opened.push(id))), step: () => Effect.void },
+                store: { openIn: (held, _, opening) => Effect.tap(captures.open(held.account === account ? owner : { _tag: "Site", site: new URL(held.account.slice("website:".length)).hostname }, opening), ({ id }) => Effect.sync(() => opened.push(id))), step: () => Effect.void },
                 lease,
                 accounts: Effect.succeed(more.origins === undefined ? [] : [{ account, origins: new Set(more.origins(site)) }]),
+                websiteAccount: (origin) => Effect.succeed(siteAccount(origin)),
                 named: Effect.succeed(new Set([site.origin, site.secondOrigin])),
                 recognized: (_, reports) =>
                   Effect.sync((): Recognized => {

@@ -53,6 +53,7 @@ export interface AuthorParts<E> {
   readonly store: Pick<RecordingStoreShape, "openIn" | "step">;
   readonly lease: Pick<AccountLease["Service"], "recording" | "siteRecording">;
   readonly accounts: Effect.Effect<ReadonlyArray<AccountSite>>;
+  readonly websiteAccount: (origin: string) => Effect.Effect<string, E>;
   readonly named: Effect.Effect<ReadonlySet<string>>;
   readonly recognized: (account: string, reports: Reports) => Effect.Effect<Recognized>;
   readonly required: ReadonlyArray<string>;
@@ -139,8 +140,6 @@ interface Held {
   ofAccounts: ReadonlyArray<string>;
 }
 
-export const siteAccount = (origin: string) => `site:${origin}`;
-
 export const toolOf = (action: ChangingAction) => `author_${action}`;
 
 const navigateNext: AuthorNext = { kind: "navigate" };
@@ -167,7 +166,7 @@ const named = (input: AuthorInput): string => {
   }
 };
 
-export const makeAuthor = <E>({ rows, store, lease: leases, accounts, named: namedOrigins, recognized, required, custodiansOf, offered, isOpen, cools }: AuthorParts<E>) =>
+export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAccount, named: namedOrigins, recognized, required, custodiansOf, offered, isOpen, cools }: AuthorParts<E>) =>
   Effect.gen(function* () {
     const recordings = yield* makeRecordings<Held, E>(rows);
 
@@ -326,7 +325,7 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, named: nam
         const registered = yield* namedOrigins;
         const { website, origins } = yield* startsIn(author, signedIn, address, registered);
         const site = { scope: author.scope, origin: website };
-        const account = signedIn ?? siteAccount(website);
+        const account = signedIn ?? (yield* websiteAccount(website));
         const make = Effect.gen(function* () {
           const scope = yield* Effect.scope;
           const rights = yield* author.rightsIn({ account, isSite: signedIn === undefined });
@@ -335,7 +334,7 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, named: nam
           const held: Held = { author, rights, account, isSite: signedIn === undefined, scope, lease, marks: makeMarks(), named: registered, opens, start: address, address, line: 0, seat: undefined, raises: undefined, asks: false, isSealed: yield* lease.holdsSignIn, ofAccounts: yield* originsOfAccounts };
           return held;
         });
-        return yield* recordings.start({ account, profile: signedIn ?? siteFolder(site), scope: author.scope, website, tasks }, make);
+        return yield* recordings.start({ account, isSite: signedIn === undefined, profile: signedIn ?? siteFolder(site), scope: author.scope, website, tasks }, make);
       });
 
     const show = (scope: string, id: string): Effect.Effect<{ readonly address: string }, WindowFailure | RecordingRefusal> =>

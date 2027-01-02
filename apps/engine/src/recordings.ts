@@ -10,7 +10,7 @@ export const Ended = Schema.Struct({ state: Schema.Literals(["done", "notDone", 
 
 export type Ended = typeof Ended.Type;
 
-const OpenRecording = Schema.Struct({ account: Schema.String, website: Schema.String, last: Schema.optionalKey(Step) });
+const OpenRecording = Schema.Struct({ account: Schema.optionalKey(Schema.String), website: Schema.String, last: Schema.optionalKey(Step) });
 
 export type OpenRecording = typeof OpenRecording.Type;
 
@@ -39,6 +39,7 @@ export interface RecordingOwner {
 }
 
 export interface Place extends RecordingOwner {
+  readonly isSite: boolean;
   readonly profile: string;
   readonly website: string;
   readonly tasks: ReadonlyArray<string>;
@@ -111,7 +112,7 @@ export const makeRecordings = <Held, E>(rows: RecordingRows<E>) =>
 
     yield* Effect.addFinalizer(() => Effect.forEach([...open.values()], ({ scope }) => Effect.exit(Scope.close(scope, Exit.void)), { concurrency: "unbounded", discard: true }));
 
-    const shown = ({ place: { account, website }, last }: Recording<Held>): OpenRecording => ({ account, website, ...(last === undefined ? {} : { last }) });
+    const shown = ({ place: { account, isSite, website }, last }: Recording<Held>): OpenRecording => ({ ...(isSite ? {} : { account }), website, ...(last === undefined ? {} : { last }) });
 
     const start = <F, R>(place: Place, make: Effect.Effect<Held, F, R | Scope.Scope>) =>
       starting.withPermit(

@@ -10,11 +10,13 @@ import { SqlError } from "effect/sql";
 import { AccountTurns } from "./account-turns.ts";
 import { AccountRegistry, AccountSource, Recipes } from "./accounts.ts";
 import { type Author, type AccountSite, makeAuthor, type Recognized, RecordingStore, type Rights } from "./author.ts";
+import { Mirror } from "./daemon.ts";
 import { AccountLease } from "./dispatch.ts";
 import { type Carrier, EventAuthority } from "./events/authority.ts";
 import { DispatchJournal, FenceStore } from "./platform.ts";
 import { connectionFor, fencedFor, grantedOf, principalFor, sees } from "./policy.ts";
 import type { Caller, Connection } from "./profiles.ts";
+import { websiteAccount } from "./website-account.ts";
 import { mayRecordIn, recordingInAccount, recordingOnWebsite } from "./recording-rights.ts";
 import type { Taken } from "./recordings.ts";
 import { SavedAccounts } from "./saved-accounts.ts";
@@ -38,6 +40,7 @@ const make = Effect.gen(function* () {
   const saved = yield* SavedAccounts;
   const journals = yield* DispatchJournal;
   const store = yield* RecordingStore;
+  const mirror = yield* Mirror;
   const authority = yield* EventAuthority;
   const policy = yield* Effect.context<Effect.Services<ReturnType<typeof fencedFor>> | Effect.Services<ReturnType<typeof connectionFor>>>();
   const digest = Context.make(Digest.Digest, yield* Digest.Digest);
@@ -75,11 +78,11 @@ const make = Effect.gen(function* () {
       return Option.isNone(recipe) || recipes.isWithdrawn(recipe.value) ? Effect.fail(new RecipeWithdrawn({ account })) : Effect.void;
     });
 
-  const chainOver = (session: Session): Rights["chain"] => {
+  const chainOver = (session: Session, isSite: boolean): Rights["chain"] => {
     const chained = <A, E, R>(use: (chain: AuthorChain) => Effect.Effect<A, E, R>) => journals.use((journal) => Effect.flatMap(Effect.provideContext(makeAuthorChain(journal, session), digest), use));
     return {
       lookup: (action) => Effect.catchTag(chained(({ lookup }) => lookup(action)), ["StorageFull", "StoreMissing", "StoreRefused"], closedStore),
-      dispatch: (action, step) => chained(({ dispatch }) => dispatch(action, step)),
+      dispatch: (action, step) => chained(({ dispatch }) => dispatch(action, isSite ? { ...step, origin: session.account } : step)),
       captureEnded: (receipt, disposition) => Effect.catchTag(chained(({ captureEnded }) => captureEnded(receipt, disposition)), ["StorageFull", "StoreLocked", "StoreMissing", "StoreRefused"], closedStore),
     };
   };
@@ -117,6 +120,7 @@ const make = Effect.gen(function* () {
     store,
     lease: leases,
     accounts,
+    websiteAccount: (origin) => Effect.map(mirror.ensure, (state) => websiteAccount(state.websiteSecret, origin)),
     named: yield* NamedOrigins,
     recognized,
     required: [],
@@ -158,7 +162,7 @@ const make = Effect.gen(function* () {
           yield* watched(caller, scope, account, fenced);
           if (!(yield* allows)) return yield* Effect.fail(grantDenied);
           if (!isSite) yield* Effect.andThen(openNow(account), notWithdrawn(account));
-          return { chain: chainOver({ account, scope, authorities, whileOpen, unmarked: isSite ? Effect.void : notWithdrawn(account) }), allows };
+          return { chain: chainOver({ account, scope, authorities, whileOpen, unmarked: isSite ? Effect.void : notWithdrawn(account) }, isSite), allows };
         });
       const author: Author = { scope, rightsIn, sees: (account) => Effect.orElseSucceed(fenced((current) => Effect.succeed(sees(current, account))), () => false), waits: () => Effect.undefined };
       return author;

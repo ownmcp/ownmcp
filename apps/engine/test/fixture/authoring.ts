@@ -20,6 +20,7 @@ import { SavedAccounts } from "../../src/saved-accounts.ts";
 import { foundIn } from "../../src/sign-in-finding.ts";
 import { authoringIn, recordedEnds } from "../authoring-engine.ts";
 import { chromeBrowser, enrolmentWith } from "../connect-engine.ts";
+import { journalCellsWith } from "../journal-cells.ts";
 import { integration } from "../platform-engine.ts";
 import { capturesAt, closesWindow, inPageOf, signedInAs, temporary } from "./recording.ts";
 
@@ -36,6 +37,7 @@ const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" },
 type Services = Effect.Success<ReturnType<typeof authoringIn>> extends Context.Context<infer R> ? R : never;
 
 interface World {
+  readonly root: string;
   readonly site: FixtureSite["Service"];
   readonly started: ReadonlyArray<Generation>;
 }
@@ -51,9 +53,9 @@ const inEngine = <A, E>(use: (world: World) => Effect.Effect<A, E, Services>) =>
         const started: Array<Generation> = [];
         const instrument: Instrument = (_, chrome) => Effect.as(Effect.sync(() => started.push(chrome)), chrome);
         const captures = yield* capturesAt(aside);
-        const store = { ...recordedEnds().store, openIn: ({ account }: { readonly account: string }, _: string, opening: Parameters<typeof captures.open>[1]) => captures.open({ _tag: "Account", account }, opening) };
+        const store = { ...recordedEnds().store, openIn: ({ account }: { readonly account: string }, _: string, opening: Parameters<typeof captures.open>[1]) => captures.open(account.startsWith("website:") ? { _tag: "Site", site: "a website" } : { _tag: "Account", account }, opening) };
         const services = yield* authoringIn(root, enrolmentWith(chromeBrowser(root, instrument), "installed"), store, [site.origin, site.secondOrigin]);
-        return yield* Effect.provideContext(use({ site, started }), services);
+        return yield* Effect.provideContext(use({ root, site, started }), services);
       }).pipe(Effect.provideService(Credentials, makeKeys().service), Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer)),
     ).pipe(Effect.provide(Layer.merge(layerWith({ ports: fixedPorts }), Logger.layer([])))),
   );
@@ -151,3 +153,24 @@ describe("a recording in an account that is marked as signed out", () => {
     expect(seen.after.every((outcome) => outcome !== "navigated" && outcome !== "delivered")).toBe(true);
   }, 120_000);
 });
+
+test("the journal names neither the address nor the text of a recording without an account, and one in an account names its website", async () => {
+  const seen = await inEngine(({ root, site }) =>
+    Effect.gen(function* () {
+      const authoring = yield* Authoring;
+      const words = [new URL(site.origin).hostname, "Tamsin"];
+      const recorded = (account?: string) =>
+        Effect.gen(function* () {
+          const id = yield* authoring.start(assistant, { ...(account === undefined ? {} : { account }), address: `${site.origin}/controls`, tasks: ["Save a note"] });
+          const { outcomes } = yield* controls(yield* acting(id), site.origin, id);
+          yield* authoring.end(assistant, id);
+          return outcomes;
+        });
+      const free = yield* recorded();
+      const afterFree = yield* journalCellsWith(root, words);
+      yield* recorded(yield* signedOutAccount(site.origin));
+      return { free, afterFree, afterAccount: yield* journalCellsWith(root, words) };
+    }),
+  );
+  expect(seen).toEqual({ free: ["navigated", "delivered", "delivered"], afterFree: [], afterAccount: ["claim.origin"] });
+}, 120_000);
