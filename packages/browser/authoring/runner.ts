@@ -3,7 +3,7 @@ import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
 import type { Acted, ActionReceipt, AuthorAction, AuthorChain, Settlement } from "@ownmcp.dev/core/dispatcher";
 import type { Cooldown } from "@ownmcp.dev/core/executor";
 import type { Custodian, RedactedJson, RedactedText } from "@ownmcp.dev/core/redact";
-import { Clock, DateTime, Effect, Exit, Option, Predicate, Schema, type Scope } from "effect";
+import { Clock, DateTime, Duration, Effect, Exit, Option, Predicate, Schema, type Scope } from "effect";
 import { click, fieldOf, find, focusOf, focusing, type Handoff, isInFront, navigate, password, pointOf, press, type } from "./actions.ts";
 import { bind, type Bound, originOf, type Tab, type World, worldOf } from "./binding.ts";
 import { type Listener, type Look, looks, makeListener } from "./listener.ts";
@@ -156,6 +156,10 @@ const isCause = Schema.is(AuthorCause);
 
 const missing: AuthorCause = { _tag: "TargetMissing", found: 0 };
 
+const aimedAt: ReadonlySet<AuthorCause["_tag"]> = new Set(["TargetMissing", "TargetCovered", "SessionChanged"]);
+
+const lookedWithin = Duration.seconds(3);
+
 const unreachable: AuthorCause = { _tag: "SessionUnavailable" };
 
 const Seen = Schema.decodeUnknownOption(
@@ -304,6 +308,21 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
 
   const targeted = (world: World, target: AuthorTarget) => Effect.flatMap(reached(find(world, target)), (found) => (found === 1 ? Effect.void : Effect.fail<AuthorCause>({ _tag: "TargetMissing", found })));
 
+  const freshList = (live: Live) =>
+    Effect.gen(function* () {
+      if (!(yield* allows("snapshot"))) return undefined;
+      yield* live.isOpen;
+      yield* stands;
+      const bound = yield* bind(tab);
+      const watching = yield* listener.watch(bound);
+      const world = yield* worldOf(bound);
+      const { page } = yield* makeRedacted({ required, custodians, marks });
+      const structure = yield* structureOf(world, page);
+      yield* bound.check;
+      yield* live.isOpen;
+      return structure === undefined ? undefined : { structure, looked: watching.looked };
+    }).pipe(Effect.timeoutOption(lookedWithin), Effect.match({ onFailure: () => undefined, onSuccess: Option.getOrUndefined }));
+
   type Redacted = Effect.Success<Live["prepared"]>;
 
   const planned = (live: Live, redacted: Redacted, world: World, input: ChangingInput) =>
@@ -408,6 +427,9 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           });
 
           const exit = yield* Effect.exit(restore(acts));
+          const refusal = Option.getOrUndefined(Exit.findErrorOption(exit));
+          const isUnsent = stopped !== undefined && Exit.isSuccess(exit) && exit.value._tag === "Won" && attemptOf(exit.value.receipt).outcome === "notSent";
+          const fresh = isUnsent || (refusal !== undefined && aimedAt.has(refusal.cause._tag)) ? yield* restore(freshList(live)) : undefined;
           const ends = yield* live.stops;
           const late = until === undefined ? yield* heard : undefined;
           if (late !== undefined && Exit.isSuccess(yield* Effect.exit(Effect.tapError(listener.kept, () => Effect.logError("The store could not keep the wait that a website asked for, so the next action stays back until it can."))))) until = late.until;
@@ -417,16 +439,21 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           const ending: Ending = own !== undefined ? { ...endingOf(own), ...named } : Exit.isSuccess(exit) ? { dispatch: "not-started", cause: refusalOf(exit.value) } : stoppedBy(exit, acted === undefined ? "unknown" : "not-started");
           const { disposition, holds } = yield* ends(ending);
           const kept: CaptureDisposition = own === undefined ? disposition : yield* Effect.match(chain.captureEnded(own.id, disposition), { onFailure: () => "pending" as const, onSuccess: () => disposition });
+          const structure = fresh !== undefined && (yield* allows("snapshot")) ? fresh.structure : undefined;
+          if (fresh !== undefined && structure !== undefined) yield* fresh.looked;
+          const shown = structure === undefined ? {} : { structure };
           if (Exit.isFailure(exit)) {
-            const failure = Option.getOrUndefined(Exit.findErrorOption(exit));
-            if (failure?.cause._tag !== "OutcomeUnknown") return yield* Effect.failCause(exit.cause);
-            return yield* Effect.fail(refused(failure.cause, "unknown", own?.attempt.state === "pending" ? { kind: "look_then_open_session" } : nextOf(failure.cause)));
+            if (refusal !== undefined && structure !== undefined) return yield* Effect.fail<AuthorFailure>({ ...refusal, ...shown, next: { kind: "correct_input", after: input.after } });
+            if (refusal?.cause._tag !== "OutcomeUnknown") return yield* Effect.failCause(exit.cause);
+            return yield* Effect.fail(refused(refusal.cause, "unknown", own?.attempt.state === "pending" ? { kind: "look_then_open_session" } : nextOf(refusal.cause)));
           }
           if (exit.value._tag !== "Won") return yield* answered(exit.value);
           const receipt = receiptOf({ ...exit.value.receipt, capture: { id: live.id, disposition: kept } });
           return {
             ...receipt,
             ...named,
+            ...shown,
+            ...(structure !== undefined ? { next: { kind: "correct_input", after: receipt.id } } : {}),
             capture: { ...receipt.capture, ...(holds === undefined ? {} : { holds }) },
             ...(named.cause?._tag === "PasswordField" || named.cause?._tag === "CoolingDown" ? { next: { ...nextOf(named.cause), after: receipt.id } } : {}),
             ...(until === undefined ? {} : { next: { kind: "wait_until", after: receipt.id, until: DateTime.makeUnsafe(until) } }),
