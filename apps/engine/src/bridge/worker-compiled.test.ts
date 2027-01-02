@@ -55,6 +55,7 @@ module.exports = () => ["ws", "undici", "stray"].map((name) => tried(() => requi
     ["as a site that nobody confirmed", { site: "unconfirmed" }, refused],
     ["as a site that the person confirmed", { site: "confirmed" }, { outcome: "ready", tried: ["library: 200, refused, refused, refused", "connect: 200, opened"], requests: 3, isTouched: true }],
     ["under a shared name", { named: "https://*.github.io" }, { outcome: "shared name", tried: [], requests: 0, isTouched: false }],
+    ["under every name", { named: "https://*" }, { outcome: "library", tried: [], requests: 0, isTouched: false }],
   ] as const)("reaches a server on this device %s: %p", async (_, asked, reached) => {
     expect(await reachedBy(binaries.engine, asked)).toEqual(reached);
   }, 60_000);

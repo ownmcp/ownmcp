@@ -45,7 +45,7 @@ export const reachingBridge = (mark: string, address: string, library?: Library)
     }).pipe(Effect.andThen(Effect.suspend(() => (existsSync(`${mark}-fails`) ? Effect.fail(new ChatError.ChatError({ platform: "reaching", op: kind, reason: new ChatError.Transport({ retry: "retry" }) })) : Effect.void))));
   return {
     ...chatBridge,
-    capabilities: { ...chatBridge.capabilities, requests: ["site", address, socketAddress].map((destination) => ({ purpose: "test", method: "GET", destination }) as Bridge["capabilities"]["requests"][number]) },
+    capabilities: { ...chatBridge.capabilities, site: "given", requests: ["site", address, socketAddress].map((destination) => ({ purpose: "test", method: "GET", destination }) as Bridge["capabilities"]["requests"][number]) },
     connect: (host) => Effect.as(tries("connect", host), { events: Stream.never, operations: { reach: { effect: "read", run: () => Effect.as(tries("call", host), null) } } }),
     signIn: (host) => Effect.as(tries("sign in", host), { authority: "space-1", subject: "person-1" }),
     checkSite: (site, network) => Effect.as(tries("check", network, site), SiteAnswer.cases.OtherSoftware.make({})),
