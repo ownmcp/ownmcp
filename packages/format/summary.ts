@@ -1,5 +1,5 @@
 import { Result, Schema, SchemaIssue } from "effect";
-import { changes, type CompiledOperation, type CompiledRecipe, pagesOfTask, type RoleName, rolesOf, type Task, type Tool } from "./document.ts";
+import { type CompiledOperation, type CompiledRecipe, mayChange, pagesOfTask, type RoleName, rolesOf, type Task, type Tool } from "./document.ts";
 
 const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
 
@@ -117,7 +117,7 @@ export const summarizeTool = (recipe: CompiledRecipe, tool: string, input: unkno
   return declared.given === undefined ? first : Result.flatMap(first, (left) => Result.map(summarizeTask(recipe, tool, { ...declared, task: declared.given?.task ?? declared.task }, input), (right) => eitherOf(left, right)));
 };
 
-export const summarizeTask = (recipe: CompiledRecipe, tool: string, declared: Pick<Tool, "task" | "group">, input: unknown = {}): Result.Result<ToolSummary, SummaryFailure> => {
+export const summarizeTask = (recipe: CompiledRecipe, tool: string, declared: Pick<Tool, "task" | "given" | "group">, input: unknown = {}): Result.Result<ToolSummary, SummaryFailure> => {
   const decoded = decodePolicy(input, { errors: "all", onExcessProperty: "error" });
   if (Result.isFailure(decoded)) return Result.fail({ _tag: "PolicyInvalid", issues: located(decoded.failure.issue).issues.map(({ message }) => message) });
   const retries = new Map(Object.entries(decoded.success.retries ?? {}));
@@ -192,7 +192,7 @@ export const summarizeTask = (recipe: CompiledRecipe, tool: string, declared: Pi
       tool,
       kind: task.kind,
       ...(group === undefined ? {} : { group }),
-      effect: changes(recipe.document, task) ? "write" : "read",
+      effect: mayChange(recipe, declared) ? "write" : "read",
       entities: entityKindsOf(recipe, bound.map(({ operation }) => operation), task),
       operations: distinct(roles.map((role) => role.operation)),
       origins: distinct(roles.map((role) => role.origin)),

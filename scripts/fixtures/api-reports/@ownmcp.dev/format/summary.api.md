@@ -83,7 +83,7 @@ export const spentClasses: (summary: ToolSummary, performed: ReadonlyMap<RoleNam
 export const summarize: (recipe: CompiledRecipe, policy?: unknown) => Result.Result<ReadonlyArray<ToolSummary>, SummaryFailure>;
 
 // @public (undocumented)
-export const summarizeTask: (recipe: CompiledRecipe, tool: string, declared: Pick<Tool, "task" | "group">, input?: unknown) => Result.Result<ToolSummary, SummaryFailure>;
+export const summarizeTask: (recipe: CompiledRecipe, tool: string, declared: Pick<Tool, "task" | "given" | "group">, input?: unknown) => Result.Result<ToolSummary, SummaryFailure>;
 
 // @public (undocumented)
 export const summarizeTool: (recipe: CompiledRecipe, tool: string, input?: unknown) => Result.Result<ToolSummary, SummaryFailure>;

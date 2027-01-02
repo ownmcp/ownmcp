@@ -7,7 +7,7 @@ import { said } from "@ownmcp.dev/core/log";
 import type { ExecutorLease } from "@ownmcp.dev/core/executor";
 import { type CompiledTools, compileRecipe } from "@ownmcp.dev/core/recipe";
 import type { ToolDefinition } from "@ownmcp.dev/core/tool";
-import { changes, type CompiledRecipe } from "@ownmcp.dev/format/document";
+import { type CompiledRecipe, mayChange } from "@ownmcp.dev/format/document";
 import { summarize, type ToolSummary } from "@ownmcp.dev/format/summary";
 import { Context, Effect, Option, Order, Result } from "effect";
 import type { AccountSource, Enrolled, Recipes } from "./accounts.ts";
@@ -40,7 +40,7 @@ export type Provider = {
 };
 
 export const toolsOf = (integration: string, recipe: CompiledRecipe): ReadonlyArray<CurrentTool> =>
-  Object.entries(recipe.document.tools).map(([name, tool]) => ({ name, effect: changes(recipe.document, tool.task) ? "write" : "read", integration }));
+  Object.entries(recipe.document.tools).map(([name, tool]) => ({ name, effect: mayChange(recipe, tool) ? "write" : "read", integration }));
 
 export const generationOf = ({ document }: CompiledRecipe) => createHash("sha256").update(JSON.stringify(document)).digest().readUIntBE(0, 6);
 

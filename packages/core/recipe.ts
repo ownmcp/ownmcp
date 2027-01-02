@@ -1,6 +1,6 @@
 import { pointerOf, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import type { Attribution, RowAttribution } from "@ownmcp.dev/contracts/result";
-import { authorshipOf, type CompiledOperation, type CompiledPage, type CompiledRecipe, type Entity, type Operand, pagesOfTask, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, signInMayHaveChanged, statusErrorOf, type Tool, translateInput } from "@ownmcp.dev/format/document";
+import { authorshipOf, type CompiledOperation, type CompiledPage, type CompiledRecipe, type Entity, mayChange, type Operand, pagesOfTask, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, signInMayHaveChanged, statusErrorOf, type Tool, translateInput } from "@ownmcp.dev/format/document";
 import { pageOf } from "@ownmcp.dev/format/evidence";
 import { chosenTask, toolInputOf } from "@ownmcp.dev/format/input";
 import { canonicalJson } from "@ownmcp.dev/format/json";
@@ -615,7 +615,9 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     }
     const described = { name, description: tool.description, input: input.codec, output: output.codec };
     return Result.succeed(
-      tool.task.kind === "tokenThenWrite" ? { ...described, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, journaled: true } : { ...described, annotations: { readOnlyHint: true } },
+      mayChange(recipe, tool)
+        ? { ...described, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, ...(tool.task.kind === "tokenThenWrite" ? { journaled: true as const } : {}) }
+        : { ...described, annotations: { readOnlyHint: true } },
     );
   };
 

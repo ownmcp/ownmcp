@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Result } from "effect";
-import { validateRecipe } from "./document.ts";
+import { type CompiledRecipe, validateRecipe } from "./document.ts";
 import { spentClasses, summarizeTool } from "./summary.ts";
 
 type Node = { [name: string]: unknown };
@@ -23,6 +23,12 @@ const summaryOf = (tool: string, policy?: unknown) => Result.getOrThrow(summariz
 const failureOf = (result: ReturnType<typeof summarizeTool>) => Result.match(result, { onSuccess: () => undefined, onFailure: (failure) => failure });
 
 describe("summarizeTool", () => {
+  test("takes the word of a public recipe for a tool that reads, and looks at each request of a private one", () => {
+    const effectOf = (held: CompiledRecipe, tool: string) => Result.getOrThrow(summarizeTool(held, tool)).effect;
+    const own: CompiledRecipe = { ...recipe, isPrivate: true };
+    expect(["whoami", "read_conversation", "send_message"].map((tool) => [effectOf(recipe, tool), effectOf(own, tool)])).toEqual([["read", "read"], ["read", "write"], ["write", "write"]]);
+  });
+
   test("bounds a single read and one requested page at one send", () => {
     for (const tool of ["whoami", "list_conversations"]) expect({ tool, sends: summaryOf(tool).maxOriginRequests, handoffs: summaryOf(tool).maxHandoffs }).toEqual({ tool, sends: 1, handoffs: 1 });
   });

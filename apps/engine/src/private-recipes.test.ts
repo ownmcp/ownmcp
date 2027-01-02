@@ -7,7 +7,7 @@ import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, 
 import { siteTextWith } from "../test/edited-recipe.ts";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, fixtureLogo, fixtureRecipe, integration } from "../test/platform-engine.ts";
-import { answerOf, assistantAt, closeAll, until } from "../test/registered-accounts.ts";
+import { answerOf, assistantAt, closeAll, grantedIn, until } from "../test/registered-accounts.ts";
 import { absentShell, entryOf, standInRegistry, withdrawal } from "../test/stand-in-registry.ts";
 import { type PrivateVersion, privateFileIn } from "./private-recipe-file.ts";
 import { makePrivateRecipes, type PrivateRecipes } from "./private-recipes.ts";
@@ -264,6 +264,29 @@ describe("a private recipe", () => {
     void (waiting === "a release" ? next.release(ownWith(["first", "third"])) : next.use("public")).catch(() => {});
     await until(async () => /third|"rests":/u.test(readFileSync(privateFileIn(root), "utf8")));
     expect(await answersOf(next, account, ["first", "second"])).toEqual({ first: false, second: true });
+  });
+
+  test("gives a tool that may change something to no assistant that only reads, also when it calls itself reading, and to one that writes without an intent id", async () => {
+    const { root, start, engine, account } = await connectedDevice("rights");
+    await engine.stop();
+    const seen: Array<unknown> = [];
+    for (const level of ["read", "readWrite"] as const) {
+      grantedIn(root, { [account]: level });
+      const next = await start();
+      const assistant = await assistantAt(next.target);
+      const asked = async () => [await assistant.outcome("whoami", { account }), await assistant.outcome("read_conversation", { account, with: "bo" })];
+      const hint = async () => (await assistant.tools()).flatMap(({ name, annotations }) => (name === "read_conversation" ? [Reflect.get(Object(annotations), "readOnlyHint")] : []));
+      const seenPublic = [...(await asked()), ...(await hint())];
+      await next.release(ownWith([]));
+      seen.push({ level, public: seenPublic, private: [...(await asked()), ...(await hint())] });
+      await next.withdraw();
+      await next.stop();
+    }
+    const reached = "UpstreamChanged";
+    expect(seen).toEqual([
+      { level: "read", public: [ann, reached, true], private: [ann, "GrantDenied", false] },
+      { level: "readWrite", public: [ann, reached, true], private: [ann, reached, false] },
+    ]);
   });
 
   test("is the old one as a whole or the new one as a whole when the engine ends between the file and the change of the running engine", async () => {

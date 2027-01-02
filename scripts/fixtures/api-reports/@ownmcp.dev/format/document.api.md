@@ -89,6 +89,9 @@ export const authorshipOf: (entity: Entity, row: Json, subject: string | undefin
 export const changes: (input: RecipeDocument, task: Task) => boolean;
 
 // @public (undocumented)
+export const changingIn: (input: RecipeDocument, tool: Pick<Tool, "task" | "given">) => ReadonlyArray<string>;
+
+// @public (undocumented)
 export type CheckpointMarker = typeof CheckpointMarker_2.Type;
 
 // @public (undocumented)
@@ -181,6 +184,9 @@ export interface Hint {
 
 // @public (undocumented)
 export const HttpStatus: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
+
+// @public (undocumented)
+export const mayChange: (recipe: CompiledRecipe, tool: Pick<Tool, "task" | "given">) => boolean;
 
 // @public (undocumented)
 export const normalizeOrigin: (origin: string) => string | undefined;

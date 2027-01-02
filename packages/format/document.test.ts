@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Result, Schema } from "effect";
-import { authorshipOf, RecipeDocument, validateRecipe } from "./document.ts";
+import { authorshipOf, changingIn, RecipeDocument, type Task, validateRecipe } from "./document.ts";
 
 type Node = { [name: string]: unknown };
 
@@ -554,6 +554,23 @@ const mechanisms: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]> = [
   [["entities", "message", "author"], "#/author/id"],
 ];
 const withMechanisms = (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) => pointersOf(edited(...mechanisms, ...edits));
+
+describe("changingIn", () => {
+  const { operations } = Schema.decodeUnknownSync(Schema.fromJsonString(RecipeDocument))(new TextDecoder().decode(source));
+  const document = { operations } as RecipeDocument;
+  const reading: Task = { kind: "listPaged", list: "listConversations" };
+
+  test("names each request but a GET that only reads, and each press", () => {
+    const read = { operations: { ...operations, search: { ...operations["listConversations"], method: "POST", effect: "read" } } } as unknown as RecipeDocument;
+    expect(changingIn(document, { task: reading })).toEqual([]);
+    expect(changingIn(read, { task: { kind: "single", operation: "search" } })).toEqual(["search"]);
+    expect(changingIn({ ...document, presses: { open: { effect: "read" } } } as unknown as RecipeDocument, { task: { kind: "press", press: "open" } })).toEqual(["open"]);
+  });
+
+  test("covers the task that an input field chooses", () => {
+    expect(changingIn(document, { task: reading, given: { field: "post", task: { kind: "press", press: "open" } } })).toEqual(["open"]);
+  });
+});
 
 describe("the format mechanisms", () => {
   test("accept a recipe that declares each of them, with one auth entry per origin", () => {
