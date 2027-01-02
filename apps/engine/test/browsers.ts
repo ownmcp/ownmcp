@@ -14,10 +14,11 @@ import { accountLayout, type ProcessTable } from "../../../packages/browser/prof
 import type { Generation } from "../../../packages/browser/supervisor.ts";
 import { processesOf, resume, suspend } from "../../../packages/browser/test/hold.ts";
 import { frontWindow, leavesScreen, onScreen } from "../../../packages/browser/test/on-screen.ts";
+import { whole } from "../../../packages/browser/test/page-support.ts";
 import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
 import { longRunning, withEnvironment } from "../../../packages/browser/test/support.ts";
 import { AccountRegistry, type Enrolled, unreadRegistry } from "../src/accounts.ts";
-import { SessionUnavailable } from "@ownmcp.dev/core/executor";
+import { type PageVisit, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { AccountLease, noPause, SignInPaused } from "../src/dispatch.ts";
 import { type Endpoint } from "../src/endpoint.ts";
 import { EngineFenced } from "../src/errors.ts";
@@ -2496,6 +2497,11 @@ describe("the tab of a recording", () => {
           Effect.exit(Effect.scoped(Effect.flatMap(lease.leaseOf(account).acquire(site.origin, { unpaused: Effect.void }), (executor) => executor.read({ account, operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } })))),
           outcomeOf,
         );
+      const visits = (account: string, quiet: PageVisit["page"]["quiet"]) =>
+        Effect.map(
+          Effect.exit(Effect.scoped(Effect.flatMap(lease.leaseOf(account).acquire(site.origin, { unpaused: Effect.void }), (executor) => executor.visit?.({ account, operation: "page", url: `${site.origin}/reading/people/tamsin-vale`, page: { ...whole, ...(quiet === undefined ? {} : { quiet }) } }) ?? Effect.die("no page tools")))),
+          (exit) => (Exit.isSuccess(exit) ? exit.value.kind : Cause.pretty(exit.cause)),
+        );
       const running = (account: string) => started.filter((launch) => launch.account === account && alive(launch.chrome.pid)).length;
       const loaded = Effect.map(site.count("page"), ({ requests }) => requests);
       const opened = (account: string) =>
@@ -2512,7 +2518,7 @@ describe("the tab of a recording", () => {
           return { tab, evaluated, goes, end: Scope.close(scope, Exit.void) };
         });
       const targetsOf = (chrome: Generation) => Effect.map(Effect.flatMap(chrome.call("Target.getTargets", { filter: [{}] }), Schema.decodeUnknownEffect(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String })) }))), ({ targetInfos }) => targetInfos.flatMap(({ targetId, type }) => (type === "page" ? [targetId] : [])));
-      return { lease, read, running, loaded, opened, targetsOf, starts: () => started.length };
+      return { lease, read, visits, running, loaded, opened, targetsOf, starts: () => started.length };
     });
 
   test("a Chrome that only records loads one page for each navigation and none besides, refuses a second recording of its account, stands beside one of another account, and ends with its recording", async () => {
@@ -2554,6 +2560,26 @@ describe("the tab of a recording", () => {
       }),
     );
     expect(observed).toEqual({ answers: [[20, 200], [20, 200]], title: "Next", running: [1, 1] });
+  }, 120_000);
+
+  test("a recording that starts while a page tool of its account reads keeps its tab, and so does one that is open when the next page tool starts and ends", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { opened, visits } = yield* recordedOn(site, [enrolled("a")]);
+        const reading = yield* Effect.forkScoped(visits("a", { forMs: 3_000, withinMs: 20_000 }));
+        yield* Effect.repeat(site.arrivals, { until: (all) => all.some(({ path }) => path.includes("/reading/people/")), schedule: Schedule.spaced("50 millis") }).pipe(Effect.timeout("30 seconds"));
+        const { goes, evaluated, end } = yield* opened("a");
+        yield* goes("/home");
+        const first = yield* Fiber.join(reading);
+        const second = yield* visits("a", undefined);
+        yield* goes("/next");
+        const title = yield* evaluated("document.title");
+        yield* end;
+        return { reads: [first, second], title };
+      }),
+    );
+    expect(observed).toEqual({ reads: ["read", "read"], title: "Next" });
   }, 120_000);
 
   test("a tab with unsaved text closes with its recording without a question, and the Chrome of its account answers on", async () => {
