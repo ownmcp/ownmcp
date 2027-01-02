@@ -39,7 +39,7 @@ const casesOf = (cases: Json): Json => ({ format: "ownmcp.cases", version: 1, ca
 const running = (text: string): PublicText => ({ kind: "text", text });
 const folderWith = ({ header = "Bearer {token}", description = tool.description, aliases = {}, cases = casesOf([]), image = icon }: Folder) => {
   const recipe = { ...full, pages: {}, presses: {}, operations: { listMessages: { ...listMessages, request: { headers: { authorization: header } } } }, tools: { list_messages: { ...tool, description, aliases } } } as RecipeDocument;
-  return { recipe, cases, icon: image, standIns: [] };
+  return { recipe, cases, icon: image, others: {}, standIns: [] };
 };
 const { texts: known } = folderCheck(folderWith({}), [recording], randomIn);
 const checked = (folder: Folder, texts: ReadonlyArray<PublicText> = [], further: ReadonlyArray<TaskRecording> = [], places: ReadonlyArray<Exposed> = []) => folderCheck(folderWith(folder), [recording, ...further], randomIn, { texts: [...known, ...texts], places });
@@ -134,7 +134,7 @@ describe("a recording of a whole website", () => {
     operations: { listMessages: { ...listMessages, request: { headers: { "x-csrf-token": "{csrf}", "content-type": "application/json" }, slots: { csrf: { from: "auth", value: "csrf" } } } } },
     tools: { list_messages: { ...tool, description } },
   });
-  const compared = (description: string, accepted: Accepted = {}) => folderCheck({ recipe: folder(description), cases: casesOf([]), icon: logo, standIns: [] }, [visit], randomIn, accepted);
+  const compared = (description: string, accepted: Accepted = {}) => folderCheck({ recipe: folder(description), cases: casesOf([]), icon: logo, others: {}, standIns: [] }, [visit], randomIn, accepted);
 
   test("leaves a person a list of texts, and the folder is clear once they accepted it", () => {
     const description = "Lists the messages of one conversation.";

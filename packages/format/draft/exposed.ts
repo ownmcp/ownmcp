@@ -1,16 +1,18 @@
+import { readmeFile } from "../directory.ts";
 import type { RecipeDocument } from "../document.ts";
 import type { Json } from "../source.ts";
-import { contains, evened, readingsOf, runsIn, shortest, withoutPercents, wordsIn } from "./forms.ts";
+import { contains, evened, hasLongRun, hasText, invisibleIn, isPhone, numbersIn, readingsOf, runsIn, shortest, spellingsOf, withJoinedNumbers, withoutDates, withoutPercents, wordsIn } from "./forms.ts";
 import { foundIn } from "./found.ts";
-import { isOwnPart, unprovenConstants, unprovenValues } from "./proven.ts";
+import { isOwnPart, shownAtTheirPlace, unprovenConstants, unprovenValues } from "./proven.ts";
 import { type HeldText, missesText, type TaskRecording } from "./recorded.ts";
 import { unescapedIn } from "./texts.ts";
-import { iconWritten, type TextKind, type Written, writtenIn } from "./written.ts";
+import { iconWritten, readmeWritten, type TextKind, type Written, writtenIn } from "./written.ts";
 
 export interface PublicFolder {
   readonly recipe: RecipeDocument;
   readonly icon: string;
   readonly cases: Json;
+  readonly others: Readonly<Record<string, string>>;
   readonly standIns: ReadonlyArray<string>;
 }
 
@@ -32,6 +34,12 @@ export interface FolderText extends PublicText {
   readonly marks: ReadonlyArray<string>;
 }
 
+export interface FolderNumber extends FolderText {
+  readonly question: typeof numberQuestion;
+}
+
+export const numberQuestion = "Is this a number of the website or of a person?";
+
 export interface Uncompared {
   readonly recording: string;
   readonly request: number | null;
@@ -42,6 +50,7 @@ export interface Uncompared {
 
 export interface Accepted {
   readonly texts?: ReadonlyArray<PublicText>;
+  readonly numbers?: ReadonlyArray<PublicText>;
   readonly places?: ReadonlyArray<Exposed>;
   readonly gaps?: ReadonlyArray<Uncompared>;
 }
@@ -49,6 +58,8 @@ export interface Accepted {
 export interface FolderCheck {
   readonly isClear: boolean;
   readonly texts: ReadonlyArray<FolderText>;
+  readonly numbers: ReadonlyArray<FolderNumber>;
+  readonly unknownFiles: ReadonlyArray<string>;
   readonly blocked: ReadonlyArray<Exposed>;
   readonly unproven: ReadonlyArray<Exposed>;
   readonly uncompared: ReadonlyArray<Uncompared>;
@@ -58,7 +69,9 @@ export interface FolderCheck {
   readonly acceptedGaps: ReadonlyArray<Uncompared>;
 }
 
-const shownIn = (text: string) => [...new Set([text, unescapedIn(text), unescapedIn(text.replaceAll(/<[^>]*>/gu, " "))].flatMap(readingsOf))];
+const spelledIn = (text: string) => [...new Set([text, unescapedIn(text), unescapedIn(text.replaceAll(/<[^>]*>/gu, " "))].flatMap(spellingsOf))];
+
+const shownIn = (text: string) => withJoinedNumbers(spelledIn(text));
 
 const gapKey = ({ recording, request, part, address, state }: Uncompared) => JSON.stringify([recording, request, part, address, state]);
 
@@ -85,13 +98,17 @@ const requestPart = /^(?:auth|(?:operations|pages|presses)\.[^.]+\.(?:path|origi
 
 const isOrdinary = (text: string, value: string) => /^\p{Ll}+(?: \p{Ll}+){0,2}$/u.test(value) && (contains(text, value) || (!value.includes(" ") && new RegExp(`(?:^|[.!?]\\s+)${value}(?!\\p{L})`, "iu").test(text)));
 
-const holdsMail = (reading: string) => /[^\s@]@[^\s@]+\.[^\s@]/u.test(reading);
+const holdsMail = (spelling: string) => /[^\s@]@[^\s@]+\.\p{L}/u.test(spelling);
 
-const isPersonal = (value: string) => readingsOf(value).some((reading) => holdsMail(reading) || /\p{N}{7,}/u.test(reading));
+const holdsMailOrPhone = (text: string) => spelledIn(text).map(withoutDates).some((one) => holdsMail(one) || numbersIn(one).some(isPhone));
 
-const date = /(?<!\p{N})(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\p{N})/gu;
+const holdsLongNumber = (text: string) => spelledIn(text).map(withoutDates).some(hasLongRun);
 
-const holdsPerson = (text: string) => shownIn(text.replaceAll(date, " ")).some((reading) => holdsMail(reading) || /(?<![\p{L}\p{N}])\p{N}{7,}(?![\p{L}\p{N}])/u.test(reading));
+const hasManyDigits = (text: string) => spelledIn(text).map(withoutDates).some((one) => /\p{N}{7,}/u.test(one));
+
+const isPersonal = (value: string, written: ReadonlyArray<string>) => holdsMailOrPhone(value) || ((hasManyDigits(value) || numbersIn(value).length > 0) && written.some((text) => hasManyDigits(text) || holdsMailOrPhone(text)));
+
+const longNumber = "long number";
 
 const placeKey = ({ file, at, value }: Exposed) => JSON.stringify([file, at, value]);
 
@@ -104,19 +121,18 @@ const turnOf = ({ kind, places, marks }: FolderText) => {
   return places.every(({ file }) => file === "cases.json") ? kinds.length + 1 : kinds.indexOf(kind) + 1;
 };
 
-const hasText = (text: string) => /[\p{L}\p{N}]/u.test(text);
-
-export const folderCheck = ({ recipe, icon, cases, standIns }: PublicFolder, recordings: ReadonlyArray<TaskRecording>, randomIn: RandomIn, accepted: Accepted = {}): FolderCheck => {
+export const folderCheck = ({ recipe, icon, cases, others, standIns }: PublicFolder, recordings: ReadonlyArray<TaskRecording>, randomIn: RandomIn, accepted: Accepted = {}): FolderCheck => {
   const written = writtenIn(recipe, cases).filter(({ text }) => hasText(text));
   const isCaseValue = (one: Written) => one.file === "cases.json" && !one.isKey && !isOwnPart(one);
   const values = written.filter(isCaseValue);
   const { whole, pieces } = iconWritten(icon);
-  const free = [...written.filter((one) => !one.isOurs && !isCaseValue(one)), ...pieces.filter(({ text }) => hasText(text))];
+  const { [readmeFile]: readme = "", ...unknown } = others;
+  const free = [...written.filter((one) => !one.isOurs && !isCaseValue(one)), ...[...pieces, ...readmeWritten(readme)].filter(({ text }) => hasText(text))];
   const readings = new Map([...new Set([...free, ...values, whole].map(({ text }) => text))].map((text) => [text, shownIn(text)]));
   const readingsIn = (text: string) => readings.get(text) ?? [];
   const ofCases = values.flatMap(({ text }) => readingsIn(text).filter((reading) => reading.length >= shortest));
   const found = foundIn(recordings, { readings: [...new Set([...readings.values()].flat())], ofCases });
-  const longest = (values: ReadonlyArray<string>) => values.filter((value) => !values.some((other) => other !== value && contains(other, value)));
+  const longest = (values: ReadonlyArray<string>) => values.filter((value) => !values.some((other) => other !== value && withJoinedNumbers([other]).some((one) => contains(one, value))));
   const markedIn = (text: string) => {
     const read = readingsIn(text);
     const original = [text, unescapedIn(text), withoutPercents(text)].map(evened);
@@ -148,26 +164,33 @@ export const folderCheck = ({ recipe, icon, cases, standIns }: PublicFolder, rec
     .flatMap(([first, ...more]): ReadonlyArray<FolderText> => {
       if (first === undefined) return [];
       const { held, others } = marksOf(first.text);
-      const marks = [...new Set([...held, ...others, ...randomIn(first.text)])];
+      const marks = [...new Set([...(holdsLongNumber(first.text) ? [longNumber] : []), ...held, ...others, ...randomIn(first.text), ...numbersIn(withoutDates(evened(first.text))), ...invisibleIn(first.text)])];
       return [{ kind: first.kind, text: first.text, places: [first, ...more].map(({ file, at }) => ({ file, at })), marks }];
     })
     .toSorted((left, right) => turnOf(left) - turnOf(right) || left.text.localeCompare(right.text, "en"));
   const textsAt = Map.groupBy([...free, ...values, whole], ({ file, at }) => `${file} ${at}`);
   const isFinal = ({ file, at, value }: Exposed) => {
     const low = value.toLowerCase();
-    const runs = (textsAt.get(`${file} ${at}`) ?? []).flatMap(({ text }) => randomIn(text)).map((run) => run.toLowerCase());
-    return isPersonal(value) || runs.some((run) => contains(low, run) || contains(run, low));
+    const here = (textsAt.get(`${file} ${at}`) ?? []).map(({ text }) => text);
+    const runs = here.flatMap(randomIn).map((run) => run.toLowerCase());
+    return isPersonal(value, here) || runs.some((run) => contains(low, run) || contains(run, low));
   };
   const final = new Set([...blocked, ...unproven].filter(isFinal));
-  const finalTexts = new Set(texts.filter(({ text }) => holdsPerson(text)));
+  const shown = shownAtTheirPlace(recipe, recordings);
+  const isOfWebsite = ({ kind, places }: FolderText) => kind === "constant" && places.every(({ file, at }) => file === "recipe.json" && shown.has(at));
+  const finalTexts = new Set(texts.filter((one) => holdsMailOrPhone(one.text) || (holdsLongNumber(one.text) && !isOfWebsite(one))));
+  const isNumber = (one: FolderText) => holdsLongNumber(one.text) && !finalTexts.has(one);
   const places = new Set(accepted.places?.map(placeKey));
   const read = new Set(accepted.texts?.map(textKey));
   const isTaken = (one: Exposed) => places.has(placeKey(one)) && !final.has(one);
-  const isRead = (one: FolderText) => read.has(textKey(one)) && !finalTexts.has(one);
+  const readNumbers = new Set(accepted.numbers?.map(textKey));
+  const isRead = (one: FolderText) => (isNumber(one) ? readNumbers : read).has(textKey(one)) && !finalTexts.has(one);
   const gaps = gapsIn(recordings);
   const acceptedGaps = new Set(accepted.gaps?.map(gapKey));
   const open = {
-    texts: texts.filter((one) => !isRead(one)),
+    texts: texts.filter((one) => !isRead(one) && !isNumber(one)),
+    numbers: texts.filter((one) => !isRead(one) && isNumber(one)).map((one): FolderNumber => ({ ...one, question: numberQuestion })),
+    unknownFiles: Object.keys(unknown),
     blocked: blocked.filter((one) => !isTaken(one)),
     unproven: unproven.filter((one) => !isTaken(one)),
     uncompared: gaps.filter((gap) => !acceptedGaps.has(gapKey(gap))),

@@ -46,6 +46,13 @@ describe("the schema of recorded replies", () => {
     expect(wrong).toEqual([]);
   }, 60_000);
 
+  test("of a list that is empty in every recording takes the entries that a later reply has", () => {
+    const empty = JSON.stringify({ rows: [] });
+    const schema = inferredOutput("#/rows", [empty, empty]);
+    expect([[], [{ name: "a" }]].map((rows) => fits(schema, rows))).toEqual([true, true]);
+    expect(inferredOutput("#/rows", [empty, JSON.stringify({ rows: [{ name: "a" }] })])).toMatchObject({ items: { properties: { name: { type: "string" } } } });
+  });
+
   test("leaves out a field whose values have no common type in a recipe, and keeps the others", () => {
     const reply = (author: Json) => JSON.stringify({ id: "a", author, tags: [] });
     const answers = [reply({ name: "b" }), reply(null)];

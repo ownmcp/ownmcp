@@ -2,7 +2,7 @@ import { pointerOf } from "@ownmcp.dev/contracts/errors";
 import { changingIn, type Entity, type Operation, type Paging, type RecipeDocument, type Tool } from "../document.ts";
 import type { Json } from "../source.ts";
 import { type InputSlot, isObject, type JsonObject, type QueryEntry, type TupleValue } from "../values.ts";
-import { inferredOutput } from "./inferred.ts";
+import { inferredOutput, unseenEntries } from "./inferred.ts";
 import type { OutlinedRequest, OutlinedValue, Source } from "./outline.ts";
 import { jsonIn, keyOf, leavesOf, type Place, placesOf, type Steps } from "./places.ts";
 import { cookieIn, headerMark, isComparable, marksIn } from "./recorded.ts";
@@ -179,6 +179,7 @@ const openSlots = (name: string, { request, slots }: DraftedOperation): Readonly
 
 export const openIn = (name: string, drafted: DraftedOperation): ReadonlyArray<string> => [
   ...openSlots(name, drafted),
+  ...(drafted.operation.output.schema === unseenEntries ? [`The list of ${name} is empty in every recording, so its schema takes any object as an entry.`] : []),
   ...maskedHeaders(drafted.request).map((header) => `The header ${header} of ${name} is masked, so the test cannot tell whether the website needs it.`),
 ];
 

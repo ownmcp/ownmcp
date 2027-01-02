@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { ReplayCases } from "../cases.ts";
+import { readmeFile } from "../directory.ts";
 import { RecipeDocument } from "../document.ts";
 import { dialect } from "../profile.ts";
 import type { Json } from "../source.ts";
@@ -10,7 +11,7 @@ import { textOf } from "./texts.ts";
 export type TextKind = "key" | "constant" | "text";
 
 export interface Written {
-  readonly file: "recipe.json" | "icon.svg" | "cases.json";
+  readonly file: "recipe.json" | "icon.svg" | "cases.json" | typeof readmeFile;
   readonly at: string;
   readonly text: string;
   readonly isKey: boolean;
@@ -138,3 +139,5 @@ export const iconWritten = (icon: string): { readonly whole: Written; readonly p
   const written = (text: string): Written => ({ file: "icon.svg", at: "", text, isKey: false, kind: "text", isOurs: false });
   return { whole: written(rest), pieces: rest.split(/[<>]/u).map((text) => written(text.trim())) };
 };
+
+export const readmeWritten = (text: string): ReadonlyArray<Written> => text.split(/\r?\n[^\S\n]*\r?\n/u).map((paragraph, index) => ({ file: readmeFile, at: String(index), text: paragraph.trim(), isKey: false, kind: "text", isOurs: false }));

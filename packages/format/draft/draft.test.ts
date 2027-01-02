@@ -464,17 +464,19 @@ describe("a value that only a live message holds", () => {
   });
   const given: ToolParts = { name: "room", tool: { description: "Reads a room.", task: { kind: "single", operation: "room" } }, operations: { room: { request: `GET ${chat}/api/rooms`, set: { projection: "#/rows", class: "read", effect: "read", route: "api" } } } };
 
+  const emptyList = "The list of room is empty in every recording, so its schema takes any object as an entry.";
+
   test("is an input with its reason, and the socket is no request of the draft", () => {
     const outline = outlineOf([sent("one", "room-81"), sent("two", "room-92")]);
     expect(outline.map(({ id }) => id)).toEqual([`GET ${chat}/api/rooms`]);
     const draft = draftOf(recipe, outline, given);
     expect(draft.document.operations["room"]?.request?.slots).toEqual({ room: { from: "input", field: "room" } });
-    expect(draft.open).toEqual(["room of room comes from a live message, and a recipe reads no live message. It is drafted as an input."]);
+    expect(draft.open).toEqual(["room of room comes from a live message, and a recipe reads no live message. It is drafted as an input.", emptyList]);
   });
 
   test("stays unexplained when the message came after the request", () => {
     const late = [sent("one", "room-81"), sent("two", "room-92")].map((recording) => ({ ...recording, captures: recording.captures.map((capture) => ({ ...capture, messages: (capture.messages ?? []).map((message) => ({ ...message, at: 9_000 })) })) }));
-    expect(draftOf(recipe, outlineOf(late), given).open).toEqual(["room of room differs between the recordings and appears in no address, typed text or earlier reply. It is drafted as an input."]);
+    expect(draftOf(recipe, outlineOf(late), given).open).toEqual(["room of room differs between the recordings and appears in no address, typed text or earlier reply. It is drafted as an input.", emptyList]);
   });
 });
 

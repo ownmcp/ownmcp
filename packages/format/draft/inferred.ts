@@ -77,4 +77,10 @@ const outputOf = (projection: Projection, replies: ReadonlyArray<string>): Json 
   return { type: "object", properties: Object.fromEntries(fields.map(({ name, schema }) => [name, schema])), ...(required.length === 0 ? {} : { required }) };
 };
 
-export const inferredOutput = (projection: Projection, replies: ReadonlyArray<string>): Json => outputOf(projection, replies) ?? {};
+export const unseenEntries: Json = { type: "array", items: { type: "object" } };
+
+const isEmptyList = (value: Json | undefined) => Array.isArray(value) && value.length === 0;
+
+const isAlwaysEmpty = (projection: Projection, replies: ReadonlyArray<string>) => typeof projection === "string" && replies.length > 0 && replies.every((text) => isEmptyList(selectedIn(text, projection)));
+
+export const inferredOutput = (projection: Projection, replies: ReadonlyArray<string>): Json => outputOf(projection, replies) ?? (isAlwaysEmpty(projection, replies) ? unseenEntries : {});
