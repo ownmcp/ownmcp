@@ -40,7 +40,7 @@ import {
 } from "./state.ts";
 import { openStream } from "./stream.ts";
 import { lacksVersion, mixedId, siteVersion, strictType, versionHeader } from "./strict.ts";
-import { askedTooOften, checkCookie, codeButton, codeHeader, lateSignIn, morePosts, movingButton, newTabLink, oneTimeCode, personCheck, postList, signInElsewhere } from "./unsteady.ts";
+import { askedTooOften, checkCookie, codeButton, codeHeader, lateSignIn, liveMessages, morePosts, movingButton, newTabLink, oneTimeCode, personCheck, postList, signInElsewhere } from "./unsteady.ts";
 
 export type { FeedEvent, Gap, LiveConnection, LiveRoute, NewEvent, Place } from "./feed.ts";
 export { botTokens, gatewayEvent } from "./gateway.ts";
@@ -739,6 +739,10 @@ const transportRoute = (state: State, csrf: CsrfOptions, request: IncomingMessag
     if (request.method === "GET" && path === "/transport") {
       yield* state.request("page", "transport");
       return kept(document("Transport", "<h1>Transport</h1>"));
+    }
+    if (request.method === "GET" && path === "/unsteady/messages") {
+      yield* state.request("page", "transport");
+      return kept(document("Messages", liveMessages));
     }
     if (path === "/session" && (request.method === "GET" || request.method === "POST")) {
       yield* state.request("session", "transport");
