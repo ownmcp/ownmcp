@@ -77,6 +77,7 @@ const placesOf = (registry: string, id: string, { recipe, logo, cases }: RecipeF
 export const take = async (ask: Ask, registry: string, source: Origin, version: RecipeVersion): Promise<string> => {
   const [{ recipes, withdrawn }, { id, files }] = await Promise.all([sourceIn(registry), filesAt(ask, source)]);
   const before = recipes.find((entry) => entry.id === id);
+  if (before !== undefined && before.source.repository !== source.repository) refuse(`${id} comes from ${before.source.repository}, and ${source.repository} holds a recipe with the same id.`);
   const entry: SourceEntry = { id, version, source, sameId: before?.sameId ?? [] };
   const next: RegistrySource = { recipes: before === undefined ? [...recipes, entry] : recipes.map((held) => (held === before ? entry : held)), withdrawn };
   await mkdir(path.join(registry, "recipes", id), { recursive: true });

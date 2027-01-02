@@ -32,7 +32,7 @@ const casesWithout = (tool: string) => {
 const digestOf = (recipe: string) => signInDigest(Result.getOrThrow(validateRecipe(encode(recipe))));
 
 const source = { repository: "ownmcp-integrations/fixture", commit: "a".repeat(40) };
-type Entry = { readonly version?: string; readonly sameId?: ReadonlyArray<Node>; readonly accountsWait?: string };
+type Entry = { readonly source?: typeof source; readonly version?: string; readonly sameId?: ReadonlyArray<Node>; readonly accountsWait?: string };
 const stateOf = (recipe: string, { version = "1.0.3", ...entry }: Entry = {}, withdrawn: ReadonlyArray<Node> = [], logoText = logo, casesText = cases): State => ({
   source: encode(JSON.stringify({ recipes: [{ id, version, source, sameId: [], ...entry }], withdrawn })),
   recipes: new Map([[id, { recipe: encode(recipe), logo: encode(logoText), cases: encode(casesText) }]]),
@@ -52,6 +52,11 @@ describe("a release against the last reviewed state", () => {
     const { bytes, summary } = Result.getOrThrow(candidateOf(reviewed, undefined, undefined));
     const [entry] = Result.getOrThrow(validateRegistry(bytes)).recipes;
     expect({ recipe: entry?.recipe === recipeWith(), logo: entry?.logo === logo, name: entry?.name, hash: summary.includes(new Bun.CryptoHasher("sha256").update(bytes).digest("hex")) }).toEqual({ recipe: true, logo: true, name: "Fixture site", hash: true });
+  });
+
+  test("refuses a recipe that comes from another repository, and a repository of another owner", () => {
+    const from = (repository: string) => stateOf(described, { version: "1.0.4", source: { ...source, repository } });
+    expect({ same: reasonsOf(from(source.repository), reviewed, undefined), moved: reasonsOf(from("ownmcp-integrations/other"), reviewed, undefined), foreign: reasonsOf(from("another-owner/fixture"), undefined, undefined) }).toEqual({ same: [], moved: ["SourceMoved"], foreign: ["SourceInvalid"] });
   });
 
   test("refuses changed content at the same version, a lower version, a step below the level of the change and a recipe that is gone", () => {

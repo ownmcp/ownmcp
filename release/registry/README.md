@@ -213,7 +213,7 @@ Running releases in `ownmcp-integrations/registry` needs the real root.
 
 ### Release flow
 
-1. Copy the recipe from its repository into a branch of `ownmcp-integrations/registry`, and add the row of a new logo to `NOTICE.md`. The commit must be on `main` of its repository, with no failed check. `gh` needs access to that repository.
+1. Copy the recipe from its repository into a branch of `ownmcp-integrations/registry`, and add the row of a new logo to `NOTICE.md`. The commit must be on `main` of its repository, with no failed check. An id stays with the repository that first released it. `gh` needs access to that repository.
 
    ```sh
    bun release/registry/take.ts <registry checkout> <owner/repository> <full commit> <version>
