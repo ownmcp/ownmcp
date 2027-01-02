@@ -28,15 +28,16 @@ const at = (path: string, isSignedIn = true) =>
     if (isSignedIn) yield* signIn(page, "a");
     const press = (key: keyof typeof keys) =>
       Effect.forEach(["keyDown", "keyUp"], (type) => browser.call("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: keys[key], ...(key === "Enter" && type === "keyDown" ? { text: "\r" } : {}) }, page.sessionId));
+    const isPainted = page.evaluate(`new Promise((resolve) => new PerformanceObserver((entries) => { if (entries.getEntriesByName("first-contentful-paint").length > 0) resolve(1); }).observe({ type: "paint", buffered: true }))`);
     const point = (element: string, type: "mouseMoved" | "click") =>
       Effect.gen(function* () {
+        yield* isPainted;
         const [x, y] = (yield* page.evaluate(`(() => { const target = ${element}; target.scrollIntoView({ block: "nearest", behavior: "instant" }); const { left, top, width, height } = target.getBoundingClientRect(); return [left + width / 2, top + height / 2]; })()`)) as readonly [number, number];
         const mouse = (kind: string, more: object = {}) => browser.call("Input.dispatchMouseEvent", { type: kind, x, y, ...more }, page.sessionId);
         yield* mouse("mouseMoved");
         if (type === "click") for (const kind of ["mousePressed", "mouseReleased"]) yield* mouse(kind, { button: "left", clickCount: 1 });
       });
     const visit = (to: string) => page.evaluate(`location.href = ${JSON.stringify(to)}`);
-    const isPainted = page.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(1))))");
     const settled = (title: string) => Effect.andThen(page.until(`document.title === ${JSON.stringify(title)} && document.readyState === "complete"`), isPainted);
     const signsIn = (back: string) =>
       Effect.gen(function* () {
