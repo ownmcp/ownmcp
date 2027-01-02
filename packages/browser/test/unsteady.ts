@@ -126,6 +126,19 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("an unstead
     expect(seen).toEqual({ asked: ["/unsteady/sign-in"], address: start, step: "Step 2", session: 200 });
   });
 
+  test("sends a one-time code in a header whose name and value stand nowhere in the page", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page } = yield* at("/unsteady/code");
+        const source = String(yield* page.evaluate(`fetch("/unsteady/code").then((answer) => answer.text())`));
+        yield* page.evaluate(`window.sent = []; const ask = fetch; window.fetch = (path, options) => { sent.push(...Object.entries(options.headers).map((header) => header.join(": "))); return ask(path, options); }; document.querySelector("#confirm").click()`);
+        yield* page.until(`document.querySelector("#answer").textContent !== ""`);
+        return { inSource: ["x-otp", "482913"].filter((text) => source.includes(text)), sent: yield* page.evaluate("sent"), answer: yield* page.evaluate(`document.querySelector("#answer").textContent`) };
+      }),
+    );
+    expect(seen).toEqual({ inSource: [], sent: ["x-otp: 482913"], answer: "Confirmed" });
+  });
+
   test("opens the next page in a new tab and stays where it was", async () => {
     const seen = await run(
       Effect.gen(function* () {
