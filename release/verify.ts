@@ -27,7 +27,7 @@ type Layout = { readonly executables: readonly string[]; readonly engine: string
 
 const layoutOf = (directory: string, shell: string, suffix: string, machine: string): Layout => {
   const at = (name: string) => `${directory}${name}${suffix}`;
-  return { executables: [at(shell), at("ownmcp"), at("ownmcp-stdio"), at("ownmcp-engine")], engine: at("ownmcp-engine"), machine };
+  return { executables: [at(shell), at("ownmcp"), at("ownmcp-stdio"), at("ownmcp-native-host"), at("ownmcp-engine")], engine: at("ownmcp-engine"), machine };
 };
 
 const fileOf = (payload: Payload, member: string) => {

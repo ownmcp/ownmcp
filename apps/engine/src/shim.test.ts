@@ -108,7 +108,9 @@ describe("the stdio command and its two links", () => {
     const scope = Scope.makeUnsafe();
     const [data, control] = [Promise.withResolvers<{ readonly fence: string | undefined; readonly duplex: Duplex }>(), Promise.withResolvers<{ readonly fence: string | undefined; readonly duplex: Duplex }>()];
     const accept = (duplex: Duplex) =>
-      void Effect.runPromise(readPreface(duplex.readable)).then(({ route, fence, readable }) => {
+      void Effect.runPromise(readPreface(duplex.readable)).then((routed) => {
+        if (routed.route === "companion") throw new Error("The command opened the link of a browser extension.");
+        const { route, fence, readable } = routed;
         if (route === "fence") onControl(duplex);
         (route === "fence" ? control : data).resolve({ fence, duplex: { ...duplex, readable } });
       }, data.reject);
