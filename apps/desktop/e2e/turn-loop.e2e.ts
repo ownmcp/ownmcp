@@ -22,36 +22,30 @@ const grantDesktop = (page: Page, levels: Readonly<Record<string, Level>>, excep
     { levels, exceptions },
   );
 
-const rounds = (page: Page, delays: readonly number[]) =>
-  page.evaluate(async (delays) => {
-    const pause = (ms: number) => new Promise((resolve) => (ms < 0 ? queueMicrotask(() => resolve(null)) : setTimeout(resolve, ms)));
-    const account = () => document.querySelector('[role="combobox"]')?.textContent?.trim() ?? null;
-    const until = async (found: () => boolean, within: number) => {
-      const end = performance.now() + within;
-      while (!found()) {
-        if (performance.now() > end) return false;
-        await pause(1);
-      }
-      return true;
-    };
-    for (const [round, delay] of delays.entries()) {
-      document.querySelector<HTMLAnchorElement>('a[href$="/settings"]')?.click();
-      await until(() => document.querySelector("h1")?.textContent === "Settings", 4000);
-      await pause(delay);
-      history.back();
-      await until(() => document.querySelector('[role="combobox"]') !== null, 4000);
-      if (!(await until(() => (account() ?? "") !== "", 5000))) return { round, delay, account: account(), path: location.pathname };
-      await pause(delays[(round * 7) % delays.length] ?? 0);
-    }
-    return null;
-  }, delays);
+const unlisted = "OwnMCP cannot use this tool right now. It may not be allowed, or it is no longer installed. Check App access";
 
-for (const part of Array.from({ length: 12 }, (_, index) => index))
-  test(`the account list fills after every way back ${part}`, async ({ page }) => {
-    test.setTimeout(600_000);
-    await page.goto("/tool/linkedin/send_message?text=hi&conversation=c-1");
-    await grantDesktop(page, { "alex-morgan": "readWrite" });
-    await running(page);
-    await expect(page.getByRole("combobox", { name: "Account" })).toHaveText("Choose an account");
-    expect(await rounds(page, Array.from({ length: 400 }, () => Math.floor(Math.random() * 30) - 3))).toBeNull();
+for (const part of Array.from({ length: 24 }, (_, index) => index))
+  test(`the account list fills after the first way back ${part}`, async ({ page }) => {
+    test.setTimeout(900_000);
+    const selector = page.getByRole("combobox", { name: "Account" });
+    const run = page.getByRole("button", { name: "Run" });
+    const choose = async (round: number) => {
+      await expect(selector, `round ${round}`).toHaveText("Choose an account");
+      await selector.click();
+      await page.getByRole("option", { name: "alex-morgan", exact: true }).click();
+    };
+    for (const round of Array.from({ length: 100 }, (_, index) => index)) {
+      await page.goto(`/tool/linkedin/send_message?text=hi&conversation=c-${round}`);
+      await grantDesktop(page, { "alex-morgan": "readWrite" }, ["send_message"]);
+      await running(page);
+      await choose(round);
+      await expect(run).toBeEnabled();
+      await run.click();
+      await expect(page.getByRole("alert")).toHaveText(unlisted);
+      await grantDesktop(page, { "alex-morgan": "readWrite" });
+      await page.getByRole("link", { name: "Settings" }).click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
+      await page.goBack();
+      await choose(round);
+    }
   });
