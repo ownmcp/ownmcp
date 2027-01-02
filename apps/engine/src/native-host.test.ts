@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { renameOnceReleased } from "../../../packages/browser/test/removal.ts";
 import { bytesOf, companionListener } from "../test/companion-listener.ts";
 import { scratch, within } from "../test/harness.ts";
 import { childEnvironment, childTarget, testEngine } from "../test/platform-engine.ts";
@@ -170,8 +171,8 @@ describe("the native host", () => {
     if (target.kind === "socket") await first.noticed(refusal);
     await Bun.sleep(700);
     expect(first.lives()).toBe(true);
-    renameSync(waiting, `${waiting}.old`);
-    renameSync(linked, `${linked}.old`);
+    await renameOnceReleased(waiting, `${waiting}.old`);
+    await renameOnceReleased(linked, `${linked}.old`);
     expect({ code: await first.gone(8_000), notices: await first.notices }).toEqual({ code: 0, notices: `${target.kind === "socket" ? refusal : ""}The program file is gone.\n` });
     await second.send(everyByte);
     expect((await within(bytesOf(link.reader(), everyByte.length), 3_000, "The message")).equals(everyByte)).toBe(true);
