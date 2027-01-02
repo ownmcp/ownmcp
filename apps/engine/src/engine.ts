@@ -14,6 +14,7 @@ import { layerAccountTurns } from "./account-lifecycle.ts";
 import { layerAccountData } from "./account-data.ts";
 import { layerAccountRegistry, layerRegistered } from "./account-registry.ts";
 import { AccountSource, layerAccounts, Recipes } from "./accounts.ts";
+import { layerAuthoring } from "./authoring.ts";
 import { layerActions, platformToolOf } from "./actions.ts";
 import type { AdmissionServices } from "./admission.ts";
 import { withBridges } from "./bridge/connections.ts";
@@ -54,6 +55,7 @@ import { layerSavedAccounts } from "./saved-accounts.ts";
 import { layerSettings } from "./settings.ts";
 import { layerRecipeChanges, type RecipeFollower } from "./recipe-changes.ts";
 import { layerRecordingAge } from "./recording-age.ts";
+import { layerRecordingStore } from "./recording-store.ts";
 import { layerArrivals, layerRegistrations } from "./registrations.ts";
 import { recipe } from "./recipe.ts";
 import { layerRecipes, type RecipeSource } from "./recipes.ts";
@@ -165,6 +167,7 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
 
 export const platformOf = (place: MirrorPlace, installation: OwnInstallation, enrolment: Enrolment, follow: RecipeFollower = followRegistry) =>
   Layer.mergeAll(Layer.provideMerge(layerBusy, layerActions), layerPlatformDispatcher, layerNeeds, layerArrivals, layerFeeds(installation).pipe(Layer.provide(layerGrantAuthority))).pipe(
+    Layer.provideMerge(layerAuthoring.pipe(Layer.provide(layerRecordingStore))),
     Layer.provideMerge(Layer.mergeAll(layerRegistrations.pipe(Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json")))), layerDeviceActivity(path.join(place.installation, "activity.json")), layerRouteSwitch(path.join(place.installation, "tailscale-route.json")), Layer.provideMerge(Layer.mergeAll(layerAccountData, layerRecordingAge, layerRecipeChanges(follow)), layerConnects))),
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation, installation))),
     Layer.provideMerge(layerAccountTurns),

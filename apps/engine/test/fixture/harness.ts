@@ -57,7 +57,7 @@ const requestsOf = (site: Site, operation: Operation) => Effect.map(site.count(o
 
 const countsAt = (site: Site) => Effect.runPromise(Effect.all({ api: Effect.forEach(operations, (operation) => requestsOf(site, operation)), session: requestsOf(site, "session") }));
 
-type Rule = { readonly matches: (method: string, url: URL, headers: Headers) => boolean; readonly answer: (forward: () => Promise<Response>, url: URL) => Response | Promise<Response> };
+export type Rule = { readonly matches: (method: string, url: URL, headers: Headers) => boolean; readonly answer: (forward: () => Promise<Response>, url: URL) => Response | Promise<Response> };
 
 export const rewritten = (change: (body: Schema.JsonObject) => Schema.JsonObject) => async (forward: () => Promise<Response>) => {
   const reply = await forward();

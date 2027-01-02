@@ -58,6 +58,7 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
           return yield* outcomeOf(request, { status, body });
         });
       const generation: Generation = {
+        connection: {},
         pid: 1,
         directory: `double ${starts}`,
         crashDumps: "double",

@@ -6,7 +6,7 @@ import { keyOf } from "../grant-generation.ts";
 
 export const confirmWithin = Duration.seconds(10);
 
-export type Subject = { readonly account: string; readonly integration: string; readonly kinds: ReadonlySet<string>; readonly opens?: (grant: Grant) => boolean };
+export type Subject = { readonly account: string; readonly integration: string; readonly kinds: ReadonlySet<string>; readonly opens?: (grant: Grant) => boolean; readonly outlivesTools?: true };
 
 export type Affected =
   | { readonly _tag: "Narrowed"; readonly principal: Principal; readonly grant: Grant }
@@ -115,7 +115,7 @@ export const makeAuthority = (opens: Opens): EventAuthority => {
       case "RegistrationsEnded":
         return principal.entry === "tailscale" && !affected.holds(principal);
       case "ToolsChanged":
-        return subject?.integration === affected.integration;
+        return subject?.integration === affected.integration && subject.outlivesTools !== true;
     }
   };
 

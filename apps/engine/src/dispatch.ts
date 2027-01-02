@@ -1,11 +1,12 @@
 import { Wanted } from "@ownmcp.dev/actions/registry";
 import { ChromeRefused } from "@ownmcp.dev/browser/errors";
+import type { Generation } from "@ownmcp.dev/browser/supervisor";
 import type { AttemptRequest } from "@ownmcp.dev/contracts/attempt";
 import { type Controls, readControlProperties } from "@ownmcp.dev/contracts/controls";
 import { CatalogError, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { markOf } from "@ownmcp.dev/core/account";
 import { type Dispatched, layerDispatch, type Settings, SettingsUnavailable, type WhileOpen } from "@ownmcp.dev/core/dispatcher";
-import { AccountMarked, AccountPaused, ConnectionReplaced, type Cooldown, ExecutorLease, type LeaseCheck, RecipeWithdrawn, type SessionRequest, type SessionUnavailable } from "@ownmcp.dev/core/executor";
+import { AccountMarked, AccountPaused, ConnectionReplaced, type Cooldown, ExecutorLease, type LeaseCheck, type LeaseFailure, RecipeWithdrawn, type SessionRequest, type SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, idOf, resourceLevel, type Scope as CallerScope, scopeOf } from "@ownmcp.dev/core/grant";
 import type { Journal } from "@ownmcp.dev/core/journal";
 import { MirrorAnswers } from "@ownmcp.dev/core/mirror-answers";
@@ -20,6 +21,7 @@ import { DispatchJournal } from "./platform.ts";
 import { connectionFor, fencedFor, fencedOverKnown, principalFor } from "./policy.ts";
 import { SettingsStores } from "./settings.ts";
 import type { Caller, Connection } from "./profiles.ts";
+import type { SitePlace } from "./site-profiles.ts";
 
 export class NoSignIn extends Schema.TaggedError<NoSignIn>()("NoSignIn", { account: Schema.String }) {}
 
@@ -52,11 +54,46 @@ export type SignInReport =
   | { readonly _tag: "SignedOut" | "Checkpoint" | "NoSubject" | "Changed" }
   | SignInRefusal;
 
+export type TabRules = { readonly opens: (address: string) => boolean; readonly shows: (address: string) => boolean };
+
+export type RecordingStanding = "signedIn" | "signedOut" | "unknown" | "none" | "otherAccount";
+
+export type RecordedPage = { readonly address: string; readonly origin: string | undefined; readonly isEmpty: boolean };
+
+export type RecordingTab = {
+  readonly page: Effect.Effect<RecordedPage, SessionUnavailable>;
+  readonly standing: Effect.Effect<RecordingStanding>;
+  readonly generation: Generation;
+  readonly current: Effect.Effect<Option.Option<Pick<Generation, "directory">>>;
+  readonly target: string;
+  readonly refused: Effect.Effect<ReadonlyArray<string>>;
+  readonly gone: Effect.Effect<void>;
+};
+
+export type PageLoads = (origin: string) => Effect.Effect<void>;
+
+export type PersonAnswer = { readonly report: SignInReport | undefined; readonly known: string | undefined; readonly isSameSignIn: boolean };
+
+export type PersonAnswers = ReadonlyMap<string, PersonAnswer>;
+
+export type PersonDoubt = { readonly settled: Effect.Effect<void> };
+
+export type RecordingLease = {
+  readonly holdsSignIn: Effect.Effect<boolean>;
+  readonly doubt: Effect.Effect<PersonDoubt | undefined>;
+  readonly doubted: Effect.Effect<void>;
+  readonly answers: (loads: PageLoads) => Effect.Effect<PersonAnswers, LeaseFailure>;
+  readonly tab: (rules: TabRules) => Effect.Effect<RecordingTab, LeaseFailure, Scope.Scope>;
+  readonly show: (address: string) => Effect.Effect<Pick<SignInWindow, "ended" | "raise">, WindowFailure, Scope.Scope>;
+};
+
 export class AccountLease extends Context.Service<
   AccountLease,
   {
     readonly leaseOf: (account: string) => ExecutorLease["Service"];
     readonly window: (account: string, origin: string, pause?: SignInPause) => Effect.Effect<SignInWindow, WindowFailure, Scope.Scope>;
+    readonly recording: (account: string) => Effect.Effect<RecordingLease, SessionUnavailable, Scope.Scope>;
+    readonly siteRecording: (site: SitePlace) => Effect.Effect<RecordingLease, SessionUnavailable, Scope.Scope>;
     readonly identify: (account: string, pause?: SignInPause) => Effect.Effect<ReadonlyMap<string, SignInReport>, NoSignIn | SessionUnavailable>;
     readonly forget: (account: string) => Effect.Effect<void, FolderKept | SessionUnavailable>;
     readonly rest: (account: string) => Effect.Effect<void>;

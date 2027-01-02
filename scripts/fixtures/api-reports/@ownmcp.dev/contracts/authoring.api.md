@@ -36,6 +36,7 @@ export const AuthorCause: Schema.TaggedUnion<{
     readonly StoreRefused: Schema.TaggedStruct<"StoreRefused", {
         readonly cause: Schema.Literal<"unreadable">;
     }>;
+    readonly AccountIdentityUnverified: Schema.TaggedStruct<"AccountIdentityUnverified", {}>;
     readonly ActionWithheld: Schema.TaggedStruct<"ActionWithheld", {}>;
     readonly CoolingDown: Schema.TaggedStruct<"CoolingDown", {
         readonly until: Schema.DateTimeUtcFromString;
@@ -67,6 +68,7 @@ export const AuthorFailure: Schema.TaggedStruct<"AuthorFailure", {
         readonly after: Schema.optionalKey<Schema.String>;
         readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
         readonly read: Schema.optionalKey<Schema.Literal<"storage show">>;
+        readonly otherwise: Schema.optionalKey<Schema.Literal<"disconnect_and_record_without_account">>;
     }>;
     readonly standing: Schema.optionalKey<Schema.Literals<readonly ["signedIn", "signedOut", "unknown", "none"]>>;
     readonly status: Schema.optionalKey<Schema.Int>;
@@ -95,6 +97,7 @@ export const AuthorFailure: Schema.TaggedStruct<"AuthorFailure", {
         readonly StoreRefused: Schema.TaggedStruct<"StoreRefused", {
             readonly cause: Schema.Literal<"unreadable">;
         }>;
+        readonly AccountIdentityUnverified: Schema.TaggedStruct<"AccountIdentityUnverified", {}>;
         readonly ActionWithheld: Schema.TaggedStruct<"ActionWithheld", {}>;
         readonly CoolingDown: Schema.TaggedStruct<"CoolingDown", {
             readonly until: Schema.DateTimeUtcFromString;
@@ -195,6 +198,7 @@ export const AuthorNext: Schema.Struct<{
     readonly after: Schema.optionalKey<Schema.String>;
     readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
     readonly read: Schema.optionalKey<Schema.Literal<"storage show">>;
+    readonly otherwise: Schema.optionalKey<Schema.Literal<"disconnect_and_record_without_account">>;
 }>;
 
 // @public (undocumented)
@@ -213,6 +217,7 @@ export const AuthorReceipt: Schema.Struct<{
         readonly after: Schema.optionalKey<Schema.String>;
         readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
         readonly read: Schema.optionalKey<Schema.Literal<"storage show">>;
+        readonly otherwise: Schema.optionalKey<Schema.Literal<"disconnect_and_record_without_account">>;
     }>;
     readonly standing: Schema.optionalKey<Schema.Literals<readonly ["signedIn", "signedOut", "unknown", "none"]>>;
     readonly status: Schema.optionalKey<Schema.Int>;
@@ -244,6 +249,7 @@ export const AuthorReceipt: Schema.Struct<{
         readonly StoreRefused: Schema.TaggedStruct<"StoreRefused", {
             readonly cause: Schema.Literal<"unreadable">;
         }>;
+        readonly AccountIdentityUnverified: Schema.TaggedStruct<"AccountIdentityUnverified", {}>;
         readonly ActionWithheld: Schema.TaggedStruct<"ActionWithheld", {}>;
         readonly CoolingDown: Schema.TaggedStruct<"CoolingDown", {
             readonly until: Schema.DateTimeUtcFromString;
