@@ -88,6 +88,8 @@ const withRanges = (copy: RecipeCopy, { withdrawn }: Registry): RecipeCopy => {
   return Bun.deepEquals(copy.withdrawn ?? [], ranges) ? copy : { ...copy, withdrawn: ranges };
 };
 
+const withoutBridges = (copy: RecipeCopy, bridges: BridgeStops): RecipeCopy => ({ ...copy, sites: copy.sites.filter(({ id }) => !bridges.has(id)) });
+
 const isOn = (copy: RecipeCopy, line: number, { held }: Site) => !held.withdrawn && held.line >= Math.max(copy.line, line);
 
 export const RegistryLine = Context.Reference<number>("ownmcp/engine/RegistryLine", { defaultValue: () => registryLine });
@@ -128,10 +130,10 @@ const sitesIn = (copy: RecipeCopy, { of }: Pick<Recipes["Service"], "of">, compi
 export const layerRegistryRecipes = (installation: string) =>
   Layer.effectContext(
     Effect.gen(function* () {
-      const copy = yield* readCopy(installation);
+      const bridges = yield* Bridges;
+      const copy = withoutBridges(yield* readCopy(installation), bridges);
       const compiled = makeCompiled();
       const line = yield* RegistryLine;
-      const bridges = yield* Bridges;
       bridges.set(bridges.versions.filter((bridge) => withdrawnBy({ withdrawn: copy.withdrawn ?? [] }, bridge) !== undefined).map(({ id }) => id));
       const needsNewer = (integration: string) => {
         const site = siteOf(held.copy, integration);
@@ -208,7 +210,7 @@ export const followRegistry: RecipeFollower = (changes) =>
     const ran = new Map<CompiledRecipe, RegistryEntry>();
     const waiting = new Set<string>();
     const newer = new Map<string, string>();
-    const accepted = new Map<string, string>();
+    const accepted = new Map<string, RegistryEntry>();
     const reported = new Set<string>();
     const stopped = new Map<string, CatalogError>();
     let current: Registry | undefined;
@@ -281,12 +283,12 @@ export const followRegistry: RecipeFollower = (changes) =>
 
     const unmarked = (accounts: ReadonlyArray<{ readonly account: string }>) => Effect.forEach(accounts, ({ account }) => registry.apply(account, { _tag: "RecipeReplaced" }), { discard: true });
 
-    const mayReplace = ({ id, version }: RegistryEntry) =>
-      accepted.get(id) === version
+    const mayReplace = (entry: RegistryEntry) =>
+      Bun.deepEquals(accepted.get(entry.id), entry)
         ? Effect.succeed(true)
         : shell.updates.pipe(
             Effect.timeout(settleWithin),
-            Effect.catch(() => Effect.as(once(`OwnMCP could not read whether it updates by itself, so version ${version} of ${id} waits.`), false)),
+            Effect.catch(() => Effect.as(once(`OwnMCP could not read whether it updates by itself, so version ${entry.version} of ${entry.id} waits.`), false)),
           );
 
     const deciding = (integration: string) =>
@@ -371,10 +373,12 @@ export const followRegistry: RecipeFollower = (changes) =>
         return storage;
       });
 
-    const applied = (next: Registry, byPerson: boolean) =>
+    const applied = (listed: Registry, byPerson: boolean) =>
       Effect.gen(function* () {
+        for (const { id } of listed.recipes.filter((entry) => bridges.has(entry.id))) yield* once(`The registry lists a recipe with the id ${id}, which belongs to a part of this app, so OwnMCP leaves it out.`);
+        const next = { ...listed, recipes: listed.recipes.filter(({ id }) => !bridges.has(id)) };
         current = next;
-        if (byPerson) for (const { id, version } of next.recipes) accepted.set(id, version);
+        if (byPerson) for (const entry of next.recipes) accepted.set(entry.id, entry);
         const storage = yield* switchedOff(next);
         const fibers = yield* Effect.forEach([...new Set([...held.copy.sites.map(({ id }) => id), ...next.recipes.map(({ id }) => id), ...waiting])], (integration) => settle(integration));
         yield* Effect.timeoutOption(Fiber.awaitAll([storage, ...fibers]), settleWithin);

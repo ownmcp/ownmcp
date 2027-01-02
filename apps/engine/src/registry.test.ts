@@ -249,6 +249,25 @@ describe("a bridge", () => {
     expect(engine.stopped()).toEqual(stopped);
   });
 
+  const listed = { ...entryOf("9.0.0", { id: "whatsapp" }), id: "whatsapp" };
+
+  test("keeps its place when the registry lists a recipe with its id, and the other recipes of that list install", async () => {
+    const { registry, started } = deviceWithBridges("bridge-listed");
+    registry.publish([listed, entryOf("1.0.0")]);
+    const { integrations } = await (await started()).refresh();
+    expect(integrations.map(({ integration: id, version }) => [id, version])).toEqual([[integration, "1.0.0"]]);
+  });
+
+  test("takes its place from a recipe with its id that the device loaded before this version of the app, also without a network", async () => {
+    const { registry, started } = deviceWithBridges("bridge-after-recipe");
+    registry.publish([listed]);
+    const former = await started({}, []);
+    const before = (await former.refresh()).integrations.map(({ version }) => version);
+    await former.stop();
+    const engine = await started({ shell: absentShell });
+    expect({ before, after: (await engine.status())?.integrations ?? [] }).toEqual({ before: ["9.0.0"], after: [] });
+  });
+
   test("is off before its accounts end, once, and stays off after a restart without a network", async () => {
     const { registry, started, stored } = deviceWithBridges("bridge-restart");
     const engine = await started();
@@ -899,6 +918,42 @@ describe("with updates off", () => {
     registry.publish([entryOf("1.0.2")]);
     await time.pass(sixHours);
     expect({ installed, later: await waitsFor(engine, [["1.0.1", "1.0.2"]]) }).toEqual({ installed: replaced, later: true });
+  }, 30_000);
+
+  test("integration refresh installs no other recipe that comes later under the version it found", async () => {
+    const { root, registry, start } = await offDevice("off-bytes");
+    const time = heldClock();
+    registry.publish([entryOf("1.0.1")]);
+    const engine = await start({ clock: time.clock });
+    await waitsFor(engine, waiting);
+    mkdirSync(path.join(`${recipeFileIn(root)}.partial`, "inner"), { recursive: true });
+    const { failure } = await engine.refresh();
+    registry.publish([entryOf("1.0.1", moreTools)]);
+    const asked = registry.asked();
+    await time.pass(sixHours);
+    await until(async () => registry.asked() > asked);
+    rmSync(`${recipeFileIn(root)}.partial`, { recursive: true });
+    await time.pass(30);
+    const waited = await waitsFor(engine, waiting);
+    await engine.refresh();
+    expect({ failure, waited, installed: await seenIn(engine) }).toEqual({ failure: "storage", waited: true, installed: replaced });
+  }, 30_000);
+
+  test("a withdrawal that the app finds by itself while a read is out ends that read without its answer", async () => {
+    const { account, browser, registry, start } = await offDevice("off-delivery");
+    const time = heldClock();
+    const engine = await start({ clock: time.clock });
+    await engine.refresh();
+    await time.pass(sixHours - 1);
+    const held = gate();
+    browser.script.reading = held;
+    const reading = engine.call(account);
+    await held.reached;
+    registry.publish([], [withdrawal("1.0.0")]);
+    await time.pass(1);
+    const off = await until(async () => (await engine.status())?.integrations[0]?.switchedOff === true);
+    held.open();
+    expect({ off, answer: await reading }).toEqual({ off: true, answer: "RecipeRemoved" });
   }, 30_000);
 
   test("the list no longer names a version that waited once the registry withdraws it", async () => {
