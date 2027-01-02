@@ -1,3 +1,4 @@
+import { Wanted } from "@ownmcp.dev/actions/registry";
 import { ChromeRefused } from "@ownmcp.dev/browser/errors";
 import type { AttemptRequest } from "@ownmcp.dev/contracts/attempt";
 import { type Controls, readControlProperties } from "@ownmcp.dev/contracts/controls";
@@ -159,7 +160,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
       const whileOpen = turns.whileOpen(account, open(enrolled));
       const inConnection: WhileOpen = (work) => Effect.flatMap(CallConnection, ({ during }) => during(new AccountPaused({ account }))(whileOpen(work)));
       const leased = (origin: string, check: LeaseCheck) => Effect.flatMap(called, ({ provider }) => provider.leaseOf(leases, account).acquire(origin, check));
-      return session(source.device, journal, settings, { account, scope, ...rights, whileOpen: inConnection, unmarked: Effect.andThen(installedFor(account), unmarked(account)) }).pipe(
+      return session(source.device, journal, settings, { account, scope, ...rights, whileOpen: inConnection, wanted: Effect.flatten(Wanted), unmarked: Effect.andThen(installedFor(account), unmarked(account)) }).pipe(
         Effect.provideService(ExecutorLease, { acquire: (origin, check) => inItsOwnFiber(inConnection(Effect.updateContext(leased(origin, check), (current: Context.Context<Scope.Scope>) => Context.merge(own, current)))) }),
         Effect.provideService(MirrorAnswers, answers),
         Effect.provideService(MirrorPages, pages),
@@ -239,10 +240,11 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         const afterSend = yield* Effect.provideContext(fencedOverKnown(caller), policy);
         const fenced = yield* Effect.provideContext(fencedFor(caller), policy);
         const connection = yield* Effect.provideContext(connectionFor(caller), policy);
-        return { principal: principal.success, scope, fenced, afterSend, connection };
+        const wanted = yield* Wanted;
+        return { principal: principal.success, scope, fenced, afterSend, connection, wanted };
       });
 
-    const asked = ({ principal, scope, fenced, afterSend, connection }: Effect.Success<ReturnType<typeof actingFor>>, tool: string, account: string, journal: Journal, ask: Ask) => {
+    const asked = ({ principal, scope, fenced, afterSend, connection, wanted }: Effect.Success<ReturnType<typeof actingFor>>, tool: string, account: string, journal: Journal, ask: Ask) => {
       const key = JSON.stringify([account, scope, principal]);
       const sent = (): Effect.Effect<Dispatched, ToolResultError> =>
         Effect.gen(function* () {
@@ -250,6 +252,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
           const session = yield* sessionOf(key, enrolled.connection, opened(enrolled, offer.provider, scope, { authorities: fenced, afterSend }, journal));
           return yield* session.dispatch(enrolled, offer.provider, ask).pipe(
             Effect.provideService(CallConnection, connection),
+            Effect.provideService(Wanted, wanted),
             Effect.provideService(CallRecipe, offer),
             Effect.updateContext((current: Context.Context<never>) => Context.pick(...ofTheRuntime)(current)),
             Effect.catchTag("SessionClosed", sent),

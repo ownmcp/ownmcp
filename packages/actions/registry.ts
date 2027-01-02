@@ -12,7 +12,7 @@ import { Observation } from "@ownmcp.dev/contracts/result";
 import { ActivityList, ActivityPage, LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp.dev/contracts/settings";
 import { ReclaimReceipt, StorageChecked, StorageReclaim, StorageRenew, StorageRenewal, StorageShown } from "@ownmcp.dev/contracts/storage";
 import { RouteChange, RouteShown } from "@ownmcp.dev/contracts/tailscale";
-import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
+import { Context, Effect, Fiber, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 import { ConnectRequest, Connected, Detected, Disconnected, Setup, UndoRequest } from "./clients.ts";
 import { captureReport, connectReport, deletionReport, integrationReport, renewalReport, undoReport } from "./reports.ts";
@@ -160,11 +160,24 @@ export const collisionsOf = (rpcs: readonly Rpc.Any[]): readonly ActionCollision
 
 export const RunningWrites = Context.Reference<SubscriptionRef.SubscriptionRef<number>>("ownmcp/actions/RunningWrites", { defaultValue: () => Effect.runSync(SubscriptionRef.make(0)) });
 
-export const admittedWrite = <A, E, R>(request: Effect.Effect<A, E, R>) =>
+export const Wanted = Context.Reference<Effect.Effect<boolean>>("ownmcp/actions/Wanted", { defaultValue: () => Effect.succeed(true) });
+
+const startedWrite = <A, E, R>(request: Effect.Effect<A, E, R>, left: (write: Fiber.Fiber<A, E>) => Effect.Effect<unknown>) =>
   Effect.gen(function* () {
     const running = yield* RunningWrites;
-    return yield* Effect.uninterruptible(Effect.ensuring(Effect.andThen(SubscriptionRef.update(running, (count) => count + 1), request), SubscriptionRef.update(running, (count) => count - 1)));
+    let isWanted = true;
+    const counted = Effect.ensuring(
+      Effect.andThen(SubscriptionRef.update(running, (count) => count + 1), Effect.provideService(request, Wanted, Effect.sync(() => isWanted))),
+      SubscriptionRef.update(running, (count) => count - 1),
+    );
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.flatMap(Effect.forkDetach(Effect.uninterruptible(counted)), (write) => Effect.onInterrupt(restore(Fiber.join(write)), () => Effect.andThen(Effect.sync(() => void (isWanted = false)), left(write)))),
+    );
   });
+
+export const admittedWrite = <A, E, R>(request: Effect.Effect<A, E, R>) => startedWrite(request, Fiber.interrupt);
+
+export const writeOnItsOwn = <A, E, R>(request: Effect.Effect<A, E, R>) => startedWrite(request, () => Effect.void);
 
 export const layerRunningWrites = Layer.effect(RunningWrites)(SubscriptionRef.make(0));
 

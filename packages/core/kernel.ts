@@ -104,7 +104,7 @@ export type Operation = ReadOperation | WriteOperation;
 
 export type WhileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | AccountPaused | ConnectionReplaced, R>;
 
-export type Session = { readonly account: string; readonly scope: Scope; readonly authorities: Fenced; readonly afterSend?: Fenced; readonly whileOpen?: WhileOpen; readonly unmarked?: Effect.Effect<void, AccountMarked | RecipeWithdrawn> };
+export type Session = { readonly account: string; readonly scope: Scope; readonly authorities: Fenced; readonly afterSend?: Fenced; readonly whileOpen?: WhileOpen; readonly wanted?: Effect.Effect<boolean>; readonly unmarked?: Effect.Effect<void, AccountMarked | RecipeWithdrawn> };
 
 export const region =
   (hold: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>, read: Effect.Effect<Authorities, GrantDenied>): Fenced =>
@@ -163,9 +163,11 @@ class Withdrawn extends Schema.TaggedError<Withdrawn>()("Withdrawn", {}) {}
 
 class Stalled extends Schema.TaggedError<Stalled>()("Stalled", {}) {}
 
+class Unwanted extends Schema.TaggedError<Unwanted>()("Unwanted", {}) {}
+
 class Unsent extends Schema.TaggedError<Unsent>()("Unsent", {}) {}
 
-type Failure = JournalRefusal | LimitsGone | ExecutorFailure | UpstreamChanged | Rejected | CommittedUnreadable | TargetMismatch | NotDispatchable | OutsideSchedule | SettingsUnavailable | Withdrawn | Stalled | CallRefused;
+type Failure = JournalRefusal | LimitsGone | ExecutorFailure | UpstreamChanged | Rejected | CommittedUnreadable | TargetMismatch | NotDispatchable | OutsideSchedule | SettingsUnavailable | Withdrawn | Stalled | Unwanted | CallRefused;
 
 const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "LimitReached",
@@ -197,6 +199,7 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "ProofFailed",
   "Withdrawn",
   "Stalled",
+  "Unwanted",
   "CallRefused",
 ]);
 
@@ -222,6 +225,7 @@ const toolErrorOf = (failure: Failure, lost: ToolResultError = outcomeUnknown): 
   if (failure._tag === "Withdrawn") return grantDenied;
   if (failure._tag === "SettingsUnavailable") return failure.told !== undefined && isToolResultError(failure.told) ? failure.told : storeLocked;
   if (failure._tag === "Stalled") return storeLocked;
+  if (failure._tag === "Unwanted") return networkUnavailable;
   if (failure._tag === "NotDispatchable" || failure._tag === "LimitsGone" || failure._tag === "CommittedUnreadable") return outcomeUnknown;
   if (failure._tag === "OutsideSchedule") return failure;
   if (failure._tag === "CallRefused") return attemptRejected;
@@ -486,6 +490,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const whileOpen: WhileOpen = session.whileOpen ?? ((work) => work);
     const unpaused = Effect.mapError(whileOpen(Effect.void), catalogErrorOf);
     const unmarked = session.unmarked ?? Effect.void;
+    const wanted = Effect.flatMap(session.wanted ?? Effect.succeed(true), (isWanted) => (isWanted ? Effect.void : Effect.fail(new Unwanted())));
     const answers = yield* Effect.serviceOption(MirrorAnswers);
     const pages = yield* Effect.serviceOption(MirrorPages);
     const held = new Map<string, Deferred.Deferred<Option.Option<ToolResultError>>>();
@@ -736,7 +741,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
           Effect.suspend(() => {
             if (handed) return Effect.fail(refusedCall);
             handed = true;
-            return fenced(tool, "write", (notAfter) => whileOpen(Effect.andThen(holdOf(binding).over, handedOff(claim, sentOnce(send, notAfter), { tool, executor: name })))).pipe(Effect.catchTag("Expired", () => expired));
+            return fenced(tool, "write", (notAfter) => whileOpen(Effect.andThen(Effect.andThen(holdOf(binding).over, wanted), handedOff(claim, sentOnce(send, notAfter), { tool, executor: name })))).pipe(Effect.catchTag("Expired", () => expired));
           });
         const judged = Effect.catchCauseIf(sorted(running(Effect.suspend(() => binding.write(content, handoff)))), brokeOnItsOwn, (cause) => Effect.as(Effect.logError(cause), Result.fail(refusedCall)));
         const ran = yield* Effect.onError(judged, () => kept(claim));
