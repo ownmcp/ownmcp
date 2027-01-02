@@ -263,10 +263,12 @@ export const Operation: Schema.Struct<{
         readonly count: Schema.String;
         readonly size: Schema.Int;
         readonly advance: Schema.Literals<readonly ["rows", "size"]>;
+        readonly omitFirst: Schema.optionalKey<Schema.Literal<true>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"pageNumber">;
         readonly page: Schema.String;
         readonly first: Schema.Literals<readonly [0, 1]>;
+        readonly omitFirst: Schema.optionalKey<Schema.Literal<true>>;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"nextLink">;
         readonly next: Schema.String;
@@ -355,10 +357,12 @@ export const Paging: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
     readonly count: Schema.String;
     readonly size: Schema.Int;
     readonly advance: Schema.Literals<readonly ["rows", "size"]>;
+    readonly omitFirst: Schema.optionalKey<Schema.Literal<true>>;
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"pageNumber">;
     readonly page: Schema.String;
     readonly first: Schema.Literals<readonly [0, 1]>;
+    readonly omitFirst: Schema.optionalKey<Schema.Literal<true>>;
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"nextLink">;
     readonly next: Schema.String;
@@ -474,10 +478,12 @@ export const RecipeDocument: Schema.Struct<{
             readonly count: Schema.String;
             readonly size: Schema.Int;
             readonly advance: Schema.Literals<readonly ["rows", "size"]>;
+            readonly omitFirst: Schema.optionalKey<Schema.Literal<true>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"pageNumber">;
             readonly page: Schema.String;
             readonly first: Schema.Literals<readonly [0, 1]>;
+            readonly omitFirst: Schema.optionalKey<Schema.Literal<true>>;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"nextLink">;
             readonly next: Schema.String;

@@ -84,10 +84,12 @@ const Request = Schema.Struct({
   slots: Schema.optionalKey(Schema.Record(Name, Slot)),
 });
 
+const omitFirst = Schema.optionalKey(Schema.Literal(true).annotate({ description: "The first request has no number, as on a website that adds it from the second page on." }));
+
 export const Paging = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("cursor"), next: Schema.String, slot: Name }),
-  Schema.Struct({ kind: Schema.Literal("offsetCount"), offset: Name, count: Name, size: Positive, advance: Schema.Literals(["rows", "size"]).annotate({ description: "What the next offset grows by: the rows that came, or the size asked for, on a website that counts hidden rows too." }) }),
-  Schema.Struct({ kind: Schema.Literal("pageNumber"), page: Name, first: Schema.Literals([0, 1]) }),
+  Schema.Struct({ kind: Schema.Literal("offsetCount"), offset: Name, count: Name, size: Positive, advance: Schema.Literals(["rows", "size"]).annotate({ description: "What the next offset grows by: the rows that came, or the size asked for, on a website that counts hidden rows too." }), omitFirst }),
+  Schema.Struct({ kind: Schema.Literal("pageNumber"), page: Name, first: Schema.Literals([0, 1]), omitFirst }),
   Schema.Struct({ kind: Schema.Literal("nextLink"), next: Schema.String, values: Schema.NonEmptyArray(Schema.NonEmptyString) }),
 ]).pipe(Schema.toTaggedUnion("kind"));
 export type Paging = typeof Paging.Type;
@@ -563,6 +565,8 @@ const pagingSlots = (paging: Paging | undefined): ReadonlyArray<string> => {
   }
 };
 
+const omittedSlot = (paging: Paging | undefined) => ((paging?.kind === "offsetCount" || paging?.kind === "pageNumber") && paging.omitFirst === true ? pagingSlots(paging)[0] : undefined);
+
 const placeOf = (base: Path, task: Task, role: RoleName): Path => [...base, ...(task.kind === "sections" ? ["head", "operation"] : task.kind === "page" ? ["lookup", "operation"] : task.kind === "write" && role === "live" ? ["live", "operation"] : [role])];
 
 const outputFieldsOf = (operation: Operation, role: RoleName, task: Task): JsonObject => {
@@ -685,6 +689,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
         placed.add(name);
         if (address) addressed.add(name);
         const slot = own(slots, name);
+        if (name === omittedSlot(operation.paging) && template !== `{${name}}`) refuse(path, `the first request leaves out {${name}}, so {${name}} is the whole value of its place`);
         if (slot === undefined && !paged.has(name)) refuse(path, `the placeholder {${name}} names no declared slot`);
         if (slot?.from === "auth" && !header) refuse(path, `the slot ${name} carries a cookie value and stands in a header alone`);
       }

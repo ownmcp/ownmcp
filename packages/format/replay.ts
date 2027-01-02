@@ -107,14 +107,16 @@ const startOf = (paging: NumberedPaging) => (paging.kind === "offsetCount" ? 0 :
 
 const stepOf = (paging: NumberedPaging, rows: number) => (paging.kind === "pageNumber" ? 1 : paging.advance === "rows" ? rows : paging.size);
 
+const numberAt = (paging: NumberedPaging, position: PagePosition | undefined) => (position?.cursor === undefined ? (paging.omitFirst === true ? undefined : startOf(paging)) : Number(position.cursor));
+
 const pagingValue = (paging: Paging | undefined, name: string, position: PagePosition | undefined): Json | undefined => {
   switch (paging?.kind) {
     case "cursor":
       return paging.slot === name ? position?.cursor : undefined;
     case "offsetCount":
-      return paging.offset === name ? Number(position?.cursor ?? startOf(paging)) : paging.count === name ? paging.size : undefined;
+      return paging.offset === name ? numberAt(paging, position) : paging.count === name ? paging.size : undefined;
     case "pageNumber":
-      return paging.page === name ? Number(position?.cursor ?? startOf(paging)) : undefined;
+      return paging.page === name ? numberAt(paging, position) : undefined;
     default:
       return undefined;
   }

@@ -749,6 +749,17 @@ describe("the format mechanisms", () => {
     expect(pointersOf(edited([[...at, "paging"], paging], [[...at, "evidence", "epoch"], undefined]))).toEqual(["/operations/listConversations/evidence"]);
   });
 
+  test.each([
+    { kind: "offsetCount", offset: "cursor", count: "limit", size: 10, advance: "rows", omitFirst: true },
+    { kind: "pageNumber", page: "cursor", first: 1, omitFirst: true },
+  ])("refuse the number of $kind inside a longer value or the path when the first request leaves it out", (paging) => {
+    const at = ["operations", "listConversations"];
+    const numbered = [[...at, "paging"], paging] as const;
+    expect(pointersOf(edited(numbered))).toEqual([]);
+    expect(pointersOf(edited(numbered, [[...at, "path"], "/api/conversations/{cursor}"]))).toEqual(["/operations/listConversations/path"]);
+    expect(pointersOf(edited(numbered, [[...at, "request", "headers"], { "x-page": "page {cursor}" }]))).toEqual(["/operations/listConversations/request/headers/x-page"]);
+  });
+
   test("translate a tool alias to an input field, and refuse an alias named like a call control or a field", () => {
     const alias = (name: string, field: string) => withMechanisms([["tools", "list_messages", "aliases"], { [name]: field }]);
     expect(alias("intentId", "conversation")).toEqual(["/tools/list_messages/aliases/intentId"]);

@@ -848,6 +848,16 @@ describe("lists with numbered pages", () => {
     expect(await readBy(ending, paged([[one, ["c-1"]], [two, ["c-2"], true]]))).toEqual([{ ids: ["c-1"], more: true }, { ids: ["c-2"], more: false }]);
   });
 
+  test.each([
+    ["offsets", { ...byOffset, omitFirst: true }, inAddress, ["count=4", "start=2&count=4", "start=4&count=4"]],
+    ["page numbers from 1", { ...byPage(1), omitFirst: true }, withPage, ["", "page=2", "page=3"]],
+    ["page numbers from 0", { ...byPage(0), omitFirst: true }, withPage, ["", "page=1", "page=2"]],
+  ] as const)("the first request of a list by %s has no number when the recipe leaves it out, and the next ones have it", async (_, paging, request, [one, two, last]) => {
+    const pages = paged([[one, ["c-1", "c-2"]], [two, ["c-3", "c-4"]], [last, []]]);
+    const exchanges = pages.exchanges.map((exchange) => ("request" in exchange ? { ...exchange, request: { ...exchange.request, url: exchange.request.url.replace(/\?$/u, "") } } : exchange));
+    expect(await readBy(numbered(paging, request), { ...pages, exchanges })).toEqual(three);
+  });
+
   test("a body takes the number of the page as a number", async () => {
     const reading = numbered(byOffset, { body: { kind: "json", value: { from: "{start}", size: "{count}" } } }, { method: "POST" });
     const [page] = paged([["", ["c-1"]]]).exchanges;
