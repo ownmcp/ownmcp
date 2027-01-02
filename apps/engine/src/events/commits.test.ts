@@ -172,13 +172,13 @@ describe("a change that takes a stored event away from an open assistant", () =>
     const engine = await engineWith("blocked", { target: childTarget(home) });
     const output = path.join(home, "output");
     expect(Bun.spawnSync(["mkfifo", output]).exitCode).toBe(0);
-    const unread = fs.openSync(output, "r+");
+    const unread = fs.openSync(output, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
     closers.push(async () => fs.closeSync(unread));
     const command = Bun.spawn([process.execPath, "--preload", path.join(import.meta.dir, "..", "..", "test", "blocking-stdout.ts"), ...testEngine, "stdio", "--client-profile", "claude-code", "--installation", installationServedAt(engine.target)], {
       env: childEnvironment(home),
       stdin: "pipe",
       stdout: unread,
-      stderr: "ignore",
+      stderr: "pipe",
     });
     const left = async () => {
       command.kill("SIGKILL");
@@ -187,7 +187,12 @@ describe("a change that takes a stored event away from an open assistant", () =>
     closers.push(left);
     command.stdin.write(requestLines(["tools/call", { name: "stored_event", arguments: { account: engine.a, length: 1024 * 1024 } }]));
     await command.stdin.flush();
-    await until(() => new Promise<boolean>((resolve) => fs.read(unread, new Uint8Array(1), 0, 1, null, (failure) => resolve(failure === null))));
+    let told = "";
+    for await (const text of command.stderr.pipeThrough(new TextDecoderStream())) {
+      told += text;
+      if (told.includes("The output is full.")) break;
+    }
+    expect(told).toContain("The output is full.");
     const paused = async () => namedIn(await callAction(engine.target, "account pause", { account: engine.a }));
     const held = [await paused(), await paused()];
     await left();
