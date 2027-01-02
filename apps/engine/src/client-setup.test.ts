@@ -113,6 +113,27 @@ describe("client setup", () => {
     expect(JSON.stringify(seen)).not.toContain(secret);
   });
 
+  test("counts the accounts that still hold deleted text, and says nothing when none does", async () => {
+    const root = scratch("setup-rest");
+    await seedAccounts(root, ["a", "b", "c"]);
+    const { started } = storesAt(root);
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const mirror = yield* started;
+          if (mirror._tag !== "Started") return yield* Effect.die(new Error(`The mirror is ${mirror._tag}.`));
+          const leftIn = (...left: ReadonlyArray<string>) =>
+            served((client) => client["client setup"]({}), {
+              known: registered({ a: "active", b: "active", c: "signedOut" }),
+              mirror: { current: Effect.succeed({ ...mirror, handles: { ...mirror.handles, keepsDeletedText: (account: string) => left.includes(account) } }), opened: Effect.void, ensure: Effect.die(new Error("The read starts no store.")) },
+            });
+          return [yield* leftIn(), yield* leftIn("b"), yield* leftIn("a", "c", "gone")];
+        }),
+      ),
+    );
+    expect(seen.map((setup) => ("deletedTextLeft" in setup ? setup.deletedTextLeft : "nothing"))).toEqual(["nothing", 1, 2]);
+  });
+
   test("a right entry of Grok Build needs a version after the last one that cannot use it, until an account has answered its profile", async () => {
     const where = rootIn("setup-grok");
     await setupOf({ where });
