@@ -383,7 +383,7 @@ describe("a page with a row", () => {
 
   const isAt = (chrome: Generation, sessionId: string | undefined, pathname: string) => {
     const isThere = Schema.is(Schema.Struct({ result: Schema.Struct({ value: Schema.Literal(true) }) }));
-    const asked = Effect.option(chrome.call("Runtime.evaluate", { expression: `location.pathname === "${pathname}" && document.readyState === "complete"` }, sessionId));
+    const asked = Effect.option(chrome.call("Runtime.evaluate", { expression: `location.pathname === "${pathname}" && document.readyState === "complete" && performance.getEntriesByName("first-contentful-paint").length > 0` }, sessionId));
     return Effect.orDie(waitFor(`the page ${pathname}`, asked, Option.exists(isThere)));
   };
 
