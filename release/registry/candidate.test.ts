@@ -8,6 +8,7 @@ import { validateRecipe } from "../../packages/format/document.ts";
 import type { State } from "./bytes.ts";
 import { candidateOf } from "./candidate.ts";
 import { ringOf, rootOf, writeRoots } from "./keys.fixture.ts";
+import { noticeOf, writeLicences } from "./licences.fixture.ts";
 
 type Node = { [name: string]: unknown };
 type Edit = (document: Node) => void;
@@ -257,6 +258,7 @@ const repository = async (folder: string, recipe: string, version: string) => {
   await cp(fixture, directory, { recursive: true });
   await writeFile(path.join(directory, "recipe.json"), recipe);
   await writeFile(path.join(folder, "registry.json"), JSON.stringify({ recipes: [{ id, version, source, sameId: [] }], withdrawn: [] }));
+  await writeLicences(folder, id);
   return folder;
 };
 
@@ -296,6 +298,35 @@ test("the command shows each root, accepts a later one and refuses a reviewed ro
     lines: [first, second].map((text, index) => `- ${index + 1}.root.json, SHA-256 \`${hashOf(text)}\`, expires \`2029-01-10T00:00:00Z\``),
   });
   expect([other, gone].map(({ exitCode, stderr }) => ({ exitCode, stderr }))).toEqual([1, 2].map((version) => ({ exitCode: 1, stderr: `RootChanged ${version}.root.json: the reviewed root is gone or has other bytes\n` })));
+});
+
+test("the command names a recipe licence with another text, and a logo whose licence is absent or unknown", async () => {
+  const folder = await mkdtemp(path.join(tmpdir(), "ownmcp-candidate-"));
+  folders.push(folder);
+  const none = path.join(folder, "none.json");
+  await writeFile(none, "");
+  const attempt = async (name: string, change: (registry: string) => Promise<unknown>) => {
+    const registry = await repository(path.join(folder, name), recipeWith(), "1.0.3");
+    await change(registry);
+    const { exitCode, stderr } = await run("release/registry/candidate.ts", registry, registry, none, "reviewed", path.join(folder, name, "out"));
+    return { exitCode, reasons: stderr.trimEnd().split("\n").map((line) => line.split(" ", 2).join(" ")) };
+  };
+  const licence = (registry: string) => path.join(registry, "recipes", "LICENSE");
+  const notice = (registry: string) => path.join(registry, "NOTICE.md");
+  const results = await Promise.all([
+    attempt("absent", (registry) => rm(licence(registry))),
+    attempt("clause", async (registry) => writeFile(licence(registry), `${await readFile(licence(registry), "utf8")}\nNobody hosts this recipe.\n`)),
+    attempt("unnamed", (registry) => rm(notice(registry))),
+    attempt("another", (registry) => writeFile(notice(registry), noticeOf("another-site"))),
+    attempt("unknown", (registry) => writeFile(notice(registry), noticeOf(id, "GPL-3.0-only"))),
+  ]);
+  expect(results.map(({ exitCode, reasons }) => [exitCode, ...reasons])).toEqual([
+    [1, "LicenceInvalid recipes/LICENSE:"],
+    [1, "LicenceInvalid recipes/LICENSE:"],
+    [1, `LogoLicenceMissing ${id}:`],
+    [1, `LogoLicenceMissing ${id}:`],
+    [1, `LogoLicenceMissing ${id}:`],
+  ]);
 });
 
 test("the command stops without the served file, and without a reviewed state beside a served one", async () => {

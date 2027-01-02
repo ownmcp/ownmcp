@@ -13,22 +13,24 @@ import { sameJson } from "../../packages/format/request.ts";
 import { sha256 } from "../tuf/metadata.ts";
 import { isBridgeId } from "./bridge-ids.ts";
 import { bytesOf, optional, type RecipeFiles, sourceFile, type State, stateIn } from "./bytes.ts";
+import { licencesAgainst, licencesIn } from "./licences.ts";
 import { type Root, rootsIn } from "./site.ts";
 
 const Told = Schema.String.check(Schema.isPattern(/\S/u));
 const PlainText = Schema.String.check(Schema.isPattern(/^[\p{L}\p{N}][\p{L}\p{N} .,:;'()/-]{0,299}$/u));
 
-const SourceEntry = Schema.Struct({
+export const SourceEntry = Schema.Struct({
   id: RecipeDocument.fields.id,
   version: RecipeVersion,
   source: Schema.Struct({ repository: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/u)), commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u)) }),
   sameId: Schema.Array(Schema.Struct({ digest: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)), read: Told })),
   accountsWait: Schema.optionalKey(PlainText),
 });
-type SourceEntry = typeof SourceEntry.Type;
+export type SourceEntry = typeof SourceEntry.Type;
 
 const Source = Schema.Struct({ recipes: Schema.Array(SourceEntry), withdrawn: Registry.fields.withdrawn }).annotate({ identifier: "RegistrySource" });
-const decodeSource = decodedFile("source", Source);
+export type RegistrySource = typeof Source.Type;
+export const decodeSource = decodedFile("source", Source);
 
 export type Refused = { readonly reason: string; readonly id: string; readonly detail: string };
 export type Against = "reviewed" | "served";
@@ -266,14 +268,14 @@ if (import.meta.main) {
     process.exit(2);
   }
   if (!(await stat(previousDirectory)).isDirectory()) throw new Error(`${previousDirectory} is no directory.`);
-  const [state, previous, servedBytes, roots, reviewedRoots] = await Promise.all([stateIn(directory), stateIn(previousDirectory), optional(servedFile), rootsOf(directory), rootsOf(previousDirectory)]);
+  const [state, previous, servedBytes, roots, reviewedRoots, licences] = await Promise.all([stateIn(directory), stateIn(previousDirectory), optional(servedFile), rootsOf(directory), rootsOf(previousDirectory), licencesIn(directory)]);
   if (state === undefined) throw new Error(`${directory} has no ${sourceFile}.`);
   if (servedBytes === undefined) throw new Error(`${servedFile} is absent.`);
   const served = servedBytes.byteLength === 0 ? undefined : validateRegistry(servedBytes);
   if (previous === undefined && served !== undefined && Result.isSuccess(served) && sha256(servedBytes) !== sha256(bytesOf(state))) throw new Error(`The host serves a registry, and ${previousDirectory} has no ${sourceFile} to compare with.`);
   if (served !== undefined && Result.isFailure(served)) print(`The served file is unreadable, for a device too: ${served.failure.map(({ pointer, reason }) => `${pointer} ${reason}`).join("; ")}`);
   const candidate = candidateOf(state, previous, served === undefined ? undefined : Result.getOrUndefined(served), against);
-  const refused = [...rootsAgainst(roots, reviewedRoots), ...(Result.isFailure(candidate) ? candidate.failure : [])];
+  const refused = [...rootsAgainst(roots, reviewedRoots), ...licencesAgainst(licences, state.recipes.keys()), ...(Result.isFailure(candidate) ? candidate.failure : [])];
   if (Result.isFailure(candidate) || refused.length > 0) {
     for (const { reason, id, detail } of refused) print(`${reason} ${id}: ${detail}`);
     process.exit(1);
