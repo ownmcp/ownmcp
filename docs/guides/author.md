@@ -66,6 +66,8 @@ Declare `message` from the first version of a tool that sends a message. If an u
 
 Correct wrong proposals from a recording. Never guess an address or a value.
 
+A path segment is refused if it has a broken % escape or, even encoded, holds `;` or a control character, or is `.` or `..`.
+
 If an open value is masked and the same everywhere, ask the person to allow this field in the app and record again. If it differs and nothing explains it, record the step where the website gets it.
 
 Never copy a pause from a recording into the tool. If it must wait, name the condition of the page it waits for.
