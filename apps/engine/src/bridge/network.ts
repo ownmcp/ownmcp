@@ -34,6 +34,10 @@ const withoutAddress = (cause: unknown) => (isOfTheConnection(cause) ? Object.as
 
 const readers = ["arrayBuffer", "blob", "bytes", "formData", "json", "text"] as const;
 
+const dropped = async ({ body }: Response) => {
+  await body?.cancel().catch(() => undefined);
+};
+
 const answerOf = (made: Response, url: URL): Response =>
   Object.defineProperties(made, {
     url: { value: url.href },
@@ -100,7 +104,7 @@ export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: Si
         );
         if (!redirects.has(response.status) || mode === "manual") return response;
         if (mode === "error") {
-          await response.body?.cancel();
+          await dropped(response);
           throw new TypeError("The address answers with a redirect.");
         }
         const location = response.headers.get("location");
@@ -108,13 +112,14 @@ export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: Si
         const target = new URL(location, url);
         const following = nextOf(next, response.status, target.href);
         if (target.origin !== url.origin || followed === redirectsFollowed || following.body instanceof ReadableStream) return response;
-        await response.body?.cancel();
+        await dropped(response);
         if (following.body === null) for (const name of describesTheBody) given.delete(name);
         next = following;
       }
     },
     webSocket: async (address, { protocols, headers, signal = null }: WebSocketOptions = {}) => {
       const url = allowed("GET", address, forSockets);
+      if (url.href.includes("#")) throw new RequestRefused({ origin: url.origin });
       const { href, tls } = await reached(url, signal);
       signal?.throwIfAborted();
       return socketOf(new WebSocket(href, { headers: Object.fromEntries(headersOf(headers, url.host)), ...tls, ...(protocols === undefined ? {} : { protocols: [...protocols] }) }), url);

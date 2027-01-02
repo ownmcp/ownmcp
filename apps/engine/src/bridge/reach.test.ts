@@ -161,6 +161,19 @@ describe("an error of a connection", () => {
       expect(errors.map((error) => ({ error, words: wordsOf(error) }))).toEqual(errors.map(() => ({ error: expect.any(TypeError), words: expect.not.stringMatching(/127\.0\.0\.1|invented/u) })));
     }));
 
+  test.each(["follow", "error"] as const)("has neither of them when the body of a redirect breaks, with %s", (redirect) =>
+    answering("HTTP/1.1 302 Found\r\nLocation: /b\r\nTransfer-Encoding: chunked\r\n\r\nZZ\r\nabc", async (port) => {
+      const { address, network } = plain(port);
+      const ended = await network.fetch(`${address}/a?key=invented`, { redirect }).then((response) => response.text()).catch((cause: unknown) => cause);
+      expect({ ended, words: wordsOf(ended) }).toEqual({ ended: expect.any(TypeError), words: expect.not.stringMatching(/127\.0\.0\.1|invented/u) });
+    }));
+
+  test.each(["#part", "#"])("has the origin alone for the address of a socket that ends with %s", async (end) => {
+    const { address, network } = plain(1);
+    const error = await network.webSocket(`${address.replace("http", "ws")}/a?key=hidden${end}`).catch((cause: unknown) => cause);
+    expect({ error, words: wordsOf(error) }).toEqual({ error: expect.any(RequestRefused), words: expect.not.stringContaining("hidden") });
+  });
+
   test("has neither of them in a socket", () =>
     answering(undefined, async (port) => {
       const { address, network } = plain(port);
