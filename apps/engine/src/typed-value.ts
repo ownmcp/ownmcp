@@ -1,6 +1,7 @@
 import { Effect, Redacted } from "effect";
 import { read } from "node:fs";
 import tty from "node:tty";
+import { charactersOf } from "./characters.ts";
 import { oneLine } from "./terminal.ts";
 
 export type AskedField = { readonly label: string; readonly secret: boolean };
@@ -19,9 +20,7 @@ const sequenceWithin = 100;
 
 const [endOfText, endOfInput, backspace, clearLine, escape, deletion] = ["\u0003", "\u0004", "\b", "\u0015", "\u001b", "\u007f"];
 
-const letters = new Intl.Segmenter();
-
-const lettersOf = (text: ReadonlyArray<string>) => Array.from(letters.segment(text.join("")), ({ segment }) => segment);
+const lettersOf = (text: ReadonlyArray<string>) => charactersOf(text.join(""));
 
 const isBreak = (character: string) => character === "\r" || character === "\n";
 

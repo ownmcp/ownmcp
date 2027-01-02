@@ -49,6 +49,16 @@ describe("a value typed at a terminal", () => {
     expect(cells.join("").trim()).toBe("Name: Ade");
   });
 
+  test.skipIf(process.platform === "win32")("a visible one comes on a system that cannot segment text", async () => {
+    const child = `
+      Intl.Segmenter = class { constructor() { throw new TypeError("failed to initialize Segmenter"); } };
+      process.argv = ["bun", "child", "typed", "now", "Name"];
+      await import(${JSON.stringify(source)});
+    `;
+    const { screen } = await inTerminal([process.execPath, "-e", child], [["Name:", "Ad\u8a9ex\u007f\r"]]);
+    expect(screen).toContain('<{"typing":true,"seen":["Ad\u8a9e"]}>');
+  });
+
   test.each([
     ["Escape before it", [["PIN:", "\u001b"], ["", "1234\r"]], "1234"],
     ["Escape after it", [["PIN:", "1234\u001b\r"]], "1234"],

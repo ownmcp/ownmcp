@@ -1,5 +1,6 @@
 import type { AssistantArrival } from "@ownmcp.dev/actions/control";
 import type { NamedRegistration } from "@ownmcp.dev/contracts/grant";
+import { charactersOf } from "./characters.ts";
 import { unnamed } from "./tailscale-route/issuer/registration.ts";
 
 const nameCharacters = 60;
@@ -13,14 +14,6 @@ const quotes = /[“”„‟]/gu;
 const blank = /^[\p{Default_Ignorable_Code_Point}\p{Z}\u2800]*$/u;
 
 const rightToLeft = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
-
-const charactersOf = (text: string) => {
-  try {
-    return Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text), ({ segment }) => segment);
-  } catch {
-    return Array.from(text);
-  }
-};
 
 const shownName = (name: string) => {
   const plain = name.toWellFormed().replaceAll(unseen, "").replaceAll(quotes, '"').replaceAll(spaces, " ").trim();
