@@ -7,7 +7,7 @@ import { type CredentialRef, Credentials, found, keyFor, type Lookup, missing, r
 import { type ClassOutcome, makeEraser, ownedParts } from "@ownmcp.dev/mirror/erase";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp.dev/mirror/fence";
 import { type HandleKey, type Handles, type HolderOf, type Lifetime, type LifetimeEvent, makeHandles } from "@ownmcp.dev/mirror/lifetime";
-import { makeMirror, mirrorMigrations, type Observation } from "@ownmcp.dev/mirror/mirror";
+import { openMirror, mirrorMigrations, type Observation } from "@ownmcp.dev/mirror/mirror";
 import { makeRotator, type RotationStep, selected } from "@ownmcp.dev/mirror/rotation";
 import { search } from "@ownmcp.dev/mirror/search";
 import { volumeGrowth } from "@ownmcp.dev/mirror/storage-authority";
@@ -16,7 +16,6 @@ import { layerInstalled as unicodeInstalled, Unicode } from "@ownmcp.dev/mirror/
 import { Cause, Console, Deferred, Effect, Exit, Fiber, Layer, Option, Predicate, RcMap, Schema, Scope, Semaphore } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { Reactivity } from "effect/reactivity";
-import { SqlClient } from "effect/sql";
 
 const variants = ["rcmap", "scope"] as const;
 type Variant = (typeof variants)[number];
@@ -181,8 +180,7 @@ const seedStore = (root: string, account: string, generation: string) =>
       const file = storeFile(root, account, generation);
       mkdirSync(path.dirname(file), { recursive: true });
       const key = yield* keyFor({ purpose: "mirror", account, generation }, "fresh");
-      const sql = yield* open({ path: file, key, identity: account, generation: "fresh", migrations: mirrorMigrations });
-      const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      const { mirror } = yield* openMirror({ path: file, key, identity: account, generation: "fresh", migrations: mirrorMigrations });
       yield* mirror.put(observation(`marker-${account}-${generation}`, markerBody(account, generation)));
     }),
   );
@@ -199,8 +197,7 @@ const openFence = (root: string) =>
 const fixtureAcquire = (root: string) => (key: HandleKey) =>
   Effect.gen(function* () {
     const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained");
-    const sql = yield* open({ path: storeFile(root, key.account, key.generation), key: value, identity: key.account, generation: "retained", migrations: mirrorMigrations });
-    const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    const { sql, mirror } = yield* openMirror({ path: storeFile(root, key.account, key.generation), key: value, identity: key.account, generation: "retained", migrations: mirrorMigrations });
     return { sql, read: sql, mirror } satisfies Lifetime;
   });
 
