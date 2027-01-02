@@ -94,6 +94,21 @@ describe("lint", () => {
     expect(errorsOf('const name = "planted";\nexport const loaded = import(name);\n', `${directory}/planted.ts`)).toEqual(["no-restricted-syntax"]);
   });
 
+  describe.each(["apps/engine/src/planted.ts", "apps/engine/src/bridge/folder-bridge.ts", "packages/contracts/planted.ts"])("in %s", (file) => {
+    test.each([
+      ["a segmenter", "const letters = new Intl.Segmenter();\n"],
+      ["a date format without new", 'export const days = Intl.DateTimeFormat("en");\n'],
+      ["a plural rule through globalThis", "export const plurals = [new globalThis.Intl.PluralRules()];\n"],
+      ["a segmenter in a static field", "export class Letters { static readonly all = new Intl.Segmenter(); }\n"],
+    ])("fails %s that the module makes while it loads", (_, source) => {
+      expect(errorsOf(source, file)).toEqual(["ownmcp/no-intl-at-load"]);
+    });
+
+    test("passes an Intl object in a function, a method and a field of an instance, and a type of Intl", () => {
+      expect(errorsOf("export const lettersOf = (text: string) => new Intl.Segmenter().segment(text);\nexport class Letters { readonly all = new Intl.Segmenter(); days(options: Intl.DateTimeFormatOptions) { return Intl.DateTimeFormat(\"en\", options); } }\n", file)).toEqual([]);
+    });
+  });
+
   describe("in apps/engine/src/main.ts", () => {
     const file = "apps/engine/src/main.ts";
 
