@@ -402,6 +402,30 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual({ answers: [["TargetMissing", "not-started"], works, works, works, works], hits: "mousemove open,mousemove item,click item,mousemove ,mousemove delete,click delete", kept: [["hover", { role: "button", name: "Menu", selector: `button[id="open"]` }]] });
   });
 
+  test("ends a click while the person turns to another tab, and the next click arrives once", async () => {
+    const pathFor: PathFor = ({ target: { left, top } }) => Effect.succeed({ steps: [{ x: 0, y: 0, at: 0 }, ...Array.from({ length: 60 }, (_, index) => ({ x: Math.round((left + 10) * (index + 1) / 60), y: Math.round((top + 10) * (index + 1) / 60), at: 50 * (index + 1) }))], rest: 0, hold: 0 });
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, browser, page, desk } = yield* at();
+        yield* page.evaluate(`document.body.innerHTML = '<button id="go" style="position:fixed;left:300px;top:200px;width:160px;height:44px">Go</button>'; window.moves = 0; window.hits = 0; document.onmousemove = () => moves += 1; go.onclick = () => hits += 1; 1`);
+        const other = yield* opened(browser, site.secondOrigin);
+        return yield* desk(({ runner, session: own }) =>
+          Effect.gen(function* () {
+            const act = yield* runner({ pathFor });
+            const clicking = yield* Effect.forkChild(told(act(click(own, "#go"))));
+            yield* page.until("moves > 3");
+            yield* browser.call("Target.activateTarget", { targetId: other.targetId });
+            const first = Option.getOrUndefined(yield* Effect.timeoutOption(Fiber.join(clicking), Duration.seconds(35)));
+            if (first === undefined) return "still on its way";
+            const next = brief(yield* told(act(click(String(Reflect.get(first, "id")), "#go"))));
+            return { next, isCounted: (yield* page.evaluate("hits")) === [brief(first), next].filter(([outcome]) => outcome === "delivered").length };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ next: works, isCounted: true });
+  });
+
   const asking: ReadonlyArray<readonly [what: string, script: string, read: unknown, dialogs: ReadonlyArray<PageDialog>, next: AuthorNext["kind"]]> = [
     ["an alert", `alert("Saved")`, "undefined", [{ kind: "alert", answer: "confirmed", text: "Saved" }], "continue"],
     ["a confirm", `confirm("Delete?")`, "false", [{ kind: "confirm", answer: "cancelled", text: "Delete?" }], "look_first"],

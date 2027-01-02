@@ -19,6 +19,8 @@ const arrivedWithin = Duration.seconds(1);
 
 const longestPath = 5_000;
 
+const lateFrom = 250;
+
 const turnedWithin = Duration.millis(200);
 
 export interface Numbered {
@@ -577,8 +579,11 @@ const brought = (handoff: Handoff) =>
 const travels = <E>({ pointer, halted }: Handoff, steps: ReadonlyArray<Step>, moves: (method: string, params: object) => Effect.Effect<unknown, E>) =>
   Effect.gen(function* () {
     const begun = yield* Clock.currentTimeMillis;
-    for (const { x, y, at } of steps) {
-      yield* Effect.sleep(Math.max(0, begun + at - (yield* Clock.currentTimeMillis)));
+    for (const [index, { x, y, at }] of steps.entries()) {
+      const now = yield* Clock.currentTimeMillis;
+      const next = steps[index + 1];
+      if (next !== undefined && begun + next.at + lateFrom < now) continue;
+      yield* Effect.sleep(Math.max(0, begun + at - now));
       yield* moves("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
       pointer.from = { x, y };
     }

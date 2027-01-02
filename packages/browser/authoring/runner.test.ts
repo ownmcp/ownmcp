@@ -1370,6 +1370,22 @@ describe("the binding of an action", () => {
     expect(seen).toEqual({ answer: ["notSent", "not-started", "complete", "StoreLocked"], sent: [] });
   });
 
+  test("leaves out the steps that a slow page makes late, and presses at the end of the path", async () => {
+    const pathFor: PathFor = () => Effect.succeed({ steps: [{ x: 0, y: 20, at: 0 }, ...Array.from({ length: 20 }, (_, index) => ({ x: index + 1, y: 20, at: 20 * (index + 1) }))], rest: 0, hold: 0 });
+    const seen = await run(
+      at({}, ({ runner, session: own, browser }) =>
+        Effect.gen(function* () {
+          const act = yield* runner({ pathFor });
+          const sent = pointed(browser, (type) => (type === "mouseMoved" ? Effect.sleep(700) : Effect.void));
+          const answer = brief(yield* act(changing.click(own)));
+          const moves = sent.filter(({ type }) => type === "mouseMoved");
+          return { answer, isShort: moves.length < 5, last: moves.at(-1)?.x, presses: sent.filter(({ type }) => type !== "mouseMoved").map(({ type, x }) => [type, x]) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ answer: ["delivered", "sent", "complete"], isShort: true, last: 20, presses: [["mousePressed", 20], ["mouseReleased", 20]] });
+  });
+
   test("leaves its path and presses nothing once the recording closes", async () => {
     const pathFor: PathFor = () => Effect.succeed({ steps: [{ x: 20, y: 20, at: 0 }, ...Array.from({ length: 49 }, (_, index) => ({ x: 20, y: 20, at: 20 * (index + 1) }))], rest: 0, hold: 0 });
     const seen = await run(
