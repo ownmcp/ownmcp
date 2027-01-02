@@ -2485,10 +2485,10 @@ describe("the tab of a recording", () => {
 
   const Value = Schema.Struct({ result: Schema.Struct({ value: Schema.Json }) });
 
-  const recordedOn = (site: FixtureSite["Service"], accounts: ReadonlyArray<Enrolled>, signedOut: () => boolean = () => false) =>
+  const recordedOn = (site: FixtureSite["Service"], accounts: ReadonlyArray<Enrolled>, signedOut: () => boolean = () => false, seen: (chrome: Generation) => Generation = (chrome) => chrome) =>
     Effect.gen(function* () {
       const started: Array<{ readonly account: string; readonly chrome: Generation }> = [];
-      const instrument: Instrument = (account, chrome) => Effect.as(Effect.sync(() => started.push({ account, chrome })), chrome);
+      const instrument: Instrument = (account, chrome) => Effect.as(Effect.sync(() => started.push({ account, chrome })), seen(chrome));
       const known = Effect.sync(() => accounts.map(({ account, integration }, at) => ({ account, integration, number: at + 1, placement: "device" as const, held: { ...firstConnection, signedOut: signedOut() } })));
       const { enrolment } = chromeEnrolment(temporary("ownmcp-browsers-"), sourceWith(accounts), instrument);
       const lease = Context.get(yield* Layer.build(Layer.provide(enrolment, Layer.succeed(AccountRegistry)({ ...unreadRegistry, known }))), AccountLease);
@@ -2561,6 +2561,23 @@ describe("the tab of a recording", () => {
       }),
     );
     expect(observed).toEqual({ answers: [[20, 200], [20, 200]], title: "Next", running: [1, 1] });
+  }, 120_000);
+
+  test("a call beside a recording answers although Chrome names the tab of that call only after its page has asked to load", async () => {
+    const named = (chrome: Generation): Generation => ({ ...chrome, call: (method, ...rest) => (method === "Target.createTarget" ? Effect.tap(chrome.call(method, ...rest), () => Effect.sleep("500 millis")) : chrome.call(method, ...rest)) });
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { opened, read } = yield* recordedOn(site, [enrolled("a")], () => false, named);
+        const { goes, evaluated, end } = yield* opened("a");
+        yield* goes("/next");
+        const answer = yield* read("a");
+        const title = yield* evaluated("document.title");
+        yield* end;
+        return { answer, title };
+      }),
+    );
+    expect(observed).toEqual({ answer: 200, title: "Next" });
   }, 120_000);
 
   test("a recording that starts while a page tool of its account reads keeps its tab, and so does one that is open when the next page tool starts and ends", async () => {
