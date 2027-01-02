@@ -46,6 +46,13 @@ export const reachingBridge = (mark: string, address: string, library?: Library)
   return {
     ...chatBridge,
     capabilities: { ...chatBridge.capabilities, site: "given", requests: ["site", address, socketAddress].map((destination) => ({ purpose: "test", method: "GET", destination }) as Bridge["capabilities"]["requests"][number]) },
+    state: {
+      migrate: (_, held) => {
+        void fetch(address).then(({ status }) => String(status), endOf).then((end) => appendFileSync(mark, `step: ${end}\n`));
+        return held;
+      },
+      opens: () => true,
+    },
     connect: (host) => Effect.as(tries("connect", host), { events: Stream.never, operations: { reach: { effect: "read", run: () => Effect.as(tries("call", host), null) } } }),
     signIn: (host) => Effect.as(tries("sign in", host), { authority: "space-1", subject: "person-1" }),
     checkSite: (site, network) => Effect.as(tries("check", network, site), SiteAnswer.cases.OtherSoftware.make({})),

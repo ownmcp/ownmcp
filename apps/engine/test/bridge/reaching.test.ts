@@ -7,6 +7,7 @@ import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
 import { Effect } from "effect";
 import { selfSigned } from "../../../../fixtures/site/certificate.ts";
 import type { BridgeAccount, PoolOptions } from "../../src/bridge/pool.ts";
+import { memoryKeeper } from "../../src/bridge/session.ts";
 import type { RunningSiteCheck } from "../../src/bridge/supervisor.ts";
 import { scratch } from "../harness.ts";
 import { bridge } from "./library.ts";
@@ -32,7 +33,7 @@ afterAll(() => server.stop(true));
 
 const home = SiteAddress.make(`https://localhost:${server.port}`);
 
-type Place = Pick<BridgeAccount, "site" | "isNear" | "development">;
+type Place = Pick<BridgeAccount, "site" | "isNear" | "development"> & Partial<Pick<BridgeAccount, "keeper">>;
 
 const reaching = async (place: Place = {}, { reaches = home, ...options }: Partial<PoolOptions> & { readonly reaches?: string } = {}) => {
   const folder = scratch("reaching");
@@ -65,6 +66,14 @@ describe("a worker that is started as the app starts it", () => {
     await Effect.runPromise(use("a", () => Effect.void));
     await Effect.runPromise(signIn("b"));
     expect({ tried: tried(), requests }).toEqual({ tried: [`connect: ${outcome}`, `sign in: ${outcome}`], requests: 2 * count });
+  }, 30_000);
+
+  test("changes a session of an older format before it reaches the site of its account", async () => {
+    const keeper = { ...memoryKeeper(new Map([["session", new Uint8Array(1)]])).keeper, opened: Effect.succeed([{ from: 1, to: 2 }]) };
+    const { use, tried } = await reaching({ site: home, isNear: true, keeper });
+    await Effect.runPromise(use("a", () => Effect.void));
+    await settled(() => tried().length === 2);
+    expect({ tried: tried(), requests }).toEqual({ tried: ["step: refused", "connect: 200, opened"], requests: 2 });
   }, 30_000);
 
   test("keeps the confirmation of one address away from the next one", async () => {
