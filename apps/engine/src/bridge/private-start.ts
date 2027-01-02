@@ -10,7 +10,7 @@ export type PrivateRefusal = "no record" | "unreadable record" | "no profile" | 
 
 export class PrivateRefused extends Data.TaggedError("PrivateRefused")<{ readonly reason: PrivateRefusal }> {}
 
-export type PrivateBridge = Pick<PrivateRecord, "authority" | "tools"> & { readonly root: string; readonly generation: string };
+export type PrivateBridge = Pick<PrivateReceipt, "authority" | "tools"> & { readonly root: string; readonly generation: string };
 
 const filesAtOnce = 16;
 
@@ -61,7 +61,7 @@ export const startablePrivate = ({ installation, build }: { readonly installatio
     const places = privatePlaces(installation, id);
     const record = yield* recordIn(places.record, "no record", "unreadable record");
     if (record.id !== id) return yield* refused("unreadable record");
-    const { selected, previous, authority, tools } = record;
+    const { selected, previous, authority } = record;
     if (authority === "confined") return yield* refused("no profile");
     const { isInPlace } = makeGenerations(installation);
     const attempt = (generation: string): Effect.Effect<PrivateBridge, PrivateRefused> =>
@@ -72,7 +72,7 @@ export const startablePrivate = ({ installation, build }: { readonly installatio
         const root = places.root(generation);
         if (!(yield* Effect.mapError(isInPlace(root), () => refused("unreadable files")))) return yield* refused("unreadable files");
         if ((yield* filesDigest(root)) !== receipt.files) return yield* refused("other files");
-        return { root, generation, authority, tools };
+        return { root, generation, authority, tools: receipt.tools };
       });
     if (previous === undefined) return yield* attempt(selected);
     return yield* Effect.catch(attempt(selected), (error) => Effect.mapError(attempt(previous), () => error));

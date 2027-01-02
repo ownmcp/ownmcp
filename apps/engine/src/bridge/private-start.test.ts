@@ -27,7 +27,7 @@ const started = async (installation: string, { build = testedWith, id = privateI
 type Place = Awaited<ReturnType<typeof tested>>;
 
 describe("a private bridge", () => {
-  test("starts from its record and its receipt, with the tools and the class that the record names", async () => {
+  test("starts from its record and its receipt, with the class of its record and the tools of its receipt", async () => {
     const { installation, root } = await tested();
     expect(await Effect.runPromise(startablePrivate({ installation, build: testedWith }, privateId))).toEqual({ root, generation: older, authority: "unconfined", tools: { read_notes: "read" } });
     expect(await started(installation)).toBe("older");
@@ -88,10 +88,22 @@ describe("a private bridge", () => {
     expect({ untested, both, edited, neither: await started(installation) }).toEqual({ untested: "older", both: "newer", edited: "older", neither: "other files" });
   });
 
+  test("gives a generation the tools that its own test saw, also after the way back", async () => {
+    const { installation, filesOf } = await tested();
+    const next = withGeneration(installation, newer, filesOf("newer"));
+    withRecord(installation, { selected: newer, previous: older });
+    await withReceipt(installation, older, { tools: { sync: "write" } });
+    await withReceipt(installation, newer, { tools: { sync: "read", list: "read" } });
+    const toolsNow = async () => (await Effect.runPromise(startablePrivate({ installation, build: testedWith }, privateId))).tools;
+    expect(await toolsNow()).toEqual({ sync: "read", list: "read" });
+    writeFileSync(path.join(next, "later.ts"), 'export const answer = "late edit";\n');
+    expect(await toolsNow()).toEqual({ sync: "write" });
+  });
+
   test("has an id of its own kind, and no other id leads to a folder", async () => {
     const { installation } = await tested();
     mkdirSync(path.join(installation, "private-bridges", "notes"), { recursive: true });
-    written(privatePlaces(installation, "notes").record, JSON.stringify({ format: "ownmcp-private-bridge@1", id: "notes", selected: older, authority: "unconfined", tools: {} }));
+    written(privatePlaces(installation, "notes").record, JSON.stringify({ format: "ownmcp-private-bridge@1", id: "notes", selected: older, authority: "unconfined" }));
     expect(await Promise.all(["notes", "whatsapp", `../private-bridges/${privateId}`, `${privateId}/../${privateId}`].map((id) => started(installation, { id })))).toEqual(["no record", "no record", "no record", "no record"]);
   });
 });

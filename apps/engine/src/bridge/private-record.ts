@@ -16,7 +16,6 @@ export const PrivateRecord = Schema.Struct({
   selected: PrivateGeneration,
   previous: Schema.optionalKey(PrivateGeneration),
   authority: AuthorityClass,
-  tools: Schema.Record(Schema.String, Schema.Literals(["read", "write"])),
 });
 export type PrivateRecord = typeof PrivateRecord.Type;
 
@@ -27,5 +26,6 @@ export const PrivateReceipt = Schema.Struct({
   files: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)),
   build: Schema.Struct({ target: Schema.Literals([...targets, "development"]), id: Schema.String.check(Schema.isPattern(buildIdPattern)) }),
   authority: AuthorityClass,
+  tools: Schema.Record(Schema.String, Schema.Literals(["read", "write"])),
 });
 export type PrivateReceipt = typeof PrivateReceipt.Type;

@@ -22,9 +22,9 @@ export const withGeneration = (installation: string, generation: string, files: 
 
 export const withReceipt = async (installation: string, generation: string, change: Partial<PrivateReceipt> = {}) => {
   const { root, receipt } = privatePlaces(installation, privateId);
-  const held: PrivateReceipt = { format: "ownmcp-private-receipt@1", generation, commit: "a".repeat(40), files: await Effect.runPromise(filesDigest(root(generation))), build: testedWith, authority: "unconfined", ...change };
+  const held: PrivateReceipt = { format: "ownmcp-private-receipt@1", generation, commit: "a".repeat(40), files: await Effect.runPromise(filesDigest(root(generation))), build: testedWith, authority: "unconfined", tools: { read_notes: "read" }, ...change };
   written(receipt(generation), JSON.stringify(held));
 };
 
 export const withRecord = (installation: string, change: Partial<PrivateRecord> = {}) =>
-  written(privatePlaces(installation, privateId).record, JSON.stringify({ format: "ownmcp-private-bridge@1", id: privateId, selected: older, authority: "unconfined", tools: { read_notes: "read" }, ...change } satisfies PrivateRecord));
+  written(privatePlaces(installation, privateId).record, JSON.stringify({ format: "ownmcp-private-bridge@1", id: privateId, selected: older, authority: "unconfined", ...change } satisfies PrivateRecord));
