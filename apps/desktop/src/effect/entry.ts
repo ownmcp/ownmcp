@@ -166,10 +166,11 @@ const noteId = "step-note";
 
 export const againId = "step-again";
 
-const FocusInput = Command.make("ownmcp/FocusInput", { args: { id: Schema.String, selects: Schema.Boolean } }, ({ id, selects }) =>
+const FocusInput = Command.make("ownmcp/FocusInput", { args: { id: Schema.String, selects: Schema.Boolean, yields: Schema.Boolean } }, ({ id, selects, yields }) =>
   Effect.andThen(
     frame,
     Effect.sync(() => {
+      if (yields && document.activeElement instanceof HTMLInputElement) return;
       const aim = document.getElementById(id);
       aim?.focus();
       if (selects && aim instanceof HTMLInputElement) aim.select();
@@ -178,10 +179,10 @@ const FocusInput = Command.make("ownmcp/FocusInput", { args: { id: Schema.String
 );
 
 export const focusIn = ({ fields, red, state }: Entry) => {
-  if (state === "over") return FocusInput.make({ id: againId, selects: false });
+  if (state === "over") return FocusInput.make({ id: againId, selects: false, yields: false });
   const reds = fields.filter(({ name }) => red.includes(name));
   const aim = reds.findLast(isHidden) ?? reds[0] ?? fields[0];
-  return FocusInput.make({ id: inputOf(fields.indexOf(aim)), selects: aim.kind !== "phone" });
+  return FocusInput.make({ id: inputOf(fields.indexOf(aim)), selects: aim.kind !== "phone", yields: reds.length === 0 });
 };
 
 const FocusNew = Mount.make("ownmcp/FocusNew", {}, (input: HTMLElement) =>

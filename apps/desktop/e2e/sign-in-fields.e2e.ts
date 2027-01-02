@@ -53,6 +53,25 @@ const asked = async (page: Page, service: Service, step: Asked, { site = null, l
   return { ...shown, field, note, next: press("Continue"), eye: (name: string) => dialog.getByRole("button", { name, exact: true }) };
 };
 
+const holdFrames = async (page: Page) => {
+  const held = await page.evaluateHandle(() => {
+    const ask = window.requestAnimationFrame.bind(window);
+    const waiting: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (done) => waiting.push(done);
+    return { ask, waiting };
+  });
+  return () =>
+    held.evaluate(({ ask, waiting }) => {
+      window.requestAnimationFrame = ask;
+      return new Promise<void>((done) => {
+        ask((now) => {
+          for (const one of waiting) one(now);
+          ask(() => ask(() => done()));
+        });
+      });
+    });
+};
+
 const given = async (page: Page) => (await calls(page)).replies;
 
 const isRed = (field: Locator) => expect(field).toHaveAttribute("aria-invalid", "true");
@@ -132,6 +151,18 @@ test.describe("a user name and a password", () => {
     await expect(field("Password")).toHaveValue("x");
     await expect(note).toHaveText("");
     for (const name of ["User name", "Password"]) await isCalm(field(name));
+  });
+
+  test("keep the cursor in the field that a person picks before the first frame", async ({ page }) => {
+    const { field } = await asked(page, "moodle", { action: actions.code, fields: [code] });
+    const pass = await holdFrames(page);
+    await move(page, asks({ ...school, id: "two" }));
+    await expect(field("User name")).toBeFocused();
+    await field("Password").fill("paper-lantern-42");
+    await pass();
+    await expect(field("Password")).toBeFocused();
+    await page.keyboard.type("x");
+    await expect(field("Password")).toHaveValue("paper-lantern-42x");
   });
 
   test("the eye shows the password, and the cursor stays where it is", async ({ page }) => {
@@ -248,6 +279,18 @@ test.describe("a code of a known length", () => {
     await expect(dialog.locator("[data-part=slots]")).toHaveText("47193");
     await next.click();
     await expect.poll(() => given(page)).toEqual([{ step: "one", values: { code: "47193" } }]);
+  });
+
+  test("keeps the digits that a person pastes before the first frame", async ({ page }) => {
+    const { field } = await asked(page, "telegram", { action: actions.password, fields: [password] });
+    const pass = await holdFrames(page);
+    await move(page, asks({ ...five, id: "two" }));
+    const digits = field("Code, 5 digits");
+    await expect(digits).toBeFocused();
+    await pasted(digits, "4719");
+    await pass();
+    await page.keyboard.type("2");
+    await expect(digits).toHaveValue("47192");
   });
 
   test("waits for its last digit", async ({ page }) => {
