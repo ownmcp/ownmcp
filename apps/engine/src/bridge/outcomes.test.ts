@@ -92,7 +92,7 @@ test("a call cancelled right after its hand-over does not reach the bridge", asy
   const asked = [true];
   let calls = 0;
   const { answer, state } = await answeredBy({ write: () => Effect.sync(() => ({ calls: (calls += 1) })) }, "write", Effect.sync(() => asked.shift() ?? false));
-  expect({ answer, state, calls }).toEqual({ answer: { error: offline }, state: "rejected", calls: 0 });
+  expect({ answer, state, calls }).toEqual({ answer: { error: { _tag: "CallerLeft" } }, state: "rejected", calls: 0 });
 });
 
 const rejecting = (reason: ChatError.ChatErrorReason) => (request: WriteRequestId): WriteOutcome => ({ _tag: "Rejected", request, reason });
