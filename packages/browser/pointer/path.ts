@@ -1,6 +1,8 @@
 import { inflateRawSync } from "node:zlib";
 import recorded from "./movements.json" with { type: "json" };
 
+export const { collection } = recorded;
+
 export type Place = { readonly x: number; readonly y: number };
 
 export type Box = { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
@@ -96,7 +98,7 @@ const read = () => {
 
 let kept: ReturnType<typeof read> | undefined;
 
-const collection = () => (kept ??= read());
+const movementsOf = () => (kept ??= read());
 
 const normal = (random: Random) => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
 
@@ -170,7 +172,7 @@ const movedTo = (moved: Moved) => {
 };
 
 export const pathTo: PathTo = ({ from, target, view, within, habits, seed, used }) => {
-  const { donors, movements, pauses } = collection();
+  const { donors, movements, pauses } = movementsOf();
   const random = randomOf(habits, seed);
   const { own, width } = habitsOf(habits, donors);
   const [across, down] = [sideWithin(target.left, target.width, view.width), sideWithin(target.top, target.height, view.height)];

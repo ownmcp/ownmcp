@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { copyFileSync, existsSync } from "node:fs";
 import path from "node:path";
-import type { Press } from "@ownmcp.dev/browser/pointer";
+import { collection, type Press } from "@ownmcp.dev/browser/pointer";
 import { Carrier } from "@ownmcp.dev/mirror/carrier";
 import { type Migrations, open, StoreRefused } from "@ownmcp.dev/mirror/store";
 import { Effect } from "effect";
@@ -61,22 +61,22 @@ test("a movement is on disk once its path is answered, so a crash before the pre
       return answered.movement;
     }),
   );
-  expect(await opened(listed, { at: copy })).toEqual([movement]);
+  expect(await opened(listed, { at: copy })).toEqual({ collection, used: [movement] });
 });
 
-test.each(["", "{", "[1,", '{"used":[1]}', "[-1]", '["a"]', "null"])("a row that holds %p starts an empty list, and the press gets its path", async (damaged) => {
+test.each(["", "{", "[1]", '{"used":[1]}', `{"collection":"${collection}","used":[-1]}`, `{"collection":"${collection}","used":["a"]}`, '{"collection":"another","used":[1]}', "null"])("a row that holds %p starts an empty list, and the press gets its path", async (damaged) => {
   fresh();
   const [movement, list] = await opened((sql, pathFor) => Effect.andThen(sql`INSERT INTO pointer (id, used) VALUES (1, ${damaged})`, Effect.flatMap(pathFor(press), (answered) => Effect.map(listed(sql), (used) => [answered.movement, used] as const))));
   expect(movement).toBeNumber();
-  expect(list).toEqual([movement]);
+  expect(list).toEqual({ collection, used: [movement] });
 });
 
 test("the list keeps the last 1,000 movements and drops the oldest", async () => {
   fresh();
   const before = Array.from({ length: 1_000 }, (_, at) => at);
-  const [movement, list] = await opened((sql, pathFor) => Effect.andThen(sql`INSERT INTO pointer (id, used) VALUES (1, ${JSON.stringify(before)})`, Effect.flatMap(pathFor(press), (answered) => Effect.map(listed(sql), (used) => [answered.movement, used] as const))));
+  const [movement, list] = await opened((sql, pathFor) => Effect.andThen(sql`INSERT INTO pointer (id, used) VALUES (1, ${JSON.stringify({ collection, used: before })})`, Effect.flatMap(pathFor(press), (answered) => Effect.map(listed(sql), (used) => [answered.movement, used] as const))));
   expect(before).not.toContain(movement ?? 0);
-  expect(list).toEqual([...before.slice(1), movement]);
+  expect(list).toEqual({ collection, used: [...before.slice(1), movement] });
 });
 
 test("a store of the version before gets the list and keeps its limits, and that version then refuses the store", async () => {

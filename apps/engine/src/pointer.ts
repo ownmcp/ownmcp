@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Path, pathTo, type Press } from "@ownmcp.dev/browser/pointer";
+import { collection, type Path, pathTo, type Press } from "@ownmcp.dev/browser/pointer";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { withUsed } from "@ownmcp.dev/core/pointer-store";
 import type { StorageFull } from "@ownmcp.dev/mirror/storage-authority";
@@ -20,6 +20,6 @@ const freshSeed = () => crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
 export const makePathFor =
   (device: SettingsDevice, installation: OwnInstallation): PathFor =>
   (press) =>
-    Effect.flatMap(installation, (id) => device.use((sql) => withUsed(sql, (used) => pathTo({ ...press, habits: habitsOf(id), seed: freshSeed(), used }))));
+    Effect.flatMap(installation, (id) => device.use((sql) => withUsed(sql, collection, (used) => pathTo({ ...press, habits: habitsOf(id), seed: freshSeed(), used }))));
 
 export const layerPointer = (installation: OwnInstallation) => Layer.effect(Pointer)(Effect.map(SettingsFile, (file) => ({ pathFor: makePathFor(file, installation) })));
