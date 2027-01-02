@@ -2,6 +2,9 @@ import type { Page } from "@playwright/test";
 import type { IntegrationAction } from "@ownmcp.dev/contracts/grant";
 import { heldReplies, release, reread } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
+import { workplace } from "./workplace.ts";
+
+test.use({ given: workplace });
 
 const site = "https://www.linkedin.com";
 

@@ -2,6 +2,9 @@ import type { Page } from "@playwright/test";
 import type { Level } from "@ownmcp.dev/contracts/grant";
 import { expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
+import { workplace } from "./workplace.ts";
+
+test.use({ given: workplace });
 
 const grantDesktop = (page: Page, levels: Readonly<Record<string, Level>>, exceptions: readonly string[] = []) =>
   page.evaluate(
