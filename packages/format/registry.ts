@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Result, Schema, SemVer } from "effect";
 import { decodedFile, fileRefusals } from "./cases.ts";
-import { answerPartsOf, type CompiledOperation, type CompiledRecipe, probePartsOf, RecipeDocument, type Refusals, type RoleName, rolesOf, type Tool } from "./document.ts";
+import { answerPartsOf, type CompiledOperation, type CompiledRecipe, probePartsOf, RecipeDocument, type Refusals, type RoleName, rolesOf, tasksOf, type Tool } from "./document.ts";
 import { declaredOf, requiredOf } from "./input.ts";
 import { canonicalJson } from "./json.ts";
 import { sameJson } from "./request.ts";
@@ -121,8 +121,8 @@ type Window = RecipeDocument["limits"]["classes"][string]["window"];
 
 const own = <V>(record: { readonly [name: string]: V }, name: string): V | undefined => (Object.hasOwn(record, name) ? record[name] : undefined);
 
-const bindingsOf = ({ operations }: CompiledRecipe, { task }: Tool) =>
-  rolesOf(task).flatMap(([role, id]) => {
+const bindingsOf = ({ operations }: CompiledRecipe, tool: Tool) =>
+  tasksOf(tool).flatMap(rolesOf).flatMap(([role, id]) => {
     const operation = operations.get(id);
     return operation === undefined ? [] : [{ role, id, declaration: operation.declaration }];
   });

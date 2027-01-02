@@ -11,12 +11,14 @@ import { type Entry, type Feed, makeFeed } from "./feed.ts";
 import { type Gateway, makeGateway } from "./gateway.ts";
 import { picturePage } from "./pictures.ts";
 import type { Ports } from "./ports.ts";
+import { reading, refusedByNode } from "./reading.ts";
 import { isRetryAfterForm, retryAfter } from "./retry-after.ts";
 import { isHandshake, openSocket, refuse } from "./socket.ts";
 import {
   type AccountId,
   accounts,
   applies,
+  type Arrival,
   type Conversation,
   type Counter,
   counters,
@@ -32,6 +34,7 @@ import {
   pageSizes,
   type Receipt,
   type Reply,
+  sessionCookie,
   writeRetryAfter,
   type OriginName,
   type Side,
@@ -47,10 +50,12 @@ export type { FeedEvent, Gap, LiveConnection, LiveRoute, NewEvent, Place } from 
 export { botTokens, gatewayEvent } from "./gateway.ts";
 export { streamEvent } from "./stream.ts";
 export { siteVersion, versionHeader } from "./strict.ts";
-export type { AccountId, Counts, HeldOperation, Hold, LimitForm, Message, Operation, OriginName, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
+export { type Card, entries, type Entry, type Link } from "./entries.ts";
+export { type WayToLeave, waysToLeave } from "./reading.ts";
+export type { AccountId, Arrival, Counts, HeldOperation, Hold, LimitForm, Message, Operation, OriginName, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
 export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry-after.ts";
+export { sessionCookie } from "./state.ts";
 
-export const sessionCookie = "sid";
 export const csrfCookie = "csrf";
 export const csrfHeader = "x-csrf-token";
 export const accountHeader = "x-account";
@@ -94,6 +99,8 @@ export class FixtureSite extends Context.Service<
     readonly requestsOf: (account: AccountId) => Effect.Effect<number>;
     readonly secondOriginRequests: Effect.Effect<number>;
     readonly secondOriginPaths: Effect.Effect<readonly string[]>;
+    readonly arrivals: Effect.Effect<readonly Arrival[]>;
+    readonly clearArrivals: Effect.Effect<void>;
     readonly streamEnds: Effect.Effect<StreamEnds>;
     readonly hold: (operation: HeldOperation, side: Side) => Effect.Effect<Hold>;
     readonly stall: (name: string) => Effect.Effect<Hold>;
@@ -491,6 +498,7 @@ const routes = (state: State, csrf: CsrfOptions, strict: boolean, secondOrigin: 
     HttpRouter.route("GET", "/", counted(state, "page", (request) =>
       signedOutLeaves() ? Effect.map(state.session(request.cookies[sessionCookie]), (session) => (Option.isSome(session) ? startPage : HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 302 }))) : Effect.succeed(startPage),
     )),
+    HttpRouter.route("*", "/reading/*", reading(state, "origin", secondOrigin)),
     HttpRouter.route("GET", "/en/docs", guidePage("OwnMCP docs", "local", "local.md")),
     HttpRouter.route("GET", "/en/docs/leave", guidePage("Leave OwnMCP", "client", "leave-client.md")),
     HttpRouter.route(
@@ -700,6 +708,7 @@ const signInFor = (request: HttpServerRequest.HttpServerRequest) =>
 
 const secondOriginRoutes = (state: State) =>
   HttpRouter.addAll([
+    HttpRouter.route("*", "/reading/*", (request) => Effect.andThen(state.secondOriginRequest(located(request).pathname), reading(state, "second", "")(request))),
     HttpRouter.route("GET", "/frame", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), framed(request))),
     HttpRouter.route("GET", "/unsteady/sign-in", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), signInFor(request))),
     HttpRouter.route("*", "/stalled/:name", (request) => Effect.andThen(state.secondOriginRequest(located(request).pathname), stalled(state, request))),
@@ -802,6 +811,7 @@ const pathOf = (request: IncomingMessage) => new URL(request.url ?? "/", `http:/
 
 const liveRequest = (state: State, live: Live, request: IncomingMessage, response: ServerResponse) => {
   const path = pathOf(request);
+  if (path.startsWith("/reading/")) return refusedByNode(state, request, response);
   if (request.method !== "GET") return undefined;
   if (path === "/api/events") return liveAccount(state, live, "events", request, (account, entry) => openStream(live.feed, account, entry, request, response));
   return path === "/api/socket" || path === "/gateway" ? Effect.succeed(kept(failure(426, "upgrade").pipe(HttpServerResponse.setHeader("upgrade", "websocket")))) : undefined;
@@ -940,6 +950,8 @@ export const make = (options: SiteOptions = {}) =>
       requestsOf: (account) => Effect.sync(() => recognized.get(account) ?? 0),
       secondOriginRequests: state.secondOriginRequests,
       secondOriginPaths: state.secondOriginPaths,
+      arrivals: state.arrivals,
+      clearArrivals: state.clearArrivals,
       streamEnds: state.streamEnds,
       hold: state.hold,
       stall: state.stall,

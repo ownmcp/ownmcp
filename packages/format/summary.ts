@@ -1,6 +1,5 @@
 import { Result, Schema, SchemaIssue } from "effect";
-import type { CompiledOperation, CompiledRecipe, RoleName, Task } from "./document.ts";
-import { rolesOf } from "./document.ts";
+import { changes, type CompiledOperation, type CompiledRecipe, pagesOfTask, type RoleName, rolesOf, type Task, type Tool } from "./document.ts";
 
 const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
 
@@ -36,6 +35,7 @@ export interface RoleSummary {
   readonly routeTemplate: string;
   readonly effect: "read" | "write";
   readonly class: string;
+  readonly furtherClasses?: ReadonlyArray<string>;
   readonly weight: number;
   readonly classUnits: number;
   readonly multiplicity: number;
@@ -81,8 +81,12 @@ const exact = (value: number, role?: RoleName) => {
 };
 const distinct = <A>(values: ReadonlyArray<A>): ReadonlyArray<A> => [...new Set(values)];
 const sum = (values: ReadonlyArray<number>) => values.reduce((total, value) => exact(total + value), 0);
-const entityKindsOf = (recipe: CompiledRecipe, operations: ReadonlyArray<CompiledOperation>): ReadonlyArray<EntityKind> =>
-  distinct(operations.flatMap(({ declaration }) => [...(declaration.output.entity === undefined ? [] : [declaration.output.entity]), ...(declaration.rows ?? []).map(({ entity }) => entity), ...(declaration.invalidates ?? []).map(({ entity }) => entity)]))
+const entityKindsOf = (recipe: CompiledRecipe, operations: ReadonlyArray<CompiledOperation>, task: Task): ReadonlyArray<EntityKind> =>
+  distinct([
+    ...(task.kind === "press" ? (recipe.presses.get(task.press)?.declaration.invalidates ?? []).map(({ entity }) => entity) : []),
+    ...pagesOfTask(task).flatMap((id) => recipe.pages.get(id)?.declaration.cache?.entity ?? []),
+    ...operations.flatMap(({ declaration }) => [...(declaration.output.entity === undefined ? [] : [declaration.output.entity]), ...(declaration.rows ?? []).map(({ entity }) => entity), ...(declaration.invalidates ?? []).map(({ entity }) => entity)]),
+  ])
     .toSorted()
     .map((id) => {
       const label = recipe.document.entities?.[id]?.label;
@@ -91,9 +95,29 @@ const entityKindsOf = (recipe: CompiledRecipe, operations: ReadonlyArray<Compile
 const located = SchemaIssue.makeFormatterStandardSchemaV1();
 const decodePolicy = Schema.decodeUnknownResult(Policy);
 
+const higher = (left: Readonly<Record<string, number>>, right: Readonly<Record<string, number>>) => Object.fromEntries([...new Set([...Object.keys(left), ...Object.keys(right)])].map((name) => [name, Math.max(left[name] ?? 0, right[name] ?? 0)]));
+
+const eitherOf = (left: ToolSummary, right: ToolSummary): ToolSummary => ({
+  ...left,
+  entities: [...left.entities, ...right.entities.filter(({ id }) => !left.entities.some((entity) => entity.id === id))],
+  operations: distinct([...left.operations, ...right.operations]),
+  origins: distinct([...left.origins, ...right.origins]),
+  methods: distinct([...left.methods, ...right.methods]),
+  routeTemplates: distinct([...left.routeTemplates, ...right.routeTemplates]),
+  roles: [...left.roles, ...right.roles],
+  maxHandoffs: Math.max(left.maxHandoffs, right.maxHandoffs),
+  maxOriginRequests: Math.max(left.maxOriginRequests, right.maxOriginRequests),
+  cost: { classes: higher(left.cost.classes, right.cost.classes), routes: higher(left.cost.routes, right.cost.routes), day: Math.max(left.cost.day, right.cost.day) },
+});
+
 export const summarizeTool = (recipe: CompiledRecipe, tool: string, input: unknown = {}): Result.Result<ToolSummary, SummaryFailure> => {
   const declared = Object.hasOwn(recipe.document.tools, tool) ? recipe.document.tools[tool] : undefined;
   if (declared === undefined) return Result.fail({ _tag: "ToolMissing", tool });
+  const first = summarizeTask(recipe, tool, declared, input);
+  return declared.given === undefined ? first : Result.flatMap(first, (left) => Result.map(summarizeTask(recipe, tool, { ...declared, task: declared.given?.task ?? declared.task }, input), (right) => eitherOf(left, right)));
+};
+
+export const summarizeTask = (recipe: CompiledRecipe, tool: string, declared: Pick<Tool, "task" | "group">, input: unknown = {}): Result.Result<ToolSummary, SummaryFailure> => {
   const decoded = decodePolicy(input, { errors: "all", onExcessProperty: "error" });
   if (Result.isFailure(decoded)) return Result.fail({ _tag: "PolicyInvalid", issues: located(decoded.failure.issue).issues.map(({ message }) => message) });
   const retries = new Map(Object.entries(decoded.success.retries ?? {}));
@@ -106,7 +130,7 @@ export const summarizeTool = (recipe: CompiledRecipe, tool: string, input: unkno
   const retried = bound.find(({ role, operation }) => operation.declaration.effect === "write" && (retries.get(role) ?? 0) > 0);
   if (retried !== undefined) return Result.fail({ _tag: "MutationRetried", tool, role: retried.role });
   try {
-    const roles = bound.map(({ role, id, operation }): RoleSummary => {
+    const requested = bound.map(({ role, id, operation }): RoleSummary => {
       const { declaration } = operation;
       const multiplicity = task.kind === "listThenDetail" && role === "detail" ? task.cap : 1;
       const maxHandoffs = exact(multiplicity * (1 + (retries.get(role) ?? 0)), role);
@@ -122,6 +146,7 @@ export const summarizeTool = (recipe: CompiledRecipe, tool: string, input: unkno
         routeTemplate: declaration.path,
         effect: declaration.effect,
         class: declaration.class,
+        ...(declaration.furtherClasses === undefined ? {} : { furtherClasses: declaration.furtherClasses }),
         weight: declaration.weight,
         classUnits,
         multiplicity,
@@ -129,10 +154,37 @@ export const summarizeTool = (recipe: CompiledRecipe, tool: string, input: unkno
         maxOriginRequests,
       };
     });
+    const visited = [
+      ...pagesOfTask(task).map((id) => ["page", id, recipe.pages.get(id)] as const),
+      ...(task.kind === "press" ? [["press", task.press, recipe.presses.get(task.press)] as const] : []),
+    ].flatMap(([role, id, visit]): ReadonlyArray<RoleSummary> => {
+      if (visit === undefined) return [];
+      const { origin, declaration } = visit;
+      const maxHandoffs = exact(1 + (retries.get(role) ?? 0), role);
+      return [
+        {
+          role,
+          operation: id,
+          origin,
+          method: "GET",
+          route: declaration.route,
+          routeTemplate: declaration.path,
+          effect: "effect" in declaration ? declaration.effect : "read",
+          class: (task.kind === "sections" ? task.class : undefined) ?? declaration.class,
+          ...(declaration.furtherClasses === undefined ? {} : { furtherClasses: declaration.furtherClasses }),
+          weight: declaration.weight,
+          classUnits: declaration.weight,
+          multiplicity: 1,
+          maxHandoffs,
+          maxOriginRequests: maxHandoffs,
+        },
+      ];
+    });
+    const roles = [...requested, ...visited];
     const classes = new Map<string, number>();
     const routes = new Map<string, number>();
     for (const role of roles) {
-      classes.set(role.class, exact((classes.get(role.class) ?? 0) + role.classUnits, role.role));
+      for (const name of [role.class, ...(role.furtherClasses ?? [])]) classes.set(name, exact((classes.get(name) ?? 0) + role.classUnits, role.role));
       routes.set(role.route, exact((routes.get(role.route) ?? 0) + role.maxOriginRequests));
     }
     const maxOriginRequests = sum(roles.map((role) => role.maxOriginRequests));
@@ -140,8 +192,8 @@ export const summarizeTool = (recipe: CompiledRecipe, tool: string, input: unkno
       tool,
       kind: task.kind,
       ...(group === undefined ? {} : { group }),
-      effect: roles.some((role) => role.effect === "write") ? "write" : "read",
-      entities: entityKindsOf(recipe, bound.map(({ operation }) => operation)),
+      effect: changes(recipe.document, task) ? "write" : "read",
+      entities: entityKindsOf(recipe, bound.map(({ operation }) => operation), task),
       operations: distinct(roles.map((role) => role.operation)),
       origins: distinct(roles.map((role) => role.origin)),
       methods: distinct(roles.map((role) => role.method)),

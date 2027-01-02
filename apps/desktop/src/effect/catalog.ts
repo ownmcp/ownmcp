@@ -214,6 +214,7 @@ const texts: Texts = {
   IntegrationUnavailable: ({ reason }) => integrationTexts[reason],
   CursorExpired: () => "This list is out of date, so start from the beginning.",
   AccountRequired: (_, { again }) => `More than one of your accounts fits, so choose one first. ${again}`,
+  NotFound: (_, { again }) => `The site has no page for what you entered. ${again}`,
   NameInUse: () => "Your assistant's settings file already has another entry named ownmcp. Rename or remove that entry in the file.",
   InvalidConfig: () => "OwnMCP cannot read your assistant's settings file, so it left the file unchanged. Fix the mistake in the file.",
   ConfigUnreadable: () => "OwnMCP cannot open your assistant's settings file. Check that you are allowed to open the file yourself.",
