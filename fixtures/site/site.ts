@@ -5,14 +5,14 @@ import type { Duplex } from "node:stream";
 import { text } from "node:stream/consumers";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
 import { Clock, Context, Data, Duration, Effect, Exit, FiberSet, Layer, Option, Schema, Scope, Stream } from "effect";
-import { Cookies, HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { Cookies, HttpEffect, HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { selfSigned } from "./certificate.ts";
 import { type Entry, type Feed, makeFeed } from "./feed.ts";
 import { type Gateway, makeGateway } from "./gateway.ts";
 import type { Ports } from "./ports.ts";
 import { type Applying, makeApplying } from "./applying.ts";
 import { type Changing, makeChanging } from "./changing.ts";
-import { arrived, reading, refusedByNode } from "./reading.ts";
+import { reading, refusedByNode } from "./reading.ts";
 import { isRetryAfterForm, retryAfter } from "./retry-after.ts";
 import { isHandshake, openSocket, refuse } from "./socket.ts";
 import {
@@ -20,6 +20,7 @@ import {
   accounts,
   applies,
   type Arrival,
+  type ArrivedAt,
   type Conversation,
   type Counter,
   counters,
@@ -27,6 +28,7 @@ import {
   type HeldOperation,
   type Hold,
   type LimitForm,
+  type Logged,
   makeStateWith,
   type Message,
   type Operation,
@@ -55,7 +57,7 @@ export { type Card, entries, type Entry, type Link } from "./entries.ts";
 export type { Application, Applied } from "./applying.ts";
 export type { Call, CallCounts, Changed, Delivered, Relation, Turn } from "./changing.ts";
 export { type WayToLeave, waysToLeave } from "./reading.ts";
-export type { AccountId, Arrival, Counts, HeldOperation, Hold, LimitForm, Message, Operation, OriginName, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
+export type { AccountId, Arrival, Counts, HeldOperation, Hold, LimitForm, Logged, Message, Operation, OriginName, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
 export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry-after.ts";
 export { sessionCookie } from "./state.ts";
 
@@ -101,6 +103,7 @@ export class FixtureSite extends Context.Service<
     readonly requestsOf: (account: AccountId) => Effect.Effect<number>;
     readonly secondOriginRequests: Effect.Effect<number>;
     readonly secondOriginPaths: Effect.Effect<readonly string[]>;
+    readonly requests: Effect.Effect<readonly Logged[]>;
     readonly arrivals: Effect.Effect<readonly Arrival[]>;
     readonly clearArrivals: Effect.Effect<void>;
     readonly streamEnds: Effect.Effect<StreamEnds>;
@@ -498,8 +501,7 @@ const routes = (state: State, csrf: CsrfOptions, strict: boolean, applying: Appl
       signedOutLeaves() ? Effect.map(state.session(request.cookies[sessionCookie]), (session) => (Option.isSome(session) ? startPage : HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 302 }))) : Effect.succeed(startPage),
     )),
     HttpRouter.route("*", "/applying/*", (request) => {
-      const url = located(request);
-      return Effect.andThen(arrived(state, "origin", request.method, url, request.headers), Effect.map(applying.answer({ at: "origin", method: request.method, url, body: Effect.orDie(request.text) }, secondOrigin), ({ response }) => response));
+      return Effect.map(applying.answer({ at: "origin", method: request.method, url: located(request), body: Effect.orDie(request.text) }, secondOrigin), ({ response }) => response);
     }),
     HttpRouter.route("*", "/reading/*", reading(state, "origin", secondOrigin)),
     HttpRouter.route("GET", "/en/docs", guidePage("OwnMCP docs", "local", "local.md")),
@@ -710,12 +712,12 @@ const signInFor = (request: HttpServerRequest.HttpServerRequest) =>
 
 const secondOriginRoutes = (state: State) =>
   HttpRouter.addAll([
-    HttpRouter.route("*", "/reading/*", (request) => Effect.andThen(state.secondOriginRequest(located(request).pathname), reading(state, "second", "")(request))),
-    HttpRouter.route("GET", "/frame", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), framed(request))),
-    HttpRouter.route("GET", "/unsteady/sign-in", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), signInFor(request))),
-    HttpRouter.route("*", "/stalled/:name", (request) => Effect.andThen(state.secondOriginRequest(located(request).pathname), stalled(state, request))),
-    HttpRouter.route("GET", "/obeying", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), obeyingPage)),
-    HttpRouter.route("*", "/*", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), HttpServerResponse.text("second origin"))),
+    HttpRouter.route("*", "/reading/*", reading(state, "second", "")),
+    HttpRouter.route("GET", "/frame", (request) => Effect.succeed(framed(request))),
+    HttpRouter.route("GET", "/unsteady/sign-in", (request) => Effect.succeed(signInFor(request))),
+    HttpRouter.route("*", "/stalled/:name", (request) => stalled(state, request)),
+    HttpRouter.route("GET", "/obeying", Effect.succeed(obeyingPage)),
+    HttpRouter.route("*", "/*", Effect.succeed(HttpServerResponse.text("second origin"))),
   ]);
 
 type TransportReply = { readonly response: globalThis.Response; readonly drop: boolean | "after-a-byte" };
@@ -815,15 +817,12 @@ const pathOf = (request: IncomingMessage) => new URL(request.url ?? "/", `http:/
 
 const liveRequest = (state: State, live: Live, request: IncomingMessage, response: ServerResponse) => {
   const path = pathOf(request);
-  if (path.startsWith("/reading/")) return refusedByNode(state, request, response);
+  if (path.startsWith("/reading/")) return refusedByNode(request, response);
   if (path.startsWith("/applying/")) {
     const [url, method] = [new URL(request.url ?? "/", `http://${hostname}`), request.method ?? ""];
-    return Effect.andThen(
-      arrived(state, "transport", method, url, request.headers),
-      Effect.map(live.applying.answer({ at: "transport", method, url, body: requestText(request) }, live.secondOrigin), ({ response, isLost }): TransportReply => ({ ...kept(response), drop: isLost ? "after-a-byte" : false })),
-    );
+    return Effect.map(live.applying.answer({ at: "transport", method, url, body: requestText(request) }, live.secondOrigin), ({ response, isLost }): TransportReply => ({ ...kept(response), drop: isLost ? "after-a-byte" : false }));
   }
-  if (path.startsWith("/changing/")) return Effect.andThen(arrived(state, "transport", request.method ?? "", new URL(request.url ?? "/", `http://${hostname}`), request.headers), live.changing.answer(request, csrfHeader));
+  if (path.startsWith("/changing/")) return live.changing.answer(request, csrfHeader);
   if (request.method !== "GET") return undefined;
   if (path === "/api/events") return liveAccount(state, live, "events", request, (account, entry) => openStream(live.feed, account, entry, request, response));
   return path === "/api/socket" || path === "/gateway" ? Effect.succeed(kept(failure(426, "upgrade").pipe(HttpServerResponse.setHeader("upgrade", "websocket")))) : undefined;
@@ -885,6 +884,17 @@ const typed = (request: IncomingMessage, response: globalThis.Response) => {
   return response;
 };
 
+const loggedByNode = (state: State, request: IncomingMessage, answering: Effect.Effect<TransportReply | undefined>, statusOf: (reply: TransportReply | undefined) => number | undefined) =>
+  Effect.gen(function* () {
+    const answered = yield* state.log("transport", { method: request.method ?? "", url: new URL(request.url ?? "/", `http://${hostname}`), headers: request.headers, session: cookiesOf(request)[sessionCookie] });
+    const reply = yield* answering;
+    const status = statusOf(reply);
+    if (status !== undefined) yield* answered(status);
+    return reply;
+  });
+
+const statusOf = (reply: TransportReply) => (reply.drop === false ? reply.response.status : undefined);
+
 const serveTransport = (state: State, csrf: CsrfOptions, strict: boolean, live: Live, port: number) =>
   Effect.gen(function* () {
     const fibers = yield* FiberSet.make<TransportReply | undefined>();
@@ -893,7 +903,7 @@ const serveTransport = (state: State, csrf: CsrfOptions, strict: boolean, live: 
     const answered = (request: IncomingMessage, response: ServerResponse) =>
       strict && lacksVersion(pathOf(request), single(request.headers[versionHeader])) ? Effect.succeed(kept(unversioned)) : (liveRequest(state, live, request, response) ?? transportRoute(state, csrf, request));
     const server = createServer((request, response) => {
-      run(answered(request, response)).addObserver((exit) => {
+      run(loggedByNode(state, request, answered(request, response), (reply) => (reply === undefined ? response.statusCode : statusOf(reply)))).addObserver((exit) => {
         if (Exit.isFailure(exit)) response.destroy();
         else if (exit.value !== undefined) void deliver(dressed(request, exit.value), response).catch(() => response.destroy());
       });
@@ -903,7 +913,7 @@ const serveTransport = (state: State, csrf: CsrfOptions, strict: boolean, live: 
       upgraded.add(socket);
       socket.on("close", () => upgraded.delete(socket));
       socket.on("error", () => {});
-      run(liveUpgrade(state, live, request, socket, head) ?? transportRoute(state, csrf, request)).addObserver((exit) => {
+      run(loggedByNode(state, request, liveUpgrade(state, live, request, socket, head) ?? transportRoute(state, csrf, request), (reply) => (reply === undefined ? 101 : statusOf(reply)))).addObserver((exit) => {
         if (Exit.isFailure(exit) || exit.value?.drop) socket.destroy();
         else if (exit.value !== undefined) void refuse(socket, dressed(request, exit.value).response).catch(() => socket.destroy());
       });
@@ -917,8 +927,18 @@ const bunServer = (port: number) => BunHttpServer.layer({ hostname, port, gracef
 
 const secureServer = ({ key, cert }: { readonly key: string; readonly cert: string }) => BunHttpServer.layer({ hostname, port: 0, tls: { key, cert }, gracefulShutdownTimeout: 0 });
 
-const serveOn = <E, R>(app: Layer.Layer<never, E, R>, server: ReturnType<typeof BunHttpServer.layer>) =>
-  Layer.build(HttpRouter.serve(app, quiet).pipe(Layer.provideMerge(server))).pipe(Effect.map((context) => HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address)));
+const isCutOff = ({ status, body }: Answer) => body._tag === "Empty" && (status === 499 || status === 503);
+
+const logging = (state: State, at: ArrivedAt) => <E, R>(answering: Effect.Effect<Answer, E, R>) =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const answered = yield* state.log(at, { method: request.method, url: located(request), headers: request.headers, session: request.cookies[sessionCookie] });
+    yield* HttpEffect.appendPreResponseHandler((_, response) => Effect.as(isCutOff(response) ? Effect.void : answered(response.status), response));
+    return yield* answering;
+  });
+
+const serveOn = <E, R>(state: State, at: ArrivedAt, app: Layer.Layer<never, E, R>, server: ReturnType<typeof BunHttpServer.layer>) =>
+  Layer.build(HttpRouter.serve(app, { ...quiet, middleware: logging(state, at) }).pipe(Layer.provideMerge(server))).pipe(Effect.map((context) => HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address)));
 
 export const make = (options: SiteOptions = {}) =>
   Effect.gen(function* () {
@@ -934,7 +954,7 @@ export const make = (options: SiteOptions = {}) =>
       session: (id) => Effect.tap(made.session(id), (session) => Effect.sync(() => Option.isSome(session) && recognized.set(session.value.account, (recognized.get(session.value.account) ?? 0) + 1))),
     };
     let signedOutLeaves = false;
-    const secondOrigin = yield* serveOn(secondOriginRoutes(state), bunServer(0));
+    const secondOrigin = yield* serveOn(state, "second", secondOriginRoutes(state), bunServer(0));
     const feed = yield* makeFeed;
     const gateway = makeGateway(feed);
     const changing = makeChanging(state);
@@ -947,12 +967,12 @@ export const make = (options: SiteOptions = {}) =>
     const servedAt = (at: Ports) =>
       Effect.gen(function* () {
         const open = yield* Scope.fork(scope);
-        const origins = yield* Effect.all({ origin: serveOn(pages(), bunServer(at.origin)), transportOrigin: serveTransport(state, csrf, strict, { feed, gateway, secondOrigin, changing, applying }, at.transport) }).pipe(Scope.provide(open));
+        const origins = yield* Effect.all({ origin: serveOn(state, "origin", pages(), bunServer(at.origin)), transportOrigin: serveTransport(state, csrf, strict, { feed, gateway, secondOrigin, changing, applying }, at.transport) }).pipe(Scope.provide(open));
         return { ...origins, stop: Scope.close(open, Exit.void) };
       });
     const serveSecure = Effect.gen(function* () {
       const certificate = selfSigned();
-      const address = yield* serveOn(pages(), secureServer(certificate));
+      const address = yield* serveOn(state, "origin", pages(), secureServer(certificate));
       return { origin: `https://${new URL(address).host}`, pin: certificate.pin };
     });
     const secure = options.https === true ? yield* serveSecure : undefined;
@@ -968,6 +988,7 @@ export const make = (options: SiteOptions = {}) =>
       requestsOf: (account) => Effect.sync(() => recognized.get(account) ?? 0),
       secondOriginRequests: state.secondOriginRequests,
       secondOriginPaths: state.secondOriginPaths,
+      requests: state.requests,
       arrivals: state.arrivals,
       clearArrivals: state.clearArrivals,
       streamEnds: state.streamEnds,

@@ -342,23 +342,12 @@ const answer = (state: State, at: ArrivedAt, secondOrigin: string, request: Http
     return isKind(kind) || kind === "search" ? yield* entryOr(state, request, names, searchParams, secondOrigin) : answered(at, names, searchParams, secondOrigin);
   });
 
-export const arrived = (state: State, at: ArrivedAt, method: string, url: URL, headers: Readonly<Record<string, string | readonly string[] | undefined>>) =>
-  state.arrive({ at, method, path: url.pathname, query: url.search, destination: headers["sec-fetch-dest"]?.toString(), mode: headers["sec-fetch-mode"]?.toString(), time: Date.now() });
+export const reading = (state: State, at: ArrivedAt, secondOrigin: string) => (request: HttpServerRequest.HttpServerRequest) => answer(state, at, secondOrigin, request, new URL(request.url, "http://site.invalid"));
 
-export const reading = (state: State, at: ArrivedAt, secondOrigin: string) => (request: HttpServerRequest.HttpServerRequest) => {
-  const url = new URL(request.url, "http://site.invalid");
-  return Effect.andThen(arrived(state, at, request.method, url, request.headers), answer(state, at, secondOrigin, request, url));
-};
-
-export const refusedByNode = (state: State, request: IncomingMessage, response: ServerResponse) => {
-  const url = new URL(request.url ?? "/", "http://site.invalid");
-  const { status, title, headers } = refusalIn(url.searchParams) ?? { status: 404, title: "Not found", headers: uncached };
-  return Effect.andThen(
-    arrived(state, "transport", request.method ?? "", url, request.headers),
-    Effect.sync(() => {
-      response.writeHead(status, { ...headers, "content-type": "text/html; charset=utf-8" });
-      response.end(htmlOf(title, ""));
-      return undefined;
-    }),
-  );
-};
+export const refusedByNode = (request: IncomingMessage, response: ServerResponse) =>
+  Effect.sync(() => {
+    const { status, title, headers } = refusalIn(new URL(request.url ?? "/", "http://site.invalid").searchParams) ?? { status: 404, title: "Not found", headers: uncached };
+    response.writeHead(status, { ...headers, "content-type": "text/html; charset=utf-8" });
+    response.end(htmlOf(title, ""));
+    return undefined;
+  });

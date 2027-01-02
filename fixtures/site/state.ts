@@ -36,14 +36,27 @@ export type OriginName = "origin" | "transport";
 
 export type ArrivedAt = OriginName | "second";
 
-export interface Arrival {
+export interface Logged {
   readonly at: ArrivedAt;
+  readonly time: number;
   readonly method: string;
   readonly path: string;
   readonly query: string;
-  readonly destination: string | undefined;
+  readonly status: number | undefined;
+  readonly kind: string | undefined;
   readonly mode: string | undefined;
-  readonly time: number;
+  readonly session: number | undefined;
+}
+
+export interface Arrival extends Pick<Logged, "at" | "method" | "path" | "query" | "mode" | "time"> {
+  readonly destination: string | undefined;
+}
+
+export interface Asked {
+  readonly method: string;
+  readonly url: URL;
+  readonly headers: Readonly<Record<string, string | readonly string[] | undefined>>;
+  readonly session: string | undefined;
 }
 
 export type LimitForm = "retry-after" | "bare" | "text";
@@ -131,6 +144,7 @@ const seed = (idOf: IdOf) =>
 export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
   const conversations = seed(idOf);
   const sessions = new Map<string, Session>();
+  const sessionNumbers = new Map<string, number>();
   const counts = new Map<Operation, Counts>();
   const served = new Map<`${OriginName}:${Operation}`, number>();
   const holds = new Map<`${HeldOperation}:${Side}`, { readonly reached: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }>();
@@ -139,10 +153,12 @@ export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
   const receipts = new Map<string, Receipt>();
   const tokens = new Map<string, { readonly account: AccountId; readonly conversationId: string; readonly spent: boolean }>();
   const connections = new WeakSet<object>();
-  const armed: { misdirections: number; drops: Array<(session: string | undefined) => void>; repeatsAfter: string | undefined; secondOriginRequests: number; limit: Limit | undefined; slowness: Duration.Input } = { misdirections: 0, drops: [], repeatsAfter: undefined, secondOriginRequests: 0, limit: undefined, slowness: 0 };
-  const secondOriginPaths: string[] = [];
-  let arrivals: readonly Arrival[] = [];
+  const armed: { misdirections: number; drops: Array<(session: string | undefined) => void>; repeatsAfter: string | undefined; limit: Limit | undefined; slowness: Duration.Input } = { misdirections: 0, drops: [], repeatsAfter: undefined, limit: undefined, slowness: 0 };
+  const log: Logged[] = [];
+  let clearedArrivals = 0;
   const streamEnds = { cancelled: 0, completed: 0 };
+
+  const atSecondOrigin = () => log.filter(({ at }) => at === "second");
 
   const bump = (operation: Operation, field: keyof Counts) => {
     const current = counts.get(operation) ?? zero;
@@ -183,26 +199,30 @@ export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
   return {
     idOf: (account: AccountId) => idOf(account),
     count: (operation: Operation) => Effect.sync(() => counts.get(operation) ?? zero),
-    secondOriginRequests: Effect.sync(() => armed.secondOriginRequests),
+    log: (at: ArrivedAt, { method, url, headers, session }: Asked) =>
+      Effect.sync(() => {
+        const number = session !== undefined && sessions.has(session) ? sessionNumbers.get(session) : undefined;
+        const place = log.push({ at, time: Date.now(), method, path: url.pathname, query: url.search, status: undefined, kind: headers["sec-fetch-dest"]?.toString(), mode: headers["sec-fetch-mode"]?.toString(), session: number }) - 1;
+        return (status: number) =>
+          Effect.sync(() => {
+            const logged = log[place];
+            if (logged !== undefined) log[place] = { ...logged, status };
+          });
+      }),
+    requests: Effect.sync((): readonly Logged[] => [...log]),
+    secondOriginRequests: Effect.sync(() => atSecondOrigin().length),
     requestsAt: (server: OriginName, operation: Operation) => Effect.sync(() => served.get(`${server}:${operation}`) ?? 0),
     request: (operation: Operation, server: OriginName = "origin") =>
       Effect.sync(() => {
         bump(operation, "requests");
         served.set(`${server}:${operation}`, (served.get(`${server}:${operation}`) ?? 0) + 1);
       }),
-    secondOriginPaths: Effect.sync((): readonly string[] => [...secondOriginPaths]),
-    secondOriginRequest: (path: string) =>
-      Effect.sync(() => {
-        armed.secondOriginRequests += 1;
-        secondOriginPaths.push(path);
-      }),
-    arrive: (arrival: Arrival) =>
-      Effect.sync(() => {
-        arrivals = [...arrivals, arrival];
-      }),
-    arrivals: Effect.sync(() => arrivals),
+    secondOriginPaths: Effect.sync((): readonly string[] => atSecondOrigin().map(({ path }) => path)),
+    arrivals: Effect.sync((): readonly Arrival[] =>
+      log.slice(clearedArrivals).flatMap(({ at, time, method, path, query, kind, mode }) => (/^\/(?:reading|applying|changing)\//u.test(path) ? [{ at, method, path, query, destination: kind, mode, time }] : [])),
+    ),
     clearArrivals: Effect.sync(() => {
-      arrivals = [];
+      clearedArrivals = log.length;
     }),
     pass,
     raise: (counter: Counter) =>
@@ -221,6 +241,7 @@ export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
         const id = crypto.randomUUID();
         const session: Session = { account, csrf: crypto.randomUUID() };
         sessions.set(id, session);
+        sessionNumbers.set(id, sessionNumbers.size + 1);
         return { id, session };
       }),
     signOut: (id: string | undefined) =>
