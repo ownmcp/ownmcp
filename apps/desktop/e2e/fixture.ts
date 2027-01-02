@@ -75,6 +75,9 @@ export const test = base.extend<{ pageShadow: boolean }, { ipc: string }>({
   ipc: [async ({}, use) => use(await bundled(new URL("./ipc.ts", import.meta.url))), { scope: "worker" }],
   pageShadow: async ({ browserName }, use) => use(browserName !== "webkit"),
   page: async ({ page, ipc, pageShadow }, use, info) => {
+    page.on("console", (message) => {
+      if (message.text().startsWith("MISSING")) console.log(message.text());
+    });
     await page.addInitScript({ content: ipc });
     await page.addInitScript(traceCalls);
     if (!pageShadow) await page.addInitScript(hidePageShadow);

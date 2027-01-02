@@ -24,3 +24,16 @@ const told = `    const made = self => body(self, ...args);
     return made;`;
 rmSync(helper);
 writeFileSync(helper, source.replace(last, () => told));
+
+const client = `${realpathSync(new URL("../node_modules/effect", import.meta.url).pathname)}/dist/rpc/RpcClient.js`;
+let rpc = readFileSync(client, "utf8");
+const put = (from, to) => {
+  if (rpc.split(from).length !== 2) throw new Error(`Found ${rpc.split(from).length - 1} places for ${from}`);
+  rpc = rpc.replace(from, () => to);
+};
+const boxed = process.argv.includes("box");
+if (boxed) put("    let fiber;\n", "    let fiber;\n    const box = {};\n");
+if (boxed) put("      fiber.addObserver(exit => {", "      box.fiber = fiber;\n      fiber.addObserver(exit => {");
+put("    }), interruptors => {\n", `    }), interruptors => {\n      if (fiber === undefined) console.log("MISSING round " + rpc._tag + " ${boxed ? '" + (box.fiber === undefined ? "box empty" : "box has the fiber") + "' : ""} again " + (fiber === undefined));\n`);
+rmSync(client);
+writeFileSync(client, rpc);
