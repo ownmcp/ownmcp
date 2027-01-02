@@ -33,7 +33,7 @@ export type Target = typeof Target.Type;
 
 const Unsent = Schema.NullOr(Schema.Literals(["cancel", "present"]));
 
-export const SignIn = Schema.Struct({ ...target, attempt: Attempt, step: Step, began: Schema.NullOr(Schema.Number), cancelling: Schema.Boolean, unsent: Unsent, dismissed: Schema.Boolean, before: Schema.NullOr(AccountState), coded: Schema.NullOr(Schema.String), used: Schema.Boolean });
+export const SignIn = Schema.Struct({ ...target, attempt: Attempt, step: Step, began: Schema.NullOr(Schema.Number), cancelling: Schema.Boolean, unsent: Unsent, dismissed: Schema.Boolean, before: Schema.NullOr(AccountState), coded: Schema.NullOr(Schema.String), used: Schema.Boolean, renewals: Schema.Number });
 
 export type SignIn = typeof SignIn.Type;
 
@@ -198,7 +198,7 @@ const adopted = (known: Known, { attempt, integration, account: repaired, state,
   }
   const starts = known.signIns.some((one) => one.step._tag === "Starting" && one.integration === integration && (one.account === account || one.account === null || account === null));
   if (starts) return known;
-  const added: SignIn = { integration, account, attempt, step: stepAt(state), began: null, cancelling: false, unsent: null, dismissed: false, before: stateOf(known, account), coded: showedCode ?? null, used: false };
+  const added: SignIn = { integration, account, attempt, step: stepAt(state), began: null, cancelling: false, unsent: null, dismissed: false, before: stateOf(known, account), coded: showedCode ?? null, used: false, renewals: 0 };
   return { ...known, signIns: [...known.signIns.filter((one) => !same(one, added)), added] };
 };
 
@@ -269,7 +269,7 @@ export const begun = (known: Known, wanted: Target, opener: string | null): Know
   const held = signInOf(known, wanted);
   if (held !== null && (isRunning(held) || coolsUntil(held) !== null)) return { ...known, screen };
   const began = known.begins + 1;
-  const started: SignIn = { ...targetOf(wanted), attempt: null, step: { _tag: "Starting" }, began, cancelling: false, unsent: null, dismissed: false, before: stateOf(known, wanted.account), coded: null, used: false };
+  const started: SignIn = { ...targetOf(wanted), attempt: null, step: { _tag: "Starting" }, began, cancelling: false, unsent: null, dismissed: false, before: stateOf(known, wanted.account), coded: null, used: false, renewals: 0 };
   return { ...known, begins: began, screen, signIns: [...known.signIns.filter((one) => one !== held), started] };
 };
 
@@ -339,23 +339,27 @@ export const followed = (known: Known, attempt: string, end: FollowEnd): Known =
     case "cancelled":
       return answer.by === "caller" && !held.used ? gone(known, held, held.account) : ended(known, held, { _tag: "Closed", by: answer.by });
     case "expired":
-      return isShown(known, held) && hadStep(held) ? renewed(known, held) : ended(known, held, { _tag: "Expired" });
+      return isShown(known, held) && hadStep(held) && held.renewals < mostRenewals ? renewed(known, held) : ended(known, held, { _tag: "Expired" });
     case "refused":
       return ended(known, held, { _tag: "Refused" });
   }
 };
 
-const moved = (known: Known, held: SignIn, step: Step) => (isEarlier(step, held.step) ? known : changed(known, held, { step, unsent: step._tag === held.step._tag ? held.unsent : null, coded: codedAt(step) ?? held.coded, used: held.used || takesCode(step) }));
+const moved = (known: Known, held: SignIn, step: Step) => (isEarlier(step, held.step) ? known : changed(known, held, { step, unsent: step._tag === held.step._tag ? held.unsent : null, coded: codedAt(step) ?? held.coded, used: held.used || takesCode(step), renewals: tookStep(step) ? 0 : held.renewals }));
+
+const tookStep = (step: Step) => step._tag === "Checking" && step.step !== undefined;
 
 const takesCode = (step: Step) => step._tag === "Checking" && step.step?.kind === "display";
 
 const codedAt = (step: Step) => (step._tag === "Stepping" && step.step.kind === "display" ? step.step.place.destination : null);
 
-const hadStep = ({ step }: SignIn) => step._tag === "Stepping" || (step._tag === "Checking" && step.step !== undefined);
+const hadStep = ({ step }: SignIn) => step._tag === "Stepping" || tookStep(step);
+
+const mostRenewals = 5;
 
 const renewed = (known: Known, held: SignIn): Known => {
   const began = known.begins + 1;
-  return changed(over({ ...known, begins: began }, held), held, { attempt: null, step: { _tag: "Starting" }, began, unsent: null });
+  return changed(over({ ...known, begins: began }, held), held, { attempt: null, step: { _tag: "Starting" }, began, unsent: null, renewals: held.renewals + 1 });
 };
 
 export const answered = (known: Known, started: Started, answer: AccountConnectState): Known => {
