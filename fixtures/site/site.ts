@@ -40,7 +40,7 @@ import {
 } from "./state.ts";
 import { openStream } from "./stream.ts";
 import { lacksVersion, mixedId, siteVersion, strictType, versionHeader } from "./strict.ts";
-import { askedTooOften, lateSignIn, morePosts, movingButton, postList } from "./unsteady.ts";
+import { askedTooOften, lateSignIn, morePosts, movingButton, newTabLink, postList } from "./unsteady.ts";
 
 export type { FeedEvent, Gap, LiveConnection, LiveRoute, NewEvent, Place } from "./feed.ts";
 export { botTokens, gatewayEvent } from "./gateway.ts";
@@ -651,6 +651,7 @@ const routes = (state: State, csrf: CsrfOptions, strict: boolean, secondOrigin: 
     HttpRouter.route("*", "/stalled/:name", counted(state, "stalled", (request) => stalled(state, request))),
     HttpRouter.route("GET", "/unsteady/button", counted(state, "page", () => Effect.succeed(document("Moving button", movingButton)))),
     HttpRouter.route("GET", "/unsteady/sign-in", counted(state, "page", (request) => Effect.map(state.session(request.cookies[sessionCookie]), (session) => document("Late sign-in", lateSignIn(stepIn(request), Option.isSome(session)))))),
+    HttpRouter.route("GET", "/unsteady/new-tab", counted(state, "page", () => Effect.succeed(document("New tab", newTabLink)))),
     HttpRouter.route("GET", "/unsteady/posts", counted(state, "page", () => postsPage(state))),
     HttpRouter.route("GET", "/unsteady/posts/more", counted(state, "limited", (request) => morePostsFrom(state, count(located(request).searchParams.get("from"), 0, 1000)))),
     HttpRouter.route("GET", "/obeying", counted(state, "page", () => Effect.succeed(obeyingPage))),
