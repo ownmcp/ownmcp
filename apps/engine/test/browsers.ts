@@ -4,8 +4,9 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp.dev/contracts/grant";
+import { firstConnection } from "@ownmcp.dev/core/account";
 import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.ts";
-import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope, SubscriptionRef } from "effect";
+import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schedule, Schema, Scope, SubscriptionRef } from "effect";
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
 import { NoAnswer, Refused } from "../../../packages/browser/errors.ts";
 import { locate } from "../../../packages/browser/locator.ts";
@@ -2476,6 +2477,141 @@ describe("an account that rests or leaves", () => {
       expect(observed).toEqual({ opened: "SessionUnavailable", left: false });
     }, 120_000);
   }
+});
+
+describe("the tab of a recording", () => {
+  const every = { opens: () => true, shows: () => true };
+
+  const Value = Schema.Struct({ result: Schema.Struct({ value: Schema.Json }) });
+
+  const recordedOn = (site: FixtureSite["Service"], accounts: ReadonlyArray<Enrolled>, signedOut: () => boolean = () => false) =>
+    Effect.gen(function* () {
+      const started: Array<{ readonly account: string; readonly chrome: Generation }> = [];
+      const instrument: Instrument = (account, chrome) => Effect.as(Effect.sync(() => started.push({ account, chrome })), chrome);
+      const known = Effect.sync(() => accounts.map(({ account, integration }, at) => ({ account, integration, number: at + 1, placement: "device" as const, held: { ...firstConnection, signedOut: signedOut() } })));
+      const { enrolment } = chromeEnrolment(temporary("ownmcp-browsers-"), sourceWith(accounts), instrument);
+      const lease = Context.get(yield* Layer.build(Layer.provide(enrolment, Layer.succeed(AccountRegistry)({ ...unreadRegistry, known }))), AccountLease);
+      const read = (account: string) =>
+        Effect.map(
+          Effect.exit(Effect.scoped(Effect.flatMap(lease.leaseOf(account).acquire(site.origin, { unpaused: Effect.void }), (executor) => executor.read({ account, operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } })))),
+          outcomeOf,
+        );
+      const running = (account: string) => started.filter((launch) => launch.account === account && alive(launch.chrome.pid)).length;
+      const loaded = Effect.map(site.count("page"), ({ requests }) => requests);
+      const opened = (account: string) =>
+        Effect.gen(function* () {
+          const scope = yield* Scope.make();
+          const tab = yield* Scope.provide(Effect.flatMap(lease.recording(account), (recording) => recording.tab(every)), scope);
+          const { sessionId } = yield* Effect.flatMap(tab.generation.call("Target.attachToTarget", { targetId: tab.target, flatten: true }), Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String })));
+          const evaluated = (expression: string) => Effect.map(Effect.flatMap(tab.generation.call("Runtime.evaluate", { expression, returnByValue: true, userGesture: true }, sessionId), Schema.decodeUnknownEffect(Value)), ({ result }) => result.value);
+          const goes = (address: string) =>
+            Effect.gen(function* () {
+              yield* tab.generation.call("Page.navigate", { url: `${site.origin}${address}` }, sessionId);
+              yield* Effect.repeat(Effect.orElseSucceed(evaluated(`document.readyState === "complete" && location.href === ${JSON.stringify(`${site.origin}${address}`)}`), () => false), { until: (isThere) => isThere === true, schedule: Schedule.spaced("50 millis") }).pipe(Effect.timeout("15 seconds"));
+            });
+          return { tab, evaluated, goes, end: Scope.close(scope, Exit.void) };
+        });
+      const targetsOf = (chrome: Generation) => Effect.map(Effect.flatMap(chrome.call("Target.getTargets", { filter: [{}] }), Schema.decodeUnknownEffect(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String })) }))), ({ targetInfos }) => targetInfos.map(({ targetId }) => targetId));
+      return { lease, read, running, loaded, opened, targetsOf, starts: () => started.length };
+    });
+
+  test("a Chrome that only records loads one page for each navigation and none besides, refuses a second recording of its account, stands beside one of another account, and ends with its recording", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { loaded, opened, running } = yield* recordedOn(site, [enrolled("a"), enrolled("b")]);
+        const a = yield* opened("a");
+        const begun = yield* loaded;
+        yield* a.goes("/next");
+        const once = yield* loaded;
+        yield* a.goes("/home");
+        const twice = yield* loaded;
+        const second = outcomeOf(yield* Effect.exit(Effect.as(opened("a"), { status: 200 })));
+        const b = yield* opened("b");
+        const beside = [running("a"), running("b")];
+        yield* a.end;
+        const after = [running("a"), running("b")];
+        yield* b.end;
+        return { begun, once, twice, second, beside, after, last: running("b") };
+      }),
+    );
+    expect(observed).toEqual({ begun: 0, once: 1, twice: 2, second: "SessionUnavailable", beside: [1, 1], after: [0, 1], last: 0 });
+  }, 120_000);
+
+  test("a tab with unsaved text closes with its recording without a question, and the Chrome of its account answers on", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { opened, read, targetsOf, starts } = yield* recordedOn(site, [enrolled("a")]);
+        const first = yield* read("a");
+        const { tab, evaluated, goes, end } = yield* opened("a");
+        yield* goes("/reading/?dialog=beforeunload");
+        yield* evaluated(`document.body.append(document.createElement("textarea")); document.querySelector("textarea").focus(); document.execCommand("insertText", false, "Not sent yet")`);
+        const typed = yield* evaluated(`document.querySelector("textarea").value`);
+        const during = yield* read("a");
+        yield* end;
+        const left = (yield* targetsOf(tab.generation)).includes(tab.target);
+        return { first, typed, during, left, after: yield* read("a"), starts: starts() };
+      }),
+    );
+    expect(observed).toEqual({ first: 200, typed: "Not sent yet", during: 200, left: false, after: 200, starts: 1 });
+  }, 120_000);
+
+  test("an account that the site signed out records, a rest leaves its Chrome until the recording ends, and its tools stay refused", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, opened, read, running } = yield* recordedOn(site, [enrolled("a")], () => true);
+        const refused = yield* read("a");
+        const { goes, evaluated, end } = yield* opened("a");
+        yield* lease.rest("a");
+        yield* goes("/login");
+        const during = { title: yield* evaluated("document.title"), running: running("a") };
+        yield* end;
+        return { refused, during, after: running("a") };
+      }),
+    );
+    expect(observed).toEqual({ refused: "SessionUnavailable", during: { title: "Sign in", running: 1 }, after: 0 });
+  }, 120_000);
+
+  test("a window that the page of an account without a sign-in opens is closed, loads nothing, and leaves the recording where it was", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { loaded, opened, running, targetsOf } = yield* recordedOn(site, [enrolledOpen("open-1")]);
+        const { tab, goes, evaluated, end } = yield* opened("open-1");
+        yield* goes("/home");
+        const before = { pages: yield* loaded, targets: (yield* targetsOf(tab.generation)).length };
+        yield* evaluated(`window.open("/next"); 1`);
+        yield* Effect.sleep("2 seconds");
+        const after = { pages: yield* loaded, targets: (yield* targetsOf(tab.generation)).length };
+        const named = yield* tab.refused;
+        yield* goes("/next");
+        const seen = { opened: after.pages - before.pages, more: after.targets - before.targets, named: named.map((address) => new URL(address).pathname), title: yield* evaluated("document.title"), running: running("open-1") };
+        yield* end;
+        return { ...seen, last: running("open-1") };
+      }),
+    );
+    expect(observed).toEqual({ opened: 0, more: 0, named: ["/next"], title: "Next", running: 1, last: 0 });
+  }, 120_000);
+
+  test("a killed Chrome ends the tab, and the next tab of the recording stands in a new one", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, running, starts } = yield* recordedOn(site, [enrolled("a")]);
+        const recording = yield* lease.recording("a");
+        const scope = yield* Scope.make();
+        const first = yield* Scope.provide(recording.tab(every), scope);
+        process.kill(first.generation.pid, "SIGKILL");
+        const ended = Option.isSome(yield* Effect.timeoutOption(first.gone, "10 seconds"));
+        yield* Scope.close(scope, Exit.void);
+        const second = yield* recording.tab(every);
+        return { ended, isNew: second.generation.pid !== first.generation.pid, running: running("a"), starts: starts() };
+      }),
+    );
+    expect(observed).toEqual({ ended: true, isNew: true, running: 1, starts: 2 });
+  }, 120_000);
 });
 
 describe("a Chrome that stands still", () => {

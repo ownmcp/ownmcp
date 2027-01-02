@@ -686,6 +686,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           const chrome = yield* Effect.flatMap(Clock.currentTimeMillis, openChromeOf(account, { pause: noPause, records: true }));
           const { generation: held, own, beside: place } = chrome;
           const gate = yield* Effect.mapError(gateOf(held, { ...rules, isOwn: (target) => own.ids.has(target) }), () => unavailable);
+          const events = yield* held.events;
           const created = Effect.mapError(Effect.tap(place.create, (made) => Effect.sync(() => own.recorded.add(made))), () => unavailable);
           const target = yield* Effect.acquireRelease(inTurn(held, created), (made) =>
             Effect.gen(function* () {
@@ -702,7 +703,6 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             yield* gate.guards({ target, session: sessionId });
           }).pipe(Effect.mapError(() => unavailable));
           yield* chrome.settled;
-          const events = yield* held.events;
           const closed = yield* Effect.forkScoped(
             Effect.gen(function* () {
               for (;;) {
