@@ -16,7 +16,8 @@ export const placesOf = (folder: string, files: Partial<RecipeFiles>) => (["read
 export type State = { readonly source: Uint8Array; readonly recipes: ReadonlyMap<string, RecipeFiles> };
 
 type Withdrawal = { readonly id: string; readonly from: string; readonly through: string; readonly reason: string };
-type Source = { readonly recipes: ReadonlyArray<{ readonly id: string; readonly version: string; readonly source: { readonly repository: string; readonly commit: string }; readonly sameId: ReadonlyArray<{ readonly digest: string }> }>; readonly withdrawn: ReadonlyArray<Withdrawal>; readonly retired?: ReadonlyArray<Pick<Withdrawal, "id" | "reason">> };
+type Publisher = { readonly id: string; readonly name: string };
+type Source = { readonly publishers?: ReadonlyArray<Publisher>; readonly recipes: ReadonlyArray<{ readonly id: string; readonly version: string; readonly publisher: string; readonly source: { readonly repository: string; readonly commit: string }; readonly sameId: ReadonlyArray<{ readonly digest: string }> }>; readonly withdrawn: ReadonlyArray<Withdrawal>; readonly retired?: ReadonlyArray<Pick<Withdrawal, "id" | "reason">> };
 
 const textOf = (bytes: Uint8Array) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
 
@@ -52,14 +53,14 @@ export const stateIn = async (directory: string): Promise<State | undefined> => 
 const releasedIn = (files: RecipeFiles) => placesOf("", files).flatMap(({ name, bytes }) => (bytes === undefined ? [] : [{ path: name, length: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex") }]));
 
 export const bytesOf = ({ source, recipes }: State): Uint8Array => {
-  const { recipes: entries, withdrawn, retired = [] } = JSON.parse(textOf(source)) as Source;
+  const { publishers = [], recipes: entries, withdrawn, retired = [] } = JSON.parse(textOf(source)) as Source;
   const registry = {
     format,
-    recipes: entries.map(({ id, version, source: { repository, commit }, sameId }) => {
+    recipes: entries.map(({ id, version, publisher, source: { repository, commit }, sameId }) => {
       const files = recipes.get(id);
       if (files === undefined) throw new Error(`recipes/${id} has no ${nameOf.recipe} or no ${nameOf.logo}.`);
       const recipe = textOf(files.recipe);
-      return { id, version, sameId: sameId.map(({ digest }) => digest), name: (JSON.parse(recipe) as { readonly name: string }).name, logo: textOf(files.logo), recipe, source: { repository, commit }, ...(files.readme === undefined ? {} : { readme: textOf(files.readme) }), files: releasedIn(files) };
+      return { id, version, publisher: publishers.find((held) => held.id === publisher), sameId: sameId.map(({ digest }) => digest), name: (JSON.parse(recipe) as { readonly name: string }).name, logo: textOf(files.logo), recipe, source: { repository, commit }, ...(files.readme === undefined ? {} : { readme: textOf(files.readme) }), files: releasedIn(files) };
     }),
     withdrawn: [...withdrawn, ...retired.map((held) => ({ ...held, ...everyVersion }))].map(({ id, from, through, reason }) => ({ id, from, through, reason })),
   };

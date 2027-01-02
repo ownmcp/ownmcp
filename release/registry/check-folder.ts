@@ -10,7 +10,7 @@ import { licenceFile, namesLicence, noticeFile } from "./licences.ts";
 import { filesIn, folder, regularFile, sourceIn, type TreeFile, withEntry } from "./take.ts";
 
 const newRecipe = RecipeVersion.make("1.0.0");
-const unnamed = "0".repeat(40);
+const unnamed = { repositoryId: 1, commit: "0".repeat(40) };
 const atTheIntake = "The registry asks for the reason when it takes this version.";
 
 const treeOf = async (repository: string): Promise<ReadonlyArray<TreeFile>> => {
@@ -40,7 +40,7 @@ const verdictOn = async (directory: string, repository: string, registry?: strin
   ]);
   const before: RegistrySource = registry === undefined || previous === undefined ? { recipes: [], withdrawn: [] } : await sourceIn(registry);
   const held = before.recipes.find((entry) => entry.id === id);
-  const source: SourceEntry["source"] = { repository, commit: unnamed };
+  const source: SourceEntry["source"] = { ...unnamed, repository, ...held?.source, commit: unnamed.commit };
   const logo = `${folder}/${logoFile}`;
   const unlicensed = namesLicence(notice, logo) ? [] : [`LogoLicenceMissing ${id}: ${noticeFile} has no row with ${logo} and its licence`];
   const tried = (held === undefined ? [newRecipe] : nextVersions(held.version)).map((version) => {
@@ -53,7 +53,8 @@ const verdictOn = async (directory: string, repository: string, registry?: strin
   if (chosen === undefined) return Result.fail(unlicensed);
   const { version, candidate } = chosen;
   if (Result.isFailure(candidate)) return Result.fail([...unlicensed, ...candidate.failure.map(({ reason, id: named, detail }) => `${reason} ${named}: ${detail}`)]);
-  return unlicensed.length > 0 ? Result.fail(unlicensed) : Result.succeed({ version, notes: candidate.success.summary.split(/\n(?=### )/u).slice(1).map((part) => part.trim()) });
+  const moved = source.repository === repository ? [] : [`${id} comes from ${source.repository} in the registry. If that is another repository, the registry takes this version with the reason of the move alone.`];
+  return unlicensed.length > 0 ? Result.fail(unlicensed) : Result.succeed({ version, notes: [...moved, ...candidate.success.summary.split(/\n(?=### )/u).slice(1).map((part) => part.trim())] });
 };
 
 export const checkFolder = (directory: string, repository: string, registry?: string): Promise<Verdict> => verdictOn(directory, repository, registry).catch((error: unknown): Verdict => Result.fail([error instanceof Error ? error.message : String(error)]));

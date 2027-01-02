@@ -15,6 +15,7 @@ const listed = (path: string, text: string) => ({ path, length: encode(text).byt
 const entry: RegistryEntry = {
   id: "fixture-site",
   version: RecipeVersion.make("1.0.0"),
+  publisher: { id: "ownmcp", name: "OwnMCP" },
   sameId: [],
   name: "Fixture site",
   logo,
@@ -45,8 +46,8 @@ describe("the page of a release", () => {
     expect({ examples: release.examples, some: wanted.length > 0 }).toEqual({ examples: wanted, some: true } as never);
   });
 
-  test("has the source, the README and the files of the entry", () => {
-    expect({ recipe: release.recipe, readme: release.readme, files: release.files }).toEqual({ recipe: { id: entry.id, version: entry.version, name: entry.name, source: entry.source }, readme, files: entry.files } as never);
+  test("has the publisher, the source, the README and the files of the entry", () => {
+    expect({ recipe: release.recipe, readme: release.readme, files: release.files }).toEqual({ recipe: { id: entry.id, version: entry.version, publisher: entry.publisher, name: entry.name, source: entry.source }, readme, files: entry.files } as never);
   });
 
   test("is the same after it was written as JSON and read again", () => {
