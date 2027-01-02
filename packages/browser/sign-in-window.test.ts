@@ -196,9 +196,11 @@ describe("the window", () => {
 });
 
 describe("the folder of the window", () => {
+  const settings = { net: { network_prediction_options: 2 }, autofill: { profile_enabled: false, credit_card_enabled: false }, credentials_enable_service: false, credentials_enable_autosignin: false };
+
   const preferencesIn = (data: string) => foldersIn(data).map((folder) => JSON.parse(readFileSync(path.join(signInLayout(data, folder).profile, "Default", "Preferences"), "utf8")) as unknown);
 
-  test("starts without a saved permission and without loading in advance, each time anew", async () => {
+  test("starts without a saved permission, loads nothing in advance and keeps nothing that a person types, each time anew", async () => {
     await withData(async (data) => {
       const seen: Array<unknown> = [];
       const names: Array<string> = [];
@@ -208,7 +210,7 @@ describe("the folder of the window", () => {
         for (const folder of foldersIn(data)) writeFileSync(path.join(signInLayout(data, folder).profile, "Default", "Preferences"), JSON.stringify({ protocol_handler: { allowed_origin_protocol_pairs: { [page.site]: { app: true } } } }));
       });
       for (let attempt = 0; attempt < 2; attempt++) await attempted(data, [taken], { admission });
-      expect({ seen, folders: new Set(names).size }).toEqual({ seen: [[{ net: { network_prediction_options: 2 } }], [{ net: { network_prediction_options: 2 } }]], folders: 2 });
+      expect({ seen, folders: new Set(names).size }).toEqual({ seen: [[settings], [settings]], folders: 2 });
     });
   }, 60_000);
 
@@ -232,7 +234,7 @@ describe("the folder of the window", () => {
         return speaking(told, [taken])(chrome);
       };
       const { outcome } = await attempted(data, [], { instrument });
-      expect({ outcome, preferences, localStates }).toEqual({ outcome: key, preferences: [{ net: { network_prediction_options: 2 } }], localStates: [process.platform === "win32" ? { blank: false, checkedNow: true } : "none"] });
+      expect({ outcome, preferences, localStates }).toEqual({ outcome: key, preferences: [settings], localStates: [process.platform === "win32" ? { blank: false, checkedNow: true } : "none"] });
     });
   }, 40_000);
 
