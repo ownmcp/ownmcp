@@ -477,12 +477,12 @@ describe("the record of a deleted account", () => {
       yield* journal.settle(claim.id, settlement, "succeeded");
       return claim.id;
     });
-  const tellingCells = (file: string) =>
+  const tellingCells = (file: string, words: ReadonlyArray<string> = [text, person]) =>
     withSql(file, journalMigrations, (sql) =>
       Effect.gen(function* () {
         const tables = yield* sql<{ readonly name: string }>`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`;
         const cells = yield* Effect.forEach(tables, ({ name }) =>
-          Effect.map(sql.unsafe<Readonly<Record<string, unknown>>>(`SELECT * FROM "${name}"`), (rows) => rows.flatMap((row) => Object.entries(row).flatMap(([column, value]) => ([text, person].some((told) => String(value).includes(told)) ? [`${name}.${column}`] : [])))),
+          Effect.map(sql.unsafe<Readonly<Record<string, unknown>>>(`SELECT * FROM "${name}"`), (rows) => rows.flatMap((row) => Object.entries(row).flatMap(([column, value]) => (words.some((told) => String(value).includes(told)) ? [`${name}.${column}`] : [])))),
         );
         return [...new Set(cells.flat())].toSorted();
       }),
@@ -536,6 +536,123 @@ describe("the record of a deleted account", () => {
       expect(seen.kept).toEqual(seen.was);
       expect({ attempt: seen.attempt, history: seen.history, occurrences: seen.occurrences.map(({ place }) => place) }).toEqual({ attempt: Option.some({ state: "committed", receipt: seen.id, value: null, continuation: null }), history: 1, occurrences: ["42"] });
       expect(await runAt(tellingCells(file))).toEqual([]);
+    });
+  });
+
+  const recordedIn = (journal: Journal, account: string) =>
+    Effect.gen(function* () {
+      const own = { account, scope: scopeOf(owner) };
+      const session = yield* journal.openSession(own);
+      const marked: Array<string> = [];
+      let last: string = session;
+      const began = (after: string) =>
+        Effect.gen(function* () {
+          const [id, fingerprint] = [crypto.randomUUID(), crypto.randomUUID()];
+          marked.push(fingerprint);
+          yield* journal.markAction(id, { ...own, session, after, tool: "page_click", fingerprint }, { origin: account, capture: `capture-${id}`, invalidates: [] });
+          return { id, settles: Effect.asVoid(journal.settle(id, { outcome: "committed", value: { page: text } }, "succeeded")) };
+        });
+      const steps = Effect.gen(function* () {
+        const first = yield* began(last);
+        yield* first.settles;
+        const second = yield* began(first.id);
+        yield* second.settles;
+        last = second.id;
+        return [first.id, second.id];
+      });
+      return { session, marked, began, steps, ends: journal.endSession(own, session), isKept: (id: string) => Effect.map(journal.receiptOf(session, id), (receipt) => receipt !== undefined) };
+    });
+
+  const removals = [
+    ["an account", "account-a", "forget"],
+    ["a website without an account", "website:0a1b", "drop"],
+  ] as const;
+
+  for (const [what, account, remove] of removals) {
+    test(`keeps no recording of ${what}: ended, open at the deletion, and with an action that runs`, async () => {
+      await scratch(async (file) => {
+        const seen = await runAt(
+          withJournal(file, (journal) => Effect.gen(function* () {
+            const [ended, open, running, other] = [yield* recordedIn(journal, account), yield* recordedIn(journal, account), yield* recordedIn(journal, account), yield* recordedIn(journal, `${account}-other`)];
+            for (const recording of [ended, open, other]) yield* recording.steps;
+            const action = yield* running.began(running.session);
+            yield* ended.ends;
+            yield* running.ends;
+            const cells = (words: ReadonlyArray<string>) => Effect.promise(() => runAt(tellingCells(file, words)));
+            yield* journal[remove]([account]);
+            const atOnce = { ended: yield* cells([ended.session]), isRunning: yield* running.isKept(action.id) };
+            yield* open.ends;
+            yield* action.settles;
+            return { atOnce, later: yield* cells([open.session, running.session]), told: (yield* cells([text])).length, other: (yield* cells([other.session])).length > 0 };
+          }), fresh),
+        );
+        expect(seen).toEqual({ atOnce: { ended: [], isRunning: true }, later: [], told: 1, other: true });
+      });
+    });
+  }
+
+  for (const [what, account, remove] of removals) {
+    const recorded = (journal: Journal) =>
+      Effect.gen(function* () {
+        const [gone, other] = [yield* recordedIn(journal, account), yield* recordedIn(journal, `${account}-other`)];
+        for (const _ of Array.from({ length: 60 })) yield* gone.steps;
+        yield* gone.ends;
+        yield* other.steps;
+        return { gone: [...gone.marked, gone.session], other: other.marked };
+      });
+    const foundIn = (file: string, words: ReadonlyArray<string>) => Effect.promise(async () => {
+      const pages = await pagesOf(file);
+      return words.filter((word) => pages.includes(word)).length;
+    });
+
+    test(`leaves no mark of a step of ${what} in the pages and in the log of the file`, async () => {
+      await scratch(async (file) => {
+        const seen = await runAt(
+          withJournal(file, (journal) => Effect.gen(function* () {
+            const { gone, other } = yield* recorded(journal);
+            const before = yield* foundIn(file, gone);
+            yield* journal[remove]([account]);
+            return { told: before === gone.length, after: yield* foundIn(file, gone), other: yield* foundIn(file, other) };
+          }), fresh),
+        );
+        expect(seen).toEqual({ told: true, after: 0, other: 2 });
+      });
+    });
+
+    test(`leaves no mark of a step of ${what} after an end in the middle either, once it is removed again`, async () => {
+      await scratch(async (file) => {
+        const words: Array<string> = [];
+        const ended = await runAt(withJournal(file, (journal) => Effect.flatMap(recorded(journal), ({ gone }) => (words.push(...gone), Effect.exit(journal[remove]([account])))), { ...fresh, carrier: withoutVacuum }));
+        const after = await runAt(withJournal(file, (journal) => Effect.andThen(journal[remove]([account]), Effect.all([foundIn(file, words), Effect.promise(() => runAt(tellingCells(file, words)))]))));
+        expect({ ended: Exit.isFailure(ended), words: words.length, after }).toEqual({ ended: true, words: 121, after: [0, []] });
+      });
+    });
+  }
+
+  test("leaves no row of a website and no list names it, and a later recording of the same website keeps its steps", async () => {
+    await scratch(async (file) => {
+      const website = "website:0a1b";
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const cells = Effect.promise(() => runAt(tellingCells(file, [website])));
+          const [first, running] = [yield* recordedIn(journal, website), yield* recordedIn(journal, website)];
+          yield* first.steps;
+          yield* first.ends;
+          yield* journal.drop([website]);
+          const action = yield* running.began(running.session);
+          yield* journal.drop([website]);
+          const again = yield* recordedIn(journal, website);
+          const steps = yield* again.steps;
+          yield* action.settles;
+          yield* running.ends;
+          const kept = yield* Effect.forEach(steps, again.isKept);
+          const listed = (yield* journal.writesOf({ limit: 5 })).writes.map(({ attemptId }) => attemptId).toSorted();
+          yield* again.ends;
+          yield* journal.drop([website]);
+          return { kept, listed, steps: steps.toSorted(), after: yield* cells };
+        }), fresh),
+      );
+      expect(seen).toMatchObject({ kept: [true, true], listed: seen.steps, after: [] });
     });
   });
 
