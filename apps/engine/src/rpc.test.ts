@@ -88,6 +88,7 @@ const engine = Effect.gen(function* () {
     "integration actions": ({ integration }) => Effect.succeed({ integration, label: integration, logo: "", actions: [] }),
     "attempt show": () => Effect.succeed({ state: "absent" as const }),
     "attempt list": () => Effect.succeed({ attempts: [] }),
+    "attempt check": () => Effect.succeed({ state: "absent" as const }),
     "tool call": ({ input }) => Effect.succeed({ result: input }),
     "catalog list": () => Effect.succeed({ tools: [] }),
     "catalog call": ({ input }) => Effect.succeed({ result: input }),

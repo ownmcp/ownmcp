@@ -48,6 +48,6 @@ export const chatWith = (tools: ReadonlyArray<BridgeTool> = [readRoom, listRooms
   logo: "<svg/>",
   bridge,
   limits: { classes: { message: { window: "utcDay", recommended: 50, maximum: 100 } }, routes: { read: { perMinute: 10 }, send: { perMinute: 10 } }, accountPerDay: 100 },
-  costs: { history: cost("read"), getThread: cost("read"), fetchMessage: cost("read"), list_rooms: cost("read"), post: cost("send") },
+  costs: { history: cost("read"), getThread: cost("read"), fetchMessage: cost("read"), list_rooms: cost("read"), findPost: cost("read"), post: cost("send") },
   tools,
 });

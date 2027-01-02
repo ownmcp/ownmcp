@@ -336,7 +336,7 @@ describe("attempt show", () => {
       }).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provideMerge(seams)))),
     );
     expect(observed).toEqual({
-      withoutDesktopControl: ["ownmcp_attempt_show", "ownmcp_attempt_list", "ownmcp_event_read", "ownmcp_feed_snapshot"],
+      withoutDesktopControl: ["ownmcp_attempt_show", "ownmcp_attempt_list", "ownmcp_attempt_check", "ownmcp_event_read", "ownmcp_feed_snapshot"],
       readOnly: "GrantDenied",
       lookupsReadOnly: 0,
       granted: shown("default"),

@@ -628,8 +628,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const attemptByIntent = (account: string, scope: string, intent: string) =>
     Effect.map(
-      sql<{ readonly tool: string | null; readonly attempt: string; readonly settled_at: number | null; readonly executor: AttemptExecutor | null }>`SELECT tool, attempt, settled_at, executor FROM claim WHERE account = ${account} AND scope = ${scope} AND intent = ${intent}`,
-      ([row]) => Option.map(Option.fromNullishOr(row), ({ tool, attempt, settled_at, executor }) => ({ tool, attempt: decodeAttempt(attempt), settledAt: settled_at, ...executorOf(executor) })),
+      sql<{ readonly id: string; readonly tool: string | null; readonly attempt: string; readonly settled_at: number | null; readonly executor: AttemptExecutor | null }>`SELECT id, tool, attempt, settled_at, executor FROM claim WHERE account = ${account} AND scope = ${scope} AND intent = ${intent}`,
+      ([row]) => Option.map(Option.fromNullishOr(row), ({ id, tool, attempt, settled_at, executor }) => ({ id, tool, attempt: decodeAttempt(attempt), settledAt: settled_at, ...executorOf(executor) })),
     );
 
   const accountsOf = (scope: string, intent: string) =>

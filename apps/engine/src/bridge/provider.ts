@@ -4,13 +4,14 @@ import type { IntegrationAction } from "@ownmcp.dev/contracts/grant";
 import { SessionExecutor } from "@ownmcp.dev/core/executor";
 import { grantDenied } from "@ownmcp.dev/core/grant";
 import type { RoleReservation } from "@ownmcp.dev/core/journal";
-import { makeSession, type Operation, type ReadFailure } from "@ownmcp.dev/core/kernel";
+import { makeSession, type Operation, type ReadFailure, type ReadOperation } from "@ownmcp.dev/core/kernel";
 import type { ReadTool, ToolDefinition, WriteTool } from "@ownmcp.dev/core/tool";
 import { DateTime, Effect, Layer, Result, Schema, SchemaRepresentation } from "effect";
-import { InstalledBridges, type Provider } from "../offered.ts";
+import { InstalledBridges, type Provider, type WriteAt } from "../offered.ts";
 import type { RecipeLimits } from "../settings.ts";
 import { BridgeConnections, bridgeLease, effectIn } from "./host.ts";
 import { Written } from "./outcomes.ts";
+import { FoundPost } from "./reconcile.ts";
 
 type Json = Schema.Json;
 
@@ -81,7 +82,16 @@ const takesObject = ({ definition }: BridgeTool) => {
   return Result.isSuccess(read) && read.success;
 };
 
-const offerRefusalOf = (integration: BridgeIntegration, tool: BridgeTool) => refusalOf(integration, tool) ?? (takesObject(tool) ? undefined : `takes no JSON object as the input of the tool ${tool.definition.name}`);
+const findingOf = (tool: string, request: string): BridgeReadTool => ({
+  definition: { name: tool, description: "", input: Schema.Struct({}), output: FoundPost, annotations: { readOnlyHint: true, openWorldHint: true } },
+  entities: [],
+  read: { operation: "findPost", input: () => ({ request }) },
+});
+
+const lookupRefusalOf = (integration: BridgeIntegration, tool: BridgeTool) =>
+  isWrite(tool) && tool.write.operation === "post" && effectIn(integration.bridge.capabilities, "findPost") === "read" ? refusalOf(integration, findingOf(tool.definition.name, "")) : undefined;
+
+const offerRefusalOf = (integration: BridgeIntegration, tool: BridgeTool) => refusalOf(integration, tool) ?? lookupRefusalOf(integration, tool) ?? (takesObject(tool) ? undefined : `takes no JSON object as the input of the tool ${tool.definition.name}`);
 
 const inHost = Effect.flatMap(SessionExecutor, ({ host }) => (host === undefined ? Effect.die(new Error("The session of a bridge has no host.")) : Effect.succeed(host)));
 
@@ -146,6 +156,14 @@ const operationOf = (integration: BridgeIntegration, tool: BridgeTool, account: 
   };
 };
 
+const lookupIn = (integration: BridgeIntegration, { busy }: BridgeConnections, { tool, account, attempt }: WriteAt): ReadOperation | undefined => {
+  const wrote = integration.tools.find(({ definition }) => definition.name === tool);
+  const finding = findingOf(tool, attempt);
+  if (wrote === undefined || !isWrite(wrote) || wrote.write.operation !== "post" || refusalOf(integration, finding) !== undefined) return undefined;
+  const operation = operationOf(integration, finding, account, busy);
+  return operation.effect === "read" ? operation : undefined;
+};
+
 const definitionOf = (tool: BridgeTool): ToolDefinition => (isWrite(tool) ? { ...tool.definition, output: Written, journaled: true } : tool.definition);
 
 const effectOf = (tool: BridgeTool) => (isWrite(tool) ? "write" : "read");
@@ -159,13 +177,14 @@ const bridgeSession: Provider["session"] = (_, ...opened) =>
     const held = behind.get(provider);
     if (held === undefined) return Effect.die(new Error(`The session of ${account} runs a bridge, and ${provider.id} is none.`));
     const { integration, connections } = held;
-    return Effect.succeed(
-      dispatcherOf((name) => {
+    return Effect.succeed({
+      lookUp: (tool, lookup) => dispatcherOf(() => Effect.succeed(lookup)).dispatch({ tool, input: {} }),
+      ...dispatcherOf((name) => {
         const tool = integration.tools.find(({ definition }) => definition.name === name);
         if (tool === undefined) return Effect.fail(grantDenied);
         return refusalOf(integration, tool) === undefined ? Effect.succeed(operationOf(integration, tool, account, connections.busy)) : Effect.fail(denied);
       }),
-    );
+    });
   });
 
 export const bridgeProvider = (integration: BridgeIntegration, connections: BridgeConnections): Provider => {
@@ -181,6 +200,7 @@ export const bridgeProvider = (integration: BridgeIntegration, connections: Brid
       const refused = tools.map((tool) => offerRefusalOf(integration, tool)).find((reason) => reason !== undefined);
       return refused === undefined ? Result.succeed(tools.map(definitionOf)) : Result.fail(refused);
     },
+    lookup: (write) => lookupIn(integration, connections, write),
     session: bridgeSession,
     leaseOf: (_, account) => bridgeLease(bridge, connections, account),
     withView: (definition) => definition,
