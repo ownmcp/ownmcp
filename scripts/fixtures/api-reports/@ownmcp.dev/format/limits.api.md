@@ -16,7 +16,7 @@ export type Above = {
 export const canMeet: (one: ChangingRequest, other: ChangingRequest) => boolean;
 
 // @public (undocumented)
-export const changingChecks: (document: RecipeDocument, released?: RecipeDocument, shared?: ReadonlyArray<string>) => ReadonlyArray<string>;
+export const changingChecks: (document: RecipeDocument, released?: RecipeDocument, shared?: Shared) => ReadonlyArray<string>;
 
 // @public (undocumented)
 export type ChangingRequest = readonly [kind: string, origin: string, path: string];
@@ -25,13 +25,18 @@ export type ChangingRequest = readonly [kind: string, origin: string, path: stri
 export const changingRequests: (document: RecipeDocument, tool: RecipeDocument["tools"][string]) => ReadonlyArray<ChangingRequest>;
 
 // @public (undocumented)
-export const limitsAbove: (document: RecipeDocument, released?: RecipeDocument, shared?: ReadonlyArray<string>) => ReadonlyArray<Above>;
+export const limitsAbove: (document: RecipeDocument, released?: RecipeDocument, shared?: Shared) => ReadonlyArray<Above>;
 
 // @public (undocumented)
-export const sharedWith: (document: RecipeDocument, released: RecipeDocument) => ReadonlyArray<string>;
+export type Shared = {
+    readonly [name: string]: string;
+};
 
 // @public (undocumented)
-export const slashlessBeside: (document: RecipeDocument, released: RecipeDocument, shared: ReadonlyArray<string>) => ReadonlyArray<string>;
+export const sharedWith: (document: RecipeDocument, released: RecipeDocument) => Shared;
+
+// @public (undocumented)
+export const slashlessBeside: (document: RecipeDocument, released: RecipeDocument, shared: Shared) => ReadonlyArray<string>;
 
 // @public (undocumented)
 export const spansIn: (document: RecipeDocument, name: string, asked: ReadonlyArray<ChangingRequest>) => boolean;

@@ -201,15 +201,25 @@ test("a request that a version took over from the public one stays known while t
   const checked = { ...posted, operations: { ...posted.operations, session: { ...posted.operations.session, request: { body } } } } as const;
   expect({
     shared,
-    later: [why({}), why({}, [])],
+    later: [why({}), why({}, {})],
     dearer: [why({ class: "message" }), why({ weight: 2 }), why({ route: "send" }), why({ path: "/api/conversations/find" })],
     check: [changingChecks(posted, checked, sharedWith(posted, posted)), changingChecks(posted, checked)],
   }).toEqual({
-    shared: ["operations/session", "operations/findConversation"],
+    shared: { "operations/session": "operations/session", "operations/findConversation": "operations/findConversation" },
     later: [[], [["findConversation", "changes"]]],
     dearer: Array.from({ length: 4 }, () => [["findConversation", "changes"]]),
     check: [[], [session.origin]],
   });
+});
+
+test("a request stays known by the one public request that it took over, also if another one at the same address keeps the old price", () => {
+  const body = (query: string) => ({ body: { kind: "json", value: { query, with: "{with}" } }, slots: { with: { from: "input", field: "with" } } }) as const;
+  const asks = (query: string, name = search.class) => ({ ...search, path: "/graphql", request: body(query), class: name });
+  const releasedWith = (people: typeof search): RecipeDocument => ({ ...released, operations: { ...operations, people, jobs: asks("jobs") } });
+  const document: RecipeDocument = { ...released, operations: { session, mine: asks("people") } };
+  const shared = sharedWith(document, releasedWith(asks("people")));
+  const why = (people: typeof search) => limitsAbove(document, releasedWith(people), shared).map(({ at, why: reason }) => [at[1], reason]);
+  expect({ shared: shared["operations/mine"], changed: why(asks("people by name")), dearer: why(asks("people by name", "message")) }).toEqual({ shared: "operations/people", changed: [], dearer: [["mine", "changes"]] });
 });
 
 test("the requests that take no slash in a value are all but those of the public version, and each one whose value could then reach what was turned off", () => {
@@ -218,7 +228,7 @@ test("the requests that take no slash in a value are all but those of the public
   const document: RecipeDocument = { ...released, operations: { session, readReceipt: read, added } };
   const posting = (path: string, asked: string, method: "POST" | "GET" = "POST") => spansIn({ ...released, operations: { posted: { ...search, method, path } } }, "operations/posted", [["POST", search.origin, asked]]);
   expect({
-    beside: slashlessBeside(document, released, []),
+    beside: slashlessBeside(document, released, {}),
     reaches: [posting("/api/{kind}", "/api/receipts/{id}"), posting("/{kind}/r1", "/api/receipts/{id}"), posting("/api/{a}/{b}", "/api/x/y/z/end")],
     keeps: [posting("/api/{kind}", "/api/{id}"), posting("/api/x-{kind}/end", "/api/receipts/{id}"), posting("/other/{kind}", "/api/receipts/{id}"), posting("/api/{kind}", "/api/receipts/{id}", "GET")],
   }).toEqual({ beside: ["operations/added"], reaches: [true, true, true], keeps: [false, false, false, false] });

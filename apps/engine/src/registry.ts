@@ -142,7 +142,7 @@ export const fittingIn = (held: Released, integration: string, version: PrivateV
     const released = newest !== undefined && Result.isSuccess(newest.made) ? newest.made.success.recipe.document : undefined;
     const [above] = limitsAbove(document, released, version.shared);
     if (above !== undefined) return yield* Result.fail<Unfit>({ at: ["recipe", ...above.at], text: aboveTexts[above.why], ...limiting });
-    return yield* Result.mapError(held.compiled({ id: integration, ...version, isPrivate: true, changingChecks: changingChecks(document, released, version.shared), slashless: released === undefined ? [] : slashlessBeside(document, released, version.shared ?? []) }), unread);
+    return yield* Result.mapError(held.compiled({ id: integration, ...version, isPrivate: true, changingChecks: changingChecks(document, released, version.shared), slashless: released === undefined ? [] : slashlessBeside(document, released, version.shared ?? {}) }), unread);
   });
 
 export const toolOf = (recipe: CompiledRecipe | undefined, name: string) => (recipe !== undefined && Object.hasOwn(recipe.document.tools, name) ? recipe.document.tools[name] : undefined);

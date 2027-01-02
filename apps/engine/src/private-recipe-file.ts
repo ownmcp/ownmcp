@@ -13,7 +13,7 @@ const PublicBase = Schema.Struct({ version: RecipeVersion, digest: Schema.String
 
 const PrivateVersion = Schema.Struct({ recipe, logo, sameId, base: Schema.optionalKey(PublicBase) });
 
-const KeptVersion = Schema.Struct({ ...PrivateVersion.fields, releasedAt: Schema.Int, shared: Schema.optionalKey(Schema.Array(Schema.String)) });
+const KeptVersion = Schema.Struct({ ...PrivateVersion.fields, releasedAt: Schema.Int, shared: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) });
 
 const PrivateRecipe = Schema.Struct({
   id,

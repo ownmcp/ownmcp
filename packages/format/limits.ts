@@ -28,7 +28,7 @@ const slot = "\0";
 
 const slotted = (path: string) => path.replaceAll(/\{[^{}]*\}/gu, slot).split("/");
 
-const spelledIn = (path: string) => slotted(path.replace(/\/$/u, "")).map((segment) => decoded(segment) ?? segment);
+const spelledIn = (path: string) => slotted(path).map((segment) => decoded(segment) ?? segment);
 
 const plain = (segments: ReadonlyArray<string>): Segments => segments.map((segment) => segment.toLowerCase()).filter((segment) => segment !== "").map((segment) => (segment.includes(slot) ? undefined : segment));
 
@@ -82,15 +82,22 @@ const nameOf = ({ at }: Charged) => at.join("/");
 const isSamePrice = (one: Charged, other: Charged) =>
   one.writes === other.writes && one.charge.route === other.charge.route && one.charge.weight === other.charge.weight && classesOf(one).toSorted().join() === classesOf(other).toSorted().join();
 
-const isKnown = (charged: Charged, released: ReadonlyArray<Charged>, shared: ReadonlyArray<string>) =>
-  released.some((other) => isSameRequest(charged, other) || (shared.includes(nameOf(charged)) && isSameAddress(charged.address, other.address) && isSamePrice(charged, other)));
+export type Shared = { readonly [name: string]: string };
 
-export const sharedWith = (document: RecipeDocument, released: RecipeDocument): ReadonlyArray<string> => {
+const isKnown = (charged: Charged, released: ReadonlyArray<Charged>, shared: Shared) =>
+  released.some((other) => isSameRequest(charged, other) || (own(shared, nameOf(charged)) === nameOf(other) && isSameAddress(charged.address, other.address) && isSamePrice(charged, other)));
+
+export const sharedWith = (document: RecipeDocument, released: RecipeDocument): Shared => {
   const known = chargesIn(released);
-  return chargesIn(document).filter((charged) => known.some((other) => isSameRequest(charged, other) && isSamePrice(charged, other))).map(nameOf);
+  return Object.fromEntries(
+    chargesIn(document).flatMap((charged) => {
+      const same = known.find((other) => isSameRequest(charged, other) && isSamePrice(charged, other));
+      return same === undefined ? [] : [[nameOf(charged), nameOf(same)]];
+    }),
+  );
 };
 
-export const changingChecks = (document: RecipeDocument, released?: RecipeDocument, shared: ReadonlyArray<string> = []): ReadonlyArray<string> => {
+export const changingChecks = (document: RecipeDocument, released?: RecipeDocument, shared: Shared = {}): ReadonlyArray<string> => {
   const known = released === undefined ? [] : checksIn(released);
   return [...new Set(checksIn(document).flatMap((check) => (isKnown(check, known, shared) ? [] : [originOf(check)])))];
 };
@@ -102,7 +109,7 @@ export const changingRequests = (document: RecipeDocument, tool: RecipeDocument[
 
 export const canMeet = (one: ChangingRequest, other: ChangingRequest) => one[0] === other[0] && meets(one, other);
 
-export const slashlessBeside = (document: RecipeDocument, released: RecipeDocument, shared: ReadonlyArray<string>): ReadonlyArray<string> => {
+export const slashlessBeside = (document: RecipeDocument, released: RecipeDocument, shared: Shared): ReadonlyArray<string> => {
   const known = chargesIn(released);
   return chargesIn(document).filter((charged) => !isKnown(charged, known, shared)).map(nameOf);
 };
@@ -121,7 +128,7 @@ const isForReads = (released: ReadonlyArray<Charged>, { classes }: Limits, name:
   return users.length === 0 ? name === "read" : users.every(({ writes }) => !writes);
 };
 
-export const limitsAbove = (document: RecipeDocument, released?: RecipeDocument, shared: ReadonlyArray<string> = []): ReadonlyArray<Above> => {
+export const limitsAbove = (document: RecipeDocument, released?: RecipeDocument, shared: Shared = {}): ReadonlyArray<Above> => {
   const { limits } = document;
   const bound = released?.limits ?? standardLimits;
   const charges = released === undefined ? [] : chargesIn(released);
