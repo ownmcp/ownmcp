@@ -1,5 +1,6 @@
 use ownmcp_supervisor::{Paused, Supervisor};
 use std::io::{BufRead, Read};
+use tauri::http::HeaderMap;
 use tauri::ipc::Invoke;
 use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, RunEvent, Url, WebviewWindow, Wry};
@@ -13,9 +14,21 @@ pub fn fixture(url: &Url) -> bool {
         .is_some_and(|remote| remote.origin() == url.origin())
 }
 
+fn foreign(headers: &HeaderMap) -> Option<&str> {
+    let origin = headers
+        .get("origin")
+        .or_else(|| headers.get("probe-origin"))?
+        .to_str()
+        .unwrap_or("an unreadable origin");
+    (!origin.parse().is_ok_and(|url| crate::bundled(&url))).then_some(origin)
+}
+
 pub fn counted(handler: impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static) -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
     move |invoke| {
-        eprintln!("entered {}", invoke.message.command());
+        match foreign(invoke.message.headers()) {
+            Some(origin) => eprintln!("entered {} from {origin}", invoke.message.command()),
+            None => eprintln!("entered {}", invoke.message.command()),
+        }
         handler(invoke)
     }
 }
