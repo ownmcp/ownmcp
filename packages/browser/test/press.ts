@@ -5,7 +5,7 @@ import { Data, Deferred, Duration, Effect, Exit, Fiber, Option, Schedule, Schema
 import { attach } from "../cdp.ts";
 import { type HandOver, type Pressed, pagePresser, type PressVisit } from "../page/press.ts";
 import type { Generation } from "../supervisor.ts";
-import { account, data, printSamplesAtTheEnd, run, started, waitFor } from "./chrome.ts";
+import { account, after, data, printSamplesAtTheEnd, run, started, waitFor } from "./chrome.ts";
 
 printSamplesAtTheEnd();
 
@@ -437,7 +437,15 @@ describe("a page with a row", () => {
   }, 60_000);
 
   test("can be pressed by a person once its tab has crashed and is loaded again", async () => {
-    const crashed = (targetId: string) => Effect.ignore(Effect.flatMap(attach(browser, targetId), ({ id }) => Effect.timeoutOption(browser.call("Page.crash", {}, id), Duration.seconds(1))));
+    const crashed = (targetId: string) =>
+      Effect.orDie(
+        Effect.gen(function* () {
+          const { id } = yield* attach(browser, targetId);
+          yield* browser.call("Inspector.enable", {}, id);
+          const killed = Effect.timeoutOption(Effect.ignore(browser.call("Page.navigate", { url: "chrome://kill" }, id)), Duration.millis(100));
+          yield* after(browser, id, killed, "Inspector.targetCrashed", () => true, Duration.seconds(20));
+        }),
+      );
     const next = (targetId: string, posts: ReadonlyArray<string>) =>
       Effect.gen(function* () {
         const { id } = yield* Effect.orDie(attach(browser, targetId));
