@@ -67,6 +67,8 @@ export const marksIn = (text: string): ReadonlyArray<string> => text.match(marke
 
 export const isMasked = (text: string) => marksIn(text).length > 0;
 
+export const withoutMarks = (text: string): ReadonlyArray<string> => text.split(marked).map((part) => part.trim()).filter((part) => part !== "");
+
 export const isComparable = (mark: string) => /:\d+\]$/u.test(mark) || mark.startsWith("[cookie:");
 
 export const headerMark = "[redacted:header]";

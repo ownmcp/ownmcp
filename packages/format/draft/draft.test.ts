@@ -6,6 +6,7 @@ import type { RecipeDocument } from "../document.ts";
 import type { Json } from "../source.ts";
 import { draftOf, type OperationParts, type ToolParts } from "./draft.ts";
 import { outlineOf } from "./outline.ts";
+import { unprovenConstants } from "./proven.ts";
 import type { RecordedHop, TaskRecording } from "./recorded.ts";
 import { probesIn, startedRecipe } from "./started.ts";
 import { ownAccountIn, testedDraft } from "./tested.ts";
@@ -177,6 +178,13 @@ describe("a request with a cookie header and nested values", () => {
     name: "list_posts",
     tool: { description: "Lists the posts of a person.", task: { kind: "single", operation: "posts" } },
     operations: { posts: { request: `GET ${origin}/api/graphql`, set: { projection: { items: "#/items" }, class: "read", route: "api", ...set } } },
+  });
+
+  test("is drafted without a constant that the recordings lack", async () => {
+    const { draft } = await testedWith(recordings, listing(), people);
+    const { posts: drafted } = draft.document.operations;
+    if (drafted === undefined) throw new Error("The draft has the posts.");
+    expect(unprovenConstants({ ...draft.document, operations: { posts: drafted } }, recordings)).toEqual([]);
   });
 
   test("is drafted with the cookie, the constants and the person from the address", async () => {

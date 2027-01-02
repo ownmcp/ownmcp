@@ -161,6 +161,8 @@ const foundIn = (text: string, also: ReadonlyArray<RegExp>): ReadonlyArray<Found
   });
 };
 
+export const randomIn = (text: string): ReadonlyArray<string> => foundIn(text, [])?.map(({ run }) => run) ?? [text];
+
 export const isUnmarked = (text: string) => foundIn(text, [])?.length === 0;
 
 export const withMarks = (text: string, marks: Marks, also: ReadonlyArray<RegExp> = []): string | undefined => {
