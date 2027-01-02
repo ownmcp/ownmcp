@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
-import { RunningWrites, Wanted, writesSettled } from "@ownmcp.dev/actions/registry";
+import { RunningWrites, type Switched, Wanted, writesSettled } from "@ownmcp.dev/actions/registry";
 import { catalog, type CatalogError, type StoreName, type ToolResultError, toRefusal } from "@ownmcp.dev/contracts/errors";
 import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { defaultProfile } from "@ownmcp.dev/contracts/profile";
@@ -41,7 +41,7 @@ import { type Endpoint, endpoint } from "./endpoint.ts";
 import { type Files, holdsFiles, installationGrowth, makeFiles } from "./files/store.ts";
 import { limitedConnection, limitedEngine } from "./log.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
-import { grantOf, hasDesktopControl } from "./policy.ts";
+import { grantOf, hasSwitch } from "./policy.ts";
 import { type Assistant, type Connection, Principal, Profiles, stdio, Stopping } from "./profiles.ts";
 import { settledAtOpening } from "./publication-rule.ts";
 import { Registrations } from "./registrations.ts";
@@ -312,12 +312,14 @@ const terminated = Effect.callback<string>((resume) => {
 const instructions =
   "OwnMCP gives you the user's own accounts on this device. The user decides in the OwnMCP app what you can use: the Integrations page adds an account, and your page under Assistants allows accounts for you and lets you change OwnMCP settings, such as limits. If you may change OwnMCP settings, you can also pause, resume and disconnect the accounts you see, and start the sign-in for a new or a signed-out account. OwnMCP does not ask the user before such a change, so make it only when the user asks for it. If you cancel a change or your connection ends before OwnMCP sends it, nothing is sent. A change already sent runs to its end, so read what became of it with ownmcp_attempt_show before you try again. When something else is missing or refused, tell the user which page to open.";
 
+const isOn = (switches: { readonly [S in Switched]: boolean }, name: Switched | undefined) => name === undefined || switches[name];
+
 type Serve = (duplex: Duplex) => Effect.Effect<void>;
 
 type Served = {
   readonly caller: Assistant;
   readonly connection: Connection;
-  readonly switches: Stream.Stream<{ readonly desktopControl: boolean }>;
+  readonly switches: Stream.Stream<{ readonly [S in Switched]: boolean }>;
   readonly grants: Stream.Stream<Grant>;
   readonly used: (name: Option.Option<string>) => Effect.Effect<void>;
   readonly answered: Effect.Effect<void>;
@@ -338,7 +340,7 @@ const readAtStart = (installation: OwnInstallation) =>
 
 const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: OwnInstallation, stopping: Deferred.Deferred<void>, cutting: Deferred.Deferred<void>) =>
   Effect.gen(function* () {
-    const { catalog, dispatcher, desktopControl, provider, reads, isWithdrawn } = yield* toolbox;
+    const { catalog, dispatcher, switchOf, provider, reads, isWithdrawn } = yield* toolbox;
     const profiles = yield* Profiles;
     const registrations = yield* Registrations;
     const accounts = yield* Accounts;
@@ -376,11 +378,11 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
 
     const visibleTo = ({ switches, grants }: Served) =>
       Stream.zipLatestAll(catalog.tools, switches, grants, accounts.changes).pipe(
-        Stream.mapEffect(([tools, { desktopControl: on }, grant, resources]) =>
+        Stream.mapEffect(([tools, on, grant, resources]) =>
           Effect.flatMap(grantedTo(grant, Effect.succeed(resources)), (decision) =>
             Effect.map(
               Effect.forEach(
-                [...tools].filter(([name]) => decision.visible(name) && (on || !desktopControl(name))),
+                [...tools].filter(([name]) => decision.visible(name) && isOn(on, switchOf(name))),
                 ([name, definition]) => Effect.map(decision.closed(name) ? closedOf(definition) : Effect.succeed(definition), (shown) => [name, shown] as const),
               ),
               (shown) => new Map(shown),
@@ -389,8 +391,10 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         ),
       );
 
-    const allowed = (caller: Assistant) => (name: string) =>
-      Effect.provideContext(desktopControl(name) ? hasDesktopControl(caller) : Effect.flatMap(grantOf(caller), (grant) => Effect.map(grantedTo(grant), (decision) => decision.visible(name))), services);
+    const allowed = (caller: Assistant) => (name: string) => {
+      const switchedBy = switchOf(name);
+      return Effect.provideContext(switchedBy !== undefined ? hasSwitch(caller, switchedBy) : Effect.flatMap(grantOf(caller), (grant) => Effect.map(grantedTo(grant), (decision) => decision.visible(name))), services);
+    };
 
     const untilCut = <A, E, R>(tool: string, cut: Effect.Effect<void>, work: Effect.Effect<A, E, R>) => {
       const refusedAt = (signal: Effect.Effect<void>, read: ToolResultError) => Effect.andThen(signal, Effect.fail<ToolResultError>(reads(tool) ? read : { _tag: "OutcomeUnknown" }));

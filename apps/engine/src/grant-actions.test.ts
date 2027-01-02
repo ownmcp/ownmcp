@@ -376,7 +376,7 @@ describe("attempt show", () => {
         const call = (account: string) =>
           Effect.map(Effect.result(Effect.map(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { tool: send.name, account, intentId: "k1" } }), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
         const profiles = yield* Profiles;
-        const withoutDesktopControl = tools.map((tool) => tool.definition.name).filter((name) => !toolbox.desktopControl(name));
+        const withoutDesktopControl = tools.map((tool) => tool.definition.name).filter((name) => toolbox.switchOf(name) === undefined);
         yield* regranted(grantOf("default", "read"));
         const readOnly = yield* call("a1");
         const lookupsReadOnly = lookups;

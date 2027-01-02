@@ -107,7 +107,7 @@ describe("settings setters", () => {
         yield* regranted(grantOf("default", "read"));
         const reading = yield* set("a1", 9);
         yield* regranted(grantOf("default", "readWrite"));
-        yield* profiles.setGroup("default", false);
+        yield* profiles.turn("default", "desktopControl", false);
         const groupOff = yield* set("a1", 9);
         const receipts = yield* stores.limits.receipts("a1");
         return {

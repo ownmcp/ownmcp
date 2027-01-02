@@ -41,7 +41,12 @@ export const SettingAttempt = Schema.Struct({
 
 const ended = <S extends Schema.Top>(end: S) => Schema.Union([end, Failed, Unknown]);
 
-export const GroupAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("client group"), target: Schema.String, registration: Schema.optionalKey(Schema.Literal(true)), wanted: Schema.Boolean, outcome: ended(Observed) });
+const switchAttempt = <const Action extends string>(action: Action) =>
+  Schema.Struct({ ...attemptFields, action: Schema.Literal(action), target: Schema.String, registration: Schema.optionalKey(Schema.Literal(true)), wanted: Schema.Boolean, outcome: ended(Observed) });
+
+export const GroupAttempt = switchAttempt("client group");
+
+export const RecordingAttempt = switchAttempt("client recording");
 
 export const GrantAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("client grant"), target: Principal, outcome: ended(Schema.Struct({ kind: Schema.Literal("saved") })) });
 
@@ -132,7 +137,7 @@ export type UnlistedAttempt = typeof UnlistedAttempt.Type;
 
 export type SettingAttempt = typeof SettingAttempt.Type;
 
-export const ListedAttempt = Schema.Union([SettingAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, LabelAttempt, AccountConnectAttempt, DeletionAttempt, AccountDeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt, RouteAttempt, ArrivalAttempt]);
+export const ListedAttempt = Schema.Union([SettingAttempt, GroupAttempt, RecordingAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, LabelAttempt, AccountConnectAttempt, DeletionAttempt, AccountDeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt, RouteAttempt, ArrivalAttempt]);
 
 export type ListedAttempt = typeof ListedAttempt.Type;
 

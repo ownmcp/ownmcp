@@ -86,6 +86,7 @@ describe("an action on this device", () => {
     [{ action: "account delete", target: "alex", files: "delete", outcome: { ...returned("deleting"), held: ["files"] } }, "Tried to delete the data and saved files of the LinkedIn account", "Did not finish"],
     [{ action: "capture delete", target: "alex", outcome: returned("erased") }, "Deleted the recordings of the LinkedIn account", null],
     [{ action: "capture delete", target: null, outcome: returned("held") }, "Tried to delete the recordings of a site", "Did not finish"],
+    [{ action: "client recording", target: "chatgpt", wanted: false, outcome: { kind: "observed", value: false } }, "Turned off “Record tasks on websites” for ChatGPT", null],
     [{ action: "client group", target: "chatgpt", wanted: true, outcome: { kind: "observed", value: true } }, "Turned on “Change OwnMCP settings” for ChatGPT", null],
     [{ action: "client grant", target: { entry: "desktop" }, outcome: { kind: "saved" } }, "Changed what this app can use", null],
     [{ action: "client grant", target: { entry: "stdio", profile: "chatgpt" }, outcome: { kind: "saved" } }, "Changed what ChatGPT can use", null],

@@ -158,6 +158,7 @@ const changeRow = (change: ActivityChange, names: Names): Row => ({
 const deviceKinds: { readonly [A in ListedAttempt["action"]]: Kind } = {
   "settings set": "device",
   "client group": "device",
+  "client recording": "device",
   "client grant": "assistant",
   "client remove": "assistant",
   "client connect": "assistant",

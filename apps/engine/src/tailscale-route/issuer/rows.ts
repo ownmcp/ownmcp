@@ -151,7 +151,7 @@ const closing = (sql: SqlClient.SqlClient, clientId: string) =>
   Effect.gen(function* () {
     yield* sql`UPDATE registration SET generation = generation + 1, family = NULL, signed_in_at = NULL WHERE client = ${clientId}`;
     yield* advancing(sql);
-    yield* sql`UPDATE registration_grant SET desktop_control = 0, recording = 0, grant_generation = (SELECT value FROM grant_counter) WHERE client = ${clientId}`;
+    yield* sql`UPDATE registration_grant SET desktop_control = 0, grant_generation = (SELECT value FROM grant_counter) WHERE client = ${clientId}`;
     yield* sql`DELETE FROM token WHERE client = ${clientId} AND kind = 'access'`;
   });
 
@@ -171,6 +171,7 @@ export const bind = (sql: SqlClient.SqlClient, { device, node, user, login, issu
     if (same.length > 0) return false;
     for (const { client } of yield* sql<{ readonly client: string }>`SELECT client FROM registration WHERE fenced = 0`) yield* closing(sql, client);
     yield* sql`UPDATE registration SET fenced = 1`;
+    yield* sql`UPDATE registration_grant SET recording = 0`;
     yield* sql`INSERT OR REPLACE INTO owner_binding (id, device, node, user, login, issuer, resource) VALUES (1, ${device}, ${node}, ${user}, ${login}, ${issuer}, ${resource})`;
     return true;
   });
@@ -202,8 +203,8 @@ export const start = (sql: SqlClient.SqlClient, { registration, generation, fami
     const family = crypto.randomUUID();
     yield* sql`UPDATE registration SET family = ${family}, signed_in_at = ${now} WHERE client = ${clientId}`;
     if ((yield* sql`SELECT client FROM registration_grant WHERE client = ${clientId}`).length === 0) yield* advancing(sql);
-    yield* sql`INSERT INTO registration_grant (client, value, desktop_control, recording, grant_generation) VALUES (${clientId}, ${encodeGrant(freshGrant(tailscale(registration)))}, 0, 0, (SELECT value FROM grant_counter))
-      ON CONFLICT (client) DO UPDATE SET desktop_control = 0, recording = 0`;
+    yield* sql`INSERT INTO registration_grant (client, value, desktop_control, recording, grant_generation) VALUES (${clientId}, ${encodeGrant(freshGrant(tailscale(registration)))}, 0, 1, (SELECT value FROM grant_counter))
+      ON CONFLICT (client) DO UPDATE SET desktop_control = 0`;
     yield* sql`INSERT INTO receipt (code, client, family, bindings, expires_at) VALUES (${digestOf(code)}, ${clientId}, ${family}, ${bindings}, ${codeUntil})`;
     return { _tag: "Started", ...(yield* issued(sql, registration, family, held.family === null ? generation : generation + 1, secrets, now)) } satisfies Started;
   });

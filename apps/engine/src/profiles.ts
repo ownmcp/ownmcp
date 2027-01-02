@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { type ClientProfile as Profile, ClientProfile } from "@ownmcp.dev/actions/registry";
+import { type ClientProfile as Profile, ClientProfile, type Switched } from "@ownmcp.dev/actions/registry";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { defaultProfile, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { type Entry, Grant, type GrantAccess, type GrantSave, type Level, type Principal as GrantPrincipal, type Registration } from "@ownmcp.dev/contracts/grant";
@@ -44,7 +44,7 @@ export type Profiles = {
   readonly disconnect: <A, E, R>(ending: Ending, leaving: (ended: Ended) => Effect.Effect<A, E, R>) => Effect.Effect<{ readonly ended: Ended; readonly left: A }, CatalogError | ProfileShared | E, R>;
   readonly givenUp: (programs: ReadonlyArray<string>, ids: ReadonlyArray<string>) => Effect.Effect<void>;
   readonly trying: (id: string, program: string) => Effect.Effect<Trial>;
-  readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
+  readonly turn: (id: string, name: Switched, wanted: boolean) => Effect.Effect<Profile, CatalogError>;
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
   readonly answered: (id: string) => Effect.Effect<void>;
   readonly current: (principal: GrantPrincipal) => Effect.Effect<CurrentGrant>;
@@ -97,7 +97,7 @@ const settled = (profiles: readonly Profile[], grants: readonly Grant[]) => {
 
 const opened = (state: Held, id: string): Held => ({
   ...state,
-  profiles: [...state.profiles, { id, desktopControl: state.lost !== true }],
+  profiles: [...state.profiles, { id, desktopControl: state.lost !== true, recording: state.lost !== true }],
   grants: [...state.grants, (state.lost === true ? closedGrant : freshGrant)(stdio(id))],
 });
 
@@ -170,7 +170,7 @@ const returnedTo = (before: Held, state: Held, id: string, program: string): Hel
     profiles: state.profiles.flatMap((profile) => {
       if (profile.id !== id) return [profile];
       if (former === undefined) return [];
-      return [former.disconnected === true ? { ...former, desktopControl: profile.desktopControl } : profile];
+      return [former.disconnected === true ? { ...former, desktopControl: profile.desktopControl, recording: profile.recording } : profile];
     }),
     grants: former === undefined ? state.grants.filter((grant) => !holds(grant, stdio(id))) : state.grants,
     chosen: withKey(state.chosen, program, before.chosen?.[program]),
@@ -519,8 +519,8 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
     find,
     changes: (id) =>
       SubscriptionRef.changes(held).pipe(
-        Stream.map(({ profiles }): Profile => profiles.find((profile) => profile.id === id) ?? { id, desktopControl: false, disconnected: true }),
-        Stream.changesWith((before, after) => before.desktopControl === after.desktopControl && before.disconnected === after.disconnected),
+        Stream.map(({ profiles }): Profile => profiles.find((profile) => profile.id === id) ?? { id, desktopControl: false, recording: false, disconnected: true }),
+        Stream.changesWith((before, after) => before.desktopControl === after.desktopControl && before.recording === after.recording && before.disconnected === after.disconnected),
       ),
     chosenFor: (program) => Effect.map(SubscriptionRef.get(held), (state) => chosenIn(state, program)),
     open,
@@ -623,7 +623,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Numbered>, save: (state: Num
             );
         }),
       ),
-    setGroup: (id, desktopControl) => change(id, (profile) => ({ ...profile, desktopControl })),
+    turn: (id, name, wanted) => change(id, (profile) => (name === "recording" ? { ...profile, recording: wanted } : { ...profile, desktopControl: wanted })),
     used: (id, label) => Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, ...Option.match(label, { onNone: () => ({}), onSome: (named) => ({ label: named }) }), usedAt })))),
     answered: (id) => Effect.flatMap(DateTime.now, (answeredAt) => Effect.ignore(change(id, (profile) => ({ ...profile, answeredAt })))),
     current,

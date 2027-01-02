@@ -1,3 +1,4 @@
+import type { Switched } from "@ownmcp.dev/actions/registry";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { Grant, GrantAccess, GrantSave, NamedRegistration, Registration } from "@ownmcp.dev/contracts/grant";
 import { Context, Effect, Layer, Option, type Scope, Stream } from "effect";
@@ -19,7 +20,7 @@ export type Registrations = {
   readonly all: Effect.Effect<ReadonlyArray<RegistrationEntry>, CatalogError>;
   readonly named: Effect.Effect<{ readonly registrations?: ReadonlyArray<NamedRegistration> }>;
   readonly find: (registration: Registration) => Effect.Effect<Option.Option<RegistrationEntry>>;
-  readonly switches: (registration: Registration) => Stream.Stream<Pick<Rights, "desktopControl">>;
+  readonly switches: (registration: Registration) => Stream.Stream<Pick<Rights, Switched>>;
   readonly connectionOf: (registration: Registration) => Effect.Effect<Connection>;
   readonly note: (registration: Registration, event: "used" | "answered") => Effect.Effect<void>;
   readonly current: (registration: Registration) => Effect.Effect<CurrentGrant>;
@@ -61,7 +62,11 @@ const make = (issuer: Issuer, gate: AuthorityGate, authority: EventAuthority): E
     named: Effect.map(issuer.names, Option.match({ onNone: () => ({}), onSome: (registrations) => ({ registrations }) })),
     find: (registration) => Effect.sync(() => Option.flatMap(issuer.held(registration), entryOf)),
     switches: (registration) =>
-      Stream.map(issuer.changes(registration), (held) => ({ desktopControl: Option.exists(held, ({ fenced, rights }) => !fenced && rights?.desktopControl === true) })).pipe(Stream.changes),
+      Stream.map(issuer.changes(registration), (held) => {
+        const { desktopControl, recording } = Option.getOrUndefined(Option.flatMap(held, entryOf)) ?? { desktopControl: false, recording: false };
+        const isOpen = Option.exists(held, ({ fenced }) => !fenced);
+        return { desktopControl: isOpen && desktopControl, recording: isOpen && recording };
+      }).pipe(Stream.changesWith((before, after) => before.desktopControl === after.desktopControl && before.recording === after.recording)),
     connectionOf: (registration) =>
       Effect.sync((): Connection => {
         const turn = turnOf(registration);
@@ -95,7 +100,7 @@ export const Registrations = Context.Reference<Registrations>("ownmcp/engine/Reg
     all: Effect.succeed([]),
     named: Effect.succeed({ registrations: [] }),
     find: () => Effect.succeedNone,
-    switches: () => Stream.make({ desktopControl: false }),
+    switches: () => Stream.make({ desktopControl: false, recording: false }),
     connectionOf: () => Effect.succeed(closedConnection),
     note: () => Effect.void,
     current: (registration) => Effect.succeed(unheld(registration)),

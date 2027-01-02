@@ -1,3 +1,4 @@
+import type { Switched } from "@ownmcp.dev/actions/registry";
 import type { Grant, Principal as GrantPrincipal } from "@ownmcp.dev/contracts/grant";
 import type { LookupFailure } from "@ownmcp.dev/core/attempt";
 import { region } from "@ownmcp.dev/core/dispatcher";
@@ -60,12 +61,12 @@ export const grantOf = (caller: Assistant): Effect.Effect<Grant> => {
   }
 };
 
-export const hasDesktopControl = (caller: Assistant): Effect.Effect<boolean> => {
+export const hasSwitch = (caller: Assistant, name: Switched): Effect.Effect<boolean> => {
   switch (caller._tag) {
     case "Profile":
-      return Profiles.use(({ find }) => Effect.map(find(caller.profile), Option.exists(({ desktopControl }) => desktopControl)));
+      return Profiles.use(({ find }) => Effect.map(find(caller.profile), Option.exists((profile) => profile[name])));
     case "Registration":
-      return Registrations.use(({ find }) => Effect.map(find(caller), Option.exists(({ desktopControl }) => desktopControl)));
+      return Registrations.use(({ find }) => Effect.map(find(caller), Option.exists((entry) => entry[name])));
   }
 };
 

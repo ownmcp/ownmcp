@@ -225,7 +225,7 @@ describe("client profiles", () => {
 
   test("a command-line call acts as the owner and reads any profile, and an MCP call acts as its own profile", async () => {
     const env = environment();
-    await daemonWith(env, [{ id: "default", desktopControl: true }, { id: "work", desktopControl: false }]);
+    await daemonWith(env, [{ id: "default", desktopControl: true, recording: true }, { id: "work", desktopControl: false, recording: true }]);
     const client = await mcp(env, "acting-assistant");
     const work = { effectiveFor: { _tag: "group", profile: "work" } };
     const viaCli = (await cli(env, ["settings", "show", "--input", "-"], JSON.stringify(work))).output;
@@ -238,7 +238,7 @@ describe("client profiles", () => {
 
   test("an assistant reads its own profile alone from client list, and the owner on the command line reads every profile", async () => {
     const env = environment();
-    await daemonWith(env, [{ id: "default", desktopControl: true }, { id: "work", label: "Work app", desktopControl: false }]);
+    await daemonWith(env, [{ id: "default", desktopControl: true, recording: true }, { id: "work", label: "Work app", desktopControl: false, recording: true }]);
     const client = await mcp(env, "listing-assistant");
     const answer = await within(client.callTool({ name: "ownmcp_client_list", arguments: {} }));
     expect({ own: idsOf(answer.structuredContent), text: ["work", "Work app"].filter((name) => JSON.stringify(answer).includes(name)), owner: idsOf((await cli(env, ["client", "list"])).output) }).toEqual({
@@ -250,14 +250,14 @@ describe("client profiles", () => {
 
   test("an assistant whose profile is named local-user reads its own profile alone from client list", async () => {
     const env = environment();
-    await daemonWith(env, [{ id: "default", desktopControl: true }, { id: "local-user", desktopControl: true }]);
+    await daemonWith(env, [{ id: "default", desktopControl: true, recording: true }, { id: "local-user", desktopControl: true, recording: true }]);
     const client = await mcp(env, "named-assistant", ["--client-profile", "local-user"]);
     expect(idsOf((await within(client.callTool({ name: "ownmcp_client_list", arguments: {} }))).structuredContent)).toEqual(["local-user"]);
   });
 
   test("the shim opens a session for a second registered profile", async () => {
     const env = environment();
-    await daemonWith(env, [{ id: "default", desktopControl: true }, { id: "work", desktopControl: false }]);
+    await daemonWith(env, [{ id: "default", desktopControl: true, recording: true }, { id: "work", desktopControl: false, recording: true }]);
     expect(await listed(await mcp(env, "second-assistant", ["--client-profile", "work"]))).toEqual(everyProfile);
   });
 
@@ -294,7 +294,7 @@ describe("client profiles", () => {
     fs.mkdirSync(path.dirname(first.store), { recursive: true });
     fs.writeFileSync(first.store, "{ not json");
     await daemon(env);
-    expect((await cli(env, ["client", "list"])).output).toEqual({ profiles: [{ id: "default", desktopControl: false }], registrations: [] });
+    expect((await cli(env, ["client", "list"])).output).toEqual({ profiles: [{ id: "default", desktopControl: false, recording: false }], registrations: [] });
   });
 
   test("no MCP client can change the switch of a profile", async () => {
@@ -318,7 +318,7 @@ describe("client profiles", () => {
       unknown: { answers: [{ jsonrpc: "2.0", id: 1, error: { code: -32601, message: "Method not found" } }, refused(2), refused(3)], exitCode: 0 },
       grammar: { answers: [], exitCode: 2 },
       raw: refused(1),
-      profiles: { profiles: [{ id: "default", desktopControl: true }], registrations: [] },
+      profiles: { profiles: [{ id: "default", desktopControl: true, recording: true }], registrations: [] },
     });
   });
 

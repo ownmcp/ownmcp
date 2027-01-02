@@ -629,7 +629,7 @@ describe("the number of a grant", () => {
     const start = now();
     await open("A", "B");
     const before = await entry(registrations.A);
-    const steps = [issuer.note(registrations.A, "used"), issuer.note(registrations.A, "answered"), issuer.turn(registrations.A, { desktopControl: false }), issuer.turn(registrations.A, { recording: true }), issuer.turn(registrations.A, { recording: false })];
+    const steps = [issuer.note(registrations.A, "used"), issuer.note(registrations.A, "answered"), issuer.turn(registrations.A, { desktopControl: false }), issuer.turn(registrations.A, { recording: false }), issuer.turn(registrations.A, { recording: true })];
     const numbers = [];
     for (const step of steps) {
       await run(step);
@@ -721,7 +721,7 @@ describe("the number of a grant", () => {
     expect({ before, after: (await numbers()).toSorted(), fenced: (await run(issuer.registered)).map(({ fenced }) => fenced) }).toEqual({ before: [start + 1, start + 2, start + 3], after: [start + 4, start + 5, start + 6], fenced: [true, true, true] });
   });
 
-  test("starts at the present time in a store of the former version, whose grants stay, and goes on by one", async () => {
+  test("starts at the present time in a store of the former version, whose grants stay and may record from now on, and goes on by one", async () => {
     const root = rootOf();
     const { "1_issuer": tables, "2_renewal": renewal } = issuerMigrations;
     const grants = { A: { ...freshGrant(tailscale(registrations.A)), newTools: "off" as const, known: ["site_send"] }, B: freshGrant(tailscale(registrations.B)) };
@@ -738,16 +738,18 @@ describe("the number of a grant", () => {
             yield* sql`INSERT INTO owner_binding (id, device, node, user, login, issuer, resource) VALUES (1, ${device}, ${node}, ${user}, ${login}, ${issuer}, ${resource})`;
             for (const name of ["A", "B"] as const) {
               yield* sql`INSERT INTO registration (client, issuer, name, redirects, generation, family, signed_in_at, fenced, registered_at) VALUES (${registrations[name].clientId}, ${issuer}, ${nameOf(name)}, '[]', 1, ${`family-${name}`}, 1, 0, 1)`;
-              yield* sql`INSERT INTO registration_grant (client, value, desktop_control, recording) VALUES (${registrations[name].clientId}, ${JSON.stringify(grants[name])}, 0, 1)`;
+              yield* sql`INSERT INTO registration_grant (client, value, desktop_control, recording) VALUES (${registrations[name].clientId}, ${JSON.stringify(grants[name])}, 0, 0)`;
             }
+            yield* sql`INSERT INTO registration (client, issuer, name, redirects, generation, fenced, registered_at) VALUES ('former', ${issuer}, 'former', '[]', 1, 1, 1)`;
+            yield* sql`INSERT INTO registration_grant (client, value, desktop_control, recording) VALUES ('former', ${JSON.stringify(grants.B)}, 0, 0)`;
           }),
       });
     });
     await Effect.runPromise(former.pipe(Effect.scoped, Effect.provide(servicesAt(root))));
     fs.writeFileSync(registrationsMarker(root), "");
     const { issuer, run, now, regranted, logs } = await numberedAt(root);
-    const held = Result.match(await run(Effect.result(issuer.registered)), { onFailure: ({ refusal }): unknown => refusal._tag, onSuccess: (entries): unknown => entries.map(({ rights, grantGeneration }) => [rights, grantGeneration]) });
-    expect({ held, logs }).toEqual({ held: [[{ grant: grants.A, desktopControl: false, recording: true }, now()], [{ grant: grants.B, desktopControl: false, recording: true }, now()]], logs: [] });
+    const held = Result.match(await run(Effect.result(issuer.registered)), { onFailure: ({ refusal }): unknown => refusal._tag, onSuccess: (entries): unknown => Object.fromEntries(entries.map(({ registration, rights, grantGeneration }) => [registration.clientId, [rights, grantGeneration]])) });
+    expect({ held, logs }).toEqual({ held: { [registrations.A.clientId]: [{ grant: grants.A, desktopControl: false, recording: true }, now()], [registrations.B.clientId]: [{ grant: grants.B, desktopControl: false, recording: true }, now()], former: [{ grant: grants.B, desktopControl: false, recording: false }, now()] }, logs: [] });
     expect(await regranted(on)).toBe(now() + 1);
   });
 

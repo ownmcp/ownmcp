@@ -6,7 +6,7 @@ import { type CatalogError, isToolResultError, type ToolResultError } from "@own
 import type { AccountChange, Principal as GrantPrincipal, Registration } from "@ownmcp.dev/contracts/grant";
 import type { RouteShown } from "@ownmcp.dev/contracts/tailscale";
 import type { JsonObject, ToolDefinition } from "@ownmcp.dev/core/tool";
-import { accountConnect, accountDelete, accountDeleteData, accountDisconnect, accountFiles, accountLabel, accountList, accountOpenFolder, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, attemptCheck, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, eventRead, feedSnapshot, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall, writeOnItsOwn } from "@ownmcp.dev/actions/registry";
+import { accountConnect, accountDelete, accountDeleteData, accountDisconnect, accountFiles, accountLabel, accountList, accountOpenFolder, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, attemptCheck, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRecording, clientRemove, clientSetup, clientUndo, effectOf, eventRead, feedSnapshot, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, type Switched, tailscaleRoute, tailscaleShow, toolCall, writeOnItsOwn } from "@ownmcp.dev/actions/registry";
 import { Context, DateTime, Duration, Effect, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { type ClosedProfile, defaultProfile } from "@ownmcp.dev/contracts/profile";
@@ -27,7 +27,7 @@ import { PlatformDispatcher } from "./dispatch.ts";
 import { confirmed, EventAuthority, named } from "./events/authority.ts";
 import { readEvents, readSnapshot } from "./events/surface.ts";
 import { keyOf } from "./grant-generation.ts";
-import { hasDesktopControl, readingWrites } from "./policy.ts";
+import { hasSwitch, readingWrites } from "./policy.ts";
 import { exportSettings, importSettings } from "./portable-settings.ts";
 import { type ActionCaller, actionCaller, desktop, type Ended, type Entries, opensNothing, owner, Principal, Profiles, stdio, tailscale, unknownAssistant } from "./profiles.ts";
 import { type RegistrationEntry, Registrations } from "./registrations.ts";
@@ -190,7 +190,7 @@ const groupOf = (caller: ActionCaller, selected: string | undefined): Effect.Eff
     case "Profile":
       return selected === undefined || selected === caller.profile ? profileGroup(caller.profile, false) : Effect.fail(ownGroupOnly);
     case "Registration":
-      return selected === undefined ? hasDesktopControl(caller) : Effect.fail(ownGroupOnly);
+      return selected === undefined ? hasSwitch(caller, "desktopControl") : Effect.fail(ownGroupOnly);
   }
 };
 
@@ -210,7 +210,7 @@ const unknownAt = (principal: GrantPrincipal): string => {
   }
 };
 
-const turned = endedOrFailed(({ desktopControl }: { readonly desktopControl: boolean }) => ({ kind: "observed" as const, value: desktopControl }));
+const turned = (name: Switched) => endedOrFailed((switches: { readonly [S in Switched]: boolean }) => ({ kind: "observed" as const, value: switches[name] }));
 
 const registrationOf = ({ issuer, clientId }: Registration): Registration => ({ issuer, clientId });
 
@@ -220,7 +220,7 @@ const connectionEnded = ({ id, usedAt, disconnected }: ClientProfile, { cutAt }:
   return usedAt !== undefined && DateTime.isGreaterThan(usedAt, connectionEndedAt) ? {} : { connectionEndedAt };
 };
 
-const registrationShown = ({ registration, name, registeredAt, signedInAt, usedAt, answeredAt, endsAt, desktopControl, fenced }: RegistrationEntry): ClientRegistration => ({
+const registrationShown = ({ registration, name, registeredAt, signedInAt, usedAt, answeredAt, endsAt, desktopControl, recording, fenced }: RegistrationEntry): ClientRegistration => ({
   ...registration,
   name,
   registeredAt: DateTime.makeUnsafe(registeredAt),
@@ -229,6 +229,7 @@ const registrationShown = ({ registration, name, registeredAt, signedInAt, usedA
   ...(answeredAt === undefined ? {} : { answeredAt: DateTime.makeUnsafe(answeredAt) }),
   ...(endsAt === undefined ? {} : { endsAt: DateTime.makeUnsafe(endsAt) }),
   desktopControl,
+  recording,
   ...(fenced ? { disconnected: true as const } : {}),
 });
 
@@ -254,23 +255,30 @@ const noSetting: CatalogError = { _tag: "InputInvalid", details: [{ origin: "cor
 
 const oneTarget: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "Give either id for a client profile or registration for an assistant on the private network." }], paths: ["/registration"] };
 
-const profileTurned = (id: string, desktopControl: boolean) =>
+const switchActions = { desktopControl: "client group", recording: "client recording" } as const satisfies { readonly [S in Switched]: ActionName };
+
+const profileTurned = (id: string, name: Switched, wanted: boolean) =>
   recorded(
-    Effect.flatMap(Profiles, (profiles) => Effect.mapError(profiles.setGroup(id, desktopControl), pointedAt("/id"))),
-    turned,
-    (outcome) => ({ action: "client group", target: id, wanted: desktopControl, outcome }),
+    Effect.flatMap(Profiles, (profiles) => Effect.mapError(profiles.turn(id, name, wanted), pointedAt("/id"))),
+    turned(name),
+    (outcome) => ({ action: switchActions[name], target: id, wanted, outcome }),
   );
 
-const registrationTurned = (clientId: string, desktopControl: boolean) =>
+const registrationTurned = (clientId: string, name: Switched, wanted: boolean) =>
   recorded(
     Effect.gen(function* () {
       const { registration } = yield* registeredAs(clientId);
-      const { setDesktopControl } = yield* Registrations;
-      return registrationShown(yield* Effect.mapError(setDesktopControl(registration, desktopControl), pointedAt("/registration")));
+      const { setDesktopControl, setRecording } = yield* Registrations;
+      return registrationShown(yield* Effect.mapError((name === "recording" ? setRecording : setDesktopControl)(registration, wanted), pointedAt("/registration")));
     }),
-    turned,
-    (outcome) => ({ action: "client group", target: clientId, registration: true, wanted: desktopControl, outcome }),
+    turned(name),
+    (outcome) => ({ action: switchActions[name], target: clientId, registration: true, wanted, outcome }),
   );
+
+const clientTurned = (name: Switched, { id, registration }: { readonly id?: string; readonly registration?: string }, wanted: boolean): Effect.Effect<ClientProfile | ClientRegistration, CatalogError, Principal> => {
+  if (id !== undefined && registration === undefined) return profileTurned(id, name, wanted);
+  return registration !== undefined && id === undefined ? registrationTurned(registration, name, wanted) : Effect.fail(oneTarget);
+};
 
 const changedAccount = endedOrFailed(({ state }: AccountChange) => ({ kind: "returned" as const, state }));
 
@@ -349,10 +357,8 @@ const handlers = {
         }
       }
     }),
-  "client group": ({ id, registration, desktopControl }): Effect.Effect<ClientProfile | ClientRegistration, CatalogError, Principal> => {
-    if (id !== undefined && registration === undefined) return profileTurned(id, desktopControl);
-    return registration !== undefined && id === undefined ? registrationTurned(registration, desktopControl) : Effect.fail(oneTarget);
-  },
+  "client group": ({ desktopControl, ...client }) => clientTurned("desktopControl", client, desktopControl),
+  "client recording": ({ recording, ...client }) => clientTurned("recording", client, recording),
   "client access": ({ principal }) =>
     Effect.gen(function* () {
       const access = principal.entry === "tailscale" ? (yield* Registrations).access(registrationOf(principal)) : (yield* Profiles).access(principal);
@@ -568,7 +574,8 @@ export const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readon
   const shared = { name: mcpNameOf(rpc), description: describedBy(rpc), input: rpc.payloadSchema, output: rpc.successSchema, ...(revisionRead === undefined ? {} : { revisionRead }) };
   const run = (input: I["Type"]) => Effect.catch(Effect.andThen(actionCaller, handler(input)), asToolError);
   const tool = effectOf(rpc) === "read" ? engineTool({ ...shared, annotations: read }, run) : engineTool({ ...shared, annotations: write }, (input) => writeOnItsOwn(run(input)));
-  return mcpOf(rpc) === "desktopControl" ? { ...tool, desktopControl: true as const } : tool;
+  const exposure = mcpOf(rpc);
+  return exposure === "desktopControl" || exposure === "recording" ? { ...tool, switchedBy: exposure } : tool;
 };
 
 const selectorRefused: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "account names one account as a string." }], paths: ["/account"] };
@@ -597,6 +604,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "settings set": toolOf(settingsSet, handlers["settings set"]),
   "client list": toolOf(clientList, handlers["client list"]),
   "client group": toolOf(clientGroup, handlers["client group"]),
+  "client recording": toolOf(clientRecording, handlers["client recording"]),
   "client access": toolOf(clientAccess, (request) => Effect.provideContext(handlers["client access"](request), services)),
   "client grant": toolOf(clientGrant, (request) => Effect.provideContext(handlers["client grant"](request), services)),
   "client remove": toolOf(clientRemove, handlers["client remove"]),

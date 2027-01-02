@@ -62,4 +62,8 @@ export const issuerMigrations = {
     yield* sql`ALTER TABLE registration_grant ADD COLUMN grant_generation INTEGER NOT NULL DEFAULT 0`;
     yield* sql`UPDATE registration_grant SET grant_generation = (SELECT value FROM grant_counter)`;
   }),
+  "4_recording": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE registration_grant SET recording = 1 WHERE client IN (SELECT client FROM registration WHERE fenced = 0)`;
+  }),
 } satisfies Migrations;

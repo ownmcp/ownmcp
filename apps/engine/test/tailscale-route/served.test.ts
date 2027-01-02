@@ -170,7 +170,7 @@ test("the route goes off and on: every path answers 503 at once, a call ends aft
   expect({ during, early, cut, open: open.status, refreshed: (await engine.refresh(id, refresh)).status, closed: resultOf(closed), access: await engine.action("client access", { principal: grant.principal }) }).toEqual({ during: [503, 503, 503], early: [false, false], cut: ["GrantDenied", "OutcomeUnknown"], open: 200, refreshed: 200, closed: "GrantDenied", access: saved });
 });
 
-test("a refresh token that comes back after a minute ends the listen, and a new sign-in keeps the grant and starts with both switches off", async () => {
+test("a refresh token that comes back after a minute ends the listen, and a new sign-in keeps the grant and a recording that the person turned off", async () => {
   const engine = await servedAt({ accounts: ["a", "b"] });
   await engine.switchOn();
   const { id, refresh } = await engine.signedIn();
@@ -183,7 +183,7 @@ test("a refresh token that comes back after a minute ends the listen, and a new 
     ],
   };
   await grantOver(engine.target, grant, ["a", "b"]);
-  await Effect.runPromise(engine.store.turn(registration, { recording: true }));
+  await Effect.runPromise(engine.store.turn(registration, { recording: false }));
   const saved = await engine.action("client access", { principal: grant.principal });
   const next = await engine.refresh(id, refresh);
   const listening = await engine.listening(next.body.access_token);

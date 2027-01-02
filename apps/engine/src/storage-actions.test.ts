@@ -310,11 +310,11 @@ describe("storage reclaim", () => {
         Effect.gen(function* () {
           const profiles = yield* Profiles;
           yield* regranted(writesOnA);
-          yield* profiles.setGroup("default", false);
+          yield* profiles.turn("default", "desktopControl", false);
           const off = yield* mcp("ownmcp_storage_reclaim", input);
           const left = copiesOf(root, "a").filter((file) => existsSync(file)).length;
           const intents = existsSync(mirrorLayout(root).ledger) ? readdirSync(mirrorLayout(root).ledger).length : 0;
-          yield* profiles.setGroup("default", true);
+          yield* profiles.turn("default", "desktopControl", true);
           const on = yield* mcp("ownmcp_storage_reclaim", input);
           return { off: Result.isFailure(off) ? off.failure : off.success, left, intents, on: Result.isSuccess(on) ? "receipt" : on.failure };
         }),

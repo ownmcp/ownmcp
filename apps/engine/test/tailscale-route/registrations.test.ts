@@ -202,23 +202,23 @@ test("while a change of one registration is read back, the bearer of another is 
 });
 
 describe("the rights of a registration", () => {
-  test("start with all accounts at read and write and both switches off, and are closed before the first exchange", async () => {
+  test("start with all accounts at read and write, recording on and desktop control off, and are closed before the first exchange", async () => {
     const { held, run, register, writes } = await engineAt();
     await run(register("B"));
     const entries = await run(held.all);
     expect({ entries: entries.map(({ name, desktopControl, recording, fenced }) => ({ name, desktopControl, recording, fenced })), grant: await run(held.grant(registrations.A)), before: await writes(callerOf("B")), after: await writes(callerOf("A")) }).toEqual({
-      entries: [{ name: nameOf("A"), desktopControl: false, recording: false, fenced: false }],
+      entries: [{ name: nameOf("A"), desktopControl: false, recording: true, fenced: false }],
       grant: freshGrant(tailscale(registrations.A)),
       before: "Unlisted",
       after: "allowed",
     });
   });
 
-  test("a closed family leaves the grant as it is and turns recording off, also for the next family", async () => {
+  test("a closed family leaves the grant and a recording that the person turned off as they are, also for the next family", async () => {
     const { held, run, issuer, levelled, save, exchange, later, rotated } = await engineAt();
     const grant = levelled("read", { newTools: "off", known: ["site_send"], entries: [{ kind: "account", account: "a", integration: "site", level: "none", exceptions: ["site_send"] }] });
     await save(grant);
-    await run(held.setRecording(registrations.A, true));
+    await run(held.setRecording(registrations.A, false));
     const before = await run(held.access(registrations.A));
     await rotated("A");
     later(60_000);
@@ -231,7 +231,7 @@ describe("the rights of a registration", () => {
     expect({ ...before.grant, own }).toMatchObject({ newTools: "off", known: ["site_send"], own: grant.entries });
   });
 
-  test("a new sign-in keeps the grant, turns both switches off and gives its own time, also when a switch went on between two families", async () => {
+  test("a new sign-in keeps the grant and the switch for recordings, and gives its own time, also when the switch changed between two families", async () => {
     const { held, run, issuer, levelled, save, exchange, entry, later, rotated, clock } = await engineAt();
     await save(levelled("read"));
     const { grant } = await run(held.access(registrations.A));
@@ -248,13 +248,12 @@ describe("the rights of a registration", () => {
     };
     later(5000);
     await rotated("A");
-    await run(held.setRecording(registrations.A, true));
     expect(await seen()).toEqual({ grant, recording: true, desktopControl: false, signedInAt: first });
     const replaced = await signIn(2);
-    expect(await seen()).toEqual({ grant, recording: false, desktopControl: false, signedInAt: replaced });
+    expect(await seen()).toEqual({ grant, recording: true, desktopControl: false, signedInAt: replaced });
     await run(issuer.close(registrations.A));
-    await run(held.setRecording(registrations.A, true));
-    expect(await seen()).toEqual({ grant, recording: true, desktopControl: false, signedInAt: undefined });
+    await run(held.setRecording(registrations.A, false));
+    expect(await seen()).toEqual({ grant, recording: false, desktopControl: false, signedInAt: undefined });
     const again = await signIn(3);
     expect(await seen()).toEqual({ grant, recording: false, desktopControl: false, signedInAt: again });
   });
@@ -297,11 +296,14 @@ describe("the rights of a registration", () => {
     });
   });
 
-  test("a registration of a former owner has a closed grant and takes no change", async () => {
-    const { held, run, issuer, writes } = await engineAt();
+  test("a registration of a former owner has a closed grant, records nothing, takes no change and signs in no more", async () => {
+    const { held, run, issuer, writes, entry, exchange } = await engineAt();
     await run(issuer.bind({ ...binding, login: "secret-other@example.com" }));
     const refused = Result.isFailure(await run(Effect.result(held.setRecording(registrations.A, true))));
-    expect({ grant: await run(held.grant(registrations.A)), access: Result.isFailure(await run(Effect.result(held.access(registrations.A)))), refused, writes: await writes(callerOf("A")) }).toEqual({ grant: closedGrant(tailscale(registrations.A)), access: true, refused: true, writes: "Unlisted" });
+    const { family, generation = 0 } = (await entry(registrations.A)) ?? {};
+    const again = await run(issuer.start(exchange("A", { ...secrets("A", 2), family, generation, code: "secret-code-again" })));
+    const recording = Option.map(await run(held.find(registrations.A)), (found) => found.recording);
+    expect({ again: again._tag, recording, grant: await run(held.grant(registrations.A)), access: Result.isFailure(await run(Effect.result(held.access(registrations.A)))), refused, writes: await writes(callerOf("A")) }).toEqual({ again: "Ended", recording: Option.some(false), grant: closedGrant(tailscale(registrations.A)), access: true, refused: true, writes: "Unlisted" });
   });
 
   test("the grant of every registration is closed while a changed owner is not compared", async () => {
@@ -331,7 +333,7 @@ describe("the rights of a registration", () => {
       };
       const answer = Result.match(await run(Effect.result(actions[action])), { onFailure: ({ _tag }) => _tag, onSuccess: () => "answered" });
       const after = await entry(registrations.A);
-      expect({ answer, isFenced: after?.fenced, rights: after?.rights }).toEqual(action === "a removal" ? { answer: "answered", isFenced: undefined, rights: undefined } : { answer: "InputInvalid", isFenced: true, rights: before });
+      expect({ answer, isFenced: after?.fenced, rights: after?.rights }).toEqual(action === "a removal" ? { answer: "answered", isFenced: undefined, rights: undefined } : { answer: "InputInvalid", isFenced: true, rights: before === undefined ? undefined : { ...before, recording: false } });
     });
 
   test("the grant of every registration is closed while the store cannot be read after a change", async () => {
@@ -573,7 +575,7 @@ describe("a registration at the device's actions", () => {
   test("sees the accounts of its grant and its own switch, and changes nothing while that switch is off", async () => {
     const own = { accounts: ["a"], foreign: "InputInvalid", connect: "GrantDenied", reclaim: "GrantDenied", detect: "GrantDenied", remove: "GrantDenied", routeShown: "GrantDenied", routeSwitched: "GrantDenied" };
     const epoch = DateTime.makeUnsafe(0);
-    const listed = (desktopControl: boolean) => ({ profiles: [], registrations: [{ ...registrations.A, name: "Claude", registeredAt: epoch, signedInAt: epoch, endsAt: epoch, usedAt: epoch, desktopControl }] });
+    const listed = (desktopControl: boolean) => ({ profiles: [], registrations: [{ ...registrations.A, name: "Claude", registeredAt: epoch, signedInAt: epoch, endsAt: epoch, usedAt: epoch, desktopControl, recording: false }] });
     expect({ off: await seen(callerOf("A"), rightsOf("readWrite", false)), on: await seen(callerOf("A"), rightsOf("readWrite", true)) }).toEqual({ off: { ...own, listed: listed(false), own: { state: "blocked", source: "group_off" } }, on: { ...own, listed: listed(true), own: { state: "available" } } });
   });
 

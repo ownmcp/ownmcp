@@ -8,7 +8,7 @@ import { Clock, DateTime, Effect, Option, Result } from "effect";
 import type { SqlError } from "effect/sql";
 import { accountsRead } from "./accounts.ts";
 import { Accounts } from "./admission.ts";
-import { grantOf, hasDesktopControl } from "./policy.ts";
+import { grantOf, hasSwitch } from "./policy.ts";
 import { type Assistant, Principal } from "./profiles.ts";
 import { SettingsStores, type Stores } from "./settings.ts";
 
@@ -34,7 +34,7 @@ export const authorizedAmong = <E>(resources: Effect.Effect<ReadonlyArray<Resour
       if (!(yield* resources).some((held) => held.kind === "account" && held.account === account)) return yield* Effect.fail(unknownAccount(account));
       return localOwner;
     }
-    if (!(yield* hasDesktopControl(principal)) || !managesAccount(yield* grantOf(principal), yield* resources, account)) return yield* Effect.fail(grantDenied);
+    if (!(yield* hasSwitch(principal, "desktopControl")) || !managesAccount(yield* grantOf(principal), yield* resources, account)) return yield* Effect.fail(grantDenied);
     return yield* actorOf(principal);
   });
 

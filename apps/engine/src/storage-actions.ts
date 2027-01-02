@@ -8,7 +8,7 @@ import { Accounts } from "./admission.ts";
 import { listAccounts } from "./catalog-actions.ts";
 import { Mirror, type MirrorState, storeLockedBy } from "./daemon.ts";
 import { DeviceStores, resumed } from "./platform.ts";
-import { grantOf, hasDesktopControl } from "./policy.ts";
+import { grantOf, hasSwitch } from "./policy.ts";
 import { type Assistant, Principal } from "./profiles.ts";
 import { usedUpByRenewal } from "./settings.ts";
 
@@ -39,7 +39,7 @@ export const showStorage = Effect.gen(function* () {
 const admission = Effect.gen(function* () {
   const principal = yield* Principal;
   if (principal._tag === "Owner") return ownerAdmits;
-  if (!(yield* hasDesktopControl(principal))) return yield* Effect.fail(grantDenied);
+  if (!(yield* hasSwitch(principal, "desktopControl"))) return yield* Effect.fail(grantDenied);
   const accounts = yield* Accounts;
   const admit: Admit<CatalogError> = (owners) =>
     Effect.flatMap(managedBy(principal, accounts), (manages) => (owners.every(manages) ? Effect.void : Effect.fail(grantDenied)));

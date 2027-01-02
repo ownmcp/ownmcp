@@ -364,6 +364,9 @@
                 "desktopControl": {
                   "type": "boolean"
                 },
+                "recording": {
+                  "type": "boolean"
+                },
                 "disconnected": {
                   "type": "boolean",
                   "enum": [
@@ -418,6 +421,9 @@
                 "desktopControl": {
                   "type": "boolean"
                 },
+                "recording": {
+                  "type": "boolean"
+                },
                 "disconnected": {
                   "type": "boolean",
                   "enum": [
@@ -430,7 +436,8 @@
                 "clientId",
                 "name",
                 "registeredAt",
-                "desktopControl"
+                "desktopControl",
+                "recording"
               ],
               "additionalProperties": false
             }
@@ -498,6 +505,9 @@
               "desktopControl": {
                 "type": "boolean"
               },
+              "recording": {
+                "type": "boolean"
+              },
               "disconnected": {
                 "type": "boolean",
                 "enum": [
@@ -543,6 +553,9 @@
               "desktopControl": {
                 "type": "boolean"
               },
+              "recording": {
+                "type": "boolean"
+              },
               "disconnected": {
                 "type": "boolean",
                 "enum": [
@@ -555,7 +568,127 @@
               "clientId",
               "name",
               "registeredAt",
+              "desktopControl",
+              "recording"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "client recording": {
+      "effect": "write",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+          },
+          "registration": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{22}$"
+          },
+          "recording": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "recording"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "label": {
+                "type": "string"
+              },
+              "usedAt": {
+                "type": "string"
+              },
+              "answeredAt": {
+                "type": "string"
+              },
+              "connectionEndedAt": {
+                "type": "string"
+              },
+              "desktopControl": {
+                "type": "boolean"
+              },
+              "recording": {
+                "type": "boolean"
+              },
+              "disconnected": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            },
+            "required": [
+              "id",
               "desktopControl"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "issuer": {
+                "type": "string",
+                "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+              },
+              "clientId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{22}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "registeredAt": {
+                "type": "string"
+              },
+              "signedInAt": {
+                "type": "string"
+              },
+              "usedAt": {
+                "type": "string"
+              },
+              "answeredAt": {
+                "type": "string"
+              },
+              "endsAt": {
+                "type": "string"
+              },
+              "desktopControl": {
+                "type": "boolean"
+              },
+              "recording": {
+                "type": "boolean"
+              },
+              "disconnected": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            },
+            "required": [
+              "issuer",
+              "clientId",
+              "name",
+              "registeredAt",
+              "desktopControl",
+              "recording"
             ],
             "additionalProperties": false
           }
@@ -1678,6 +1811,9 @@
           "desktopControl": {
             "type": "boolean"
           },
+          "recording": {
+            "type": "boolean"
+          },
           "disconnected": {
             "type": "boolean",
             "enum": [
@@ -1836,7 +1972,8 @@
           "clientId",
           "name",
           "registeredAt",
-          "desktopControl"
+          "desktopControl",
+          "recording"
         ],
         "additionalProperties": false
       }
@@ -13008,6 +13145,184 @@
                       "type": "string",
                       "enum": [
                         "client group"
+                      ]
+                    },
+                    "target": {
+                      "type": "string"
+                    },
+                    "registration": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "wanted": {
+                      "type": "boolean"
+                    },
+                    "outcome": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "observed"
+                              ]
+                            },
+                            "value": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "failed"
+                              ]
+                            },
+                            "error": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "error"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "at",
+                    "by",
+                    "action",
+                    "target",
+                    "wanted",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "owner"
+                              ]
+                            },
+                            "face": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "interface",
+                                    "command"
+                                  ]
+                                },
+                                {
+                                  "type": "string",
+                                  "description": "A name that a newer version of OwnMCP added"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "face"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "assistant"
+                              ]
+                            },
+                            "profile": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "profile"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "client recording"
                       ]
                     },
                     "target": {

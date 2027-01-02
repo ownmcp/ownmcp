@@ -96,8 +96,8 @@ describe("grant storage", () => {
     expect(loaded).toEqual({
       grants: { default: closedGrant(stdio("default")), work: closedGrant(stdio("work")) },
       profiles: [
-        { id: "default", label: "first-assistant", usedAt: expect.stringContaining("2026-12-01T09:30:00"), desktopControl: true },
-        { id: "work", desktopControl: false, usedAt: undefined },
+        { id: "default", label: "first-assistant", usedAt: expect.stringContaining("2026-12-01T09:30:00"), desktopControl: true, recording: true },
+        { id: "work", desktopControl: false, recording: true, usedAt: undefined },
       ],
     });
   });
@@ -498,9 +498,18 @@ describe("grant storage", () => {
     expect(seen).toBe("namedAccounts");
   });
 
+  test("an assistant may record from the start, also one that was stored before, and one that the person stopped stays stopped after a restart", async () => {
+    const file = storeWith(withoutGrants);
+    const recording = (profiles: Profiles) => Effect.map(profiles.all, (all) => Object.fromEntries(all.map((profile) => [profile.id, profile.recording])));
+    const first = await opened(file, Effect.flatMap(Profiles, (profiles) => Effect.andThen(Effect.andThen(profiles.open("added", "codex-cli"), profiles.turn("work", "recording", false)), recording(profiles))));
+    const restarted = await opened(file, Effect.flatMap(Profiles, recording));
+    const damaged = await opened(storeWith("{ not json"), Effect.flatMap(Profiles, (profiles) => Effect.andThen(profiles.open("added", "codex-cli"), recording(profiles))));
+    expect({ first, restarted, damaged }).toEqual({ first: { default: true, work: false, added: true }, restarted: { default: true, work: false, added: true }, damaged: { default: false, added: false } });
+  });
+
   test("a stored grant of a profile that does not exist is dropped, and an unreadable store grants no account", async () => {
     const orphaned = storeWith({ ...withoutGrants, grants: [granted("work"), granted("ghost")] });
-    await opened(orphaned, Effect.flatMap(Profiles, (profiles) => profiles.setGroup("default", true)));
+    await opened(orphaned, Effect.flatMap(Profiles, (profiles) => profiles.turn("default", "desktopControl", true)));
     const written = JSON.parse(fs.readFileSync(orphaned, "utf8")) as { readonly grants: readonly Grant[] };
     const unreadable = storeWith("{ not json");
     const afterDamage = await opened(unreadable, Effect.flatMap(Profiles, grantsOf));
@@ -515,8 +524,8 @@ describe("grant storage", () => {
   const saved = (file: string): { readonly profiles: ReadonlyArray<object>; readonly grants: ReadonlyArray<Grant> } => JSON.parse(fs.readFileSync(file, "utf8"));
 
   test("a stored profile, its grant and the grant of the desktop stay as they are after a start and a save", async () => {
-    const first = { id: "default", label: "first-assistant", usedAt: "2026-12-01T09:30:00.000Z", desktopControl: true };
-    const work = { id: "work", desktopControl: false, disconnected: true };
+    const first = { id: "default", label: "first-assistant", usedAt: "2026-12-01T09:30:00.000Z", desktopControl: true, recording: true };
+    const work = { id: "work", desktopControl: false, recording: false, disconnected: true };
     const ofDesktop: Grant = { ...granted("work"), principal: { entry: "desktop" } };
     const stored = {
       profiles: [first, work],
@@ -526,7 +535,7 @@ describe("grant storage", () => {
     };
     const numbers = { grantCounter: expect.any(Number), grantGenerations: { "stdio:default": expect.any(Number), "stdio:work": expect.any(Number), desktop: expect.any(Number) } };
     const file = storeWith(stored);
-    const held = await opened(file, Effect.flatMap(Profiles, (profiles) => Effect.tap(Effect.all([profiles.grant(stdio("default")), profiles.grant({ entry: "desktop" })]), profiles.setGroup("work", true))));
+    const held = await opened(file, Effect.flatMap(Profiles, (profiles) => Effect.tap(Effect.all([profiles.grant(stdio("default")), profiles.grant({ entry: "desktop" })]), profiles.turn("work", "desktopControl", true))));
     expect({ held, saved: saved(file) }).toEqual({ held: [granted("default"), ofDesktop], saved: { ...stored, profiles: [first, { ...work, desktopControl: true }], ...numbers } });
   });
 
@@ -537,7 +546,7 @@ describe("grant storage", () => {
       file,
       Effect.gen(function* () {
         const profiles = yield* Profiles;
-        yield* profiles.setGroup("work", true);
+        yield* profiles.turn("work", "desktopControl", true);
         const [streamed] = yield* Stream.runCollect(Stream.take(profiles.grants(grant.principal), 1));
         return { grant: yield* profiles.grant(grant.principal), streamed };
       }),
@@ -551,7 +560,7 @@ describe("grant storage", () => {
     const read = (grants: ReadonlyArray<Grant>) => {
       const file = storeWith({ ...withoutGrants, grants });
       return Effect.runPromise(
-        Effect.flatMap(Profiles, (profiles) => Effect.andThen(profiles.setGroup("work", true), profiles.grant(stdio("work")))).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provide(accountsOf([])), Layer.provideMerge(logger)))),
+        Effect.flatMap(Profiles, (profiles) => Effect.andThen(profiles.turn("work", "desktopControl", true), profiles.grant(stdio("work")))).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provide(accountsOf([])), Layer.provideMerge(logger)))),
       ).then((work) => ({ work, rows: saved(file).grants.length, lines: lines.splice(0).map((line) => line.replace(file, "")) }));
     };
     const repeated = { ...registered("A"), entries: [] };
@@ -607,7 +616,7 @@ describe("grant storage", () => {
           const used = yield* Effect.forkChild(profiles.used("work", Option.none()), { startImmediately: true });
           yield* Effect.promise(() => reached.promise);
           const ended = yield* Effect.forkChild(Fiber.interrupt(used), { startImmediately: true });
-          const changed = yield* Effect.forkChild(profiles.setGroup("work", true), { startImmediately: true });
+          const changed = yield* Effect.forkChild(profiles.turn("work", "desktopControl", true), { startImmediately: true });
           yield* Effect.raceFirst(Fiber.await(changed), Effect.sleep("200 millis"));
           yield* Effect.sync(() => release.resolve());
           yield* Fiber.await(changed);
@@ -634,10 +643,10 @@ describe("grant storage", () => {
           const profiles = yield* Profiles;
           const held = Effect.map(profiles.all, (all) => all.find(({ id }) => id === "work")?.desktopControl);
           yield* Effect.sync(() => disk.fill());
-          const refused = yield* Effect.flip(profiles.setGroup("work", true));
+          const refused = yield* Effect.flip(profiles.turn("work", "desktopControl", true));
           const full = { refused, held: yield* held, saved: fs.readFileSync(file, "utf8") === before, files: fs.readdirSync(disk.root) };
           yield* Effect.sync(disk.free);
-          yield* profiles.setGroup("work", true);
+          yield* profiles.turn("work", "desktopControl", true);
           return { full, held: yield* held };
         }),
       );
@@ -744,7 +753,7 @@ describe("the number of a grant", () => {
     const seen = await at(file, time, (profiles) =>
       Effect.gen(function* () {
         const numbers = [yield* numbersIn(profiles)];
-        const steps: ReadonlyArray<Effect.Effect<unknown, CatalogError>> = [profiles.used("work", Option.some("Claude")), profiles.answered("work"), profiles.setGroup("work", true), profiles.setGroup("work", false)];
+        const steps: ReadonlyArray<Effect.Effect<unknown, CatalogError>> = [profiles.used("work", Option.some("Claude")), profiles.answered("work"), profiles.turn("work", "desktopControl", true), profiles.turn("work", "desktopControl", false)];
         for (const step of steps) {
           yield* step;
           numbers.push(yield* numbersIn(profiles));
@@ -866,7 +875,7 @@ describe("a profiles file that cannot be read", () => {
     return { value, lines };
   };
 
-  const group = (on: boolean) => (profiles: Profiles) => Effect.map(Effect.result(profiles.setGroup("default", on)), Result.match({ onFailure: (error): object | "saved" => error, onSuccess: () => "saved" as const }));
+  const group = (on: boolean) => (profiles: Profiles) => Effect.map(Effect.result(profiles.turn("default", "desktopControl", on)), Result.match({ onFailure: (error): object | "saved" => error, onSuccess: () => "saved" as const }));
 
   test.each([["cut in the middle", cut], ["with a grant of a later version", newer]])("%s is copied with its bytes and its mode by the first change, and a later change and a later start leave the copy alone", async (_, bytes) => {
     const file = storeOf(bytes);
@@ -874,10 +883,10 @@ describe("a profiles file that cannot be read", () => {
       Effect.gen(function* () {
         const held = yield* profiles.grant(stdio("default"));
         const before = besides(file);
-        yield* profiles.setGroup("default", true);
+        yield* profiles.turn("default", "desktopControl", true);
         const [copy = ""] = besides(file);
         const kept = seenIn(copy);
-        yield* profiles.setGroup("default", false);
+        yield* profiles.turn("default", "desktopControl", false);
         return { held, before, copy, kept, after: seenIn(copy) };
       }),
     );
@@ -893,7 +902,7 @@ describe("a profiles file that cannot be read", () => {
     ["a connect", ({ trying }) => Effect.flatMap(trying("work", "claude-code"), (trial) => trial((ready) => ready, () => true))],
     ["a connect that fails", ({ trying }) => Effect.flatMap(trying("work", "claude-code"), (trial) => trial((ready) => ready, () => false))],
     ["a disconnect", ({ disconnect }) => disconnect({ program: "default", entries: {}, withOthers: false }, () => gone)],
-    ["a switch", ({ setGroup }) => setGroup("default", true)],
+    ["a switch", ({ turn }) => turn("default", "desktopControl", true)],
     ["a grant", () => regranted(granted("default"))],
     ["a time of use", ({ used }) => used("default", Option.none())],
   ])("is copied by %s", async (_, change) => {

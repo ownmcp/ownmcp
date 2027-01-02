@@ -19,11 +19,13 @@ import { captureReport, connectReport, deletionReport, integrationReport, renewa
 
 export type EffectClass = "read" | "write";
 
-export type McpExposure = "desktopControl" | "client" | "none";
+export type Switched = "desktopControl" | "recording";
+
+export type McpExposure = Switched | "client" | "none";
 
 export type Audience = "owner" | "client";
 
-export type Entry = "ipc" | "cli" | "mcp" | "mcpDesktopControl";
+export type Entry = "ipc" | "cli" | "mcp" | "mcpDesktopControl" | "mcpRecording";
 
 export type Declared = Rpc.AnyWithProps & {
   readonly payloadSchema: Schema.Codec<unknown, unknown>;
@@ -71,7 +73,7 @@ export type ActionNameForm<Name extends string> = Name extends "schema"
       : Name
     : never;
 
-type Exposure = { readonly audience: "client"; readonly mcp: "client" } | { readonly audience?: "owner"; readonly mcp: "desktopControl" | "none" };
+type Exposure = { readonly audience: "client"; readonly mcp: "client" } | { readonly audience?: "owner"; readonly mcp: Switched | "none" };
 
 export type ActionOptions<Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top> = Exposure & {
   readonly description: string;
@@ -142,7 +144,14 @@ export const isEnvelope = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionE
 
 const mcpEntryOf = (rpc: Rpc.Any): ReadonlyArray<Entry> => {
   if (audienceOf(rpc) === "client") return ["mcp"];
-  return mcpOf(rpc) === "desktopControl" ? ["mcpDesktopControl"] : [];
+  switch (mcpOf(rpc)) {
+    case "desktopControl":
+      return ["mcpDesktopControl"];
+    case "recording":
+      return ["mcpRecording"];
+    default:
+      return [];
+  }
 };
 
 const cliEntryOf = (rpc: Rpc.Any): ReadonlyArray<Entry> => (Context.get(rpc.annotations, ActionCli) ? ["cli"] : []);
@@ -265,7 +274,9 @@ export const settingsSet = action("settings set", {
   error: CatalogError,
 });
 
-export const ClientProfile = Schema.Struct({ id: ProfileId, label: Schema.optionalKey(Schema.String), usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString), answeredAt: Schema.optionalKey(Schema.DateTimeUtcFromString), connectionEndedAt: Schema.optionalKey(Schema.DateTimeUtcFromString), desktopControl: Schema.Boolean, disconnected: Schema.optionalKey(Schema.Literal(true)) });
+const Recording = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)));
+
+export const ClientProfile = Schema.Struct({ id: ProfileId, label: Schema.optionalKey(Schema.String), usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString), answeredAt: Schema.optionalKey(Schema.DateTimeUtcFromString), connectionEndedAt: Schema.optionalKey(Schema.DateTimeUtcFromString), desktopControl: Schema.Boolean, recording: Recording, disconnected: Schema.optionalKey(Schema.Literal(true)) });
 
 export type ClientProfile = typeof ClientProfile.Type;
 
@@ -278,6 +289,7 @@ export const ClientRegistration = Schema.Struct({
   answeredAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
   endsAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
   desktopControl: Schema.Boolean,
+  recording: Schema.Boolean,
   disconnected: Schema.optionalKey(Schema.Literal(true)),
 });
 
@@ -291,7 +303,7 @@ export type RegistrationsUnread = typeof RegistrationsUnread.Type;
 
 export const clientList = action("client list", {
   description:
-    "Lists client profiles: every profile of this device for the owner, and for a client its own profile alone. Each profile has its label, its last use and its desktop-control switch, and for the owner the assistant programs that client connect gave it to and answeredAt, the last time a read or a confirmed write on an account succeeded. connectionEndedAt is the time at which OwnMCP ended the connection of a client that did not confirm a change, and it is absent once that client has used OwnMCP again. registrations lists the assistants that registered over the private network in the same way: every one for the owner, and for such an assistant itself alone. Each has its issuer and clientId, the name it gave, the time it registered, the start of its last sign-in, its last use, its desktop-control switch, and endsAt, the time at which the sign-in ends unless the assistant uses it before. disconnected marks one that a change of the owner closed for good. registrations is absent while they cannot be read, and registrationsUnread then says why: locked while the keychain or keyring is locked, lost when their store or its key is gone or damaged, and unknown for everything else, such as a key service that gives no answer. Reading them can take 5 seconds then. With profilesOnly the answer holds the profiles alone and comes at once.",
+    "Lists client profiles: every profile of this device for the owner, and for a client its own profile alone. Each profile has its label, its last use, its desktop-control switch and its switch for recordings, and for the owner the assistant programs that client connect gave it to and answeredAt, the last time a read or a confirmed write on an account succeeded. connectionEndedAt is the time at which OwnMCP ended the connection of a client that did not confirm a change, and it is absent once that client has used OwnMCP again. registrations lists the assistants that registered over the private network in the same way: every one for the owner, and for such an assistant itself alone. Each has its issuer and clientId, the name it gave, the time it registered, the start of its last sign-in, its last use, both switches, and endsAt, the time at which the sign-in ends unless the assistant uses it before. disconnected marks one that a change of the owner closed for good. registrations is absent while they cannot be read, and registrationsUnread then says why: locked while the keychain or keyring is locked, lost when their store or its key is gone or damaged, and unknown for everything else, such as a key service that gives no answer. Reading them can take 5 seconds then. With profilesOnly the answer holds the profiles alone and comes at once.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
@@ -310,6 +322,16 @@ export const clientGroup = action("client group", {
   audience: "owner",
   mcp: "none",
   payload: Schema.Struct({ id: Schema.optionalKey(ProfileId), registration: Schema.optionalKey(Registration.fields.clientId), desktopControl: Schema.Boolean }),
+  success: Schema.Union([ClientProfile, ClientRegistration]),
+  error: CatalogError,
+});
+
+export const clientRecording = action("client recording", {
+  description: "Lets one client profile, named by id, or one registration, named by its clientId, record tasks on websites, or stops it, and returns the profile or the registration. Exactly one of id and registration is given. A client may record from the start. Recording gives no further right on an account: starting one in an account needs Read and write there.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  payload: Schema.Struct({ id: Schema.optionalKey(ProfileId), registration: Schema.optionalKey(Registration.fields.clientId), recording: Schema.Boolean }),
   success: Schema.Union([ClientProfile, ClientRegistration]),
   error: CatalogError,
 });
@@ -826,7 +848,7 @@ export const feedSnapshot = action("feed snapshot", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientRemove, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountLabel, accountConnect, accountDeleteData, accountFiles, accountOpenFolder, accountDelete, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, attemptCheck, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew, tailscaleShow, tailscaleRoute, eventRead, feedSnapshot);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientRecording, clientAccess, clientGrant, clientRemove, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountLabel, accountConnect, accountDeleteData, accountFiles, accountOpenFolder, accountDelete, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, attemptCheck, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew, tailscaleShow, tailscaleRoute, eventRead, feedSnapshot);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

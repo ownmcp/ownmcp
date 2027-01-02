@@ -59,14 +59,14 @@ const { A, B } = registrations;
 
 const principal = tailscale(A);
 
-const entryOf = (name: "A" | "B", registeredAt: string, signedIn?: { readonly signedInAt: string; readonly endsAt: string }) => ({ ...registrations[name], name: nameOf(name), registeredAt, ...signedIn, desktopControl: false });
+const entryOf = (name: "A" | "B", registeredAt: string, signedIn?: { readonly signedInAt: string; readonly endsAt: string }) => ({ ...registrations[name], name: nameOf(name), registeredAt, ...signedIn, desktopControl: false, recording: true });
 
 const [first, second] = [
   entryOf("A", "2026-12-27T10:00:00.000Z", { signedInAt: "2026-12-27T10:01:00.000Z", endsAt: "2027-01-26T10:01:00.000Z" }),
   entryOf("B", "2026-12-27T10:01:00.000Z", { signedInAt: "2026-12-27T10:02:00.000Z", endsAt: "2027-01-26T10:02:00.000Z" }),
 ];
 
-const profile = { id: "default", desktopControl: true };
+const profile = { id: "default", desktopControl: true, recording: true };
 
 const usedProfile = { ...profile, label: "test", usedAt: expect.any(String) };
 
@@ -108,11 +108,13 @@ describe("client list", () => {
       refusal(await cliWith("client access", { principal })),
       refusal(await cliWith("client grant", { grant: levelled("read"), expectedRevision: "r", edit })),
       refusal(await cli("client group", "--registration", A.clientId, "--desktopControl", "false")),
+      refusal(await cli("client recording", "--registration", A.clientId, "--recording", "true")),
     ];
-    const closed = { ...entryOf("A", first.registeredAt), disconnected: true };
+    const former = (name: "A" | "B", registeredAt: string) => ({ ...entryOf(name, registeredAt), recording: false, disconnected: true });
+    const closed = former("A", first.registeredAt);
     expect({ listed, refused, removed: await cli("client remove", "--registration", A.clientId) }).toEqual({
-      listed: { profiles: [profile], registrations: [closed, { ...entryOf("B", second.registeredAt), disconnected: true }] },
-      refused: [["InputInvalid", "/principal"], ["InputInvalid", "/grant/principal"], ["InputInvalid", "/registration"]],
+      listed: { profiles: [profile], registrations: [closed, former("B", second.registeredAt)] },
+      refused: [["InputInvalid", "/principal"], ["InputInvalid", "/grant/principal"], ["InputInvalid", "/registration"], ["InputInvalid", "/registration"]],
       removed: closed,
     });
   });
@@ -184,7 +186,29 @@ describe("client group", () => {
       unknown: ["InputInvalid", "/registration"],
       listed: { profiles: [profile], registrations: [first, second] },
       same: true,
-      profile: { id: "default", desktopControl: false },
+      profile: { id: "default", desktopControl: false, recording: true },
+    });
+  });
+});
+
+describe("client recording", () => {
+  test("turns recordings of a registration or a profile off and on, leaves the other switch, and the list shows it", async () => {
+    const { cli, refusal } = await engineAt(signedIn);
+    const recording = (...flags: ReadonlyArray<string>) => cli("client recording", ...flags);
+    expect({
+      off: await recording("--registration", A.clientId, "--recording", "false"),
+      profile: await recording("--id", "default", "--recording", "false"),
+      listed: await cli("client list"),
+      on: await recording("--registration", A.clientId, "--recording", "true"),
+      both: refusal(await recording("--registration", A.clientId, "--id", "default", "--recording", "false")),
+      unknown: refusal(await recording("--id", "ghost", "--recording", "false")),
+    }).toEqual({
+      off: { ...first, recording: false },
+      profile: { ...profile, recording: false },
+      listed: { profiles: [{ ...profile, recording: false }], registrations: [{ ...first, recording: false }, second] },
+      on: first,
+      both: ["InputInvalid", "/registration"],
+      unknown: ["InputInvalid", "/id"],
     });
   });
 });

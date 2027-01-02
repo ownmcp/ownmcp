@@ -71,6 +71,7 @@ const everyAction = (client: Client) =>
   Effect.all([
     Effect.result(client["settings set"]({ autostart: true })),
     Effect.result(client["client group"]({ id: "work", desktopControl: false })),
+    Effect.result(client["client recording"]({ id: "work", recording: false })),
     Effect.result(granted(client)),
     Effect.result(client["client connect"]({ client: "codex-cli", profile: "work" })),
     Effect.result(client["client undo"]({ client: "codex-cli" })),
@@ -88,6 +89,7 @@ describe("the calls that change this device", () => {
         { by, action: "client undo", target: "codex-cli", outcome: { kind: "returned", state: "removed" } },
         { by, action: "client connect", target: "codex-cli", profile: "work", outcome: { kind: "returned", state: "applied" } },
         { by, action: "client grant", target: stdio("work"), outcome: { kind: "saved" } },
+        { by, action: "client recording", target: "work", wanted: false, outcome: { kind: "observed", value: false } },
         { by, action: "client group", target: "work", wanted: false, outcome: { kind: "observed", value: false } },
         { by, action: "settings set", target: "autostart", wanted: true, outcome: { kind: "observed", value: true } },
       ],
@@ -181,7 +183,7 @@ describe("the calls that change this device", () => {
     fs.writeFileSync(path.dirname(place.record), "");
     const answers = await served(place, (client) => Effect.map(everyAction(client), (results) => results.map(({ _tag }) => _tag)));
     const stored = JSON.parse(fs.readFileSync(place.profiles, "utf8")) as { readonly profiles: ReadonlyArray<{ readonly id: string; readonly desktopControl: boolean }>; readonly grants: ReadonlyArray<Grant> };
-    expect({ answers, group: stored.profiles.find(({ id }) => id === "work")?.desktopControl, grant: stored.grants.find(({ principal }) => principal.profile === "work")?.newTools }).toEqual({ answers: Array.from({ length: 6 }, () => "Success"), group: false, grant: "off" });
+    expect({ answers, group: stored.profiles.find(({ id }) => id === "work")?.desktopControl, grant: stored.grants.find(({ principal }) => principal.profile === "work")?.newTools }).toEqual({ answers: Array.from({ length: 7 }, () => "Success"), group: false, grant: "off" });
   });
 
   test("share the bound of 100 per caller across the actions", async () => {
