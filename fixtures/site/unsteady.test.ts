@@ -8,6 +8,16 @@ afterEach(async () => {
   fixture = undefined;
 });
 
+test("leads a sign-in back only to a page of the site", async () => {
+  fixture = await startSite();
+  const { origin, secondOrigin } = fixture.site;
+  const leads = async (to: string) => (await fetch(`${origin}/login/finish?${new URLSearchParams({ to })}`, { redirect: "manual" })).headers.get("location");
+  const signIn = async (back: string) => (await fetch(`${secondOrigin}/unsteady/sign-in?${new URLSearchParams({ back })}`)).status;
+
+  expect([await leads("/unsteady/sign-in?at=second&step=2"), await leads("//elsewhere.test/"), await leads("https://elsewhere.test/")]).toEqual(["/unsteady/sign-in?at=second&step=2", "/home", "/home"]);
+  expect([await signIn(`${origin}/login/finish?to=%2Fhome`), await signIn("https://elsewhere.test/login/finish?")]).toEqual([200, 404]);
+});
+
 describe.each([["open", {}], ["strict", { strict: true }]] as const)("the rate limit of the %s site", (_, options) => {
   const started = async () => {
     fixture = await startSite(options);

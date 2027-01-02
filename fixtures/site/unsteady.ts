@@ -49,19 +49,36 @@ ${stop}
 ${shown}();
 </script>`;
 
-export const lateSignIn = (step: number, isSignedIn: boolean) =>
-  steps(
-    step,
-    isSignedIn ? "showButtons" : "showForm",
-    `const showForm = () => {
-  place.innerHTML = '<form id="sign-in"><label>Password <input type="password" name="password"></label><button>Sign in</button></form>';
+const passwordForm = `<form id="sign-in"><label>Password <input type="password" name="password"></label><button>Sign in</button></form>`;
+
+const signInHere = `const showForm = () => {
+  place.innerHTML = '${passwordForm}';
 };
 place.addEventListener("submit", async (event) => {
   event.preventDefault();
   const answer = await fetch("/session", { method: "POST", body: JSON.stringify({ account: "a" }) });
   await answer.text();
   if (answer.ok) showButtons();
+});`;
+
+const signInAt = (origin: string) => `const showForm = () => {
+  const back = location.origin + "/login/finish?" + new URLSearchParams({ to: location.pathname + location.search });
+  place.innerHTML = '<a id="sign-in">Sign in at another site</a>';
+  document.querySelector("#sign-in").href = "${origin}/unsteady/sign-in?" + new URLSearchParams({ back });
+};`;
+
+export const signInElsewhere = `<h1>Sign in at another site</h1>${passwordForm}<script>
+document.querySelector("#sign-in").addEventListener("submit", (event) => {
+  event.preventDefault();
+  location.href = new URLSearchParams(location.search).get("back");
 });
+</script>`;
+
+export const lateSignIn = (step: number, isSignedIn: boolean, elsewhere: string | undefined) =>
+  steps(
+    step,
+    isSignedIn ? "showButtons" : "showForm",
+    `${elsewhere === undefined ? signInHere : signInAt(elsewhere)}
 const signOut = async () => {
   await cue("signs-out");
   await fetch("/session", { method: "DELETE" });
