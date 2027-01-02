@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
-import { account, enroll, enter, heldReplies, lists, release, reread, set } from "./accounts.ts";
+import { account, enroll, enter, heldReplies, holdListAheadOf, lists, release, reread, set } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
@@ -134,9 +134,7 @@ test.describe("what a person sees", () => {
     await open(page);
     await limit(page, "Messages").slider.focus();
     await settle(page);
-    await set(page, { holding: ["account list"] });
-    await reread(page);
-    await expect.poll(() => heldReplies(page)).toBe(1);
+    await holdListAheadOf(page, "limit show");
     await enroll(page, []);
     await set(page, { holding: [] });
     await release(page);
