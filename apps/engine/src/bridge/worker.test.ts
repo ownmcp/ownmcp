@@ -5,7 +5,7 @@ import path from "node:path";
 import { Effect, Schema } from "effect";
 import { scratch } from "../../test/harness.ts";
 import { bridge, withoutLibrary } from "../../test/bridge/library.ts";
-import { appOf, engineWith, isAlive, linesOf, opened, outcomeOf, packagesAbsent, placeAt, placeOf, programWith, settled, workerProgram } from "../../test/bridge/worker.ts";
+import { appOf, engineWith, isAlive, linesOf, opened, outcomeOf, packagesAbsent, placeAt, placeOf, programWith, settled, startedIn, workerProgram } from "../../test/bridge/worker.ts";
 import type { RunningWorker } from "./supervisor.ts";
 import { engineFrame, workerFrame } from "./wire.ts";
 import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
@@ -86,7 +86,7 @@ export default ({ binding, wasm, found }) => ({
     const starts = path.join(scratch("marks"), "starts");
     const { worker } = await placeOf([appOf(body)], { ...counted(starts), limits: reason === "too late" ? { readyMillis: 10_000 } : {} });
     const { result, close } = await opened(worker);
-    const pids = linesOf(starts).map(Number);
+    const pids = startedIn(starts);
     expect({ result, started: pids.length, alive: pids.filter(isAlive) }).toEqual({ result: reason, started: 1, alive: [] });
     await close();
   }, 60_000);

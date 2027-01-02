@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { RouteId } from "@ownmcp.dev/bridge-sdk/identity";
+import { windowsListing } from "@ownmcp.dev/browser/processes";
 import { Effect, Exit, Schema, Scope } from "effect";
 import { memoryKeeper } from "../../src/bridge/session.ts";
 import { type RunningWorker, startWorker, type WorkerOptions } from "../../src/bridge/supervisor.ts";
@@ -73,13 +74,27 @@ export const outcomeOf = async (options: WorkerOptions) => {
   return typeof result === "string" ? result : "ready";
 };
 
+const births = new Map<number, string>();
+
+const birthOf = (pid: number) => (process.platform === "win32" ? windowsListing().find((row) => row.pid === pid)?.created : undefined);
+
+export const startLine = () => `${process.pid} ${birthOf(process.pid) ?? ""}\n`;
+
+export const startedIn = (file: string) =>
+  linesOf(file).map((line) => {
+    const [pid, birth] = line.split(" ");
+    if (birth) births.set(Number(pid), birth);
+    return Number(pid);
+  });
+
 export const isAlive = (pid: number) => {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
   }
+  const birth = births.get(pid);
+  return birth === undefined || birthOf(pid) === birth;
 };
 
 export const settled = async (condition: () => boolean, ms = 10_000) => {

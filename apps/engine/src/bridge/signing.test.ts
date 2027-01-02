@@ -6,7 +6,7 @@ import { LoginAttemptId, type OfferedStep, type WaitEnded } from "@ownmcp.dev/br
 import type { SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 import { Clock, Deferred, Duration, Effect, Fiber, Logger, Redacted, Scope } from "effect";
 import { withoutLibrary } from "../../test/bridge/library.ts";
-import { appOf, isAlive, linesOf, outcomeOf, placeAt, placeOf, programWith, settled } from "../../test/bridge/worker.ts";
+import { appOf, isAlive, linesOf, outcomeOf, placeAt, placeOf, programWith, settled, startedIn } from "../../test/bridge/worker.ts";
 import { canaries } from "../../test/bridge/signing-bridge.ts";
 import { scratch } from "../../test/harness.ts";
 import type { RunningSignIn, SourceEnd, StepNews } from "../sign-in-steps.ts";
@@ -38,7 +38,7 @@ const placed = async (options: Partial<SignInOptions> = {}) => {
   const run = <A, E>(work: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Effect.scoped(work).pipe(Effect.provide(logger)));
   const start = (script: string) => startSignIn({ ...place.worker, keeper: session.keeper, attempt: LoginAttemptId.make(script) });
   const saved = () => new TextDecoder().decode(session.held().get("session"));
-  return { ...place, start, run, logs, saved, starts, pids: () => linesOf(starts).map(Number), notes: () => linesOf(mark) };
+  return { ...place, start, run, logs, saved, starts, pids: () => startedIn(starts), notes: () => linesOf(mark) };
 };
 
 const offered = (news: StepNews | SourceEnd) => (news._tag === "Offer" ? news : expect.unreachable(`no offer: ${news._tag}`));

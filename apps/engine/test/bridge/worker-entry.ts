@@ -8,13 +8,13 @@ import { runWorker, type WorkerBridge } from "../../src/bridge/worker.ts";
 import { bridge } from "./library.ts";
 import { probeBridge } from "./probe-bridge.ts";
 import { signingBridge } from "./signing-bridge.ts";
-import { isAlive, linesOf } from "./worker.ts";
+import { isAlive, startedIn, startLine } from "./worker.ts";
 
 const Options = Schema.fromJsonString(Schema.Struct({ starts: Schema.optionalKey(Schema.String), bridge: Schema.optionalKey(Schema.Literals(["chat", "probe", "own", "signing"])), service: Schema.optionalKey(Schema.String), mark: Schema.optionalKey(Schema.String) }));
 const { starts, bridge: chosen, service, mark } = Schema.decodeUnknownSync(Options)(process.argv[3] ?? "{}");
 if (starts !== undefined) {
-  for (const pid of linesOf(starts).map(Number).filter(isAlive)) appendFileSync(`${starts}-beside`, `${pid}\n`);
-  appendFileSync(starts, `${process.pid}\n`);
+  for (const pid of startedIn(starts).filter(isAlive)) appendFileSync(`${starts}-beside`, `${pid}\n`);
+  appendFileSync(starts, startLine());
 }
 const found = readdirSync(process.cwd());
 
