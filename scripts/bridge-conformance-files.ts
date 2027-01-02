@@ -6,7 +6,7 @@ import type { Capabilities, ChangeKind, ChatOperation } from "../packages/bridge
 import { MessageId } from "../packages/bridge-sdk/identity.ts";
 import { BridgeAttachment, FileStopped, type OutgoingFile } from "../packages/bridge-sdk/media.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
-import { turnsOf, withinTurns } from "./bridge-conformance-time.ts";
+import { turnsOf, withinTurns } from "../fixtures/chat/time.ts";
 
 export interface Judged {
   readonly problems: ReadonlyArray<string>;

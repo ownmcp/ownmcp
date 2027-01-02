@@ -8,7 +8,7 @@ import { type Bridge, ChatError, type Host } from "../packages/bridge-sdk/index.
 import type { WriteOutcome } from "../packages/bridge-sdk/post.ts";
 import { probeReport } from "./bridge-conformance.ts";
 import { sessionProbes } from "./bridge-conformance-session.ts";
-import { withinTurns } from "./bridge-conformance-time.ts";
+import { withinTurns } from "../fixtures/chat/time.ts";
 
 const longest = Duration.seconds(8);
 
@@ -130,6 +130,11 @@ describe.concurrent("the end of a session", () => {
       },
     });
     expect(await reportOf(hasty, name)).toEqual({ lines: [`FAIL ${labelled(name)}: the bridge reported signed_out after an end during a renewal, and only ready with the new token is right`], failures: 1 });
+  });
+
+  test("is right in a process that stands still for 3 s during the renewal", async () => {
+    const standing = candidateWith({ connect: (host, checkpoints) => Effect.tap(chatBridge.connect(host, checkpoints), () => Effect.addFinalizer(() => Effect.sync(() => void setTimeout(() => Bun.sleepSync(3_200), 0)))) });
+    expect(await reportOf(standing, atTheEnd)).toEqual(right);
   });
 
   test("fails for a bridge whose end takes 12 s", async () => {

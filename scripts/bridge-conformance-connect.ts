@@ -2,7 +2,7 @@ import { Duration, Effect, Fiber, Option, Queue } from "effect";
 import { type Observed, firstOf } from "../apps/engine/test/bridge/harness.ts";
 import { stopped } from "./bridge-conformance-calls.ts";
 import { apart, type Asked, isObject, isSoon, judged, lateAfter, type NamedProbe, uncounted } from "./bridge-conformance-files.ts";
-import { withinTurns } from "./bridge-conformance-time.ts";
+import { withinTurns } from "../fixtures/chat/time.ts";
 
 const outageTime = Duration.seconds(1);
 

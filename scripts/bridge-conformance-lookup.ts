@@ -3,7 +3,7 @@ import { Duration, Effect, Option, Queue, type Schema } from "effect";
 import type { Answered, Observed } from "../apps/engine/test/bridge/harness.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { type Asked, isObject, judged, lateAfter, type NamedProbe } from "./bridge-conformance-files.ts";
-import { withinTurns } from "./bridge-conformance-time.ts";
+import { withinTurns } from "../fixtures/chat/time.ts";
 
 const text = "An invented text to look up";
 
