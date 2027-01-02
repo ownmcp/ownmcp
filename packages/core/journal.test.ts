@@ -539,7 +539,7 @@ describe("the record of a deleted account", () => {
     });
   });
 
-  const recordedIn = (journal: Journal, account: string) =>
+  const recordedIn = (journal: Journal, account: string, settlement: Settlement = { outcome: "committed", value: { page: text } }) =>
     Effect.gen(function* () {
       const own = { account, scope: scopeOf(owner) };
       const session = yield* journal.openSession(own);
@@ -550,7 +550,7 @@ describe("the record of a deleted account", () => {
           const [id, fingerprint] = [crypto.randomUUID(), crypto.randomUUID()];
           marked.push(fingerprint);
           yield* journal.markAction(id, { ...own, session, after, tool: "page_click", fingerprint }, { origin: account, capture: `capture-${id}`, invalidates: [] });
-          return { id, settles: Effect.asVoid(journal.settle(id, { outcome: "committed", value: { page: text } }, "succeeded")) };
+          return { id, settles: Effect.asVoid(journal.settle(id, settlement, "succeeded")) };
         });
       const steps = Effect.gen(function* () {
         const first = yield* began(last);
@@ -594,7 +594,7 @@ describe("the record of a deleted account", () => {
   for (const [what, account, remove] of removals) {
     const recorded = (journal: Journal) =>
       Effect.gen(function* () {
-        const [gone, other] = [yield* recordedIn(journal, account), yield* recordedIn(journal, `${account}-other`)];
+        const [gone, other] = [yield* recordedIn(journal, account, { outcome: "maybe_committed" }), yield* recordedIn(journal, `${account}-other`)];
         for (const _ of Array.from({ length: 60 })) yield* gone.steps;
         yield* gone.ends;
         yield* other.steps;
@@ -650,6 +650,8 @@ describe("the record of a deleted account", () => {
         withJournal(file, (journal) => Effect.gen(function* () {
           const cells = Effect.promise(() => runAt(tellingCells(file, [website])));
           const [first, running] = [yield* recordedIn(journal, website), yield* recordedIn(journal, website)];
+          yield* journal.record({ account: website, operation: "page_click", requests: 1, result: "succeeded" });
+          yield* journal.setShare(website, "day", "", 1, 2);
           yield* first.steps;
           yield* first.ends;
           yield* journal.drop([website]);
