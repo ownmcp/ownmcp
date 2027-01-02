@@ -249,7 +249,7 @@ const links = Stream.callback<typeof AppMessage.Type>((queue) => {
 
 type Entry = { readonly tag: string; readonly label: string; readonly icon: IconData; readonly href: string; readonly app?: string };
 
-const accounts: Entry = { tag: "Accounts", label: "Accounts", icon: AtSignIcon, href: AppRoute.Accounts.href() };
+const accounts: Entry = { tag: "Accounts", label: "Integrations", icon: AtSignIcon, href: AppRoute.Accounts.href() };
 
 const assistants: Entry = { tag: "Assistants", label: "Assistants", icon: PlugIcon, href: AppRoute.Assistants.href() };
 

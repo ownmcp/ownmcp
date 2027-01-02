@@ -6,7 +6,7 @@ const location = (page: Page) => page.locator("[data-location]");
 test("the sidebar leads to the pages that exist", async ({ page }) => {
   await running(page);
   const sidebar = page.getByRole("navigation", { name: "Sections" });
-  await expect(sidebar.getByRole("link")).toHaveText(["Accounts", "Assistants", "Activity", "Settings"]);
+  await expect(sidebar.getByRole("link")).toHaveText(["Integrations", "Assistants", "Activity", "Settings"]);
   await expect(sidebar.getByText("Apps", { exact: true })).toHaveCount(0);
 });
 
@@ -14,7 +14,7 @@ for (const path of ["/inbox", "/inbox/m0001"]) {
   test(`${path} opens the start page`, async ({ page }) => {
     await page.goto(path);
     await expect(location(page)).toHaveAttribute("data-location", "/accounts");
-    await expect(page.getByRole("heading", { level: 1, name: "Accounts" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Integrations" })).toBeVisible();
   });
 
   test(`a start after ${path} was the last page opens the start page`, async ({ page }) => {

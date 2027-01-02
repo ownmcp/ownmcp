@@ -26,7 +26,7 @@ const shell = (page: Page) => ({
   backdrop: page.locator('[data-slot="sidebar-backdrop"]'),
   dot: page.locator('[data-slot="sidebar-attention"]'),
   count: page.locator('[data-slot="sidebar-menu-badge"]'),
-  accounts: page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Accounts", exact: true }),
+  accounts: page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Integrations", exact: true }),
 });
 
 const toggle = async (page: Page) => {
@@ -546,13 +546,13 @@ const needing = async (page: Page, count: number) => {
 };
 
 test.describe("the accounts that need a sign-in", () => {
-  test("have their number beside Accounts on every page, as many as Activity has entries", async ({ page }) => {
+  test("have their number beside Integrations on every page, as many as Activity has entries", async ({ page }) => {
     const { accounts, count } = shell(page);
     await page.goto("/settings");
     await enroll(page, fine);
     await running(page);
     await needing(page, 2);
-    for (const name of ["Settings", "Assistants", "Inbox", "Accounts", "Activity"]) {
+    for (const name of ["Settings", "Assistants", "Inbox", "Integrations", "Activity"]) {
       await page.getByRole("link", { name, exact: true }).click();
       await expect(page.locator("h1")).toHaveText(name);
       await expect(count.locator("[aria-hidden=true]")).toHaveText(["", "2"]);

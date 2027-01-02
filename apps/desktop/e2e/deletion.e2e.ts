@@ -421,7 +421,7 @@ test.describe("one click", () => {
     await set(page, { holding: ["account disconnect"] });
     await confirm.click();
     await expect(badge).toHaveText("Removing");
-    await page.locator("header").getByRole("link", { name: "Accounts" }).click();
+    await page.locator("header").getByRole("link", { name: "Integrations" }).click();
     await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts");
     await release(page);
     await expect.poll(() => sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [request] });
@@ -435,7 +435,7 @@ test.describe("one click", () => {
     await set(page, { holding: ["account delete"] });
     await confirm.click();
     await expect.poll(() => heldReplies(page)).toBe(1);
-    await page.locator("header").getByRole("link", { name: "Accounts" }).click();
+    await page.locator("header").getByRole("link", { name: "Integrations" }).click();
     const rows = page.locator("[data-location='/accounts']").getByRole("listitem");
     await expect(rows.getByRole("link")).toHaveText(["LinkedInalex-morganThis deviceDeleting", "LinkedInsam-leeThis devicePaused"]);
     await expect(rows.first().getByRole("button")).toHaveCount(0);
@@ -793,7 +793,7 @@ test.describe("a deletion that fails after the removal", () => {
     await set(page, { deletion: { refused: { _tag: "OutcomeUnknown" } } });
     await confirm.click();
     await expect(use).toContainText("Deleting its data did not finish");
-    await page.locator("header").getByRole("link", { name: "Accounts" }).click();
+    await page.locator("header").getByRole("link", { name: "Integrations" }).click();
     await page.getByRole("link", { name: /alex-morgan/ }).click();
     await expect(badge).toHaveText("Disconnected");
     await expect(use).toHaveText("Assistants and apps cannot use this accountConnect again");
@@ -804,7 +804,7 @@ const at = (page: Page, location: string) => expect(page.locator("[data-location
 
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 
-const crumb = (page: Page) => page.locator("header").getByRole("link", { name: "Accounts", exact: true });
+const crumb = (page: Page) => page.locator("header").getByRole("link", { name: "Integrations", exact: true });
 
 test.describe("after the deletion", () => {
   test("the list takes the place of the page, its notice names the account and has the focus, and Close gives the focus to the heading", async ({ page }) => {
@@ -823,7 +823,7 @@ test.describe("after the deletion", () => {
     await page.keyboard.press("Enter");
     await expect(done).toHaveCount(0);
     await expect(heading(page)).toBeFocused();
-    await expect(heading(page)).toHaveText("Accounts");
+    await expect(heading(page)).toHaveText("Integrations");
     await reread(page);
     await settle(page);
     await expect(done).toHaveCount(0);
@@ -865,12 +865,12 @@ test.describe("after the deletion", () => {
     await release(page);
     await settle(page);
     await at(page, "/settings");
-    await page.getByRole("link", { name: "Accounts", exact: true }).click();
+    await page.getByRole("link", { name: "Integrations", exact: true }).click();
     await settle(page);
     await expect(done).toBeFocused();
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await at(page, "/settings");
-    await page.getByRole("link", { name: "Accounts", exact: true }).click();
+    await page.getByRole("link", { name: "Integrations", exact: true }).click();
     await expect(view(page).rows).toHaveCount(1);
     await expect(done).toHaveCount(0);
   });
@@ -949,7 +949,7 @@ test.describe("after the deletion", () => {
     await confirm.click();
     await at(page, "/accounts");
     await expect(page.locator("[data-part=done]")).toHaveText("Account deleted from this devicesam-lee on LinkedIn");
-    await expect(page.getByText("Add your first account", { exact: true })).toBeVisible();
+    await expect(page.getByText("Add your first integration", { exact: true })).toBeVisible();
   });
 
   test("a list that is older than the deletion does not show the account beside its notice", async ({ page }) => {
@@ -971,7 +971,7 @@ test.describe("after the deletion", () => {
     await expect(gone).toBeVisible();
     await settle(page);
     await at(page, "/accounts/linkedin-1");
-    await page.getByRole("link", { name: "Back to Accounts" }).click();
+    await page.getByRole("link", { name: "Back to Integrations" }).click();
     await expect(view(page).rows).toHaveCount(1);
     await expect(page.locator("[data-part=done]")).toHaveCount(0);
   });
@@ -1166,7 +1166,7 @@ test.describe("an old request says nothing about an account that was removed lat
     await expect(badge).toHaveText("Removing");
     await expect.poll(() => heldReplies(page)).toBe(1);
     await enroll(page, [alex("active"), sam("paused")]);
-    await page.locator("header").getByRole("link", { name: "Accounts" }).click();
+    await page.locator("header").getByRole("link", { name: "Integrations" }).click();
     await expect(page.getByRole("button", { name: "More for alex-morgan", exact: true })).toBeVisible();
   };
 

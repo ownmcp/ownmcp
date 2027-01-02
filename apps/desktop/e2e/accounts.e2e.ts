@@ -27,7 +27,7 @@ const view = (page: Page) => {
     resume: (label: string) => row(label).getByRole("button", { name: `Resume ${label}`, exact: true }),
     more: (label: string) => row(label).getByRole("button", { name: `More for ${label}`, exact: true }),
     failure: page.getByRole("alert"),
-    empty: page.getByText("Add your first account", { exact: true }),
+    empty: page.getByText("Add your first integration", { exact: true }),
   };
 };
 
@@ -228,12 +228,12 @@ test.describe("the empty page", () => {
     await expect(empty).toBeVisible();
     await expect(page.getByText("Sign in to a site once to connect your account. Your AI assistant can then read it for you.", { exact: true })).toBeVisible();
     await expect(failure).toHaveCount(0);
-    await expect(page.locator("[data-location]").getByRole("button")).toHaveText(["Add account"]);
+    await expect(page.locator("[data-location]").getByRole("button")).toHaveText(["Add integration"]);
   });
 
   test("greets a person whose OwnMCP is new, and so do Assistants and Settings", async ({ page }) => {
     for (const [path, text] of [
-      ["/accounts", "Add your first account"],
+      ["/accounts", "Add your first integration"],
       ["/assistants", "Connect your first assistant"],
       ["/settings", "Not available on this system yet"],
     ] as const) {
@@ -245,13 +245,13 @@ test.describe("the empty page", () => {
 });
 
 test.describe("the way to the page", () => {
-  test("Accounts is the first entry of the sidebar, opens the page with focus on its heading and is marked as the open page", async ({ page }) => {
+  test("Integrations is the first entry of the sidebar, opens the page with focus on its heading and is marked as the open page", async ({ page }) => {
     const links = page.getByRole("navigation", { name: "Sections" }).getByRole("link");
-    await expect(links.first()).toHaveText("Accounts");
+    await expect(links.first()).toHaveText("Integrations");
     await links.first().click();
     await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts");
-    await expect(page.getByRole("heading", { level: 1, name: "Accounts" })).toBeFocused();
-    await expect(page.locator('nav [aria-current="page"]')).toHaveText("Accounts");
+    await expect(page.getByRole("heading", { level: 1, name: "Integrations" })).toBeFocused();
+    await expect(page.locator('nav [aria-current="page"]')).toHaveText("Integrations");
   });
 });
 
@@ -261,7 +261,7 @@ test.describe("the keyboard", () => {
     await expect(resume("alex-morgan")).toBeEnabled();
     await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(page.locator("header").getByRole("button", { name: "Add account" })).toBeFocused();
+    await expect(page.locator("header").getByRole("button", { name: "Add integration" })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(link("alex-morgan")).toBeFocused();
     await page.keyboard.press("Tab");
