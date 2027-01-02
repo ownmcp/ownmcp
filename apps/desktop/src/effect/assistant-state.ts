@@ -44,6 +44,22 @@ export const standingOf = (profile: ListedProfile, setup: ReadonlyArray<Register
   return gone ? "gone" : held.includes("valid") ? "waiting" : "unused";
 };
 
+export const Silent = Schema.Struct({ waits: Schema.Literals(["connect", "undo"]), folder: Schema.String });
+
+export type Silent = typeof Silent.Type;
+
+export const silentOf = (profile: ListedProfile, setup: ReadonlyArray<Registered>): Silent | null => {
+  for (const { registration } of heldBy(profile, setup)) {
+    if (registration.state === "not_answering") return { waits: registration.waits, folder: registration.destination.replace(/[\\/][^\\/]*$/u, "") };
+  }
+  return null;
+};
+
+export const silentLines = (profile: ListedProfile, { waits, folder }: Silent) => ({
+  reason: `The folder of ${nameOf(profile)}'s settings does not answer`,
+  next: waits === "undo" ? [`OwnMCP removes its entry there when `, folder, ` answers again.`] : [`OwnMCP checks the connection when `, folder, ` answers again.`],
+} as const);
+
 export const isListed = (profile: ListedProfile, standing: Standing) => (profile.id === defaultProfile ? profile.usedAt !== undefined : standing !== "gone");
 
 const lastUse = ({ answeredAt }: ListedProfile, now: number) => usedAgo(answeredAt === undefined ? undefined : DateTime.toDateUtc(answeredAt), new Date(now));

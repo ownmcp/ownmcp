@@ -15,6 +15,7 @@ import { refused } from "./installation.ts";
 import { openJournal } from "./journal.ts";
 import { type Surroundings, surroundingsOf } from "./places.ts";
 import { answersItself, writerIn } from "./programs.ts";
+import { type Reach, Reached, silentAmong } from "./reach.ts";
 
 const linuxFilesystems: { readonly [magic: number]: string } = { 0xef53: "ext4", 0x01021994: "tmpfs", 0x9123683e: "btrfs", 0x58465342: "xfs", 0x794c7630: "overlayfs" };
 
@@ -33,20 +34,22 @@ const targetOf = (on: System, place: string) => {
 
 const programAt = (place: string, { behind = [] }: { readonly behind?: ReadonlyArray<string> }) => behind.map((file) => path.join(path.dirname(place), file)).find((file) => fs.existsSync(file)) ?? place;
 
-export const copiesOf = (on: System, surroundings: Surroundings, client: LocalClient) => {
-  const signals: ReadonlyArray<Signal> = client.systems[on].signals;
-  const copies = new Map<string, string>();
-  for (const signal of signals) {
-    if (signal.kind !== "executable" && signal.kind !== "loginPath") continue;
-    for (const place of placesOf(on, surroundings, signal)) {
-      const target = targetOf(on, place);
-      if (target === undefined) continue;
-      if (!copies.has(target)) copies.set(target, programAt(place, signal.kind === "loginPath" ? signal : {}));
-      break;
+export const copiesOf = (on: System, surroundings: Surroundings, client: LocalClient, reach: Reach) =>
+  Effect.gen(function* () {
+    const signals: ReadonlyArray<Signal> = client.systems[on].signals;
+    const programs = signals.flatMap((signal) => (signal.kind === "executable" || signal.kind === "loginPath" ? [{ signal, places: placesOf(on, surroundings, signal) }] : []));
+    const silent = yield* silentAmong(reach, programs.flatMap(({ places }) => places));
+    const copies = new Map<string, string>();
+    for (const { signal, places } of programs) {
+      for (const place of places) {
+        const target = silent.has(place) ? undefined : targetOf(on, place);
+        if (target === undefined) continue;
+        if (!copies.has(target)) copies.set(target, programAt(place, signal.kind === "loginPath" ? signal : {}));
+        break;
+      }
     }
-  }
-  return [...copies.values()];
-};
+    return [...copies.values()];
+  });
 
 const answerLimit = 64 * 1024;
 
@@ -56,19 +59,21 @@ const answerOf = (program: string, args: ReadonlyArray<string>) =>
 export type Builds = ReadonlyArray<Option.Option<string>>;
 
 export const buildsOf =
-  (on: System, surroundings: Surroundings) =>
+  (on: System, surroundings: Surroundings, reach: Reach) =>
   (client: LocalClient): Effect.Effect<Builds> => {
     const { version } = client;
     if (version === undefined) return Effect.succeed([]);
-    return Effect.forEach(
-      copiesOf(on, surroundings, client),
-      (program) =>
-        answerOf(program, version.args).pipe(
-          Effect.timeout(versionWait),
-          Effect.map((output) => Option.fromUndefinedOr(version.build.exec(output)?.[1])),
-          Effect.orElseSucceed(() => Option.none()),
-        ),
-      { concurrency: "unbounded" },
+    return Effect.flatMap(
+      copiesOf(on, surroundings, client, reach),
+      Effect.forEach(
+        (program) =>
+          answerOf(program, version.args).pipe(
+            Effect.timeout(versionWait),
+            Effect.map((output) => Option.fromUndefinedOr(version.build.exec(output)?.[1])),
+            Effect.orElseSucceed(() => Option.none()),
+          ),
+        { concurrency: "unbounded" },
+      ),
     );
   };
 
@@ -103,7 +108,9 @@ const openIn = (directory: string, own: Effect.Effect<string, CatalogError>) =>
     const osUser = osUserOf(system);
     const journal = yield* openJournal(journalIn(directory), osUser);
     const surroundings = surroundingsOf(system, process.env);
-    const builds = buildsOf(system, surroundings);
+    const reach = yield* Reached;
+    const lifetime = yield* Effect.scope;
+    const builds = buildsOf(system, surroundings, reach);
     const configurator = makeConfigurator({
       journal,
       system,
@@ -113,9 +120,11 @@ const openIn = (directory: string, own: Effect.Effect<string, CatalogError>) =>
       command: stdioBeside(process.execPath),
       unsupported: unsupportedBy(builds),
       qualifies: qualifiedBy(qualifiedOperations, system, builds),
-      write: writerIn((client) => copiesOf(system, surroundings, client), process.env),
+      write: writerIn((client) => copiesOf(system, surroundings, client, reach), process.env, reach),
       answers: answersItself,
       bundle: bundleIn(directory),
+      reach,
+      later: (work) => Effect.asVoid(Effect.forkIn(work, lifetime)),
     });
     yield* configurator.reconcile;
     return configurator;
