@@ -8,6 +8,7 @@ import { WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { Deferred, Effect, Exit, Fiber, Queue, Scope, Stream } from "effect";
 import { scratch } from "../../test/harness.ts";
 import { appOf, linesOf, placeOf, programWith, settled } from "../../test/bridge/worker.ts";
+import { limits } from "./limits.ts";
 import type { BridgeCalls, BridgeNews, Health } from "./remote.ts";
 import { memoryKeeper } from "./session.ts";
 import { startWorker, type WorkerOptions } from "./supervisor.ts";
@@ -256,12 +257,19 @@ describe("the events of a worker", () => {
     expect({ before, isAnswered, taken }).toEqual({ before: false, isAnswered: true, taken: 67 });
   });
 
-  test("in a steady flow hold back an answer for about a second at most", async () => {
-    const { worker: { connection } } = await probe();
-    await Effect.runPromise(ownRead(connection, "steady"));
-    const from = performance.now();
-    await Effect.runPromise(ownRead(connection, "echo", 1));
-    expect(performance.now() - from).toBeLessThan(4_000);
+  test("that a call brings are all taken before its answer", async () => {
+    let taken = 0;
+    const { worker: { connection } } = await probe({}, () => Effect.sync(() => void (taken += 1)));
+    expect(await Effect.runPromise(Effect.map(ownRead(connection, "brings", 3), (brought) => ({ brought, taken })))).toEqual({ brought: 3, taken: 3 });
+  });
+
+  test("in a steady flow that the engine takes slowly let an answer overtake them after a second", async () => {
+    const pause = 50;
+    const atMost = { first: 1, inOneSecond: limits.settleMillis / pause, onTheirWay: limits.eventsAtOnce, afterAStall: limits.eventsAtOnce };
+    let taken = 0;
+    const { worker: { connection } } = await probe({}, () => Effect.andThen(Effect.sleep(pause), Effect.sync(() => void (taken += 1))));
+    const before = await Effect.runPromise(Effect.map(ownRead(connection, "steady"), () => taken));
+    expect(before).toBeLessThanOrEqual(atMost.first + atMost.inOneSecond + atMost.onTheirWay + atMost.afterAStall);
   });
 
   test("that the engine already holds are all taken at a clean end", async () => {
