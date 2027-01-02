@@ -580,7 +580,7 @@ describe("the desktop through catalog list and catalog call", () => {
     expect({ sources, reduced, handoffs: engine.acquired().length - handoffs, requests: site.requests().length - requests }).toEqual({ sources: ["live", "mirror"], reduced: "GrantDenied", handoffs: 0, requests: 0 });
   });
 
-  test("D5: a desktop write lies in the desktop scope, the desktop's attempt read of the journal names the desktop as its writer, and the owner and a profile find no such attempt", async () => {
+  test("D5: a desktop write lies in the desktop scope, the desktop's attempt read of the journal and that of the owner name the desktop as its writer, and a profile finds no such attempt", async () => {
     const site = fixtureSite();
     const engine = await started(site);
     await desktopOver(engine.target, [on("a", "readWrite")]);
@@ -591,9 +591,10 @@ describe("the desktop through catalog list and catalog call", () => {
     await engine.stop();
     const scopes = (await engine.claims()).map(({ scope }) => scope);
     const shown = await shownAsDesktop(engine.root, attemptId);
-    expect({ scopes, owner, profile, shown: [shown.state, fieldOf(shown, "principal"), fieldOf(shown, "receipt")] }).toEqual({
+    const named = (attempt: unknown) => [fieldOf(attempt, "state"), fieldOf(attempt, "principal"), fieldOf(attempt, "receipt")];
+    expect({ scopes, owner: named(owner), profile, shown: named(shown) }).toEqual({
       scopes: [desktopScope],
-      owner: { state: "absent" },
+      owner: ["committed", { entry: "desktop" }, attemptId],
       profile: { state: "absent" },
       shown: ["committed", { entry: "desktop" }, attemptId],
     });
