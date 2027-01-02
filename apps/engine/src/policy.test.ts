@@ -9,6 +9,7 @@ import { authorize, type CurrentTool, idOf, isWrite, owner as ownerPrincipal, pr
 import { type Journal, journalMigrations, makeJournal } from "@ownmcp.dev/core/journal";
 import type { Schedule } from "@ownmcp.dev/core/schedule";
 import type { ReadTool } from "@ownmcp.dev/core/tool";
+import { answerDigest } from "@ownmcp.dev/format/registry";
 import { Cause, Clock, type Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import type { SqlClient } from "effect/sql";
@@ -17,6 +18,7 @@ import { layerZones } from "../../../packages/core/schedule.ts";
 import { always, fixture, jsonRole, limitsOf, send, session, site, writeBinding } from "../../../packages/core/test/dispatch.ts";
 import { runAt, start, withSql } from "../../../packages/core/test/journal-store.ts";
 import { makeOrigin } from "../../../packages/core/test/origin.ts";
+import { siteRecipeWith, storedPeople } from "../test/edited-recipe.ts";
 import { scratch } from "../test/harness.ts";
 import { fixtureRecipe, integration } from "../test/platform-engine.ts";
 import { actionTools, layerActionsFor, platformToolOf } from "./actions.ts";
@@ -378,6 +380,19 @@ describe("the kinds that a caller may read in an account", () => {
       none: kindsOf(openKinds(heldBy("none", []), "a", fixtureRecipe)),
       elsewhere: kindsOf(openKinds({ ...heldBy("read", []), accounts: [{ kind: "account", account: "a", integration: "other" }] }, "a", fixtureRecipe)),
     }).toEqual({ owner: all, none: { open: [], closed: ["conversation", "message"] }, elsewhere: { open: [], closed: [] } });
+  });
+
+  test("come from the lists of a recipe, and a page that is stored under a kind neither opens it nor brings a row of it", () => {
+    const recipe = siteRecipeWith(storedPeople);
+    const tools = Object.keys(storedPeople).flatMap((at) => (at.startsWith("tools.") ? [{ name: at.slice("tools.".length), effect: "read", integration } as const] : []));
+    const withOpen = (...names: ReadonlyArray<string>) => openKinds({ ...heldBy("read", tools.flatMap(({ name }) => (names.includes(name) ? [] : [name]))), tools }, "a", recipe);
+    const list = recipe.operations.get("listPeople");
+    if (list === undefined) throw new Error("The recipe lists no people.");
+    expect({ page: withOpen("read_person"), sections: withOpen("read_person_parts"), list: withOpen("list_people") }).toEqual({
+      page: { open: [], closed: ["person"], accepted: [] },
+      sections: { open: [], closed: ["person"], accepted: [] },
+      list: { open: ["person"], closed: [], accepted: [{ digest: answerDigest(recipe, list), entity: "person" }] },
+    });
   });
 
   test("belong to an account that the caller sees at any level above none", () => {

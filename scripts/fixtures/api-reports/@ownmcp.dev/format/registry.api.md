@@ -69,6 +69,9 @@ export type NameChange = {
 export const nameCheck: (released: CompiledRecipe, candidate: CompiledRecipe) => ReadonlyArray<NameChange>;
 
 // @public (undocumented)
+export const pageDigest: (input: CompiledPage) => string;
+
+// @public (undocumented)
 export const RecipeVersion: Schema.brand<Schema.String, "RecipeVersion">;
 
 // @public (undocumented)
