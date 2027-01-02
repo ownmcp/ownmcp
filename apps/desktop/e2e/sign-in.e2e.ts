@@ -37,8 +37,8 @@ const view = (page: Page) => {
     row,
     dialog,
     press,
-    add: page.locator("header").getByRole("button", { name: "Add account", exact: true }),
-    first: page.locator("[data-location]").getByRole("button", { name: "Add account", exact: true }),
+    add: page.locator("header").getByRole("button", { name: "Add integration", exact: true }),
+    first: page.locator("[data-location]").getByRole("button", { name: "Add integration", exact: true }),
     badge: (label: string) => row(label).locator("[data-slot=badge]"),
     step: (label: string) => row(label).locator("[data-part=step]").getByRole("button"),
     heading: page.getByRole("heading", { level: 1 }),
@@ -375,7 +375,7 @@ test.describe("a hidden sign-in", () => {
     await move(page, waitingToClose);
     await page.keyboard.press("Escape");
     await visit(page, "Settings");
-    await visit(page, "Accounts");
+    await visit(page, "Integrations");
     await expect(badge("alex-morgan")).toHaveText("Signing in");
     await step("alex-morgan").click();
     await press("Show the window").click();
@@ -411,7 +411,7 @@ test.describe("a hidden sign-in", () => {
     await settle(page);
     await expect(dialog).toHaveCount(0);
     await expect(elsewhere).toBeFocused();
-    await visit(page, "Accounts");
+    await visit(page, "Integrations");
     await expect(row("alex-morgan")).toContainText(early);
     await expect(badge("alex-morgan")).toHaveText("Signed out");
     await expect(step("alex-morgan")).toHaveText("Try again");
@@ -503,7 +503,7 @@ test.describe("a hidden sign-in", () => {
     await visit(page, "Settings");
     await move(page, { refused: { _tag: "RequestDenied" } });
     await settle(page);
-    await visit(page, "Accounts");
+    await visit(page, "Integrations");
     await expect(step("alex-morgan")).toHaveText("Try again");
     await expect(page.getByText("LinkedIn did not let OwnMCP check your sign-in. Look in your own browser whether your account works there.")).toBeVisible();
     await expect(dialog).toHaveCount(0);
@@ -766,8 +766,8 @@ test.describe("the end of a sign-in", () => {
     [{ _tag: "SessionUnavailable", signIn: true, reason: "chromeSilent" }, 'Google Chrome did not answer, so OwnMCP could not check your sign-in. You can select "Try again".', true],
     [{ _tag: "StoreLocked", keyringLocked: true }, 'Your device\'s keychain or keyring is locked, so unlock it first. You can select "Try again".', true],
     [{ _tag: "InputInvalid", details: [{ origin: "core", text: "-" }], paths: ["/account"], reason: "dataDeleting" }, 'OwnMCP is still deleting data of this account. You can select "Try again" in a minute.', true],
-    [{ _tag: "InputInvalid", details: [{ origin: "core", text: "-" }], paths: ["/account"], reason: "accountDeleting" }, 'This account is being deleted. Select "Add account" to connect it as a new one.', false],
-    [{ _tag: "InputInvalid", details: [{ origin: "core", text: "-" }], paths: ["/account"] }, 'This account is no longer on your device. Select "Add account" to connect it as a new one.', false],
+    [{ _tag: "InputInvalid", details: [{ origin: "core", text: "-" }], paths: ["/account"], reason: "accountDeleting" }, 'This account is being deleted. Select "Add integration" to connect it as a new one.', false],
+    [{ _tag: "InputInvalid", details: [{ origin: "core", text: "-" }], paths: ["/account"] }, 'This account is no longer on your device. Select "Add integration" to connect it as a new one.', false],
     [{ _tag: "AccountLimitReached" }, "This version of OwnMCP connects one account per site, and for LinkedIn that is alex-morgan. To connect another one, remove that account first.", false],
     [{ _tag: "IntegrationUnavailable", reason: "not_loaded" }, "OwnMCP cannot get LinkedIn right now. Try again. If this stays, quit OwnMCP and open it again.", true],
     [{ _tag: "IntegrationUnavailable", reason: "not_saved" }, "OwnMCP cannot get LinkedIn right now. Try again. If this stays, quit OwnMCP and open it again.", true],
@@ -1232,7 +1232,7 @@ test("the first account shows soon after its sign-in although the list failed on
   await page.evaluate(() => {
     const seen = { empty: 0 };
     const look = () => {
-      if (document.querySelector("[role=dialog]") === null && document.body.textContent?.includes("Add your first account") === true) seen.empty += 1;
+      if (document.querySelector("[role=dialog]") === null && document.body.textContent?.includes("Add your first integration") === true) seen.empty += 1;
     };
     new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true });
     Object.assign(window, { emptySeen: () => seen.empty });
@@ -1249,7 +1249,7 @@ test("the first account shows soon after its sign-in although the list failed on
 
 test("a dialog of a sign-in closes with its page, and the sign-in goes on", async ({ page }) => {
   await open(page, [alex("signedOut")], sites, "/settings");
-  await visit(page, "Accounts");
+  await visit(page, "Integrations");
   const { step, press, dialog, badge, heading } = view(page);
   await step("alex-morgan").click();
   await press("Sign in").click();
@@ -1257,7 +1257,7 @@ test("a dialog of a sign-in closes with its page, and the sign-in goes on", asyn
   await page.goBack();
   await expect(heading).toHaveText("Settings");
   await expect(dialog).toHaveCount(0);
-  await visit(page, "Accounts");
+  await visit(page, "Integrations");
   await expect(badge("alex-morgan")).toHaveText("Signing in");
   await expect(dialog).toHaveCount(0);
 });
@@ -1329,17 +1329,17 @@ test.describe("the focus", () => {
   });
 });
 
-test.describe("Add account", () => {
+test.describe("Add integration", () => {
   test("stays on the empty page of a device without a site, and its dialog says that there are none", async ({ page }) => {
     const { first, dialog } = await open(page, [], {});
     await first.click();
-    await expect(dialog).toHaveAccessibleName("Add an account");
+    await expect(dialog).toHaveAccessibleName("Add an integration");
     await expect(dialog).toContainText("There are no sites to connect right now");
   });
 
   test("opens the dialog of the only site at once, and leaves out a site that needs no sign-in", async ({ page }) => {
     const { first, dialog } = await open(page, [], { ...oneSite, weather: { label: "Weather", logo: sites.linkedin.logo, actions: [], auth: "anonymous" } });
-    await expect(page.getByText("Add your first account", { exact: true })).toBeVisible();
+    await expect(page.getByText("Add your first integration", { exact: true })).toBeVisible();
     await expect(page.getByText("Sign in to LinkedIn once to connect your account. Your AI assistant can then read it for you.", { exact: true })).toBeVisible();
     await first.click();
     await expect(dialog).toHaveAccessibleName("Connect LinkedIn");
@@ -1348,8 +1348,8 @@ test.describe("Add account", () => {
   test("lists two sites, and the one that has its account stands there with its label and state and cannot be pressed", async ({ page }) => {
     const { add, dialog, press } = await open(page, [alex("paused")]);
     await add.click();
-    await expect(dialog).toHaveAccessibleName("Add an account");
-    await expect(dialog).toHaveAccessibleDescription("Choose where you want to sign in.");
+    await expect(dialog).toHaveAccessibleName("Add an integration");
+    await expect(dialog).toHaveAccessibleDescription("Choose what you want to add.");
     await expect(dialog.getByRole("listitem")).toHaveText(["LinkedInalex-morganPaused", "WhatsAppOpens a browser window"]);
     await expect(dialog.getByRole("listitem").getByRole("button")).toHaveText(["WhatsAppOpens a browser window"]);
     await dialog.getByRole("listitem").getByRole("button").click();
@@ -1518,12 +1518,12 @@ test.describe("the page of one account", () => {
   });
 });
 
-test("the page Accounts reads the accounts again when a person comes back to it", async ({ page }) => {
+test("the page Integrations reads the accounts again when a person comes back to it", async ({ page }) => {
   const { rows } = await open(page, [alex("active")]);
   await visit(page, "Settings");
   const before = await lists(page);
   await enroll(page, [alex("active"), phone("active")]);
-  await visit(page, "Accounts");
+  await visit(page, "Integrations");
   await expect(rows).toHaveCount(2);
   expect(await lists(page)).toBeGreaterThan(before);
 });

@@ -21,7 +21,7 @@ const view = (page: Page) => {
     badge: panel.locator("[data-slot=badge]"),
     failure: page.getByRole("alert"),
     gone: page.getByText("This account is no longer on this device", { exact: true }),
-    back: page.getByRole("link", { name: "Back to Accounts" }),
+    back: page.getByRole("link", { name: "Back to Integrations" }),
     crumb: page.locator("header").getByRole("link"),
   };
 };
@@ -252,7 +252,7 @@ test.describe("the way to the page and back", () => {
       await follow(page);
       await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts/linkedin-2");
       await expect(page.getByRole("heading", { level: 1, name: "LinkedIn" })).toBeFocused();
-      await expect(page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Accounts" })).toHaveAttribute("aria-current", "page");
+      await expect(page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Integrations" })).toHaveAttribute("aria-current", "page");
     });
   }
 
@@ -297,7 +297,7 @@ test.describe("the way to the page and back", () => {
   for (const [name, leave] of [
     ["the breadcrumb", async (page: Page) => {
       const crumb = page.locator("header").getByRole("link");
-      await expect(crumb).toHaveText(["Accounts"]);
+      await expect(crumb).toHaveText(["Integrations"]);
       await crumb.click();
     }],
     ["the browser", (page: Page) => page.goBack()],
@@ -308,7 +308,7 @@ test.describe("the way to the page and back", () => {
       await expect(page.getByRole("heading", { level: 1, name: "LinkedIn" })).toBeFocused();
       await leave(page);
       await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts");
-      await expect(page.getByRole("heading", { level: 1, name: "Accounts" })).toBeFocused();
+      await expect(page.getByRole("heading", { level: 1, name: "Integrations" })).toBeFocused();
     });
   }
 

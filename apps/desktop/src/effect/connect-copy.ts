@@ -9,12 +9,12 @@ import { integrationCopy } from "./integration-copy.ts";
 type Named = { readonly site: string; readonly label: string | null; readonly holder: string | null; readonly lack: string | null };
 
 export const connectCopy = {
-  add: "Add account",
-  addTitle: "Add an account",
-  addText: "Choose where you want to sign in.",
+  add: "Add integration",
+  addTitle: "Add an integration",
+  addText: "Choose what you want to add.",
   onlyText: (site: string) => `${site} is the only site so far. ${integrationCopy.emptyText}`,
   opensWindow: "Opens a browser window",
-  firstTitle: "Add your first account",
+  firstTitle: "Add your first integration",
   firstText: (site: string) => `Sign in to ${site} once to connect your account. Your AI assistant can then read it for you.`,
   firstTextAnySite: "Sign in to a site once to connect your account. Your AI assistant can then read it for you.",
   newAccount: "New account",
@@ -87,7 +87,7 @@ const errorText = (error: CatalogError, { site, label, holder }: Named) => {
       return `${site} asked OwnMCP to slow down. You can sign in again at ${timeOf(error.until)}.`;
     case "InputInvalid":
       if (error.reason === "dataDeleting") return 'OwnMCP is still deleting data of this account. You can select "Try again" in a minute.';
-      return error.reason === "accountDeleting" ? 'This account is being deleted. Select "Add account" to connect it as a new one.' : 'This account is no longer on your device. Select "Add account" to connect it as a new one.';
+      return error.reason === "accountDeleting" ? 'This account is being deleted. Select "Add integration" to connect it as a new one.' : 'This account is no longer on your device. Select "Add integration" to connect it as a new one.';
     case "NetworkUnavailable":
       return "OwnMCP could not connect. Check your internet connection.";
     case "ReceiptUnavailable":

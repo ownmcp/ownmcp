@@ -367,7 +367,7 @@ const names = (page: Page) => rows(page).evaluateAll((entries) => entries.map((e
 
 test("the menu of an account opens its activity and no dialog, with the entries of this account from all three sources", async ({ page }) => {
   await open(page, two, [main, consulting]);
-  await page.getByRole("link", { name: "Accounts" }).first().click();
+  await page.getByRole("link", { name: "Integrations" }).first().click();
   await page.locator("[data-location]").getByRole("link", { name: /alex-morgan-consulting/u }).click();
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Show activity" }).click();
