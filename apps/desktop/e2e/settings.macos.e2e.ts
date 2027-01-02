@@ -16,7 +16,7 @@ test("Settings shows its rows in order with their text, running and stopped", as
   await page.goto("/settings");
   await running(page, "running");
   await expect(page.getByText("OwnMCP 0.1.0", { exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Private network Off" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Private network Not available on this system yet" })).toBeVisible();
   expect(await rows(page)).toEqual([
     {
       heading: "This device",
@@ -28,7 +28,7 @@ test("Settings shows its rows in order with their text, running and stopped", as
         [storageCopy.title, storageCopy.subtitle],
       ],
     },
-    { heading: "Connections", rows: [["Private network", "Off"], ["Connection details", "The last attempt on your private network"]] },
+    { heading: "Connections", rows: [["Private network", "Not available on this system yet"], ["Connection details", "The last attempt on your private network"]] },
   ]);
   await running(page, "stopped");
   await expect(page.getByRole("button", { name: "Restart engine" })).toBeVisible();

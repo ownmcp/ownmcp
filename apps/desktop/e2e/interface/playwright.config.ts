@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { server } from "../server.ts";
 
 export default defineConfig({
   testDir: "cases",
@@ -9,6 +10,6 @@ export default defineConfig({
   reporter: "list",
   timeout: 60_000,
   expect: { timeout: 20_000 },
-  use: { ...devices["Desktop Chrome"], viewport: { width: 1120, height: 720 }, baseURL: `http://localhost:${process.env["PREVIEW_PORT"]}` },
-  webServer: { command: "bun run build && bun run preview", cwd: "../..", wait: { stdout: /localhost:(?<preview_port>\d+)\// } },
+  use: { ...devices["Desktop Chrome"], viewport: { width: 1120, height: 720 }, baseURL: `http://localhost:${process.env["RELEASE_PORT"]}` },
+  webServer: { ...server("RELEASE_PORT", "bun run build && bun run preview"), cwd: "../.." },
 });

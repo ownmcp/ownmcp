@@ -3,6 +3,7 @@ import { account, enroll, enter, set } from "./accounts.ts";
 import { alex, allowed, assistant } from "./assistants.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
+import { workplace } from "./workplace.ts";
 
 test.use({ timezoneId: "Europe/Berlin" });
 
@@ -169,13 +170,17 @@ test.describe("the icon of a site on the page Assistants", () => {
   });
 });
 
-test("the page of an assistant shows the word beside the account, and nothing once it runs", async ({ page }) => {
-  await page.clock.install({ time: "2026-12-25T06:59:50.000Z" });
-  await page.goto("/assistant/claude-desktop");
-  await set(page, { schedule: closed });
-  await running(page);
-  const row = page.locator('[data-account="linkedin/alex-morgan"]');
-  await expect(row.locator("[data-slot=badge]")).toHaveText("Back at 08:00");
-  await page.clock.runFor(12_000);
-  await expect(row.locator("[data-slot=badge]")).toHaveCount(0);
+test.describe("the page of an assistant", () => {
+  test.use({ given: workplace });
+
+  test("shows the word beside the account, and nothing once it runs", async ({ page }) => {
+    await page.clock.install({ time: "2026-12-25T06:59:50.000Z" });
+    await page.goto("/assistant/claude-desktop");
+    await set(page, { schedule: closed });
+    await running(page);
+    const row = page.locator('[data-account="linkedin/alex-morgan"]');
+    await expect(row.locator("[data-slot=badge]")).toHaveText("Back at 08:00");
+    await page.clock.runFor(12_000);
+    await expect(row.locator("[data-slot=badge]")).toHaveCount(0);
+  });
 });
