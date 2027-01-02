@@ -7,7 +7,7 @@ import { Schema } from "effect";
 import ts from "typescript";
 import { replacedByBun } from "../apps/engine/src/bridge/replaced.ts";
 
-export const knownKinds = ["import() of a computed name", "require() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function", "_compile", "node:vm", "node:child_process", "node:cluster", "bun:ffi", "dlopen", "loadExtension", "setCustomSQLite", "execve", "Bun", "BUN_BE_BUN", "BUN_OPTIONS", "a syntax error"] as const;
+export const knownKinds = ["import() of a computed name", "require() of a computed name", "import of a package that Bun replaces", "Worker", "eval", "Function", "_compile", "node:vm", "node:child_process", "node:cluster", "bun:ffi", "dlopen", "loadExtension", "setCustomSQLite", "execve", "Bun", "BUN_BE_BUN", "BUN_OPTIONS", "network", "a syntax error"] as const;
 type KnownKind = (typeof knownKinds)[number];
 
 export const KnownPlace = Schema.Struct({ file: Schema.NonEmptyString, sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)), kind: Schema.Literals(knownKinds), places: Schema.Int.check(Schema.isGreaterThan(0)) });
@@ -67,6 +67,13 @@ const dangerous = ["Worker", "eval", "Function", "_compile", "dlopen", "execve"]
 const modules = ["node:vm", "node:child_process", "node:cluster", "bun:ffi"] as const;
 const extensions = ["loadExtension", "setCustomSQLite"] as const;
 const variables = ["BUN_BE_BUN", "BUN_OPTIONS"] as const;
+const networkModules = [
+  "net", "tls", "http", "https", "http2", "dgram", "dns", "dns/promises", "inspector", "inspector/promises",
+  "_http_agent", "_http_client", "_http_common", "_http_incoming", "_http_outgoing", "_http_server", "_tls_common", "_tls_wrap",
+];
+const networkGlobals = ["fetch", "WebSocket", "EventSource", "XMLHttpRequest"];
+const networkOfBun = ["fetch", "FetchSession", "connect", "listen", "udpSocket", "serve", "dns", "sql", "SQL", "postgres", "redis", "RedisClient", "s3", "S3Client"];
+const globalObjects = ["globalThis", "global", "self", "window"];
 const escaping = ["spawn", "spawnSync", "$", "cron", "openInEditor", "WebView", "ModuleGraph", "plugin"];
 
 const isBun = (node: ts.Node) => (ts.isIdentifier(node) ? node.text === "Bun" && !isKey(node) : (memberOf(node) ?? takenBy(node)) === "Bun");
@@ -85,6 +92,7 @@ const dangerOfBun = (node: ts.Node): KnownKind | undefined => {
   if (!isBun(node) || ts.isTypeOfExpression(node.parent) || readsTruth(node)) return undefined;
   const member = memberOf(node.parent);
   if (member === "FFI") return "bun:ffi";
+  if (member !== undefined && networkOfBun.includes(member)) return "network";
   return member === undefined || escaping.includes(member) ? "Bun" : undefined;
 };
 
@@ -125,6 +133,7 @@ const isImported = (node: ts.StringLiteralLike) => ts.isImportDeclaration(node.p
 const dangerOfText = (node: ts.StringLiteralLike): KnownKind | undefined => {
   if (node.text === "bun") return isImported(node) ? "Bun" : undefined;
   if (node.text === "cluster") return isImported(node) ? "node:cluster" : undefined;
+  if (networkModules.includes(node.text.replace(/^node:/u, "")) && isImported(node)) return "network";
   return modules.find((name) => name === node.text || name === `node:${node.text}`) ?? variables.find((name) => name === node.text);
 };
 
@@ -142,8 +151,73 @@ const dangerIn = (node: ts.Node): KnownKind | undefined => {
   return dangerous.find((word) => word === name);
 };
 
+const checkerOf = (source: ts.SourceFile) =>
+  ts
+    .createProgram({
+      rootNames: [source.fileName],
+      options: { allowJs: true, noLib: true, noResolve: true, types: [] },
+      host: {
+        getSourceFile: (name) => (name === source.fileName ? source : undefined),
+        getDefaultLibFileName: () => "",
+        writeFile: () => undefined,
+        getCurrentDirectory: () => "",
+        getCanonicalFileName: (name) => name,
+        useCaseSensitiveFileNames: () => true,
+        getNewLine: () => "\n",
+        fileExists: (name) => name === source.fileName,
+        readFile: () => undefined,
+      },
+    })
+    .getTypeChecker();
+
+const isAskedFor = (node: ts.Expression) => ts.isTypeOfExpression(node.parent) || readsTruth(node) || (ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && node.parent.right === node);
+
+const isNameOfOther = (node: ts.Identifier) => {
+  const { parent } = node;
+  return (ts.isPropertyAccessExpression(parent) && parent.name === node) || (ts.isBindingElement(parent) && parent.propertyName === node) || ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent);
+};
+
+const sourceOf = (pattern: ts.Node): ts.Expression | undefined => {
+  const { parent } = pattern;
+  if (ts.isVariableDeclaration(parent) || ts.isParameter(parent)) return parent.initializer;
+  return ts.isBinaryExpression(parent) && parent.left === pattern && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken ? parent.right : undefined;
+};
+
+const choices: ReadonlySet<ts.SyntaxKind> = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.QuestionQuestionToken]);
+
+const networkIn = (source: ts.SourceFile) => {
+  let checker: ts.TypeChecker | undefined;
+  const declarationsOf = (name: ts.Identifier) => {
+    checker ??= checkerOf(source);
+    const symbol = ts.isShorthandPropertyAssignment(name.parent) ? checker.getShorthandAssignmentValueSymbol(name.parent) : checker.getSymbolAtLocation(name);
+    return symbol?.declarations ?? [];
+  };
+  const isGlobalObject = (node: ts.Expression, seen: readonly ts.Node[] = []): boolean => {
+    if (seen.includes(node)) return false;
+    const leads = (next: ts.Expression) => isGlobalObject(next, [...seen, node]);
+    if (ts.isParenthesizedExpression(node)) return leads(node.expression);
+    if (ts.isConditionalExpression(node)) return leads(node.whenTrue) || leads(node.whenFalse);
+    if (ts.isBinaryExpression(node)) return node.operatorToken.kind === ts.SyntaxKind.CommaToken ? leads(node.right) : choices.has(node.operatorToken.kind) && (leads(node.left) || leads(node.right));
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return globalObjects.includes(memberOf(node) ?? "") && leads(node.expression);
+    if (!ts.isIdentifier(node)) return false;
+    const declared = declarationsOf(node);
+    return declared.length === 0 ? globalObjects.includes(node.text) : declared.some((each) => ts.isVariableDeclaration(each) && each.initializer !== undefined && leads(each.initializer));
+  };
+  return (node: ts.Node): boolean => {
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return networkGlobals.includes(memberOf(node) ?? "") && !isAskedFor(node) && isGlobalObject(node.expression);
+    const taken = takenBy(node);
+    if (taken !== undefined && networkGlobals.includes(taken)) {
+      const pattern = ts.isComputedPropertyName(node.parent) ? node.parent.parent.parent : node.parent.parent;
+      const from = sourceOf(pattern);
+      if (from !== undefined && isGlobalObject(from)) return true;
+    }
+    return ts.isIdentifier(node) && networkGlobals.includes(node.text) && !isNameOfOther(node) && !isAskedFor(node) && declarationsOf(node).length === 0;
+  };
+};
+
 const read = (file: string, text: string): Read => {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const reachesNetwork = networkIn(source);
   const places: Place[] = [];
   const imports: Import[] = [];
   const found = (kind: KnownKind, position: number) => {
@@ -160,7 +234,7 @@ const read = (file: string, text: string): Read => {
     if (ts.isImportDeclaration(node)) imported(node, node.moduleSpecifier);
     else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined) imported(node, node.moduleSpecifier);
     else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) imported(node, node.arguments[0]);
-    const danger = dangerIn(node);
+    const danger = dangerIn(node) ?? (reachesNetwork(node) ? "network" : undefined);
     if (danger !== undefined) found(danger, node.getStart(source));
     ts.forEachChild(node, visit);
   };
