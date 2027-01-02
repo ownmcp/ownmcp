@@ -365,12 +365,15 @@ test.describe("the edge", () => {
     await page.mouse.move(grip.x + grip.width / 2, 300);
     await page.mouse.down();
     await page.mouse.move(700, 300, { steps: 4 });
+    await expect(edge).toHaveAttribute("aria-valuenow", "384");
     expect((await box(sidebar)).width).toBe(384);
     expect(await style(shell(page).container, "transition-duration")).toBe("0s");
     await page.mouse.move(40, 300, { steps: 4 });
+    await expect(edge).toHaveAttribute("aria-valuenow", "208");
     expect((await box(sidebar)).width).toBe(208);
     await page.mouse.move(272, 300, { steps: 4 });
     await page.mouse.up();
+    await expect(edge).toHaveAttribute("aria-valuenow", "272");
     await settle(page);
     expect((await box(sidebar)).width).toBe(272);
     await page.reload();
