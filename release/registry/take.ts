@@ -6,7 +6,7 @@ import { checkRecipe } from "../../packages/core/recipe-check.ts";
 import { logoFile } from "../../packages/format/brand.ts";
 import { casesFile, optionalFiles, readmeFile, recipeFile, requiredFiles } from "../../packages/format/directory.ts";
 import type { RecipeVersion } from "../../packages/format/registry.ts";
-import { optional, type RecipeFiles, sourceFile } from "./bytes.ts";
+import { optional, placesOf, type RecipeFiles, sourceFile } from "./bytes.ts";
 import { decodeSource, type RegistrySource, SourceEntry } from "./candidate.ts";
 import { isOwnLicence, licenceFile, ownLicence } from "./licences.ts";
 
@@ -52,12 +52,12 @@ export const filesAt = async (ask: Ask, { repository, commit }: Origin): Promise
     const { content } = Schema.decodeUnknownSync(Blob)(await ask(`repos/${repository}/git/blobs/${entry.sha}`));
     return new Uint8Array(Buffer.from(content, "base64"));
   };
-  const [licence, recipe, logo, cases] = await Promise.all([licenceFile, ...[recipeFile, logoFile, casesFile].map((name) => `${folder}/${name}`)].map(read));
+  const [licence, recipe, logo, cases, readme] = await Promise.all([licenceFile, ...[recipeFile, logoFile, casesFile, readmeFile].map((name) => `${folder}/${name}`)].map(read));
   if (licence === undefined || !isOwnLicence(textOf(licence))) return refuse(`${licenceFile} of ${named} is not the reviewed text of ${ownLicence}.`);
   if (recipe === undefined || logo === undefined) return refuse(`${named} has no ${folder}/${recipeFile} or no ${folder}/${logoFile}.`);
   const checked = checkRecipe({ recipe, logo });
   if (Result.isFailure(checked)) return refuse(`The recipe of ${named} does not load: ${checked.failure.map(({ file, pointer, reason }) => `${file} ${pointer} ${reason}`).join("; ")}`);
-  return { id: checked.success.document.id, files: { recipe, logo, ...(cases === undefined ? {} : { cases }) } };
+  return { id: checked.success.document.id, files: { recipe, logo, ...(cases === undefined ? {} : { cases }), ...(readme === undefined ? {} : { readme }) } };
 };
 
 const sourceIn = async (registry: string): Promise<RegistrySource> => {
@@ -66,13 +66,7 @@ const sourceIn = async (registry: string): Promise<RegistrySource> => {
   return Result.getOrElse(decodeSource(bytes), (refusals) => refuse(`${sourceFile} is invalid: ${refusals.map(({ pointer, reason }) => `${pointer} ${reason}`).join("; ")}`));
 };
 
-const placesOf = (registry: string, id: string, { recipe, logo, cases }: RecipeFiles) =>
-  [
-    { name: recipeFile, bytes: recipe },
-    { name: logoFile, bytes: logo },
-    { name: casesFile, bytes: cases },
-    { name: readmeFile, bytes: undefined },
-  ].map(({ name, bytes }) => ({ place: path.join(registry, "recipes", id, name), bytes }));
+const folderOf = (registry: string, id: string) => path.join(registry, "recipes", id);
 
 export const take = async (ask: Ask, registry: string, source: Origin, version: RecipeVersion): Promise<string> => {
   const [before, { id, files }] = await Promise.all([sourceIn(registry), filesAt(ask, source)]);
@@ -80,8 +74,8 @@ export const take = async (ask: Ask, registry: string, source: Origin, version: 
   if (held !== undefined && held.source.repository !== source.repository) refuse(`${id} comes from ${held.source.repository}, and ${source.repository} holds a recipe with the same id.`);
   const entry: SourceEntry = { id, version, source, sameId: held?.sameId ?? [] };
   const next: RegistrySource = { ...before, recipes: held === undefined ? [...before.recipes, entry] : before.recipes.map((other) => (other === held ? entry : other)) };
-  await mkdir(path.join(registry, "recipes", id), { recursive: true });
-  await Promise.all(placesOf(registry, id, files).map(({ place, bytes }) => (bytes === undefined ? rm(place, { force: true }) : writeFile(place, bytes))));
+  await mkdir(folderOf(registry, id), { recursive: true });
+  await Promise.all(placesOf(folderOf(registry, id), files).map(({ place, bytes }) => (bytes === undefined ? rm(place, { force: true }) : writeFile(place, bytes))));
   await writeFile(path.join(registry, sourceFile), `${JSON.stringify(next, undefined, 2)}\n`);
   return id;
 };
@@ -92,7 +86,7 @@ export const differences = async (ask: Ask, registry: string): Promise<ReadonlyA
     recipes.map(async ({ id, source }) => {
       const { id: taken, files } = await filesAt(ask, source);
       if (taken !== id) return [`${id}: the recipe of its commit has the id ${taken}`];
-      const places = await Promise.all(placesOf(registry, id, files).map(async ({ place, bytes }) => ({ place, same: Bun.deepEquals(await optional(place), bytes) })));
+      const places = await Promise.all(placesOf(folderOf(registry, id), files).map(async ({ place, bytes }) => ({ place, same: Bun.deepEquals(await optional(place), bytes) })));
       return places.filter(({ same }) => !same).map(({ place }) => `${path.relative(registry, place)} differs from ${source.repository}@${source.commit}`);
     }),
   );

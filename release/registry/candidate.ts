@@ -6,13 +6,14 @@ import { checkRecipe } from "../../packages/core/recipe-check.ts";
 import { logoFile } from "../../packages/format/brand.ts";
 import { decodedFile, type ReplayCase, validateCases } from "../../packages/format/cases.ts";
 import { diffRecipes, type Level } from "../../packages/format/diff.ts";
-import { casesFile, type FileRefusal, recipeFile } from "../../packages/format/directory.ts";
+import { type FileRefusal, readmeFile, readmeSizeLimit, recipeFile, sizeRefusal } from "../../packages/format/directory.ts";
 import { type CompiledRecipe, RecipeDocument, validateRecipe } from "../../packages/format/document.ts";
 import { compareVersions, nameCheck, RecipeVersion, Registry, type RegistryEntry, registryFile, type SignInChange, signInCheck, signInDigest, validateRegistry, type Withdrawal, withdrawnBy } from "../../packages/format/registry.ts";
+import { releaseOf } from "../../packages/format/release.ts";
 import { sameJson } from "../../packages/format/request.ts";
 import { sha256 } from "../tuf/metadata.ts";
 import { isBridgeId } from "./bridge-ids.ts";
-import { bytesOf, everyVersion, optional, type RecipeFiles, sourceFile, type State, stateIn } from "./bytes.ts";
+import { bytesOf, everyVersion, optional, placesOf, type RecipeFiles, sourceFile, type State, stateIn } from "./bytes.ts";
 import { licencesAgainst, licencesIn } from "./licences.ts";
 import { type Root, rootsIn } from "./site.ts";
 
@@ -58,7 +59,9 @@ const checkEntry = (source: SourceEntry, files: RecipeFiles | undefined, check: 
   const recipe = check(files);
   if (Result.isFailure(recipe)) return Result.fail(recipe.failure.map(({ file, pointer, reason }) => refusal(file === logoFile ? "LogoInvalid" : "RecipeInvalid", id, `${pointer} ${reason}`.trim())));
   const cases = files.cases === undefined ? undefined : validateCases(files.cases, recipe.success);
+  const tooLong = sizeRefusal(readmeFile, BigInt(files.readme?.byteLength ?? 0), readmeSizeLimit);
   const refused = [
+    ...(tooLong === undefined ? [] : [refusal("ReadmeInvalid", id, tooLong.reason)]),
     ...(check !== readable && cases !== undefined && Result.isFailure(cases) ? cases.failure.map(({ pointer, reason }) => refusal("CasesInvalid", id, `${pointer} ${reason}`)) : []),
     ...(recipe.success.document.id === id ? [] : [refusal("IdMismatch", id, `the recipe has the id ${recipe.success.document.id}`)]),
   ];
@@ -239,6 +242,7 @@ export const candidateOf = (state: State, previous: State | undefined, served: R
   const isRetired = (id: string) => withdrawn.some((withdrawal) => withdrawal.id === id && isForGood(withdrawal));
   const successorOf = (id: string) => current.entries.find(({ entry }) => entry.id === id);
   const refused = [
+    ...current.entries.flatMap(({ entry, files }) => Result.match(releaseOf(entry, files.cases), { onSuccess: () => [], onFailure: (reasons) => reasons.map((reason) => refusal("ReleaseInvalid", entry.id, reason)) })),
     ...(reviewed?.entries ?? []).flatMap((before) => {
       const after = successorOf(before.entry.id);
       if (after !== undefined) return againstReviewed(before, after);
@@ -297,10 +301,10 @@ if (import.meta.main) {
   await mkdir(output, { recursive: true });
   const unreadable = served !== undefined && Result.isFailure(served) ? "\nNo reviewed root vouches for the state on the host. The release was not compared with it. Find the reason before you start a release.\n" : "";
   await Promise.all([writeFile(path.join(output, registryFile), bytes), writeFile(path.join(output, "summary.md"), `${summary}${rootSummary(roots)}${unreadable}`)]);
-  for (const [id, { recipe, logo, cases }] of before) {
+  for (const [id, files] of before) {
     const folder = path.join(output, "before", id);
     await mkdir(folder, { recursive: true });
-    await Promise.all([writeFile(path.join(folder, recipeFile), recipe), writeFile(path.join(folder, logoFile), logo), ...(cases === undefined ? [] : [writeFile(path.join(folder, casesFile), cases)])]);
+    await Promise.all(placesOf(folder, files).map(({ place, bytes }) => (bytes === undefined ? undefined : writeFile(place, bytes))));
   }
   console.log(`sha256=${sha256(bytes)}`);
 }

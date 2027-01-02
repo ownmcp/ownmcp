@@ -33,7 +33,7 @@ const _: () = assert!(
 );
 
 const TARGET: &str = "recipes.json";
-const MOST: u64 = 4_000_000;
+const MOST: u64 = 32_000_000;
 const STATE: &str = "state.json";
 const TRUST: &str = "trust.json";
 const DAMAGED: &str = "trust.json.damaged";
@@ -800,7 +800,7 @@ mod tests {
             repeats,
             run,
         } = Limits::PRODUCT;
-        assert_eq!((connect, attempt, repeats, run, MOST), (seconds(10), seconds(30), 1, seconds(240), 4_000_000));
+        assert_eq!((connect, attempt, repeats, run, MOST), (seconds(10), seconds(30), 1, seconds(240), 32_000_000));
     }
 
     #[test]
@@ -1027,6 +1027,22 @@ mod tests {
     }
 
     #[test]
+    fn a_file_at_the_limit_arrives_whole_and_a_larger_one_is_left_out() {
+        let key = Ed25519KeyPair::generate().expect("a key");
+        let device = Device::new();
+        let server = Server::new(FIRST);
+        fs::write(device.0.path().join(SHIPPED), root_1500(&key)).expect("the root of the test");
+        let recipes = device.starts(origin_of(device.0.path(), server.port));
+        let most = vec![b'n'; usize::try_from(MOST).expect("a length")];
+        serve_signed(&server, &key, 1, &most);
+        assert!(contents(&passed(&recipes)) == most, "the file has other bytes");
+        serve_signed(&server, &key, 2, &[most.as_slice(), b"n"].concat());
+        let state = refreshed(&recipes);
+        assert!(state.failure.is_some(), "a file above the limit is no failure");
+        assert!(contents(&state) == most, "the last good file is gone");
+    }
+
+    #[test]
     #[ignore = "the kill test runs this as its child process"]
     fn killed() {
         let device = PathBuf::from(env::var_os(PLACE).expect("the parent test names the place"));
@@ -1076,7 +1092,7 @@ mod tests {
     #[test]
     fn a_killed_app_keeps_a_whole_file_and_its_next_run_loads_the_news() {
         let key = Ed25519KeyPair::generate().expect("a key");
-        let (first, news) = (b"the first recipes".to_vec(), vec![b'n'; usize::try_from(MOST).expect("a length")]);
+        let (first, news) = (b"the first recipes".to_vec(), vec![b'n'; 4_000_000]);
         let test_binary = env::current_exe().expect("the test binary");
         let on_disk = test_binary.parent().expect("the folder of the test binary");
         let device = Device(tempfile::tempdir_in(on_disk).expect("a temporary directory"));

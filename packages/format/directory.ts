@@ -7,6 +7,7 @@ import type { Refusal } from "./profile.ts";
 export const recipeFile = "recipe.json";
 export const casesFile = "cases.json";
 export const readmeFile = "README.md";
+export const readmeSizeLimit = 64_000;
 export const requiredFiles: ReadonlyArray<string> = [recipeFile, logoFile];
 export const optionalFiles: ReadonlyArray<string> = [casesFile, readmeFile];
 export const otherKindFiles: ReadonlyArray<string> = ["app.json", "app.html", "bridge.lock.json"];
@@ -14,6 +15,7 @@ const sizeLimits: ReadonlyMap<string, number> = new Map([
   [recipeFile, recipeSizeLimit],
   [logoFile, logoSizeLimit],
   [casesFile, 4_000_000],
+  [readmeFile, readmeSizeLimit],
 ]);
 
 export interface FileRefusal extends Refusal {

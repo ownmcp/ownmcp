@@ -172,6 +172,9 @@ export const otherKindFiles: ReadonlyArray<string>;
 export const readmeFile = "README.md";
 
 // @public (undocumented)
+export const readmeSizeLimit = 64000;
+
+// @public (undocumented)
 export const recipeFile = "recipe.json";
 
 // @public (undocumented)
