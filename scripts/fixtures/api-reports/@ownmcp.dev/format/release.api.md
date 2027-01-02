@@ -25,6 +25,7 @@ export interface Release {
         readonly name: string;
         readonly source: {
             readonly repository: string;
+            readonly repositoryId: number;
             readonly commit: string;
         };
     };

@@ -30,7 +30,7 @@ export interface ReleasedExample {
 export interface Release {
   readonly format: typeof releaseFormat;
   readonly version: typeof releaseVersion;
-  readonly recipe: { readonly id: string; readonly version: RecipeVersion; readonly publisher: Publisher; readonly name: string; readonly source: { readonly repository: string; readonly commit: string } };
+  readonly recipe: { readonly id: string; readonly version: RecipeVersion; readonly publisher: Publisher; readonly name: string; readonly source: { readonly repository: string; readonly repositoryId: number; readonly commit: string } };
   readonly readme?: string;
   readonly files: ReadonlyArray<ReleasedFile>;
   readonly tools: ReadonlyArray<ReleasedTool>;

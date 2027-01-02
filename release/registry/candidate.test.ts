@@ -6,7 +6,7 @@ import { Result } from "effect";
 import { RecipeVersion, type Registry, signInDigest, validateRegistry, withdrawnBy } from "../../packages/format/registry.ts";
 import { releaseOf } from "../../packages/format/release.ts";
 import { validateRecipe } from "../../packages/format/document.ts";
-import type { State } from "./bytes.ts";
+import { everyVersion, type State } from "./bytes.ts";
 import { candidateOf } from "./candidate.ts";
 import { ringOf, rootOf, writeRoots } from "./keys.fixture.ts";
 import { noticeOf, writeLicences } from "./licences.fixture.ts";
@@ -34,7 +34,7 @@ const digestOf = (recipe: string) => signInDigest(Result.getOrThrow(validateReci
 
 const source = { repository: "ownmcp-integrations/fixture", repositoryId: 7, commit: "a".repeat(40) };
 const publishers = [{ id: "ownmcp", name: "OwnMCP" }];
-type Entry = { readonly source?: typeof source; readonly version?: string; readonly publisher?: string; readonly sameId?: ReadonlyArray<Node>; readonly accountsWait?: string; readonly movedFrom?: Node };
+type Entry = { readonly source?: typeof source; readonly version?: string; readonly publisher?: string; readonly sameId?: ReadonlyArray<Node>; readonly accountsWait?: string; readonly movedFrom?: ReadonlyArray<Node> };
 const stateOf = (recipe: string, { version = "1.0.3", ...entry }: Entry = {}, withdrawn: ReadonlyArray<Node> = [], logoText = logo, casesText = cases): State => ({
   source: encode(JSON.stringify({ publishers, recipes: [{ id, version, publisher: "ownmcp", source, sameId: [], ...entry }], withdrawn })),
   recipes: new Map([[id, { recipe: encode(recipe), logo: encode(logoText), cases: encode(casesText) }]]),
@@ -65,7 +65,7 @@ describe("a release against the last reviewed state", () => {
     const files = { recipe: recipeWith(), logo, readme: "# Fixture\n", cases };
     const [entry] = servedAs(withReadme(reviewed, readme)).recipes;
     const listed = ([["README.md", files.readme], ["cases.json", files.cases], ["icon.svg", files.logo], ["recipe.json", files.recipe]] as const).map(([name, text]) => ({ path: name, length: encode(text).byteLength, sha256: new Bun.CryptoHasher("sha256").update(encode(text)).digest("hex") }));
-    expect({ publisher: entry?.publisher, source: entry?.source, readme: entry?.readme, files: entry?.files }).toEqual({ publisher: publishers[0], source: { repository: source.repository, commit: source.commit }, readme: files.readme, files: listed });
+    expect({ publisher: entry?.publisher, source: entry?.source, readme: entry?.readme, files: entry?.files }).toEqual({ publisher: publishers[0], source, readme: files.readme, files: listed });
     expect(Result.getOrThrow(releaseOf(entry ?? missing(), encode(cases))).readme).toBe(files.readme);
   });
 
@@ -90,7 +90,7 @@ describe("a release against the last reviewed state", () => {
   });
 
   test("takes a recipe from another repository only with the number that it leaves, and shows the reason", () => {
-    const from = (repositoryId: number) => stateOf(described, { version: "1.0.4", source: { ...source, repository: "ownmcp-integrations/other", repositoryId: 8 }, movedFrom: { repositoryId, reason: "One repository for both." } });
+    const from = (repositoryId: number) => stateOf(described, { version: "1.0.4", source: { ...source, repository: "ownmcp-integrations/other", repositoryId: 8 }, movedFrom: [{ repositoryId, reason: "One repository for both." }] });
     expect({ left: reasonsOf(from(7), reviewed, undefined), wrong: reasonsOf(from(9), reviewed, undefined) }).toEqual({ left: [], wrong: ["SourceMoved"] });
     expect(movedLines(from(7))).toEqual([`- ${id} 1.0.4 moved from ownmcp-integrations/fixture (7) to ownmcp-integrations/other (8). Reason: One repository for both.`]);
   });
@@ -101,8 +101,8 @@ describe("a release against the last reviewed state", () => {
   test("keeps an id with its publisher, also when the recipe moves, and against the host alone", () => {
     const rows = [...publishers, another];
     const given = (more: Entry) => publishedBy(stateOf(described, { version: "1.0.4", publisher: "another", ...more }), rows);
-    const moved = given({ source: { ...source, repositoryId: 8 }, movedFrom: { repositoryId: 7, reason: "Synthetic." } });
-    expect({ given: reasonsOf(given({}), reviewed, undefined), moved: reasonsOf(moved, reviewed, undefined), served: reasonsOf(given({}), undefined, servedAs(reviewed)) }).toEqual({ given: ["PublisherChanged"], moved: ["PublisherChanged"], served: ["PublisherChanged"] });
+    const moved = given({ source: { ...source, repositoryId: 8 }, movedFrom: [{ repositoryId: 7, reason: "Synthetic." }] });
+    expect({ given: reasonsOf(given({}), reviewed, undefined), moved: reasonsOf(moved, reviewed, undefined), served: reasonsOf(given({}), undefined, servedAs(reviewed)), withdrawn: reasonsOf(publishedBy(stateOf(described, { version: "1.0.4", publisher: "another" }, [withdrawal("1.0.3")]), rows), undefined, servedAs(reviewed)) }).toEqual({ given: ["PublisherChanged"], moved: ["PublisherChanged"], served: ["PublisherChanged"], withdrawn: ["PublisherChanged"] });
   });
 
   test("keeps every publisher with its name, and takes a further one that the summary shows", () => {
@@ -117,15 +117,96 @@ describe("a release against the last reviewed state", () => {
     expect(summaryOf(further, reviewed, undefined)).toContain("### New publishers\n\n- another, `Another`\n");
   });
 
-  test("names a successor of a retired id, which is another id of the registry", () => {
-    const next = "next-site";
-    const following = JSON.stringify({ ...(JSON.parse(recipeWith()) as Node), id: next });
-    const withSuccessor = (successor: string, recipes: ReadonlyArray<Node> = [{ id: next, version: "1.0.0", publisher: "ownmcp", source, sameId: [] }]): State => ({
-      source: encode(JSON.stringify({ publishers, recipes, withdrawn: [], retired: [{ id, reason: "The site closed.", successor }] })),
-      recipes: new Map([[next, { recipe: encode(following), logo: encode(logo) }]]),
+  const ending = (ids: ReadonlyArray<string>, retired: ReadonlyArray<Node>, withdrawn: ReadonlyArray<Node> = []): State => ({
+    source: encode(JSON.stringify({ publishers, recipes: ids.map((held) => ({ id: held, version: "1.0.0", publisher: "ownmcp", source, sameId: [] })), withdrawn, retired })),
+    recipes: new Map(ids.map((held) => [held, { recipe: encode(JSON.stringify({ ...(JSON.parse(recipeWith()) as Node), id: held })), logo: encode(logo) }])),
+  });
+  const retiredRow = (held: string, successor?: string) => ({ id: held, reason: "The site closed.", ...(successor === undefined ? {} : { successor }) });
+  const whole = (held: string) => ({ id: held, ...everyVersion, reason: "The site closed." });
+
+  test("names a successor of a retired id, which is a current id of the registry, and signs it", () => {
+    const named = (successor: string, ids: ReadonlyArray<string> = ["next-site"], withdrawn: ReadonlyArray<Node> = []) => ending(ids, [retiredRow(id, successor)], withdrawn);
+    expect({ next: reasonsOf(named("next-site"), reviewed, undefined), absent: reasonsOf(named("next-site", []), reviewed, undefined), itself: reasonsOf(named(id), reviewed, undefined), withdrawn: reasonsOf(named("next-site", ["next-site"], [whole("next-site")]), reviewed, undefined) }).toEqual({
+      next: [],
+      absent: ["SuccessorUnknown"],
+      itself: ["SuccessorUnknown"],
+      withdrawn: ["SuccessorUnknown"],
     });
-    expect({ next: reasonsOf(withSuccessor(next), reviewed, undefined), absent: reasonsOf(withSuccessor(next, []), reviewed, undefined), itself: reasonsOf(withSuccessor(id), reviewed, undefined) }).toEqual({ next: [], absent: ["SuccessorUnknown"], itself: ["SuccessorUnknown"] });
-    expect(summaryOf(withSuccessor(next), reviewed, undefined)).toContain(`- ${id} ended, and ${next} goes on. Each person signs in again there.`);
+    expect(servedAs(named("next-site")).withdrawn).toMatchObject([{ ...whole(id), successor: "next-site" }]);
+  });
+
+  test("names the next successor in the older row when a successor ends", () => {
+    const before = ending(["next-site", "last-site"], [retiredRow(id, "next-site")]);
+    const after = (successor: string) => reasonsOf(ending(["last-site"], [retiredRow(id, successor), retiredRow("next-site", "last-site")]), before, undefined);
+    expect({ kept: after("next-site"), renewed: after("last-site") }).toEqual({ kept: ["SuccessorUnknown"], renewed: [] });
+  });
+
+  test("keeps the entry of an id whose every version is withdrawn, so that its publisher and its repository stay", () => {
+    const off = (entry: Entry = {}) => publishedBy(stateOf(recipeWith(), entry, [whole(id)]), [...publishers, another]);
+    const gone = ending([], [], [whole(id)]);
+    const foreign = { ...source, repository: "ownmcp-integrations/other", repositoryId: 66 };
+    expect({
+      kept: reasonsOf(off(), reviewed, servedAs(reviewed)),
+      left: reasonsOf(gone, reviewed, undefined),
+      publisher: reasonsOf(off({ version: "1.0.4", publisher: "another" }), off(), undefined),
+      repository: reasonsOf(off({ version: "1.0.4", source: foreign }), off(), undefined),
+      served: reasonsOf(off({ version: "1.0.4", source: foreign }), undefined, servedAs(off())),
+    }).toEqual({ kept: [], left: ["RecipeMissing"], publisher: ["PublisherChanged"], repository: ["SourceMoved"], served: ["SourceMoved"] });
+  });
+
+  test("keeps a retired id retired, also when a withdrawal of every version takes its place", () => {
+    const retired = ending([], [retiredRow(id)]);
+    expect({ kept: reasonsOf(retired, retired, undefined), swapped: reasonsOf(ending([], [], [whole(id)]), retired, undefined), back: reasonsOf(stateOf(recipeWith(), { version: "1.0.0" }, [whole(id)]), retired, undefined) }).toEqual({ kept: [], swapped: ["RetirementMissing"], back: ["RetirementMissing"] });
+  });
+
+  const elsewhere = (repositoryId: number) => ({ ...source, repository: `ownmcp-integrations/place-${repositoryId}`, repositoryId });
+  const moves = (...numbers: ReadonlyArray<number>) => numbers.map((repositoryId) => ({ repositoryId, reason: `Left ${repositoryId}.` }));
+
+  test("keeps every move of a recipe, and refuses a release without the move from the served repository", () => {
+    const first = stateOf(described, { version: "1.0.4", source: elsewhere(8), movedFrom: moves(7) });
+    const next = (movedFrom: ReadonlyArray<Node>, place = 8) => stateOf(recipeWith(), { version: "1.0.5", source: elsewhere(place), movedFrom });
+    expect({
+      kept: reasonsOf(next(moves(7)), first, servedAs(reviewed)),
+      again: reasonsOf(next(moves(7, 8), 9), first, servedAs(reviewed)),
+      dropped: reasonsOf(next([]), first, undefined),
+      reworded: reasonsOf(next([{ repositoryId: 7, reason: "Another." }]), first, undefined),
+      replaced: reasonsOf(next(moves(8), 9), first, undefined),
+      unnamed: reasonsOf(next([]), undefined, servedAs(reviewed)),
+      withdrawn: reasonsOf(stateOf(recipeWith(), { version: "1.0.5", source: elsewhere(8) }, [withdrawal("1.0.3")]), undefined, servedAs(reviewed)),
+    }).toEqual({ kept: [], again: [], dropped: ["MoveGone"], reworded: ["MoveGone"], replaced: ["MoveGone"], unnamed: ["SourceMoved"], withdrawn: ["SourceMoved"] });
+  });
+
+  test("shows the person who signs each new publisher, move and successor since the served release, whatever was merged after it", () => {
+    const oldId = "old-site";
+    const withOld = (state: State, entries: ReadonlyArray<Node>, retired: ReadonlyArray<Node>, rows: ReadonlyArray<Node>): State => {
+      const document = JSON.parse(new TextDecoder().decode(state.source)) as { readonly recipes: ReadonlyArray<Node> };
+      const files = { recipe: encode(JSON.stringify({ ...(JSON.parse(recipeWith()) as Node), id: oldId })), logo: encode(logo) };
+      return { source: encode(JSON.stringify({ ...document, publishers: rows, recipes: [...document.recipes, ...entries], retired })), recipes: new Map([...state.recipes, [oldId, files]]) };
+    };
+    const start = withOld(reviewed, [{ id: oldId, version: "1.0.0", publisher: "ownmcp", source, sameId: [] }], [], publishers);
+    const rows = [...publishers, another];
+    const moved = withOld(stateOf(described, { version: "1.0.4", source: elsewhere(8), movedFrom: moves(7) }), [], [retiredRow(oldId, id)], rows);
+    const twice = withOld(stateOf(recipeWith(), { version: "1.0.5", source: elsewhere(9), movedFrom: moves(7, 8) }), [], [retiredRow(oldId, id)], rows);
+    const served = servedAs(start);
+    const sections = (after: State, before: State | undefined, host: Registry | undefined, against: "reviewed" | "served") =>
+      summaryOf(after, before, host, against)
+        .split(/\n(?=### )/u)
+        .filter((part) => /^### (?:New publishers|Publishers without|Moves|Successors)/u.test(part))
+        .map((part) => part.split("\n").filter((line) => line !== ""));
+    const publisher = ["### Publishers without a served recipe", "- another, `Another`"];
+    const successor = ["### Successors", `- ${oldId} ended, and ${id} goes on. Each person signs in again there.`];
+    const firstMove = `- ${id} 1.0.4 moved from ownmcp-integrations/fixture (7) to ownmcp-integrations/place-8 (8). Reason: Left 7.`;
+    expect({ merged: [...reasonsOf(moved, start, served), ...reasonsOf(twice, moved, served)], unchanged: sections(moved, moved, served, "served"), twice: sections(twice, twice, served, "served"), check: sections(moved, moved, served, "reviewed"), after: sections(moved, moved, servedAs(moved), "served") }).toEqual({
+      merged: [],
+      unchanged: [publisher, ["### Moves to another repository", firstMove], successor],
+      twice: [
+        publisher,
+        ["### Moves to another repository", `- ${id} 1.0.5 moved from ownmcp-integrations/fixture (7) to the repository 8. Reason: Left 7.`, `- ${id} 1.0.5 moved from the repository 8 to ownmcp-integrations/place-9 (9). Reason: Left 8.`],
+        successor,
+      ],
+      check: [],
+      after: [publisher],
+    });
   });
 
   test("starts a new recipe at 1.0.0, unless the host serves it already", () => {
@@ -144,8 +225,8 @@ describe("a release against the last reviewed state", () => {
     expect({ kept: reasonsOf(retired, retired, undefined), listed: reasonsOf(retiredWith([entry("1.0.4")]), reviewed, undefined), back: reasonsOf(stateOf(described, { version: "2.0.0" }), retired, servedAs(retired)), gone: reasonsOf({ source: encode(JSON.stringify({ publishers, recipes: [], withdrawn: [] })), recipes: new Map() }, retired, undefined) }).toEqual({
       kept: [],
       listed: ["IdRetired"],
-      back: ["FirstVersion", "WithdrawalMissing"],
-      gone: ["WithdrawalMissing"],
+      back: ["FirstVersion", "RetirementMissing", "WithdrawalMissing"],
+      gone: ["RetirementMissing", "WithdrawalMissing"],
     });
   });
 
