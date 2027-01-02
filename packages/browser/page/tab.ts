@@ -110,3 +110,11 @@ export const asked = <A>(tab: OpenTab, expression: string, answer: Schema.Codec<
 
 export const mouse = ({ session }: OpenTab, type: "mouseMoved" | "mousePressed" | "mouseReleased", { x, y }: Point) =>
   session.send("Input.dispatchMouseEvent", { type, x, y, ...(type === "mouseMoved" ? {} : { button: "left", clickCount: 1 }) }, answerWithin);
+
+const keys = { Backspace: { windowsVirtualKeyCode: 8, commands: ["deleteBackward"] }, Escape: { windowsVirtualKeyCode: 27 } } as const;
+
+export const key = ({ session }: OpenTab, name: keyof typeof keys) => {
+  const { windowsVirtualKeyCode, ...down } = keys[name];
+  const shared = { key: name, code: name, windowsVirtualKeyCode };
+  return Effect.andThen(session.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...shared, ...down }, answerWithin), session.send("Input.dispatchKeyEvent", { type: "keyUp", ...shared }, answerWithin));
+};

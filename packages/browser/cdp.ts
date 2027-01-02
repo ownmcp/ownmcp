@@ -37,6 +37,8 @@ const commands = {
   "Network.setBypassServiceWorker": Schema.Struct({}),
   "Network.getResponseBody": Schema.Struct({ body: Schema.String, base64Encoded: Schema.Boolean }),
   "Input.dispatchMouseEvent": Schema.Struct({}),
+  "Input.dispatchKeyEvent": Schema.Struct({}),
+  "Input.insertText": Schema.Struct({}),
 } as const;
 
 type Params = {
@@ -67,6 +69,8 @@ type Params = {
   readonly "Network.setBypassServiceWorker": { readonly bypass: true };
   readonly "Network.getResponseBody": { readonly requestId: string };
   readonly "Input.dispatchMouseEvent": { readonly type: "mouseMoved" | "mousePressed" | "mouseReleased" | "mouseWheel"; readonly x: number; readonly y: number; readonly button?: "left"; readonly clickCount?: 1; readonly deltaX?: number; readonly deltaY?: number };
+  readonly "Input.dispatchKeyEvent": { readonly type: "rawKeyDown" | "keyUp"; readonly key: string; readonly code: string; readonly windowsVirtualKeyCode: number; readonly commands?: ReadonlyArray<string> };
+  readonly "Input.insertText": { readonly text: string };
 };
 
 export type Method = keyof typeof commands;

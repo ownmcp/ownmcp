@@ -4,8 +4,10 @@ import { OriginDenied, ReplyLost, SessionUnavailable } from "@ownmcp.dev/core/ex
 import { Clock, Data, Duration, Effect, Exit, Schema, type Scope } from "effect";
 import type { Generation } from "../supervisor.ts";
 import type { Refusal } from "./activity.ts";
-import { type Course, judging, listening, looking, releasing, type RowAt, type Standing, type Wanted } from "./aim.ts";
-import { asked, drawn, mouse, navigated, openedTab, type OpenTab, type PageFailure, type PageTab, type Point } from "./tab.ts";
+import { acting, type Course, judging, listening, looking, releasing, type RowAt, type Standing, type Wanted } from "./aim.ts";
+import type { Act, FormSeen } from "./form.ts";
+import { answerWithin, asked, drawn, key, mouse, navigated, openedTab, type OpenTab, type PageFailure, type PageTab, type Point } from "./tab.ts";
+import { type Answers, walked } from "./walk.ts";
 
 export type PressVisit<Refused = never> = {
   readonly operation: string;
@@ -15,6 +17,8 @@ export type PressVisit<Refused = never> = {
   readonly unpaused: Effect.Effect<void, Refused>;
   readonly row?: RowAt;
   readonly compare?: ReadonlyArray<{ readonly select: string; readonly value: string }>;
+  readonly answers?: Answers;
+  readonly keepsBox?: true;
   readonly proof?: { readonly url: string; readonly shows: Element | { readonly row: RowAt } };
 };
 
@@ -35,17 +39,29 @@ class Ended extends Data.TaggedError("Ended")<{ readonly pressed: Pressed }> {}
 
 const quietFor = 1_000;
 
+const formQuietFor = 400;
+
 const quietWithin = 15_000;
 
 const answeredWithin = 15_000;
 
 const shownWithin = 10_000;
 
+const closedWithin = 3_000;
+
 const releasedWithin = Duration.seconds(1);
 
 const between = Duration.millis(200);
 
 const looksBeforePress = 3;
+
+const FormLooked = Schema.Struct({
+  fields: Schema.Array(Schema.Struct({ label: Schema.String, kind: Schema.Literals(["text", "number", "list", "choice", "choices", "suggestion", "checkbox", "unknown"]), required: Schema.Boolean, value: Schema.optionalKey(Schema.String), options: Schema.optionalKey(Schema.Array(Schema.String)) })),
+  boxes: Schema.Array(Schema.Boolean),
+  nexts: Schema.Number,
+  submits: Schema.Number,
+  text: Schema.String,
+});
 
 const Looked = Schema.Struct({
   loaded: Schema.Boolean,
@@ -56,8 +72,11 @@ const Looked = Schema.Struct({
     rows: Schema.Number,
     compared: Schema.Array(Schema.Struct({ seen: Schema.Number, text: Schema.String })),
     ends: Schema.Array(Schema.Number),
+    forms: Schema.Array(Schema.Number),
+    form: Schema.optionalKey(FormLooked),
   }),
   submits: Schema.Number,
+  offers: Schema.Array(Schema.String),
   spot: Schema.Union([Schema.Struct({ kind: Schema.Literal("at"), x: Schema.Number, y: Schema.Number }), Schema.Struct({ kind: Schema.Literals(["none", "several", "covered", "disabled", "submit"]) })]),
 });
 type Looked = typeof Looked.Type;
@@ -66,30 +85,35 @@ const Verdict = Schema.Literals(["none", "begun", "clicked", "stopped", "cut"]);
 
 const folded = (text: string) => text.normalize("NFKC").trim().replaceAll(/\s+/gu, " ").toLowerCase();
 
+const shapeOf = (form: FormSeen | undefined) => JSON.stringify(form === undefined ? undefined : { ...form, text: "" }) ?? "";
+
 const same = (left: string, right: string) => folded(left) !== "" && folded(left) === folded(right);
 
-const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpaused, row, compare = [], proof }: PressVisit<Refused>, handOver: HandOver<Refused>) => {
+const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpaused, row, compare = [], answers, keepsBox, proof }: PressVisit<Refused>, handOver: HandOver<Refused>) => {
   const { activity } = tab;
   const lost = new ReplyLost({ operation });
   const ends = press.ends ?? [];
-  const course: Course = { ...(row === undefined ? {} : { row }), compare: compare.map(({ select }) => select), ends, submits: press.submit === undefined ? [] : [press.submit] };
+  const dialogs = press.form?.dialogs ?? [];
+  const course: Course = { dialogs, ...(row === undefined ? {} : { row }), compare: compare.map(({ select }) => select), ends, submits: press.submit === undefined ? [] : [press.submit] };
   let landing = url;
   let isAccepted = false;
   let isTried = false;
   let isSent = false;
+  let isOpened = false;
+  let kept: string | undefined;
 
   const ended = (pressed: Pressed) => Effect.fail(new Ended({ pressed }));
   const refused = (kind: Exclude<Unpressed["kind"], "status">) => ended({ kind, landing });
   const unread = Effect.suspend(() => refused("unread"));
   const inTime = (until: number) => Effect.flatMap(Clock.currentTimeMillis, (now) => (now >= until ? refused("late") : Effect.void));
 
-  const onCourse = (loaderId: string, { asks, language, rows, compared, ends: shown }: Standing) => {
+  const onCourse = (loaderId: string, { asks, language, rows, compared, ends: shown, forms, form }: Standing, isAwaited = false) => {
     const refusal = activity.refusal(loaderId);
     const { pathname } = new URL(landing);
     if (refusal !== undefined) return ended({ kind: "status", ...refusal });
     if (!landsOn({}, url, pathname) && !landsOn(press, url, pathname)) return refused("elsewhere");
     if (!takesLanguage(press, language)) return refused("language");
-    if (asks) return refused("changed");
+    if ((asks && !isAwaited) || forms.length > 1 || (kept !== undefined && shapeOf(form) !== kept)) return refused("changed");
     const counts = [...(row === undefined ? [] : [rows]), ...compared.map(({ seen }) => seen)];
     if (counts.some((count) => count !== 1)) return refused(isAccepted || counts.some((count) => count > 1) ? "changed" : "absent");
     if (!compared.every(({ text }, index) => same(text, compare[index]?.value ?? ""))) return refused(isAccepted ? "changed" : "differs");
@@ -98,7 +122,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
     return end === undefined ? Effect.void : ended({ kind: "did", did: { state: end.state } });
   };
 
-  const look = (wanted: Wanted, arms = false) =>
+  const look = (wanted?: Wanted, arms = false) =>
     Effect.tap(asked(tab, looking(course, wanted, arms), Looked), (seen) =>
       Effect.sync(() => {
         landing = seen?.answer.standing.landing ?? landing;
@@ -108,11 +132,11 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
   const sighted = Effect.fnUntraced(function* (wanted: Wanted, arms: boolean) {
     const seen = (yield* look(wanted, arms)) ?? (yield* Effect.delay(look(wanted, arms), between));
     if (seen === undefined) return yield* unread;
-    yield* onCourse(seen.loaderId, seen.answer.standing);
+    if (wanted.as !== "discards") yield* onCourse(seen.loaderId, seen.answer.standing);
     return seen.answer.spot;
   });
 
-  const settled = Effect.fnUntraced(function* (wanted: Wanted, isReady: (seen: Looked) => boolean) {
+  const settled = Effect.fnUntraced(function* (wanted: Wanted | undefined, isReady: (seen: Looked) => boolean, quiet = quietFor) {
     const started = yield* Clock.currentTimeMillis;
     let since = started;
     let before: string | undefined;
@@ -122,9 +146,9 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
       const shape = JSON.stringify(seen);
       if (seen === undefined || !seen.answer.loaded || activity.asking(seen.loaderId, press.needed) || shape !== before || !isReady(seen.answer)) since = now;
       before = shape;
-      if (seen !== undefined && isAccepted) yield* onCourse(seen.loaderId, seen.answer.standing);
+      if (seen !== undefined && isAccepted) yield* onCourse(seen.loaderId, seen.answer.standing, dialogs.length > 0 && !isReady(seen.answer));
       yield* inTime(notAfter);
-      const isQuiet = now - since >= quietFor;
+      const isQuiet = now - since >= quiet;
       if (isQuiet || now - started >= quietWithin) {
         if (seen === undefined) return yield* unread;
         yield* onCourse(seen.loaderId, seen.answer.standing);
@@ -153,6 +177,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
     yield* unpaused;
     const spot = yield* reached(wanted);
     yield* inTime(notAfter);
+    isOpened = true;
     yield* clicked(spot);
     const seen = yield* verdict;
     if (seen === "clicked") return;
@@ -162,25 +187,79 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
 
   const whileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.raceFirst(work, Effect.raceFirst(tab.denied(operation), tab.over));
 
-  const prepared = Effect.gen(function* () {
+  const isShown = ({ spot }: Looked) => spot.kind === "at" || spot.kind === "several";
+
+  const reachedPage = Effect.gen(function* () {
     yield* Effect.catchTag(navigated(tab, { operation, url }, Duration.millis(quietWithin)), "ReplyLost", () => unread);
-    const [first, ...further] = press.open.map((element, index): Wanted => ({ ...element, role: "opens", ...(index === 0 && row !== undefined ? { inRow: true } : {}) }));
-    if (first === undefined || press.submit === undefined) return yield* Effect.die("a press opens something and submits one element");
-    const submit: Wanted = { ...press.submit, role: "submits" };
-    const { submits, spot } = yield* settled(first, () => true);
-    if (submits > 0) return yield* refused("changed");
+    const [first, ...further] = press.open.map((element, index): Wanted => ({ ...element, as: index === 0 && row !== undefined ? "opens in row" : "opens" }));
+    if (first === undefined) return yield* Effect.die("a press opens something");
+    const { standing, submits, spot } = yield* settled(first, () => true);
+    if (submits > 0 || standing.forms.length > 0) return yield* refused("changed");
     if (spot.kind === "none") return yield* refused("absent");
     isAccepted = true;
     yield* Effect.catchTag(drawn(tab, operation, notAfter), "ReplyLost", () => unread);
     yield* opened(first);
     for (const next of further) {
-      yield* settled(next, ({ spot }) => spot.kind === "at" || spot.kind === "several");
+      yield* settled(next, isShown);
       yield* opened(next);
     }
-    yield* settled(submit, ({ spot }) => spot.kind === "at" || spot.kind === "several");
-    yield* reached(submit);
-    return submit;
   });
+
+  const acted = (act: Act) => Effect.flatMap(asked(tab, acting(dialogs, act), Schema.Boolean), (seen) => (seen === undefined ? unread : seen.answer ? Effect.void : refused("changed")));
+
+  const typed = Effect.fnUntraced(function* (label: string, text: string) {
+    yield* opened({ as: "fills", label });
+    yield* acted({ label });
+    yield* Effect.catch(text === "" ? key(tab, "Backspace") : tab.session.send("Input.insertText", { text }, answerWithin), () => unread);
+  });
+
+  const walkedForm = walked<Ended | PageFailure | Refused>(
+    {
+      changed: refused("changed"),
+      look: Effect.tap(Effect.map(look(), (seen) => seen?.answer), () => inTime(notAfter)),
+      settled: settled(undefined, ({ standing: { form } }) => form !== undefined && form.nexts + form.submits > 0, formQuietFor),
+      pressed: opened,
+      typed,
+      chosen: (label, option) => Effect.andThen(unpaused, acted({ label, option })),
+      left: acted("leave"),
+      kept: (form) => Effect.sync(() => void (kept = form === undefined ? undefined : shapeOf(form))),
+    },
+    press.effect === "read" ? undefined : (answers ?? {}),
+    keepsBox === true,
+  );
+
+  const isOver = ({ forms, asks }: Standing) => forms.length === 0 && !asks;
+
+  const awaited = Effect.fnUntraced(function* (isDone: (seen: Looked) => boolean, wanted?: Wanted) {
+    const started = yield* Clock.currentTimeMillis;
+    for (;;) {
+      const seen = (yield* look(wanted))?.answer;
+      if ((seen !== undefined && isDone(seen)) || (yield* Clock.currentTimeMillis) - started >= closedWithin) return seen?.standing;
+      yield* Effect.sleep(between);
+    }
+  });
+
+  const discarded = Effect.gen(function* () {
+    const [dialog] = (yield* awaited(({ standing }) => standing.forms.length > 0))?.forms ?? [];
+    if (dialog === undefined) return true;
+    for (const step of dialogs[dialog]?.discard ?? []) {
+      const standing = yield* "key" in step ? awaited(() => true) : awaited((seen) => isShown(seen) || isOver(seen.standing), { ...step, as: "discards", dialog });
+      if (standing !== undefined && isOver(standing)) return true;
+      yield* Effect.ignore("key" in step ? key(tab, step.key) : Effect.flatMap(reached({ ...step, as: "discards", dialog }), clicked));
+    }
+    const left = yield* awaited(({ standing }) => isOver(standing));
+    return left !== undefined && isOver(left);
+  });
+
+  const withDraft = <A, E>(work: Effect.Effect<A, E | Ended>) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const exit = yield* Effect.exit(restore(work));
+        if (!isOpened || isSent) return yield* exit;
+        const isGone = yield* Effect.orElseSucceed(Effect.raceFirst(discarded, tab.over), () => true);
+        return yield* isGone || Exit.hasInterrupts(exit) ? exit : refused("changed");
+      }),
+    );
 
   const submitted = (wanted: Wanted) => (until: number) =>
     Effect.uninterruptibleMask((restore) =>
@@ -203,7 +282,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
     if (proof === undefined) return yield* lost;
     const { shows } = proof;
     const wanted = new URL(proof.url);
-    const shown: Course = { ...("row" in shows ? { row: shows.row, ends: [] } : { ends: [shows] }), compare: [], submits: [] };
+    const shown: Course = { ...("row" in shows ? { row: shows.row, ends: [] } : { ends: [shows] }), compare: [], submits: [], dialogs: [] };
     const started = yield* Clock.currentTimeMillis;
     for (let [now, since] = [started, started]; now - since < quietFor && now - started < answeredWithin && now < notAfter; now = yield* Clock.currentTimeMillis) {
       if (activity.unanswered(press.needed)) since = now;
@@ -221,8 +300,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
     return yield* lost;
   });
 
-  const pressed = Effect.gen(function* () {
-    const wanted = yield* whileOpen(prepared);
+  const handed = Effect.fnUntraced(function* (wanted: Wanted) {
     yield* Effect.matchEffect(handOver(submitted(wanted)), {
       onSuccess: () => Effect.void,
       onFailure: (failure): Effect.Effect<never, Ended | PageFailure | Refused> => {
@@ -231,8 +309,28 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
       },
     });
     if (!isSent) return yield* unread;
-    yield* Effect.mapError(Effect.raceFirst(proven, tab.over), () => lost);
-    return { kind: "did", did: { state: "done" } } satisfies Pressed;
+  });
+
+  const formed = Effect.gen(function* () {
+    const { fields, isReady } = yield* whileOpen(Effect.andThen(reachedPage, walkedForm));
+    if (press.effect === "read") return { state: "done", fields };
+    if (!isReady) return { state: "needs_answers", fields };
+    yield* handed({ as: "sends" });
+    return { state: "done" };
+  });
+
+  const submitting = Effect.gen(function* () {
+    if (press.submit === undefined) return yield* Effect.die("a press without a form submits one element");
+    const submit: Wanted = { ...press.submit, as: "submits" };
+    yield* whileOpen(Effect.andThen(reachedPage, Effect.andThen(settled(submit, isShown), reached(submit))));
+    yield* handed(submit);
+    return { state: "done" };
+  });
+
+  const pressed = Effect.gen(function* () {
+    const did: PressRead = yield* dialogs.length > 0 ? withDraft(formed) : submitting;
+    if (isSent) yield* Effect.mapError(Effect.raceFirst(proven, tab.over), () => lost);
+    return { kind: "did", did } satisfies Pressed;
   });
 
   return Effect.matchEffect(pressed, {
