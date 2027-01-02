@@ -96,6 +96,8 @@ const created = ({ ref, identity, migrations }: StoreKind) => (file: string) => 
 const renewed = ({ ref, identity, migrations }: StoreKind) => (file: string) =>
   Effect.flatMap(newKeyFor(ref), ({ key, stored }) => create({ path: file, key, identity, migrations, renewing: true, prepared: (sql) => Effect.andThen(markRenewed(sql), stored) }));
 
+const secretFor = (use: string, { ref }: StoreKind = fenceKind) => Effect.map(keyFor(ref, "retained"), (key) => new Uint8Array(createHmac("sha256", key).update(use).digest()));
+
 export const stores = {
   mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck, wake?: (account: string) => Effect.Effect<void>) => mirrorAcquire(pathOf, mirrorMigrations, growth, fence, wake),
   journal: opened(journalKind),
@@ -109,6 +111,7 @@ export const stores = {
     mirror: (account: string, generation: string) => created(mirrorKind(account, generation)),
   },
   keys: { fence: keyFor(fenceKind.ref, "retained"), journal: keyFor(journalKind.ref, "retained"), settings: keyFor(settingsKind.ref, "retained"), registrations: keyFor(registrationsKind.ref, "retained") },
+  contentSecret: secretFor("ownmcp sent contents", journalKind),
   renewed: { journal: renewed(journalKind), settings: renewed(settingsKind), registrations: renewed(registrationsKind) },
 };
 
@@ -161,8 +164,6 @@ export const openFence = (installation: string, generation: "fresh" | "retained"
     const key = yield* keyFor(ref, generation);
     return makeFence(yield* open({ path: mirrorLayout(installation).fence, key, identity, generation, migrations }));
   });
-
-const secretFor = (use: string) => Effect.map(keyFor(fenceKind.ref, "retained"), (key) => new Uint8Array(createHmac("sha256", key).update(use).digest()));
 
 export const reclaimSecret = secretFor("ownmcp reclaim ids");
 

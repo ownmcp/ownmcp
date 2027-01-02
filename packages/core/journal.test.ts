@@ -8,7 +8,7 @@ import { Cause, Effect, Exit, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import type { Cooldown } from "./executor.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
-import { type Admission, type Budget, type Budgets, type Journal, type Settlement, journalMigrations, type ListedAttempt, markRenewed, type RoleReservation, type Step } from "./journal.ts";
+import { type Admission, type Budget, type Budgets, type Journal, type Settlement, journalMigrations, type ListedAttempt, markRenewed, type RoleReservation, type Step, unclearSpan } from "./journal.ts";
 import { advance, budgetOf, carrier, day, hour, journalKey, migrationsBefore, readOf, runAt, start, withJournal, withOlderJournal, withSql, writeOf } from "./test/journal-store.ts";
 import { dataVersion, offsetAt, offsetChanges, type TimeZone } from "./time.ts";
 import { periodWindow, zonedBudget } from "./windows.ts";
@@ -539,24 +539,48 @@ describe("the record of a deleted account", () => {
     });
   });
 
-  test("keeps the content of a send that may have arrived for the account that took over, and no intent that was held for it once that account is deleted too", async () => {
+  const mark = (of: string) => `content-${of}`;
+  const messaged = (journal: Journal, account: string, name: string, settlement: Settlement) =>
+    Effect.gen(function* () {
+      const { claim } = yield* journal.admit(budgetOf(), write(`${name}-${account}`, { account }));
+      const answer = yield* Effect.exit(journal.handoff(claim.id, Effect.void, { rules: { content: { key: mark(name), unique: `unique-${name}`, request: { control: "none" } } } }));
+      yield* Exit.isSuccess(answer) ? journal.settle(claim.id, settlement, "succeeded") : journal.release(claim.id, "platformRefused");
+      return Exit.isSuccess(answer);
+    });
+
+  test("has nothing of a send that may have arrived 30 days after the deletion, and the one of a kept account stays", async () => {
     await scratch(async (file) => {
-      const mark = (of: string) => `content-${of}`;
-      const sent = (journal: Journal, account: string, name: string, settlement: Settlement) =>
-        Effect.gen(function* () {
-          const { claim } = yield* journal.admit(budgetOf(), write(`${name}-${account}`, { account }));
-          const answer = yield* Effect.exit(journal.handoff(claim.id, Effect.void, { rules: { content: { key: mark(name), unique: `unique-${name}`, request: { control: "none" } } } }));
-          yield* Exit.isSuccess(answer) ? journal.settle(claim.id, settlement, "succeeded") : journal.release(claim.id, "platformRefused");
-          return Exit.isSuccess(answer);
-        });
       const seen = await runAt(
         withJournal(file, (journal) => Effect.gen(function* () {
           const cells = (...words: ReadonlyArray<string>) => Effect.promise(() => runAt(tellingCells(file, words)));
-          const went = [yield* sent(journal, "account-a", "arrived", answered), yield* sent(journal, "account-a", "lost", { outcome: "maybe_committed" })];
+          const left = Effect.map(Effect.all([cells(mark("lost"), "unique-lost"), cells(person), cells(mark("other"))]), ([lost, held, other]) => [...lost, ...held.filter((cell) => cell.startsWith("held_send")), ...other.map((cell) => `other ${cell}`)]);
+          yield* messaged(journal, "account-a", "lost", { outcome: "maybe_committed" });
+          yield* messaged(journal, "account-c", "other", { outcome: "maybe_committed" });
+          yield* journal.forget(["account-a"]);
+          yield* journal.takeOver("account-b", ["account-a"]);
+          yield* messaged(journal, "account-b", "lost", answered);
+          yield* advance(unclearSpan - 1);
+          yield* journal.forget(["account-a"]);
+          const before = yield* left;
+          yield* advance(1);
+          yield* journal.forget([]);
+          return { before, after: yield* left };
+        }), fresh),
+      );
+      expect(seen).toEqual({ before: ["claim.content", "claim.unique_values", "held_send.intent", "other claim.content"], after: ["other claim.content"] });
+    });
+  });
+
+  test("keeps the content of a send that may have arrived for the account that took over, and no intent that was held for it once that account is deleted too", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const cells = (...words: ReadonlyArray<string>) => Effect.promise(() => runAt(tellingCells(file, words)));
+          const went = [yield* messaged(journal, "account-a", "arrived", answered), yield* messaged(journal, "account-a", "lost", { outcome: "maybe_committed" })];
           yield* journal.forget(["account-a"]);
           const left = { arrived: yield* cells(mark("arrived"), "unique-arrived"), lost: yield* cells(mark("lost"), "unique-lost") };
           yield* journal.takeOver("account-b", ["account-a"]);
-          went.push(yield* sent(journal, "account-b", "lost", answered));
+          went.push(yield* messaged(journal, "account-b", "lost", answered));
           const held = yield* cells(person);
           yield* journal.forget(["account-b"]);
           return { went, left, held: held.includes("held_send.intent"), after: yield* cells(person) };
