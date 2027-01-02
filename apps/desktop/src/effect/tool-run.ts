@@ -10,7 +10,7 @@ import type { Inputs } from "./routes.ts";
 
 export type Change = { readonly key: string; readonly tool: string; readonly account: string; readonly fields: Inputs; readonly input: Schema.JsonObject };
 
-export const Knowledge = Schema.Literals(["arrived", "sent", "unknown", "pending"]);
+export const Knowledge = Schema.Literals(["arrived", "sent", "unknown", "copyUnknown", "pending"]);
 
 export const Shown = Schema.Struct({ attempt: Schema.NullOr(Schema.String), knowledge: Knowledge });
 
@@ -20,7 +20,7 @@ type Told = typeof Told.Type;
 
 type Known = { readonly _tag: "Known"; readonly told: Told };
 
-type Refused = { readonly _tag: "Refused"; readonly error: CatalogError };
+type Refused = { readonly _tag: "Refused"; readonly error: CatalogError; readonly again: typeof Shown.Type | null };
 
 export type Ending = Known | Refused | { readonly _tag: "Answered"; readonly result: Schema.Json };
 
@@ -31,7 +31,7 @@ const known = (knowledge: Told["knowledge"], attempt: string | null, until?: Dat
   return { _tag: "Known", told: { knowledge, attempt, until: at > Date.now() ? at : null } };
 };
 
-const refusal = (error: CatalogError): Refused => ({ _tag: "Refused", error });
+const refusal = (error: CatalogError, again: Refused["again"] = null): Refused => ({ _tag: "Refused", error, again });
 
 const namesNoAttempt = (error: CatalogError) => error._tag === "InputInvalid" && error.paths?.includes("/repeatOf") === true;
 
@@ -61,7 +61,7 @@ const look = ({ tool, account }: Change, submission: Submission) => {
   const request = attempt !== undefined ? { attemptId: attempt } : { tool, account, intentId: intentId ?? "" };
   return Effect.map(
     inTurnResult(Effect.scoped(Effect.flatMap(engine, (client) => client["attempt show"](request)))),
-    Result.match({ onFailure: refusal, onSuccess: (state) => standing(submission, state) }),
+    Result.match({ onFailure: (error) => refusal(error), onSuccess: (state) => standing(submission, state) }),
   );
 };
 
@@ -89,7 +89,7 @@ const ask = ({ tool, account }: Change, submission: Submission, repeatOf: string
           else arrived(submission);
           return Result.succeed(known("sent", error.attempt));
         }
-        if (error._tag !== "AttemptRejected" && !namesNoAttempt(error)) return Result.fail(error);
+        if (!namesNoAttempt(error) && (error._tag !== "AttemptRejected" || repeatOf !== undefined)) return Result.fail(error);
         answered(submission);
         return Result.succeed(null);
       },
@@ -129,9 +129,9 @@ const sendCopy = (change: Change, held: Submission, attempt: string, wasTold: bo
     const first = yield* ask(change, submission, attempt);
     const copy = wasTold && Result.isSuccess(first) && isSent(first.success, attempt) ? yield* ask(change, submission, attempt) : first;
     if (Result.isSuccess(copy)) return copy.success ?? (yield* sendFirst(change));
-    if (mayHaveArrived(copy.failure)) return yield* lost(change, submission);
+    if (mayHaveArrived(copy.failure)) return wasTold ? known("copyUnknown", attempt) : yield* lost(change, submission);
     if (wasTold) answered(submission);
-    return refusal(copy.failure);
+    return refusal(copy.failure, { attempt, knowledge: wasTold ? "sent" : "unknown" });
   });
 
 export const resume = (change: Change, held: Submission) =>
@@ -148,7 +148,7 @@ export const submit = (change: Change, isJournaled: boolean) => sendFirst(change
 export const repeat = (change: Change, { attempt, knowledge }: typeof Shown.Type) =>
   Effect.gen(function* () {
     const held = heldSubmission(change.key, change.account, change.fields, change.input) ?? fresh(change);
-    if (attempt !== null && (knowledge === "arrived" || knowledge === "sent")) return yield* sendCopy(change, held, attempt, true);
+    if (attempt !== null && (knowledge === "arrived" || knowledge === "sent" || knowledge === "copyUnknown")) return yield* sendCopy(change, held, attempt, true);
     const submission: Submission = attempt === null || held.attempt === attempt ? held : { ...held, attempt };
     const found = yield* look(change, submission);
     if (found === "over") {

@@ -435,7 +435,7 @@ test("a lost write on the only account keeps it for its own fields alone once a 
   expect(retried).toEqual(lost);
 });
 
-const refuse = (page: Page, tag: "AccountPaused" | "SignedOut" | null) =>
+const refuse = (page: Page, tag: "AccountPaused" | "AttemptRejected" | "SignedOut" | null) =>
   page.evaluate((tag) => {
     window.ownmcpShell.failing = tag === null ? null : { _tag: tag };
   }, tag);
@@ -485,6 +485,8 @@ const arrived = "Your change arrived on the site, so nothing more is needed. Own
 const pausedText = "This tool did not finish running. Your account is paused right now. This tool works again once your account is active.";
 
 const unread = 'This tool did not finish running. OwnMCP could not read the answer, and updating OwnMCP can help if this stays. You can select "Run" to try again.';
+
+const denied = "This tool did not finish running. The site refused what this tool asked for. Check on the site whether your account is allowed to do this.";
 
 const doAgain = (page: Page) => page.getByRole("button", { name: "Do this again" });
 
@@ -593,7 +595,7 @@ test("the next Run after a refusal by the site sends the change once more and sh
   await openSend(page);
   await settling(page, { outcome: "rejected", error: { _tag: "RequestDenied" } });
   await run(page).click();
-  await expect(alert(page)).toHaveText("This tool did not finish running. The site refused what this tool asked for. Check on the site whether your account is allowed to do this.");
+  await expect(alert(page)).toHaveText(denied);
   await expect(doAgain(page)).toHaveCount(0);
   await settling(page, null);
   await run(page).click();
@@ -864,14 +866,23 @@ test('"Do this again" works from the keyboard, takes no press while it runs and 
   await release(page);
   await called(page, 3);
   await expect(doAgain(page)).toBeEnabled();
-  await expect(alert(page)).toHaveText(arrived);
+  await expect(alert(page)).toHaveText(lookFirst);
   await expect(doAgain(page)).toBeFocused();
   expect(await writes(page)).toHaveLength(2);
   await page.keyboard.press("Space");
   await called(page, 4);
   await expect(doAgain(page)).toBeEnabled();
+  await expect(alert(page)).toHaveText(arrived);
   expect(await writes(page)).toHaveLength(2);
   await settling(page, { outcome: "rejected", error: { _tag: "RequestDenied" } });
+  await page.keyboard.press("Space");
+  await expect(alert(page)).toHaveText(denied);
+  await expect(doAgain(page)).toBeEnabled();
+  await expect(doAgain(page)).toBeFocused();
+  await settling(page, fresh);
+  await page.keyboard.press("Space");
+  await expect(alert(page)).toHaveText(lookFirst);
+  await expect(doAgain(page)).toBeEnabled();
   await page.keyboard.press("Space");
   await expect(doAgain(page)).toHaveCount(0);
   await expect.poll(() => focusIn(page, "[role=alert]")).toBe(true);
@@ -1444,6 +1455,67 @@ test("a copy whose own answer was lost is named by the next press, which sends n
   const [, second, third, ...more] = await writes(page);
   expect(third?.repeatOf).not.toBe(second?.repeatOf);
   expect(more).toEqual([]);
+});
+
+for (const { told, settled } of [
+  { told: "a lost change", settled: "maybe_committed" },
+  { told: "a change that had arrived", settled: "committed" },
+] as const) {
+  test(`a copy of ${told} that the site refused shows the reason of the site, and the next "Do this again" sends one more copy`, async ({ page }) => {
+    await loseNow(page);
+    if (settled === "committed") {
+      await page.evaluate(() => window.ownmcpShell.settles("committed"));
+      await doAgain(page).click();
+      await expect(alert(page)).toHaveText(already);
+      await expect(doAgain(page)).toBeEnabled();
+    }
+    await settling(page, { outcome: "rejected", error: { _tag: "RequestDenied" } });
+    await doAgain(page).dblclick();
+    await expect(alert(page)).toHaveText(denied);
+    await expect(doAgain(page)).toBeEnabled();
+    expect(await writes(page)).toHaveLength(2);
+    await settling(page, null);
+    await doAgain(page).click();
+    await expect(result(page)).toContainText('"c-1-m2"');
+    await expect(alert(page)).toHaveCount(0);
+    await expect(doAgain(page)).toHaveCount(0);
+    const [, refusedCopy, sentCopy, ...more] = await writes(page);
+    expect(refusedCopy).toEqual({ account: "alex-morgan", repeatOf: expect.any(String) });
+    expect(sentCopy).toEqual(refusedCopy);
+    expect(more).toEqual([]);
+  });
+}
+
+test("a copy that the engine calls refused shows a refusal and starts no new change", async ({ page }) => {
+  await loseNow(page);
+  await refuse(page, "AttemptRejected");
+  await doAgain(page).click();
+  await expect(alert(page)).toContainText("This tool did not finish running.");
+  await expect(doAgain(page)).toBeEnabled();
+  expect(await page.evaluate(() => window.ownmcpShell.calls.slice(2).map(({ intentId, repeatOf }) => [typeof intentId, typeof repeatOf]))).toEqual([["undefined", "string"]]);
+  await refuse(page, null);
+  await doAgain(page).click();
+  await expect(result(page)).toContainText('"c-1-m2"');
+  expect(await writes(page)).toHaveLength(2);
+});
+
+test("a copy of an arrived change whose answer was lost is never called arrived", async ({ page }) => {
+  await loseNow(page);
+  await page.evaluate(() => window.ownmcpShell.settles("committed"));
+  await doAgain(page).click();
+  await expect(alert(page)).toHaveText(already);
+  await settling(page, lost);
+  for (const count of [4, 5]) {
+    await doAgain(page).click();
+    await called(page, count);
+    await expect(alert(page)).toHaveText(lookFirst);
+    await expect(doAgain(page)).toBeEnabled();
+    expect(await writes(page)).toHaveLength(2);
+  }
+  await settling(page, null);
+  await doAgain(page).click();
+  await expect(result(page)).toContainText('"c-1-m2"');
+  expect(await writes(page)).toHaveLength(3);
 });
 
 test('the same change that already went out sends nothing on Run, and "Do this again" sends it once more', async ({ page }) => {

@@ -47,10 +47,13 @@ const unclear = "OwnMCP cannot tell whether your change arrived on the site. Che
 
 const minute = 60_000;
 
+const lookFirst = `${unclear}, and select "${doAgain}" only if it is missing.`;
+
 const sentences = {
   arrived: "Your change arrived on the site, so nothing more is needed. OwnMCP has no result to show for this run.",
   sent: failureText({ _tag: "AttemptHeld", attempt: "", reason: "sent" }, places.runTool),
-  unknown: `${unclear}, and select "${doAgain}" only if it is missing.`,
+  unknown: lookFirst,
+  copyUnknown: lookFirst,
   pending: `${unclear}.`,
 } satisfies { readonly [K in typeof Knowledge.Type]: string };
 
@@ -61,7 +64,7 @@ const Outcome = UiSchema.TaggedEnum({
   Failure: { text: Schema.String },
   Denied: { tool: Schema.String, integration: Schema.String, account: Schema.String, label: Schema.String },
   Missing: {},
-  Repeatable: { ...Told.fields, change: Schema.String, armed: Schema.Boolean },
+  Repeatable: { ...Told.fields, reason: Schema.NullOr(Schema.String), change: Schema.String, armed: Schema.Boolean },
 });
 
 type Outcome = typeof Outcome.Type;
@@ -81,9 +84,12 @@ const failureOf = (error: CatalogError, { tool, integration, account, label, fie
 };
 
 const outcomeOf = (ending: Ending, run: Run, change: string, armed: boolean): Outcome => {
-  if (ending._tag === "Refused") return failureOf(ending.error, run);
+  if (ending._tag === "Refused") {
+    const failure = failureOf(ending.error, run);
+    return ending.again === null || failure._tag !== "Failure" ? failure : Outcome.Repeatable({ ...ending.again, until: null, reason: failure.text, change, armed });
+  }
   if (ending._tag === "Answered") return Outcome.Result({ text: JSON.stringify(ending.result, null, 2) });
-  return Outcome.Repeatable({ ...ending.told, change, armed });
+  return Outcome.Repeatable({ ...ending.told, reason: null, change, armed });
 };
 
 const ToolMessage = UiSchema.TaggedEnum({
@@ -247,7 +253,7 @@ export const ToolNoDeps = Html.component({
         onFailure: (error) => {
           const held = again === null ? heldSubmission(key, account, run.fields, {}) : null;
           const open = held !== null && held.state !== "refused";
-          const unknown = Outcome.Repeatable({ knowledge: "unknown", attempt: held?.attempt ?? null, until: null, change: changeOf(key, account, run.fields), armed: true });
+          const unknown = Outcome.Repeatable({ knowledge: "unknown", attempt: held?.attempt ?? null, until: null, reason: null, change: changeOf(key, account, run.fields), armed: true });
           return show(open ? unknown : failureOf(error, run), again !== null);
         },
         onSuccess: (input) =>
@@ -311,7 +317,7 @@ export const ToolNoDeps = Html.component({
                 ),
               Repeatable: (shown) =>
                 h.div.class("flex flex-col items-start gap-3").children(
-                  alert.children(shown.until === null ? sentences[shown.knowledge] : waitsUntil(shown.until)),
+                  shown.reason === null ? alert.children(shown.until === null ? sentences[shown.knowledge] : waitsUntil(shown.until)) : failure.children(shown.reason),
                   hasButton(shown)
                     ? Button(h, { variant: "outline", props: { disabled: model.running || !shown.armed, focusableWhenDisabled: true }, onPress: ToolMessage.Repeated() }).attr("id", doAgainId).children(doAgain)
                     : null,
