@@ -287,7 +287,11 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
     );
     const version = yield* call("Browser.getVersion", undefined, undefined, options.firstAnswer ?? Duration.seconds(60)).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(VersionReply)),
-      Effect.mapError((failure) => (failure._tag === "NoAnswer" ? failure : new SetupFailed({ setup: "the first answer of Chrome", detail: failure._tag === "SchemaError" ? failure.message : failure._tag }))),
+      Effect.catch((failure): Effect.Effect<never, NoAnswer | SetupFailed> => {
+        if (failure._tag === "NoAnswer") return Effect.fail(failure);
+        const reason = failure._tag === "SchemaError" ? failure.message : failure._tag;
+        return Effect.flatMap(launched.lastWords, (words) => Effect.fail(new SetupFailed({ setup: "the first answer of Chrome", detail: words === "" ? reason : `${reason}: ${words}` })));
+      }),
     );
     return {
       pid: launched.pid,

@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { type AppChromeExecutor, type Binding, bindAppChromeTab } from "@ownmcp.dev/browser/executor";
 import { clearDisplay } from "@ownmcp.dev/browser/display";
+import { startExtension } from "@ownmcp.dev/browser/empty-extension";
 import type { BrowserFailure, Refused } from "@ownmcp.dev/browser/errors";
 import { locate } from "@ownmcp.dev/browser/locator";
 import { processTable } from "@ownmcp.dev/browser/processes";
@@ -158,9 +159,9 @@ const unlessLost = (unavailable: SessionUnavailable) => (failure: unknown) => (f
 
 export const programless = "ownmcp-no-program:";
 
-const desktopTarget = (chrome: Generation, url: string, own: OwnPages) =>
+const desktopTarget = (chrome: Generation, url: string, own: OwnPages, shown: { readonly windowState?: "minimized" } = {}) =>
   own.lock.withPermit(
-    Effect.tap(Effect.flatMap(chrome.call("Target.createTarget", { url, newWindow: true, background: true }), Schema.decodeUnknownEffect(Created)), (created) => Effect.sync(() => own.ids.add(created.targetId))),
+    Effect.tap(Effect.flatMap(chrome.call("Target.createTarget", { url, newWindow: true, background: true, ...shown }), Schema.decodeUnknownEffect(Created)), (created) => Effect.sync(() => own.ids.add(created.targetId))),
   );
 
 const programsRefused = (chrome: Generation, unavailable: SessionUnavailable, { targetId }: typeof Created.Type) =>
@@ -186,8 +187,9 @@ const programsRefused = (chrome: Generation, unavailable: SessionUnavailable, { 
 const hiddenTabOn = (chrome: Generation, origin: string, unavailable: SessionUnavailable, own: OwnPages) =>
   Effect.gen(function* () {
     const empty = yield* hiddenTarget(chrome, unavailable, own);
-    yield* yield* programsRefused(chrome, unavailable, empty);
+    const close = yield* programsRefused(chrome, unavailable, empty);
     const { targetId } = yield* hiddenTarget(chrome, unavailable, own);
+    yield* close;
     return yield* Effect.gen(function* () {
       const { sessionId } = yield* attached(chrome, targetId);
       yield* chrome.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
@@ -222,21 +224,18 @@ const tabPlaces: { readonly [system in NodeJS.Platform]?: TabPlace } = {
 
 const tabPlace = tabPlaces[process.platform];
 
-const extensionManifest = JSON.stringify({ manifest_version: 3, name: "OwnMCP", version: "1", background: { service_worker: "worker.js" } });
-
-const loadExtension = (chrome: Generation, layout: Layout, account: string) =>
-  Effect.gen(function* () {
-    const directory = path.join(layout.root, "stub");
-    yield* Effect.try({
-      try: () => {
-        mkdirSync(directory, { recursive: true });
-        writeFileSync(path.join(directory, "manifest.json"), extensionManifest);
-        writeFileSync(path.join(directory, "worker.js"), "");
-      },
-      catch: (cause) => ({ _tag: "Unwritten" as const, detail: String(cause) }),
-    });
-    yield* chrome.call("Extensions.loadUnpacked", { path: directory });
-  }).pipe(Effect.catch((failure) => Effect.logWarning(`the extension of account ${account} not loaded: ${failure._tag}${"detail" in failure ? `, ${withoutFolder(failure.detail)}` : ""}`)));
+const hiddenAllowed = (chrome: Generation, layout: Layout, account: string, unavailable: SessionUnavailable, own: OwnPages) =>
+  startExtension(chrome, path.join(layout.root, "stub")).pipe(
+    Effect.catch((failure) =>
+      Effect.gen(function* () {
+        yield* Effect.logWarning(`the extension of account ${account} not started: ${failure._tag}${"detail" in failure ? `, ${withoutFolder(failure.detail)}` : ""}`);
+        const window = yield* desktopTarget(chrome, "about:blank", own, { windowState: "minimized" });
+        yield* hiddenTarget(chrome, unavailable, own);
+        yield* chrome.call("Target.closeTarget", window, undefined, answerWithin);
+      }),
+    ),
+    Effect.mapError(() => unavailable),
+  );
 
 const emptied = (layout: Layout, table: ProcessTable, unavailable: SessionUnavailable) =>
   Effect.gen(function* () {
@@ -490,7 +489,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             const preparing = yield* Semaphore.make(requestsAtOnce);
             if (anonymous) yield* Effect.mapError(Scope.provide(foreignPages(chrome, own, end, beside), scope), () => unavailable);
             yield* Effect.mapError(Scope.provide(lostTab(chrome, tabs, end, beside), scope), () => unavailable);
-            if (process.platform === "darwin") yield* loadExtension(chrome, layout, account);
+            if (process.platform === "darwin") yield* hiddenAllowed(chrome, layout, account, unavailable, own);
             yield* Effect.mapError(chrome.call("Browser.setDownloadBehavior", { behavior: "deny" }), () => unavailable);
             for (const { origin, identity, proof, watching } of bindings) {
               const tab = yield* Effect.mapError(tabPlace.open(chrome, origin, unavailable, own), unlessLost(unavailable));

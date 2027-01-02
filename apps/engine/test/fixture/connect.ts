@@ -555,9 +555,9 @@ describe("a sign-in that the engine notices", () => {
   }, 120_000);
 
   test.each([
-    { page: "an empty page", late: 1, all: 3 },
-    { page: "the hidden tab of the site", late: 2, all: 4 },
-  ])("closes $page that Chrome names only 8 seconds later, and the pages of the next check too", async ({ late: number, all }) => {
+    { page: "an empty page", late: 1, pages: 1, all: 3 },
+    { page: "the hidden tab of the site", late: 2, pages: 2, all: 4 },
+  ])("closes $page that Chrome names only 8 seconds later, and the pages of the next check too", async ({ late: number, pages, all }) => {
     const site = await siteRunning();
     const time = passing();
     let watches = false;
@@ -583,12 +583,12 @@ describe("a sign-in that the engine notices", () => {
     await goes(at, "/home");
     await time.waits(8_000);
     const measureBy = Date.now() + 2_000;
-    while ((await open()) > 1 && Date.now() < measureBy) await Bun.sleep(20);
+    while ((await open()) > pages && Date.now() < measureBy) await Bun.sleep(20);
     const during = await open();
     await time.passSeconds(12);
     await settles(async () => (await probesAt(site)) > probes, "The next check");
     await Bun.sleep(1_000);
-    expect({ during, after: await open(), named: named.length, state: stateOf(await engine.follow(attempt)) }).toEqual({ during: 1, after: 0, named: all, state: "waiting" });
+    expect({ during, after: await open(), named: named.length, state: stateOf(await engine.follow(attempt)) }).toEqual({ during: pages, after: 0, named: all, state: "waiting" });
   }, 120_000);
 
   test.skipIf(!signals || rounds < 2)("goes on after the computer slept for 120 seconds during a check, and connects the person who then signs in", async () => {
