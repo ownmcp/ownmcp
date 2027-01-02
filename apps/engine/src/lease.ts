@@ -227,9 +227,9 @@ const desktopBeside = (chrome: Generation, unavailable: SessionUnavailable): Bes
   prepare: focused(chrome),
 });
 
-type TabPlace = { readonly open: typeof hiddenTabOn | typeof desktopSiteOn; readonly beside: typeof hiddenBeside; readonly targetType: Binding["targetType"]; readonly place: Place };
+export type TabPlace = { readonly open: typeof hiddenTabOn | typeof desktopSiteOn; readonly beside: typeof hiddenBeside; readonly targetType: Binding["targetType"]; readonly place: Place };
 
-const tabPlaces: { readonly [system in NodeJS.Platform]?: TabPlace } = {
+export const tabPlaces: { readonly [system in NodeJS.Platform]?: TabPlace } = {
   darwin: { open: hiddenTabOn, beside: hiddenBeside, targetType: "other", place: "userDesktop" },
   win32: { open: desktopSiteOn, beside: desktopBeside, targetType: "page", place: "ownDesktop" },
   linux: { open: desktopSiteOn, beside: desktopBeside, targetType: "page", place: "ownDesktop" },
