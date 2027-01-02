@@ -48,6 +48,8 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
       return { _tag: "RequestTooLarge" };
     case "Redirected":
       return { _tag: "Redirected" };
+    case "Unwanted":
+      return { _tag: "NetworkUnavailable" };
     case "UpstreamChanged":
       return failure.derived === undefined ? { _tag: "UpstreamChanged" } : { _tag: "UpstreamChanged", derived: failure.derived };
     case "ProofFailed":

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { FixtureSite } from "@ownmcp.dev/fixture-site";
 import type { Press } from "@ownmcp.dev/format/change";
+import { Unwanted } from "@ownmcp.dev/core/executor";
 import { Data, Deferred, Duration, Effect, Exit, Fiber, Option, Schedule, Schema, Scope } from "effect";
 import { attach } from "../cdp.ts";
 import { type HandOver, type Pressed, pagePresser, type PressVisit } from "../page/press.ts";
@@ -102,6 +103,7 @@ const archiving = (query: string, { job = planner, title = "Route Planner", chro
         press: archives,
         notAfter: late(),
         unpaused: Effect.void,
+        wanted: Effect.void,
         row: rowOf(job),
         compare: [{ select: "h3", value: title }],
         proof: { url: `${origin}/applying/tracker?stage=archived`, shows: { row: rowOf(job) } },
@@ -231,6 +233,7 @@ describe("a tracked job that is archived", () => {
   test.each([
     ["the handover refuses it", "Paused", { handOver: () => Effect.fail(new Paused()) }, [`menu-${planner}`], 1],
     ["the handover leaves it", "unread", { handOver: () => Effect.void }, [`menu-${planner}`], 1],
+    ["nobody wants it any more after the handover", "Unwanted", { visit: { wanted: Effect.fail(new Unwanted()) } }, [`menu-${planner}`], 1],
     ["the time of the handover has passed", "late", { handOver: (submit) => submit(Date.now() - 1) }, [`menu-${planner}`], 1],
     ["its account is paused", "Paused", { visit: { unpaused: Effect.fail(new Paused()) } }, [], 0],
     ["the time of the call has passed", "late", { visit: { notAfter: 0 } }, [], 0],
@@ -321,7 +324,7 @@ const served = (pages: Readonly<Record<string, string>>, visit: Partial<PressVis
         const isHanded = yield* Deferred.make<void>();
         const pressing = yield* Effect.forkScoped(
           presser.press(
-            { operation: "archive", url: `${origin}/`, press: archives, notAfter: late(), unpaused: Effect.void, row: rowOf(planner), compare: [{ select: "h3", value: "Route Planner" }], proof: { url: `${origin}/archive?stage=archived`, shows: { row: rowOf(planner) } }, ...visit },
+            { operation: "archive", url: `${origin}/`, press: archives, notAfter: late(), unpaused: Effect.void, wanted: Effect.void, row: rowOf(planner), compare: [{ select: "h3", value: "Route Planner" }], proof: { url: `${origin}/archive?stage=archived`, shows: { row: rowOf(planner) } }, ...visit },
             (submit) => (handed === undefined ? submit(late()) : handed === "cancelled" ? Effect.andThen(Deferred.succeed(isHanded, undefined), Effect.never) : Effect.andThen(handed(presser.targetId), submit(late()))),
           ),
         );

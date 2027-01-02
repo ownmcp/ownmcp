@@ -1,6 +1,6 @@
 import { type Element, type Press, type PressRead, takesLanguage } from "@ownmcp.dev/format/change";
 import { landsOn, type Page } from "@ownmcp.dev/format/page";
-import { OriginDenied, ReplyLost, SessionUnavailable } from "@ownmcp.dev/core/executor";
+import { OriginDenied, ReplyLost, SessionUnavailable, type Unwanted } from "@ownmcp.dev/core/executor";
 import { Clock, Data, Duration, Effect, Exit, Schema, type Scope } from "effect";
 import type { Generation } from "../supervisor.ts";
 import type { Refusal } from "./activity.ts";
@@ -13,6 +13,7 @@ export type PressVisit<Refused = never> = {
   readonly press: Press & Pick<Page, "landing">;
   readonly notAfter: number;
   readonly unpaused: Effect.Effect<void, Refused>;
+  readonly wanted: Effect.Effect<void, Unwanted>;
   readonly row?: RowAt;
   readonly compare?: ReadonlyArray<{ readonly select: string; readonly value: string }>;
   readonly proof?: { readonly url: string; readonly shows: Element | { readonly row: RowAt } };
@@ -22,13 +23,13 @@ export type Unpressed = { readonly kind: "absent" | "changed" | "differs" | "els
 
 export type Pressed = { readonly kind: "did"; readonly did: PressRead } | Unpressed;
 
-export class NotPressed extends Data.TaggedError("NotPressed")<{ readonly operation: string; readonly reason: Pressed | Exclude<PageFailure, ReplyLost> }> {}
+export class NotPressed extends Data.TaggedError("NotPressed")<{ readonly operation: string; readonly reason: Pressed | Exclude<PageFailure, ReplyLost> | Unwanted }> {}
 
 export type HandOver<Refused = never> = (submit: (notAfter: number) => Effect.Effect<void, NotPressed | ReplyLost>) => Effect.Effect<void, NotPressed | ReplyLost | Refused>;
 
 export type PagePresser = {
   readonly targetId: string;
-  readonly press: <Refused = never>(visit: PressVisit<Refused>, handOver: HandOver<Refused>) => Effect.Effect<Pressed, PageFailure | Refused>;
+  readonly press: <Refused = never>(visit: PressVisit<Refused>, handOver: HandOver<Refused>) => Effect.Effect<Pressed, PageFailure | Unwanted | Refused>;
 };
 
 class Ended extends Data.TaggedError("Ended")<{ readonly pressed: Pressed }> {}
@@ -68,7 +69,7 @@ const folded = (text: string) => text.normalize("NFKC").trim().replaceAll(/\s+/g
 
 const same = (left: string, right: string) => folded(left) !== "" && folded(left) === folded(right);
 
-const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpaused, row, compare = [], proof }: PressVisit<Refused>, handOver: HandOver<Refused>) => {
+const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpaused, wanted: stillWanted, row, compare = [], proof }: PressVisit<Refused>, handOver: HandOver<Refused>) => {
   const { activity } = tab;
   const lost = new ReplyLost({ operation });
   const ends = press.ends ?? [];
@@ -187,7 +188,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
       Effect.gen(function* () {
         if (isTried) return yield* isSent ? lost : new NotPressed({ operation, reason: { kind: "unread", landing } });
         isTried = true;
-        const checked = Effect.tap(reached(wanted), () => inTime(Math.min(until, notAfter)));
+        const checked = Effect.tap(reached(wanted), () => Effect.andThen(inTime(Math.min(until, notAfter)), stillWanted));
         const spot = yield* Effect.mapError(restore(whileOpen(checked)), (failure) => new NotPressed({ operation, reason: failure._tag === "Ended" ? failure.pressed : failure }));
         isSent = true;
         yield* clicked(spot);
@@ -225,7 +226,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
     const wanted = yield* whileOpen(prepared);
     yield* Effect.matchEffect(handOver(submitted(wanted)), {
       onSuccess: () => Effect.void,
-      onFailure: (failure): Effect.Effect<never, Ended | PageFailure | Refused> => {
+      onFailure: (failure): Effect.Effect<never, Ended | PageFailure | Unwanted | Refused> => {
         if (!(failure instanceof NotPressed)) return Effect.fail(failure);
         return "_tag" in failure.reason ? Effect.fail(failure.reason) : ended(failure.reason);
       },
@@ -237,7 +238,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
 
   return Effect.matchEffect(pressed, {
     onSuccess: (done): Effect.Effect<Pressed> => Effect.succeed(done),
-    onFailure: (failure): Effect.Effect<Pressed, PageFailure | Refused> => (failure instanceof Ended ? Effect.succeed(failure.pressed) : Effect.fail(failure)),
+    onFailure: (failure): Effect.Effect<Pressed, PageFailure | Unwanted | Refused> => (failure instanceof Ended ? Effect.succeed(failure.pressed) : Effect.fail(failure)),
   });
 };
 

@@ -2,7 +2,7 @@ import type { Element, Press, PressRead } from "@ownmcp.dev/format/change";
 import type { Page } from "@ownmcp.dev/format/page";
 import { Clock, Effect, Option, type Schema } from "effect";
 import type { Outgoing } from "./change-task.ts";
-import { CallRefused, type DecodeFailure, type Ended, type ExecutorFailure, type ReplyLost, SessionExecutor, type SessionReply, type SessionRequest, SessionUnavailable, type TargetMismatch, type WrongLanguage } from "./executor.ts";
+import { CallRefused, type DecodeFailure, type Ended, type ExecutorFailure, type ReplyLost, SessionExecutor, type SessionReply, type SessionRequest, SessionUnavailable, type TargetMismatch, type Unwanted, type WrongLanguage } from "./executor.ts";
 import { endOf } from "./page-visit.ts";
 
 const leastForPress = 15_000;
@@ -18,6 +18,7 @@ export type PressVisit = Pick<SessionRequest, "account" | "operation" | "url" | 
   readonly press: Press & Pick<Page, "landing">;
   readonly startBy: number;
   readonly notAfter: number;
+  readonly wanted?: Effect.Effect<void, Unwanted>;
   readonly row?: RowAt;
   readonly compare?: ReadonlyArray<{ readonly select: string; readonly value: string }>;
   readonly proof?: { readonly url: string; readonly shows: Element | { readonly row: RowAt } };

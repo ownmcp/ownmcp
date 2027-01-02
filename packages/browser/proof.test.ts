@@ -427,6 +427,17 @@ describe("the dispatcher over the proof exchange", () => {
     expect({ first: sent.first, browsers: sent.browsers }).toEqual({ first: { status: 201 }, browsers: [route === "own" ? "desktop" : "companion"] });
   });
 
+  test.each(routes.flatMap((route) => Array.from({ length: beforeWrite.length + 1 }, (_, step) => [route, step + 1] as const)))("%s Chrome: a call cancelled during its request %s sends nothing, and the same intent id sends once", async (route, cancelledAfter) => {
+    const answers = cancelledAfter > beforeWrite.length ? [...beforeWrite, signedInA] : beforeWrite;
+    const { first, later, attempts, mutations } = await dispatchedOver([...answers, ...wholeSend], sending, probeAt(origin), false, Number.POSITIVE_INFINITY, ["intent-1", "intent-1"], 1, { bound: (double, proof) => executorOver(route, double, proof), cancelledAfter });
+    expect({ first, later, left: attempts[0], mutations }).toMatchObject({ first: { _tag: "NetworkUnavailable" }, later: [{ status: 201 }, { outcome: "committed" }], mutations: 1 });
+  });
+
+  test.each(routes)("%s Chrome: a call cancelled after its send keeps its outcome", async (route) => {
+    const sent = await dispatchedOver([...beforeWrite, signedInA, reply(201, {})], sending, probeAt(origin), false, Number.POSITIVE_INFINITY, ["intent-1"], 1, { bound: (double, proof) => executorOver(route, double, proof), cancelledAfter: beforeWrite.length + 2 });
+    expect({ first: sent.first, claims: sent.claims, mutations: sent.mutations }).toEqual({ first: { status: 201 }, claims: [["settled", "committed"]], mutations: 1 });
+  });
+
   test("a proof that outlasts the time ceiling inside the write leaves the outcome unknown with no mutation", async () => {
     const stalled = await written("stalled");
     const unknown: ToolResultError = { _tag: "OutcomeUnknown" };

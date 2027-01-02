@@ -344,7 +344,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
         return walked;
       });
 
-    const pressedAt = (identity: Identity): Presses => <E>({ account: asked, operation, url, press, row, compare, proof, startBy, notAfter, unpaused = Effect.void, heard = () => Effect.void }: Parameters<Presses>[0], handOver: HandOver<E>) =>
+    const pressedAt = (identity: Identity): Presses => <E>({ account: asked, operation, url, press, row, compare, proof, startBy, notAfter, unpaused = Effect.void, wanted = Effect.void, heard = () => Effect.void }: Parameters<Presses>[0], handOver: HandOver<E>) =>
       Effect.gen(function* () {
         if (presser === undefined || identity._tag === "Anonymous") return yield* new UpstreamChanged({ operation });
         if (asked !== account) return yield* changed;
@@ -354,7 +354,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
         return yield* Effect.scoped(
           Effect.flatMap(inTurn(presser, startBy), (opened): Effect.Effect<PressSeen, ExecutorFailure | E> => {
             if (Option.isNone(opened)) return Effect.fail(unanswered(operation));
-            const visit = { operation, url, press, notAfter, unpaused, ...(row === undefined ? {} : { row }), ...(compare === undefined ? {} : { compare }), ...(proof === undefined ? {} : { proof }) };
+            const visit = { operation, url, press, notAfter, unpaused, wanted, ...(row === undefined ? {} : { row }), ...(compare === undefined ? {} : { compare }), ...(proof === undefined ? {} : { proof }) };
             const pressed = Effect.andThen(
               authority(operation, identity),
               Effect.catchIf(opened.value.press<E | ExecutorFailure>(visit, (submit) => Effect.andThen(signedIn, handOver(submit))), (failure) => failure instanceof PageNotDrawn, () => Effect.fail(unavailable)),

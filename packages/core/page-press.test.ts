@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Clock, Effect, Fiber } from "effect";
 import type { Edit } from "../format/test/people.ts";
-import { AccountPaused, ReplyLost } from "./executor.ts";
+import { AccountPaused, ReplyLost, type Unwanted } from "./executor.ts";
 import type { NotSent, Presses, PressSeen, PressVisit } from "./page-press.ts";
 import { assistantsOf, compiledWith, type Input, minute, type Offered, type Outcome, type Parts, reached, second, tagOf } from "./test/changes.ts";
 import { advance, start } from "./test/journal-store.ts";
@@ -40,6 +40,7 @@ const makePage = () => {
   const before: Before[] = [];
   const after: After[] = [];
   const onLoad: Array<() => void> = [];
+  const onSubmit: Array<() => void> = [];
   const presses: Presses = (visit, handOver) =>
     Effect.gen(function* () {
       yield* visit.unpaused ?? Effect.void;
@@ -50,22 +51,29 @@ const makePage = () => {
       if (shown !== "did") return seenAs(shown);
       const then = after.shift() ?? "arrives";
       let found: PressSeen | undefined;
+      let unwanted: Unwanted | undefined;
       const submit = (notAfter: number) =>
         Effect.gen(function* () {
           if (then === "finds another page" || then === "shows applied now") {
             found = then === "shows applied now" ? applied : { kind: "changed" };
             return yield* Effect.fail(gone);
           }
+          onSubmit.shift()?.();
+          yield* Effect.catchTag(visit.wanted ?? Effect.void, "Unwanted", (failure) => {
+            unwanted = failure;
+            return Effect.fail(gone);
+          });
           if (then !== "is lost") submitted.push({ url: visit.url, at: yield* Clock.currentTimeMillis, notAfter });
           if (then === "hangs") return yield* Effect.never;
           if (then === "is lost" || then === "arrives unseen") return yield* new ReplyLost({ operation: visit.operation });
         });
       yield* Effect.catchIf(handOver(submit), (failure): failure is NotSent => failure === gone, () => Effect.void);
+      if (unwanted !== undefined) return yield* unwanted;
       if (found !== undefined) return found;
       if (then === "has no proof") return yield* new ReplyLost({ operation: visit.operation });
       return { kind: "did", did: { state: "done" } } satisfies PressSeen;
     });
-  return { loaded, submitted, before, after, onLoad, presses };
+  return { loaded, submitted, before, after, onLoad, onSubmit, presses };
 };
 
 const played = async <A>(use: (parts: Parts & { readonly page: ReturnType<typeof makePage> }) => Effect.Effect<A, unknown>, ...edits: ReadonlyArray<Edit>) => {
@@ -131,16 +139,19 @@ describe("a press that changes something", () => {
     expect(seen).toEqual({ outcome: "GrantDenied", loaded: 1, submitted: 0, claims: ["not_sent"] });
   });
 
-  test("presses nothing once nobody waits for the call any more while the page loads, and presses once with the next call", async () => {
+  test.each([
+    ["while the page loads", "onLoad", "not_sent"],
+    ["right before the last press", "onSubmit", "rejected"],
+  ] as const)("presses nothing once nobody waits for the call any more %s, and presses once with the next call", async (_, moment, claim) => {
     const seen = await played(({ page, journal, first, waits }) => Effect.gen(function* () {
-      page.onLoad.push(() => waits(false));
+      page[moment].push(() => waits(false));
       const outcomes = [yield* first("apply", application)];
       const left = { submitted: page.submitted.length, claims: (yield* journal.claims).map(({ outcome }) => outcome) };
       waits(true);
       outcomes.push(yield* first("apply", application));
       return { outcomes: outcomes.map(stateOf), left, submitted: page.submitted.length };
     }));
-    expect(seen).toEqual({ outcomes: ["NetworkUnavailable", "done"], left: { submitted: 0, claims: ["not_sent"] }, submitted: 1 });
+    expect(seen).toEqual({ outcomes: ["NetworkUnavailable", "done"], left: { submitted: 0, claims: [claim] }, submitted: 1 });
   });
 
   test("says that a job is not in the list if its row is missing", async () => {

@@ -226,9 +226,9 @@ export const beforeWrite: ReadonlyArray<Answer> = [signedInA, signedInA, signedI
 
 export type Called = { readonly tool: string; readonly input: Schema.JsonObject };
 
-export type Over = { readonly bound?: (double: Double, proof: ProbeRole) => Effect.Effect<AccountExecutor, SessionChanged | SessionUnavailable>; readonly stall?: number };
+export type Over = { readonly bound?: (double: Double, proof: ProbeRole) => Effect.Effect<AccountExecutor, SessionChanged | SessionUnavailable>; readonly stall?: number; readonly cancelledAfter?: number };
 
-export const dispatchedOver = (answers: ReadonlyArray<Answer>, called: Called, proof: ProbeRole = probeAt(origin), repeated = false, pausedAfter = Number.POSITIVE_INFINITY, intents: ReadonlyArray<string> = [], rest = 1, { bound = (double, proof) => executorOver("own", double, proof), stall = ceilings.timeMs + 1 }: Over = {}) =>
+export const dispatchedOver = (answers: ReadonlyArray<Answer>, called: Called, proof: ProbeRole = probeAt(origin), repeated = false, pausedAfter = Number.POSITIVE_INFINITY, intents: ReadonlyArray<string> = [], rest = 1, { bound = (double, proof) => executorOver("own", double, proof), stall = ceilings.timeMs + 1, cancelledAfter = Number.POSITIVE_INFINITY }: Over = {}) =>
   Effect.gen(function* () {
     let resumes = false;
     const directory = yield* Effect.acquireRelease(
@@ -242,7 +242,7 @@ export const dispatchedOver = (answers: ReadonlyArray<Answer>, called: Called, p
       path.join(directory, "journal.sqlite"),
       (journal) =>
         Effect.gen(function* () {
-          const dispatcher = yield* makeDispatcher<typeof send | typeof list>(journal, settingsOf(limitsOf(), always), { message_send: sendBinding, conversation_read: listBinding }, { ...session, whileOpen }).pipe(
+          const dispatcher = yield* makeDispatcher<typeof send | typeof list>(journal, settingsOf(limitsOf(), always), { message_send: sendBinding, conversation_read: listBinding }, { ...session, whileOpen, wanted: Effect.sync(() => resumes || double.sent.length < cancelledAfter) }).pipe(
             Effect.provideService(ExecutorLease, fixedLease(executor)),
             Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
           );
