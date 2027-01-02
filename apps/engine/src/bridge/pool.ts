@@ -45,7 +45,7 @@ type Verdict = "restart" | Health["state"];
 
 const verdictOf = (end: WorkerEnd): Verdict => {
   if (end === "signed out") return "signed_out";
-  return end === "unknown bridge" ? "incompatible" : "restart";
+  return end === "unknown bridge" || end === "other library" ? "incompatible" : "restart";
 };
 
 const stateOf = (state: Health["state"], until?: number): Health => ({ _tag: "Health", state, ...(until === undefined ? {} : { until: DateTime.makeUnsafe(until) }) });

@@ -13,7 +13,7 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const Folders = Schema.Struct({ directory: Name, assets: Name });
 export type Folders = typeof Folders.Type;
 
-export const workerFaults = ["broken frame", "unknown bridge", "lock held", "lock unknown", "library", "not connected", "signed out", "session"] as const;
+export const workerFaults = ["broken frame", "unknown bridge", "other library", "lock held", "lock unknown", "library", "not connected", "signed out", "session"] as const;
 export type WorkerFault = (typeof workerFaults)[number];
 
 const flow = {

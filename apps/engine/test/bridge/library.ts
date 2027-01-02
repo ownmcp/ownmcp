@@ -27,11 +27,16 @@ export const placed = ({ path: placement, version, files = {}, manifest = {} }: 
   return { bytes, locked: { path: placement, name, version, address, archive, ...contentsOf(members), targets: [target] } satisfies Placement };
 };
 
-export const lockOf = (first: Placement, ...rest: readonly Placement[]): BridgeLock => ({
-  format: lockFormat,
-  counting: countingRule,
-  mappings: [{ id: bridge, version: RecipeVersion.make("1.0.0"), repository: "ownmcp/ownmcp", commit: "a".repeat(40), member: "mapping.js", sha256: "b".repeat(64), placements: [first, ...rest] }],
-});
+type Mapping = BridgeLock["mappings"][number];
+type LockOf<Held extends Mapping> = Omit<BridgeLock, "mappings"> & { readonly mappings: readonly [Held] };
+type Released<Held extends Mapping> = { readonly lock: LockOf<Held>; readonly archives: ReadonlyMap<string, Uint8Array> };
+export type Release = Released<Extract<Mapping, { readonly library: true }>>;
+
+const pin = { id: bridge, version: RecipeVersion.make("1.0.0"), repository: "ownmcp/ownmcp", commit: "a".repeat(40), member: "mapping.js", sha256: "b".repeat(64) };
+
+export const lockOf = (first: Placement, ...rest: readonly Placement[]): Release["lock"] => ({ format: lockFormat, counting: countingRule, mappings: [{ ...pin, library: true, placements: [first, ...rest] }] });
+
+export const withoutLibrary: Released<Mapping> = { lock: { format: lockFormat, counting: countingRule, mappings: [{ ...pin, library: false, placements: [] }] }, archives: new Map() };
 
 export const evaluated: string[] = [];
 Object.assign(globalThis, { bridgeEvaluated: evaluated });
@@ -42,13 +47,11 @@ export const packagesOf = (version: string, answer = 42, printed = version): rea
   { path: "node_modules/part", version: "2.0.0", files: { "index.js": "export default 2;" } },
 ];
 
-export const releaseOf = ([first, ...rest]: readonly [Package, ...Package[]]) => {
+export const releaseOf = ([first, ...rest]: readonly [Package, ...Package[]]): Release => {
   const [head, tail] = [placed(first), rest.map(placed)];
   const archives = new Map([head, ...tail].map(({ bytes, locked }) => [locked.address.slice(npmRegistry.length), bytes]));
   return { lock: lockOf(head.locked, ...tail.map(({ locked }) => locked)), archives };
 };
-
-export type Release = ReturnType<typeof releaseOf>;
 
 export const registryOf = (archives: ReadonlyMap<string, Uint8Array>, answer: (pathname: string) => Response | undefined = () => undefined) => {
   const server = Bun.serve({
@@ -63,11 +66,11 @@ export const registryOf = (archives: ReadonlyMap<string, Uint8Array>, answer: (p
   return { registry: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 };
 
-export const optionsOf = (installation: string, { lock }: Pick<Release, "lock">): BridgeOptions => ({ generations: makeGenerations(installation), lock, target });
+export const optionsOf = (installation: string, { lock }: { readonly lock: BridgeLock }): BridgeOptions => ({ generations: makeGenerations(installation), lock, target });
 
 type FetchOptions = Partial<IntakeOptions> & { readonly answer?: (pathname: string) => Response | undefined };
 
-export const fetchedTogether = async (installation: string, release: Release, count: number, { answer, ...options }: FetchOptions = {}) => {
+export const fetchedTogether = async (installation: string, release: Released<Mapping>, count: number, { answer, ...options }: FetchOptions = {}) => {
   const { registry, stop } = registryOf(release.archives, answer);
   const fetching = Effect.match(fetchLibrary({ ...optionsOf(installation, release), registry, ...options }, bridge), { onSuccess: () => "fetched" as const, onFailure: ({ reason }) => reason });
   try {
@@ -77,7 +80,7 @@ export const fetchedTogether = async (installation: string, release: Release, co
   }
 };
 
-export const fetched = async (installation: string, release: Release, options: FetchOptions = {}) => (await fetchedTogether(installation, release, 1, options))[0];
+export const fetched = async (installation: string, release: Released<Mapping>, options: FetchOptions = {}) => (await fetchedTogether(installation, release, 1, options))[0];
 
 const run = async ({ root, wasm }: Library) => {
   const child = Bun.spawn([process.execPath, path.join(root, "node_modules/app/index.js")], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
@@ -88,6 +91,6 @@ const run = async ({ root, wasm }: Library) => {
 };
 
 export const used = (options: BridgeOptions) =>
-  Effect.runPromise(Effect.scoped(Effect.matchEffect(loadLibrary(options, bridge), { onSuccess: (library) => Effect.promise(() => run(library)), onFailure: ({ reason }) => Effect.succeed(reason) })));
+  Effect.runPromise(Effect.scoped(Effect.matchEffect(loadLibrary(options, bridge), { onSuccess: (library) => Effect.promise(async () => (library === undefined ? "no library" : run(library))), onFailure: ({ reason }) => Effect.succeed(reason) })));
 
 export const statesOf = async (installation: string) => (await Effect.runPromise(makeGenerations(installation).trees(bridge))).map(({ state }) => state).toSorted();
