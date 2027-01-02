@@ -1,5 +1,5 @@
 import type { AuthorCause, AuthorKey, AuthorOutcome, AuthorTarget } from "@ownmcp.dev/contracts/authoring";
-import { Duration, Effect, Schema } from "effect";
+import { Duration, Effect, Exit, Fiber, Option, Schema } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { Apart, Bare, Bound, Given, World } from "./binding.ts";
 import { type Look, looks, type Watch } from "./listener.ts";
@@ -7,6 +7,17 @@ import { type Look, looks, type Watch } from "./listener.ts";
 const navigationWithin = Duration.seconds(30);
 
 const paintedWithin = Duration.seconds(5);
+
+const contentWithin = 1_000;
+
+const heardWithin = 10_000;
+
+const heldFor = Duration.seconds(1);
+
+interface PageWindow {
+  readonly addEventListener: (type: string, hears: (event: { readonly isTrusted: boolean }) => void, options: object) => void;
+  readonly performance: { readonly eventCounts: { readonly get: (type: string) => number | undefined } };
+}
 
 interface PageNode {
   readonly localName?: string;
@@ -16,8 +27,9 @@ interface PageNode {
   readonly element?: PageNode;
   readonly control?: PageNode | null;
   readonly matches?: (selector: string) => boolean;
-  readonly defaultView?: { readonly frameElement: PageNode | null } | null;
-  readonly contentWindow?: object | null;
+  readonly defaultView?: (PageWindow & { readonly frameElement: PageNode | null }) | null;
+  readonly ownerDocument?: PageNode | null;
+  readonly contentWindow?: PageWindow | null;
   readonly contentDocument?: PageRoot | null;
   readonly childNodes?: Iterable<PageText | PageElement>;
 }
@@ -74,6 +86,7 @@ interface Held {
   boxed?: PageElement | undefined;
   called?: string | undefined;
   active?: PageElement;
+  views: ReadonlyArray<PageWindow>;
 }
 
 declare const document: PageRoot & { readonly visibilityState: string; readonly hasFocus: () => boolean; readonly createRange: () => Boxed & { readonly selectNodeContents: (text: PageText) => void } };
@@ -83,6 +96,8 @@ declare const innerHeight: number;
 declare const scrollX: number;
 declare const scrollY: number;
 declare const requestAnimationFrame: (work: () => void) => void;
+declare const performance: { readonly now: () => number; readonly getEntriesByType: (type: "navigation") => ReadonlyArray<{ readonly domInteractive: number }> };
+declare const PerformanceObserver: new (hears: (entries: { readonly getEntriesByName: (name: string) => ReadonlyArray<object> }) => void) => { readonly observe: (options: object) => void };
 
 function findInPage(this: Held, target: AuthorTarget): number {
   const plain = (text: string) => text.replace(/\s+/gu, " ").trim();
@@ -232,8 +247,29 @@ function frontInPage() {
   return document.visibilityState === "visible" && document.hasFocus();
 }
 
-function paintedInPage() {
-  return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
+function paintedInPage(longest: number) {
+  const standsSince = performance.getEntriesByType("navigation")[0]?.domInteractive || performance.now();
+  const showsContent = new Promise<void>((resolve) => {
+    new PerformanceObserver((entries) => {
+      if (entries.getEntriesByName("first-contentful-paint").length > 0) resolve();
+    }).observe({ type: "paint", buffered: true });
+    setTimeout(resolve, standsSince + longest - performance.now());
+  });
+  return showsContent.then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+}
+
+function hearsInPage(this: Held, type: string, longest: number, node: PageNode = this.active ?? (document as object as PageNode)) {
+  const reached = this.bare(node).element ?? node;
+  const { contentWindow, ownerDocument } = this.bare(reached);
+  this.views = [contentWindow, (ownerDocument ?? reached).defaultView].filter((view) => view != null);
+  return new Promise<boolean>((resolve) => {
+    for (const view of this.views) view.addEventListener(type, ({ isTrusted }) => isTrusted && resolve(true), { capture: true, signal: AbortSignal.timeout(longest) });
+    setTimeout(() => resolve(false), longest);
+  });
+}
+
+function arrivalsInPage(this: Held, type: string) {
+  return this.views.reduce((sum, { performance }) => sum + (performance.eventCounts.get(type) ?? 0), 0);
 }
 
 export const find = (world: World, target: AuthorTarget) => Effect.andThen(target.selector === undefined ? world.named : Effect.void, world.ask(findInPage, Schema.Number, [{ value: target }]));
@@ -255,8 +291,8 @@ const aim = ({ bound, world }: Pick<Handoff, "bound" | "world">) =>
     const { backendNodeId } = yield* Effect.flatMap(bound.call("DOM.getNodeForLocation", { x: x + left, y: y + top }), Located);
     const hit = yield* world.node(backendNodeId);
     const held = hit === undefined ? "foreign" : yield* world.ask(hitInPage, Schema.Literals(["target", "other", "foreign"]), [hit]);
-    if (held !== "target") return yield* Effect.fail<AuthorCause>({ _tag: held === "foreign" ? "OriginDenied" : "TargetCovered" });
-    return { x, y };
+    if (hit === undefined || held !== "target") return yield* Effect.fail<AuthorCause>({ _tag: held === "foreign" ? "OriginDenied" : "TargetCovered" });
+    return { at: { x, y }, hit };
   });
 
 const Described = Schema.decodeUnknownEffect(Schema.Struct({ node: Schema.Struct({ shadowRoots: Schema.optionalKey(Schema.Array(Schema.Struct({ backendNodeId: Schema.Number, shadowRootType: Schema.optionalKey(Schema.String) }))) }) }));
@@ -283,7 +319,7 @@ export const password: AuthorCause = { _tag: "PasswordField" };
 
 export const isInFront = (world: World) => world.ask(frontInPage, Schema.Boolean);
 
-const painted = (world: World) => world.ask(paintedInPage, Schema.Boolean, [], paintedWithin);
+const painted = (world: World) => world.ask(paintedInPage, Schema.Boolean, [{ value: contentWithin }], paintedWithin);
 
 interface Key {
   readonly key: string;
@@ -325,6 +361,29 @@ const Navigation = Schema.decodeUnknownEffect(Schema.Struct({ loaderId: Schema.o
 
 const delivered: Ended = (watching) => Effect.map(watching.settled(looks.longest), (look) => ({ outcome: "delivered", look }));
 
+interface Pressed {
+  readonly type: "pointerdown" | "keydown";
+  readonly at?: ReadonlyArray<Given>;
+  readonly down: Effect.Effect<unknown, BrowserFailure>;
+  readonly up: Effect.Effect<unknown, BrowserFailure>;
+}
+
+const arrives = ({ world, check }: Pick<Handoff, "world" | "check">, { type, at = [], down, up }: Pressed) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const heard = yield* Effect.forkScoped(world.ask(hearsInPage, Schema.Boolean, [{ value: type }, { value: heardWithin }, ...at], Duration.infinity), { startImmediately: true });
+      const count = world.ask(arrivalsInPage, Schema.Number, [{ value: type }]);
+      const before = yield* count;
+      yield* check;
+      yield* down;
+      const wasHeard = Effect.map(Effect.timeoutOption(Effect.orElseSucceed(Fiber.join(heard), () => false), heldFor), Option.getOrElse(() => false));
+      const arrival = yield* Effect.forkScoped(Effect.flatMap(Effect.exit(count), Exit.match({ onSuccess: (after) => Effect.succeed(after > before), onFailure: () => wasHeard })));
+      yield* Effect.timeoutOption(Fiber.join(arrival), heldFor);
+      yield* up;
+      return (yield* Fiber.join(arrival)) ? delivered : yield* Effect.fail<AuthorCause>({ _tag: "OutcomeUnknown" });
+    }),
+  );
+
 export const navigate = ({ bound, check, acting }: Handoff, address: string) =>
   Effect.gen(function* () {
     yield* check;
@@ -346,11 +405,14 @@ export const click = ({ bound, world, check, preparing, acting }: Handoff) =>
       yield* preparing(world.ask(scrollInPage, Schema.Boolean));
     }
     yield* painted(world);
-    const pressed = { ...(yield* aim({ bound, world })), button: "left", clickCount: 1 };
-    yield* check;
-    yield* acting("Input.dispatchMouseEvent", { type: "mousePressed", buttons: 1, ...pressed });
-    yield* acting("Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...pressed });
-    return delivered;
+    const { at, hit } = yield* aim({ bound, world });
+    const pressed = { ...at, button: "left", clickCount: 1 };
+    return yield* arrives({ world, check }, {
+      type: "pointerdown",
+      at: [hit],
+      down: acting("Input.dispatchMouseEvent", { type: "mousePressed", buttons: 1, ...pressed }),
+      up: acting("Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...pressed }),
+    });
   });
 
 export const type = ({ bound, world, check, acting }: Handoff, text: string) =>
@@ -371,8 +433,9 @@ export const press = ({ bound, world, check, acting }: Handoff, pressed: AuthorK
     const shared = { key, code, windowsVirtualKeyCode: number, nativeVirtualKeyCode: number };
     yield* painted(world);
     if ((yield* focused({ bound, world })) === "password" && pressed === "Space") return yield* Effect.fail(password);
-    yield* check;
-    yield* acting("Input.dispatchKeyEvent", { type: text === undefined ? "rawKeyDown" : "keyDown", ...shared, ...(text === undefined ? {} : { text, unmodifiedText: text }) });
-    yield* acting("Input.dispatchKeyEvent", { type: "keyUp", ...shared });
-    return delivered;
+    return yield* arrives({ world, check }, {
+      type: "keydown",
+      down: acting("Input.dispatchKeyEvent", { type: text === undefined ? "rawKeyDown" : "keyDown", ...shared, ...(text === undefined ? {} : { text, unmodifiedText: text }) }),
+      up: acting("Input.dispatchKeyEvent", { type: "keyUp", ...shared }),
+    });
   });
