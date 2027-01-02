@@ -5,6 +5,7 @@ import { type CatalogError, isToolResultError, type ToolResultError } from "@own
 import type { CurrentTool } from "@ownmcp.dev/core/grant";
 import { checkRecipe } from "@ownmcp.dev/core/recipe-check";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
+import { limitsAbove } from "@ownmcp.dev/format/limits";
 import { type Registry, type RegistryEntry, registryLine, type SavedSignIn, validateRegistry, type WithdrawnRange, withdrawnBy } from "@ownmcp.dev/format/registry";
 import { Clock, Context, Duration, Effect, Fiber, FiberMap, Layer, Option, Queue, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect";
 import { AccountRegistry, type Integration, Recipes, toolsOf } from "./accounts.ts";
@@ -98,22 +99,36 @@ const isOn = (copy: RecipeCopy, line: number, { held }: Site) => !held.withdrawn
 
 type Choice = { readonly runs: "current" | "before"; readonly version: KeptVersion; readonly integration: Integration };
 
-export const chosenOf = ({ compiled }: Pick<Held, "compiled">, { id, current, before }: PrivateRecipe): Choice | undefined => {
+export const installedOf = ({ copy, compiled }: Pick<Held, "copy" | "compiled">, integration: string) => {
+  const site = siteOf(copy, integration);
+  return site && compiled(site.held.entry);
+};
+
+type Unfit = { readonly at: ReadonlyArray<string>; readonly text: string };
+
+export const fittingIn = (held: Pick<Held, "copy" | "compiled">, integration: string, version: PrivateVersion): Result.Result<Integration, Unfit> =>
+  Result.gen(function* () {
+    const made = yield* Result.mapError(held.compiled({ id: integration, ...version, isPrivate: true }), (text): Unfit => ({ at: ["recipe"], text }));
+    const released = installedOf(held, integration);
+    if (released !== undefined && Result.isFailure(released)) return yield* Result.fail<Unfit>({ at: ["integration"], text: "This version of OwnMCP cannot read the limits of the public version, so no private version runs. Update OwnMCP." });
+    const [above] = limitsAbove(made.recipe.document, released?.success.recipe.document);
+    return above === undefined ? made : yield* Result.fail<Unfit>({ at: ["recipe", ...above], text: "This allows more than the public version, or than a new integration gets. Keep its limits, and the class, weight and route of each request it has too." });
+  });
+
+export const chosenOf = (held: Pick<Held, "copy" | "compiled">, { id, current, before }: PrivateRecipe): Choice | undefined => {
   for (const [runs, version] of [["current", current], ["before", before]] as const) {
-    const made = version && compiled({ id, ...version, isPrivate: true });
+    const made = version && fittingIn(held, id, version);
     if (version !== undefined && made !== undefined && Result.isSuccess(made)) return { runs, version, integration: made.success };
   }
   return undefined;
 };
 
-export const ownOf = (held: Pick<Held, "compiled" | "own">, integration: string) => {
+export const ownOf = (held: Pick<Held, "copy" | "compiled" | "own">, integration: string) => {
   const recipe = held.own.recipes.find(({ id }) => id === integration);
   return recipe === undefined || recipe.rests === true ? undefined : chosenOf(held, recipe);
 };
 
 export const isBaseOff = ({ withdrawn }: Pick<Held, "withdrawn">, id: string, { base }: PrivateVersion) => base !== undefined && withdrawnBy({ withdrawn }, { id, version: base.version }) !== undefined;
-
-export const installedOf = ({ copy, compiled }: Pick<Held, "copy" | "compiled">, integration: string) => Option.flatMap(Option.fromUndefinedOr(siteOf(copy, integration)), ({ held }) => Result.getSuccess(compiled(held.entry)));
 
 export const publicOf = ({ copy, line, compiled, withdrawn }: Held, integration: string) => {
   const site = siteOf(copy, integration);
@@ -154,7 +169,7 @@ const looksOf = (entry: RecipeEntry, compiled: Held["compiled"]) => ({ logo: ent
 
 const sitesIn = ({ copy, compiled, own }: Pick<Held, "copy" | "compiled" | "own">, { of }: Pick<Recipes["Service"], "of">, isOff: (entry: RegistryEntry) => boolean = () => false): ReadonlyArray<RegistrySite> =>
   copy.sites.map(({ id, name, held }) => {
-    const choice = ownOf({ compiled, own }, id);
+    const choice = ownOf({ copy, compiled, own }, id);
     const version = choice === undefined ? held.entry.version : choice.version.base?.version;
     return { integration: id, name, ...(Option.isSome(of(id)) && version !== undefined ? { version } : {}), needsNewerApp: false, switchedOff: choice === undefined && (held.withdrawn || isOff(held.entry)), ...looksOf(choice === undefined ? held.entry : { id, ...choice.version }, compiled) };
   });
@@ -183,7 +198,7 @@ export const layerRegistryRecipes = (installation: string) =>
       const recipes = Recipes.of({ ...(yield* makeRecipes), missing, isOff });
       for (const site of copy.sites) {
         recipes.remember(site.id, { name: site.name, tools: Object.entries(site.tools).map(([name, effect]): CurrentTool => ({ name, effect, integration: site.id })) });
-        if (ownOf({ compiled, own }, site.id) !== undefined || !isOn(copy, line, site)) continue;
+        if (ownOf({ copy, compiled, own }, site.id) !== undefined || !isOn(copy, line, site)) continue;
         const integration = compiled(site.held.entry);
         if (Result.isSuccess(integration)) recipes.install(site.id, integration.success);
         else yield* Effect.logWarning(`The recipe of ${site.id} is refused, so its tools stay off. ${integration.failure}`);
@@ -192,7 +207,7 @@ export const layerRegistryRecipes = (installation: string) =>
         const { id, name, tools } = recipe;
         recipes.remember(id, { name, tools: Object.entries(tools).map(([name, effect]): CurrentTool => ({ name, effect, integration: id })) });
         if (recipe.rests === true) continue;
-        const choice = chosenOf({ compiled }, recipe);
+        const choice = chosenOf({ copy, compiled }, recipe);
         if (choice?.runs !== "current") yield* Effect.logWarning(`The private recipe of ${id} no longer loads. ${choice === undefined ? "The public one takes its place, if there is one" : "The one before it takes its place"}.`);
         if (choice === undefined) continue;
         if (isBaseOff({ withdrawn }, id, choice.version)) yield* Effect.logWarning(`The private recipe of ${id} stays off, because version ${choice.version.base?.version}, which it started from, was withdrawn.`);

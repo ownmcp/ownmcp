@@ -7,7 +7,7 @@
 import { Schema } from 'effect';
 
 // @public (undocumented)
-export const limitsAbove: (limits: Limits, released?: Limits) => ReadonlyArray<ReadonlyArray<string>>;
+export const limitsAbove: (document: RecipeDocument, released?: RecipeDocument) => ReadonlyArray<ReadonlyArray<string>>;
 
 // @public (undocumented)
 export const standardLimits: Limits;

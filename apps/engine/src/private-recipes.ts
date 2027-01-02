@@ -1,13 +1,12 @@
 import { type CatalogError, pointerOf } from "@ownmcp.dev/contracts/errors";
 import { type CompiledRecipe, mayChange } from "@ownmcp.dev/format/document";
-import { limitsAbove } from "@ownmcp.dev/format/limits";
 import { compareVersions, type RecipeVersion } from "@ownmcp.dev/format/registry";
 import { Clock, Context, Effect, Fiber, Layer, Option, Queue, Result, Semaphore } from "effect";
 import { AccountRegistry, type Integration, Recipes, toolsOf } from "./accounts.ts";
 import { sharesChrome } from "./chrome-parts.ts";
 import { type PrivateKept, type PrivateRecipe, type PrivateVersion, writePrivate } from "./private-recipe-file.ts";
 import { RecipeChanges } from "./recipe-changes.ts";
-import { chosenOf, installedOf, isBaseOff, publicOf, RecipeRegistry, unmarkedIn } from "./registry.ts";
+import { chosenOf, fittingIn, installedOf, isBaseOff, publicOf, RecipeRegistry, unmarkedIn } from "./registry.ts";
 
 export type PrivateTool = { readonly name: string; readonly description: string; readonly changes: boolean; readonly isOff: boolean; readonly isPublic: boolean };
 
@@ -89,16 +88,10 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
 
     const noPrivate = Result.fail(refusedAt("/integration", "This integration has no private version."));
 
-    const admitted = (integration: string, version: PrivateVersion) =>
-      Result.flatMap(Result.mapError(held.compiled({ id: integration, ...version, isPrivate: true }), (reason) => refusedAt("/recipe", reason)), (made) => {
-        const [above] = limitsAbove(made.recipe.document.limits, Option.getOrUndefined(installedOf(held, integration))?.recipe.document.limits);
-        return above === undefined ? Result.succeed(made) : Result.fail(refusedAt(pointerOf(["recipe", "limits", ...above]), "This limit allows more than the public version, or than a new integration gets. Lower it."));
-      });
-
     const release: PrivateRecipes["release"] = (integration, version) => {
       const saved = Effect.flatMap(Clock.currentTimeMillis, (releasedAt) =>
         swapped(integration, (former) =>
-          Result.map(admitted(integration, version), (made) => {
+          Result.map(Result.mapError(fittingIn(held, integration, version), ({ at, text }) => refusedAt(pointerOf(at), text)), (made) => {
             const ran = former && chosenOf(held, former)?.version;
             const isSame = ran !== undefined && Bun.deepEquals({ ...version, releasedAt: ran.releasedAt }, ran);
             const before = ran === undefined || isSame ? former?.before : ran;
@@ -140,7 +133,8 @@ export const makePrivateRecipes = (changes: RecipeChanges["Service"]) =>
 
     const toolsIn = (recipe: CompiledRecipe) => {
       const { id, tools } = recipe.document;
-      const released = Option.getOrUndefined(installedOf(held, id))?.recipe.document.tools ?? {};
+      const site = installedOf(held, id);
+      const released = site !== undefined && Result.isSuccess(site) ? site.success.recipe.document.tools : {};
       return Object.entries(tools).map(([name, tool]): PrivateTool => ({ name, description: tool.description, changes: mayChange(recipe, tool), isOff: held.own.off[id]?.includes(name) === true, isPublic: Object.hasOwn(released, name) }));
     };
 

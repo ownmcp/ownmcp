@@ -333,6 +333,29 @@ describe("a private recipe", () => {
     });
   });
 
+  test("gives way at the start when its stored limits are above the public ones, or when the public ones cannot be read", async () => {
+    const { root, start, engine, account } = await connectedDevice("stored");
+    await engine.release(ownWith(["first"]));
+    await engine.stop();
+    const raised = siteTextWith({ id: integration, ...withTool("first"), "operations.sendMessage.class": "read" });
+    const edited = (file: string, change: (held: Record<string, unknown>) => void) => {
+      const held = JSON.parse(readFileSync(file, "utf8"));
+      change(held);
+      writeFileSync(file, JSON.stringify(held));
+    };
+    const own = readFileSync(privateFileIn(root), "utf8");
+    edited(privateFileIn(root), (held) => void Object.assign(Reflect.get(Object(held["recipes"]), 0).current, { recipe: raised }));
+    const above = await start();
+    const answers = [await answersOf(above, account, ["whoami", "first"])];
+    await above.stop();
+    writeFileSync(privateFileIn(root), own);
+    edited(path.join(root, "recipes.json"), (held) => void Object.assign(Reflect.get(Object(held["sites"]), 0).held.entry, { recipe: "{}" }));
+    const unread = await start();
+    answers.push(await answersOf(unread, account, ["whoami", "first"]));
+    const refused = await unread.release(ownWith(["second"])).catch((error: unknown) => Reflect.get(Object(error), "paths"));
+    expect({ answers, refused }).toEqual({ answers: [{ whoami: true, first: false }, { whoami: false, first: false }], refused: ["/integration"] });
+  });
+
   test("is the old one as a whole or the new one as a whole when the engine ends between the file and the change of the running engine", async () => {
     const { root, start, engine, account } = await connectedDevice("killed");
     await engine.release(ownWith(["first"]));
