@@ -82,9 +82,9 @@ const hearsInPage = (told: string, isCard: (text: string) => boolean) => {
   const looks = (field: PageField, isLeft: boolean) => {
     if (field.value === "") return;
     const row = field.maxLength === 1 ? [...(field.form ?? field.parentElement?.parentElement ?? document).querySelectorAll("input")].filter(({ maxLength }) => maxLength === 1) : [field];
-    const value = row.map((one) => one.value.slice(0, longest)).join("");
+    const value = row.map((one) => one.value.slice(0, longest + 1)).join("");
     if (row.length < 4 && !row.some(isSecret) && !isCard(value)) return;
-    waiting.push(`${numberOf(row[0] ?? field)}${isLeft && row.length === 1 ? "!" : " "}${value}`);
+    waiting.push(value.length > longest ? "" : `${numberOf(row[0] ?? field)}${isLeft && row.length === 1 ? "!" : " "}${value}`);
     tells();
   };
   const isOpen = (node: object | undefined) => node === undefined || ("tagName" in node && /^(?:INPUT|TEXTAREA|SELECT)$/.test(String(node.tagName))) || ("isContentEditable" in node && node.isContentEditable === true);

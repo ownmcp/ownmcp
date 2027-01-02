@@ -1,4 +1,4 @@
-import { type Credential, type CustodianUnavailable, establish, holdsKnown, memoryCustodian, redact } from "@ownmcp.dev/core/redact";
+import { type Credential, type CustodianUnavailable, establish, holdsKnown, memoryCustodian, redact, withoutEnd } from "@ownmcp.dev/core/redact";
 import { Effect, type Schema } from "effect";
 import { bodyLimits, type ObservedBody } from "./body.ts";
 import { isHeld, type Learnt } from "./compared.ts";
@@ -78,6 +78,8 @@ export const makeTaught = (size: number = bodyLimits.compared): Taught => {
 
 const own = "taught";
 
+const widestSpelling = 12;
+
 export const maskingOf = (credentials: ReadonlyArray<Credential>, marks: Marks): Effect.Effect<Masking> =>
   Effect.gen(function* () {
     const comparison = yield* establish([own], [memoryCustodian(own, credentials)]);
@@ -85,10 +87,13 @@ export const maskingOf = (credentials: ReadonlyArray<Credential>, marks: Marks):
     const anywhere = yield* establish([own], [memoryCustodian(own, credentials.map(({ value, identified }) => ({ value, identified })))]);
     if (anywhere._tag === "Unavailable") return yield* Effect.die(new Error("A comparison with its own custodian is always established."));
     const values = new Set(credentials.map(({ value }) => value));
+    const divided = widestSpelling * credentials.reduce((longest, { value }) => Math.max(longest, value.length), 0);
     const marker = markerOf(marks, (value) => values.has(value));
     const bodyOf = (body: ObservedBody): Effect.Effect<ObservedBody, CustodianUnavailable> =>
       Effect.gen(function* () {
-        return "text" in body && (yield* holdsKnown(body.text, anywhere)) ? { ...body, text: yield* redact(body.text, comparison, [], marker) } : body;
+        if (!("text" in body) || body.text === "") return body;
+        const whole = (yield* holdsKnown(body.text, anywhere)) ? { ...body, text: yield* redact(body.text, comparison, [], marker) } : body;
+        return body.state === "cut" ? { ...whole, text: withoutEnd(whole.text, divided) } : whole;
       });
     return (entry) =>
       Effect.gen(function* () {

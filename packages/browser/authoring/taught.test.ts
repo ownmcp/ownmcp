@@ -66,6 +66,25 @@ describe("a value that a reply teaches", () => {
   });
 
   test.each([
+    ["in its own letters", words, (text: string) => text],
+    ["as the beginning of a long one", words.repeat(60), (text: string) => text],
+    ["in an address", quoted, (text: string) => encodeURIComponent(encodeURIComponent(text))],
+    ["as a text in a text", quoted, (text: string) => JSON.stringify(JSON.stringify(text)).slice(3, -3)],
+    ["in the entities of a page", quoted, (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;")],
+    ["in base64", words, (text: string) => Buffer.from(text).toString("base64")],
+  ])("leaves no beginning at the end of a stored text that was cut: %s", async (_, value, spelled) => {
+    const mask = await Effect.runPromise(maskingOf([{ value: code, identified: true }, { value, identified: true }], makeMarks("s")));
+    const [before, secret] = ["Hello anyone. ".repeat(3_000), spelled(value)];
+    const shown = async (state: "cut" | "complete", length: number) => {
+      const { received } = await Effect.runPromise(mask({ kind: "request", detail: {}, received: { state, text: `${before}${secret.slice(0, length)}` as RedactedText } }));
+      return received !== undefined && "text" in received ? received.text : "";
+    };
+    const ends = await Promise.all([1, 4, Math.floor(secret.length / 2), secret.length - 1, secret.length].map((length) => shown("cut", length)));
+    expect(ends.map((text) => [before.startsWith(text), text.length > 0])).toEqual(ends.map(() => [true, true]));
+    expect(await shown("complete", 4)).toBe(`${before}${secret.slice(0, 4)}`);
+  });
+
+  test.each([
     [written("60", "41"), ["text"]],
     [written("604", "127"), []],
     [written("Winter", "garten42"), []],

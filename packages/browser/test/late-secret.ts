@@ -68,6 +68,17 @@ const answers: { readonly [path: string]: () => Response } = {
     field.type = "password";
     field.addEventListener("input", () => void fetch("/keep/" + field.value).then(() => document.querySelector("h1").textContent = field.value.length < ${person.password.length} ? "Morgenlatte" : "Welcome"));
   </script>`),
+  "/long": () => html(`<h1>Morgenlatte</h1><input name="x9" type="password"><script>
+    addEventListener("input", async ({ target }) => {
+      for (let count = 0; count < 10; count += 1) {
+        await fetch("/keep", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: target.value }) });
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      document.querySelector("h1").textContent = "Welcome";
+    });
+  </script>`),
+  "/named": () => html(`<h1>Morgenlatte</h1><input id="note" role="${"note ".repeat(10)}${secrets.words}"><script src="/script.js"></script><script>ask("/words").then(() => document.querySelector("h1").textContent = "Welcome");</script>`),
+  "/keep": () => Response.json({ isKept: true }),
   "/welcome": () => html(`<main><h1>Welcome</h1><p>${person.password} ${person.code} ${person.word}</p></main>`),
   "/spoken": () => new Response(Object.values(secrets).flatMap(readings).join("\n")),
 };
@@ -229,6 +240,23 @@ describe("what a person types into a password or code field", () => {
   }, 120_000);
 
   const welcomed = { action: "wait", upTo: 6000, target: { role: "heading", name: "Welcome" } } as const satisfies AuthorInput;
+
+  test.each([
+    ["longer than 4,096 characters leaves no text in the recording", Array.from({ length: 800 }, (_, at) => `harbor ${at}`).join(" "), "lost"],
+    ["4,096 characters long is masked as a whole", "harbor quiet ".repeat(400).slice(0, 4096), "complete"],
+  ])("and that is %s", async (_, typed, disposition) => {
+    const { steps, entries } = await run(played("/long", () => [welcomed], () => Effect.void, { acts: (browser, { evaluate, sessionId }) => Effect.all([Effect.sleep(Duration.millis(700)), evaluate(`document.querySelector("input").focus()`), browser.call("Input.insertText", { text: typed }, sessionId)]), when: "during" }));
+    expect(steps.at(-1)?.disposition).toBe(disposition);
+    const all = JSON.stringify([steps, entries]);
+    expect([all.includes(typed.slice(0, 20)), all.includes(typed.slice(-12)), all.includes("isKept")]).toEqual([false, false, disposition === "complete"]);
+  }, 120_000);
+
+  test("stands in no role of a field that an assistant types into, not even its beginning", async () => {
+    const { entries } = await run(played("/named", () => [(after) => ({ action: "type", after, target: { selector: "#note" }, text: "harbor" })], () => Effect.void));
+    const all = JSON.stringify(entries);
+    expect([all.includes(secrets.words.slice(0, 8)), entries.length]).toEqual([false, 2]);
+  }, 120_000);
+
   const typesEach = Array.from(person.code, (text, at) => (after: string): AuthorInput => ({ action: "type", after, target: { selector: `#d${at}` }, text }));
 
   test.each([

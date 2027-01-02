@@ -132,7 +132,7 @@ const passwordField = ":is(input[type=password i], [autocomplete~=current-passwo
 function fieldInPage(this: Held, password: string) {
   const takesText = ":read-write:not([type=date], [type=time], [type=datetime-local], [type=month], [type=week], [aria-disabled=true], [aria-readonly=true])";
   const found = this.found === undefined ? undefined : this.bare(this.found);
-  return { role: found?.getAttribute("role")?.slice(0, 64) ?? "textbox", isEditable: found?.matches(takesText) === true, isPassword: found?.matches(password) === true };
+  return { role: /^.{1,64}$/s.exec(found?.getAttribute("role") ?? "")?.[0] ?? "textbox", isEditable: found?.matches(takesText) === true, isPassword: found?.matches(password) === true };
 }
 
 function pointInPage(this: Held) {

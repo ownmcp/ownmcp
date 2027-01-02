@@ -864,6 +864,8 @@ export const serialized = (copy: RedactedJson) => JSON.stringify(copy) as Redact
 
 export const clip = (text: RedactedText, maxBytes: number) => text.slice(0, new TextEncoder().encodeInto(text, new Uint8Array(maxBytes)).read) as RedactedText;
 
+export const withoutEnd = (text: RedactedText, characters: number) => text.slice(0, Math.max(0, text.length - characters)) as RedactedText;
+
 export type Credential = { readonly value: string; readonly identified: boolean; readonly isCode?: true };
 
 const base64 = (bytes: Uint8Array) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
