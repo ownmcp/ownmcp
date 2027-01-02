@@ -53,7 +53,7 @@ export interface WalkLimits {
   readonly read: number;
 }
 
-export const structureLimits = { elements: 1500, name: 512, characters: 65_536, read: 262_144 } as const;
+export const structureLimits = { elements: 1500, name: 512, characters: 65_536, read: 262_144, dialog: 2000 } as const;
 
 const shortened = (copy: string) => (copy.length > structureLimits.name ? `${copy.slice(0, structureLimits.name)}…` : copy);
 

@@ -1,14 +1,14 @@
-import { AuthorCause, type AuthorFailure, type AuthorInput, type AuthorNext, type AuthorOutcome, type AuthorReceipt, type AuthorStanding, type AwaitedTarget, type CaptureCause, type CaptureDisposition, type CaptureHoldings, type ChangingAction, type ChangingInput, type DispatchState, type PageChange } from "@ownmcp.dev/contracts/authoring";
+import { AuthorCause, type AuthorFailure, type AuthorInput, type AuthorNext, type AuthorOutcome, type AuthorReceipt, type AuthorStanding, type AwaitedTarget, type CaptureCause, type CaptureDisposition, type CaptureHoldings, type ChangingAction, type ChangingInput, type DispatchState, type PageChange, type PageDialog } from "@ownmcp.dev/contracts/authoring";
 import type { Acted, ActionReceipt, AuthorAction, AuthorChain, Settlement } from "@ownmcp.dev/core/dispatcher";
 import type { Cooldown } from "@ownmcp.dev/core/executor";
 import { type Custodian, CustodianUnavailable, type RedactedJson, type RedactedText } from "@ownmcp.dev/core/redact";
 import { Clock, Duration, Effect, Exit, Option, Predicate, Schema, type Scope } from "effect";
 import { areaOf, click, fieldOf, find, focusOf, focusing, type Handoff, hover, isInFront, navigate, password, type Pointer, press, scroll, sought, type, type Wanted } from "./actions.ts";
 import { bind, type Bound, originOf, type Tab, type World, worldOf } from "./binding.ts";
-import { type Answers, type Listener, type Look, looks, makeListener } from "./listener.ts";
+import { type Answers, type Dialogs, type Listener, type Look, looks, makeListener } from "./listener.ts";
 import type { PathFailure, PathFor } from "./path.ts";
 import { type CookieObservation, type Marks, type Observation, type Observed, type Receipt, record } from "./recorder.ts";
-import { makeRedacted, type PageRead, readPage, structureOf, type View } from "./snapshot.ts";
+import { makeRedacted, type PageRead, readPage, structureLimits, structureOf, type View } from "./snapshot.ts";
 import { type Masking, maskingOf, type Taught } from "./taught.ts";
 
 export type { Tab } from "./binding.ts";
@@ -117,6 +117,7 @@ const nextOf = (cause: AuthorCause): AuthorNext => {
       return { kind: "repair_integration" };
     case "SessionChanged":
     case "TargetCovered":
+    case "TooManyDialogs":
       return { kind: "look_first" };
     case "SignedOut":
       return { kind: "sign_in_again" };
@@ -227,7 +228,13 @@ interface Kept {
   readonly holds?: CaptureHoldings;
 }
 
-type Site = Answers & { readonly standing?: AuthorStanding };
+type Site = Answers & { readonly standing?: AuthorStanding; readonly dialogs?: ReadonlyArray<PageDialog>; readonly furtherDialogs?: number };
+
+const named: ReadonlySet<AuthorCause["_tag"]> = new Set(["PasswordField", "TooManyDialogs"]);
+
+const refusedPage = ({ dialogs = [], furtherDialogs = 0 }: Site) => furtherDialogs > 0 || dialogs.some(({ answer }) => answer !== "confirmed");
+
+const afterDialogs = (next: AuthorNext, site: Site): AuthorNext => (next.kind === "continue" && refusedPage(site) ? { ...next, kind: "look_first" } : next);
 
 type Heard = Effect.Effect<Answers>;
 
@@ -260,6 +267,17 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
   let count = 0;
   const numbered = () => `${letters}${(count += 1)}`;
   let listed: (View & { readonly loader: string }) | undefined;
+
+  const asked = (live: Live, { named: dialogs, further }: Dialogs): Effect.Effect<Site> =>
+    Effect.gen(function* () {
+      if (dialogs.length === 0) return further === 0 ? {} : { furtherDialogs: further };
+      const isReadable = taught.late().length === 0 && (yield* allows("snapshot")) && (yield* Effect.match(live.stands, { onFailure: () => false, onSuccess: () => true }));
+      const { page } = yield* redacting;
+      const copies = yield* Effect.forEach(dialogs, ({ text, ...dialog }) =>
+        Effect.map(text === undefined || !isReadable ? Effect.succeed(undefined) : page(text), (copy): PageDialog => ({ ...dialog, ...(copy === undefined ? {} : { text: copy.slice(0, structureLimits.dialog) }) })),
+      );
+      return { dialogs: copies, ...(further === 0 ? {} : { furtherDialogs: further }) };
+    });
 
   const allowed = (action: AuthorInput["action"]) => Effect.flatMap(allows(action), (isAllowed) => (isAllowed ? Effect.void : refuse({ _tag: "GrantDenied" })));
 
@@ -417,11 +435,11 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           const bound = yield* Effect.mapError(restore(bind(tab)), refused);
           const live = yield* Effect.mapError(recording(input, bound, restore), refused);
 
-          let [stopped, heard]: [AuthorCause | undefined, Heard] = [undefined, nothing];
+          let [stopped, heard, questions]: [AuthorCause | undefined, Heard, Effect.Effect<Site>] = [undefined, nothing, Effect.succeed({})];
 
           const acts = Effect.gen(function* () {
             const watching = yield* Effect.mapError(listener.watch(bound), refused);
-            heard = watching.answers;
+            [heard, questions] = [watching.answers, Effect.flatMap(watching.dialogs, (dialogs) => asked(live, dialogs))];
             const redacted = yield* Effect.mapError(live.prepared, refused);
             const aim = yield* Effect.mapError(aimed(bound, input), refused);
             const { world } = aim;
@@ -450,12 +468,13 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
               });
               return Effect.gen(function* () {
                 const { outcome, look, loader, atEnd } = yield* input.action === "navigate" || (yield* isInFront(world)) ? performed : shown;
+                if (yield* watching.flooded) stopped = { _tag: "TooManyDialogs" };
                 if (loader !== undefined && input.action === "navigate") live.navigates({ loader, address: input.address });
                 return { outcome: "committed", value: { page: yield* bound.pageOf(look.loader), outcome, change: look.change, settled: look.settled, ...(atEnd === undefined ? {} : { atEnd: atEnd && look.settled }) } } satisfies Settlement;
               }).pipe(
                 Effect.catch((error) =>
                   Effect.sync((): Settlement => {
-                    if (isCause(error) && error._tag === "PasswordField") stopped = error;
+                    if (isCause(error) && named.has(error._tag)) stopped = error;
                     if (hasLeft) return { outcome: "maybe_committed" };
                     stopped = isCause(error) ? error : unreachable;
                     return unsent;
@@ -472,13 +491,13 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           const isUnsent = stopped !== undefined && Exit.isSuccess(exit) && exit.value._tag === "Won" && attemptOf(exit.value.receipt).outcome === "notSent";
           const fresh = isUnsent || (refusal !== undefined && aimedAt.has(refusal.cause._tag)) ? yield* restore(freshList(live)) : undefined;
           const ends = yield* live.stops;
-          const site = live.site({ ...(yield* heard), ...fresh?.answers });
           yield* Effect.ignore(Effect.tapError(listener.kept, () => Effect.logError("The store could not keep the wait that a website asked for, so the next action stays back until it can.")));
           const acted = Exit.isSuccess(exit) ? exit.value : yield* Effect.orElseSucceed(chain.lookup(action), () => undefined);
           const own = acted !== undefined && "receipt" in acted && acted.receipt.capture.id === live.id ? acted.receipt : undefined;
-          const named: { readonly cause?: AuthorCause } = stopped === undefined ? {} : { cause: stopped };
-          const ending: Ending = own !== undefined ? { ...endingOf(own), ...named } : Exit.isSuccess(exit) ? { dispatch: "not-started", cause: refusalOf(exit.value) } : stoppedBy(exit, acted === undefined ? "unknown" : "not-started");
+          const reason: { readonly cause?: AuthorCause } = stopped === undefined ? {} : { cause: stopped };
+          const ending: Ending = own !== undefined ? { ...endingOf(own), ...reason } : Exit.isSuccess(exit) ? { dispatch: "not-started", cause: refusalOf(exit.value) } : stoppedBy(exit, acted === undefined ? "unknown" : "not-started");
           const { disposition, holds } = yield* ends(ending);
+          const site: Site = { ...live.site({ ...(yield* heard), ...fresh?.answers }), ...(yield* questions) };
           const kept: CaptureDisposition = own === undefined ? disposition : yield* Effect.match(chain.captureEnded(own.id, disposition), { onFailure: () => "pending" as const, onSuccess: () => disposition });
           const seen = fresh !== undefined && (yield* allows("snapshot")) ? yield* shows(fresh.read) : undefined;
           if (fresh !== undefined && seen !== undefined) {
@@ -496,12 +515,13 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           const receipt = receiptOf({ ...exit.value.receipt, capture: { id: live.id, disposition: kept } });
           return {
             ...receipt,
-            ...named,
+            next: afterDialogs(receipt.next, site),
+            ...reason,
             ...list,
             ...site,
             ...(seen !== undefined ? { next: { kind: "correct_input", after: receipt.id } } : {}),
             capture: { ...receipt.capture, ...(holds === undefined ? {} : { holds }) },
-            ...(named.cause?._tag === "PasswordField" ? { next: { ...nextOf(named.cause), after: receipt.id } } : {}),
+            ...(reason.cause !== undefined && named.has(reason.cause._tag) ? { next: { ...nextOf(reason.cause), after: receipt.id } } : {}),
           } satisfies AuthorReceipt;
         }),
       );
@@ -513,7 +533,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
         if (!(yield* Effect.mapError(isSessionOpen(session), (error) => refused(causeOf(error))))) return yield* refuse({ _tag: "SessionEnded" });
         const bound = yield* Effect.mapError(restore(bind(tab)), refused);
         const live = yield* Effect.mapError(recording(input, bound, restore), refused);
-        let [hasLooked, heard, looked]: [boolean, Heard, Effect.Effect<void>] = [false, nothing, Effect.void];
+        let [hasLooked, heard, looked, questions]: [boolean, Heard, Effect.Effect<void>, Effect.Effect<Site>] = [false, nothing, Effect.void, Effect.succeed({})];
 
         const waited = (first: World, target: AwaitedTarget, until: number, seen: Effect.Effect<Look>) =>
           Effect.gen(function* () {
@@ -533,10 +553,11 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           });
 
         const sees = Effect.gen(function* () {
+          const watching = yield* listener.watch(bound);
+          questions = Effect.flatMap(watching.dialogs, (dialogs) => asked(live, dialogs));
           const redacted = yield* live.prepared;
           const target = input.action === "wait" && input.target !== undefined ? { ...input.target } : {};
           yield* live.names({ kind: input.action, target: yield* redacted.fields(target) });
-          const watching = yield* listener.watch(bound);
           [heard, looked] = [watching.answers, watching.looked];
           const world = yield* worldOf(bound);
           yield* bound.check;
@@ -557,7 +578,6 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
 
         const exit = yield* Effect.exit(restore(sees));
         const ends = yield* live.stops;
-        const site = live.site(yield* heard);
         const judged = yield* Effect.exit(
           Effect.gen(function* () {
             yield* Effect.mapError(listener.kept, (error) => refused(causeOf(error), "sent"));
@@ -567,6 +587,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           }),
         );
         const { disposition, holds } = yield* ends(Exit.isSuccess(judged) ? { dispatch: "sent", outcome: judged.value.outcome } : stoppedBy(judged, hasLooked ? "sent" : "not-started"));
+        const site: Site = { ...live.site(yield* heard), ...(yield* questions) };
         const { outcome, look, loader, read } = yield* Effect.mapError(judged, (failure) => sited(failure, site));
         const view = read === undefined ? undefined : yield* shows(read);
         yield* looked;
@@ -581,7 +602,7 @@ const runnerWith = (options: RunnerOptions, listener: Listener<StoreError>) => {
           settled: look.settled,
           ...(view === undefined ? {} : { structure: view.structure }),
           ...site,
-          next: { kind: "continue" },
+          next: afterDialogs({ kind: "continue" }, site),
         } satisfies AuthorReceipt;
       }),
     );

@@ -2410,6 +2410,196 @@ describe("a tab between two calls", () => {
   });
 });
 
+describe("a dialog of the page", () => {
+  const opens = (type: string, message = "Sure?", url = `${fixture}/`): Event => event("Page.javascriptDialogOpening", { url, frameId: tab.frame, type, message, hasBrowserHandler: false, defaultPrompt: "" });
+
+  const closes = (result: boolean): Event => event("Page.javascriptDialogClosed", { frameId: tab.frame, result, userInput: "" });
+
+  const answering = (browser: Page) => {
+    const accepted: Array<unknown> = [];
+    browser.during.before = (method, _index, params) =>
+      Effect.suspend(() => {
+        if (method !== "Page.handleJavaScriptDialog") return Effect.void;
+        const accept: unknown = Reflect.get(params ?? {}, "accept");
+        accepted.push(accept);
+        return browser.publish([closes(accept === true)]);
+      });
+    return accepted;
+  };
+
+  test.each([
+    ["alert", "confirmed", "continue"],
+    ["confirm", "cancelled", "look_first"],
+    ["prompt", "cancelled", "look_first"],
+    ["beforeunload", "stayed", "look_first"],
+  ] as const)("%s is closed without an OK that could reach a later question, and the receipt names it", async (kind, answer, next) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          const accepted = answering(browser);
+          browser.during.onSend = Effect.suspend(() => {
+            browser.during.onSend = Effect.void;
+            return browser.publish([opens(kind)]);
+          });
+          const receipt = yield* act(changing.click(own));
+          return { receipt: brief(receipt), dialogs: receipt.dialogs, next: receipt.next.kind, accepted, sent: browser.sent() };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ receipt: ["delivered", "sent", "complete"], dialogs: [{ kind, answer, text: "Sure?" }], next, accepted: [false], sent: 2 });
+  });
+
+  test.each([
+    ["with the answer that Chrome told", [closes(false)], "cancelled"],
+    ["as unknown when Chrome told none", [], "unknown"],
+  ] as const)("that is gone before its answer ends no action and is named %s", async (_, told, answer) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.during.before = (method) => (method === "Page.handleJavaScriptDialog" ? Effect.andThen(browser.publish([...told]), Effect.fail(new Refused({ method, detail: "No dialog is showing" }))) : Effect.void);
+          yield* browser.publish([opens("confirm", "")]);
+          const receipt = yield* act(changing.click(own));
+          return { receipt: brief(receipt), dialogs: receipt.dialogs };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ receipt: ["delivered", "sent", "complete"], dialogs: [{ kind: "confirm", answer }] });
+  });
+
+  test.each([
+    ["masked once the recordings before it are", Effect.void, "Your key is [redacted:known]"],
+    ["withheld while the recordings before it are not", Effect.fail("full"), undefined],
+  ] as const)("that says a secret of the same action has its text %s", async (_, masksEarlier, text) => {
+    const learnt = ["r7Kp", "22WxQa", "9dLm"].join("");
+    const seen = await run(
+      at({}, ({ runner, session: own, browser }) =>
+        Effect.gen(function* () {
+          const taught = makeTaught();
+          const act = yield* ready(browser, runner({ taught, masksEarlier: () => masksEarlier }));
+          answering(browser);
+          browser.during.onSend = Effect.suspend(() => {
+            browser.during.onSend = Effect.void;
+            return Effect.tap(browser.publish([opens("alert", `Your key is ${learnt}`)]), () => Effect.sync(() => taught.add({ credentials: [{ value: learnt, identified: true }], isNamed: () => false })));
+          });
+          return (yield* act(changing.click(own))).dialogs;
+        }),
+      ),
+    );
+    expect(seen).toEqual([{ kind: "alert", answer: "confirmed", ...(text === undefined ? {} : { text }) }]);
+  });
+
+  test("between two actions is answered at once and named by the next answer alone, a look or a refusal too", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          const accepted = answering(browser);
+          const first = yield* act(changing.click(own));
+          yield* browser.publish([opens("confirm", "One")]);
+          for (let turns = 0; turns < 1000 && accepted.length === 0; turns += 1) yield* Effect.promise(() => setImmediate());
+          const answeredBefore = accepted.length;
+          const look = yield* act(snapshot);
+          yield* browser.publish([opens("alert", "Two")]);
+          browser.page.matches = 0;
+          const refused = yield* told(act(changing.click(first.id)));
+          browser.page.matches = 1;
+          const last = yield* act(changing.click(first.id));
+          return { answeredBefore, named: [first, look, refused, last].map((answer) => Reflect.get(answer, "dialogs")) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ answeredBefore: 1, named: [undefined, [{ kind: "confirm", answer: "cancelled", text: "One" }], [{ kind: "alert", answer: "confirmed", text: "Two" }], undefined] });
+  });
+
+  test("keeps its text back from an assistant that may not look, on another origin, after a new document and for another account", async () => {
+    const seen = await run(
+      at({}, ({ runner, session: own, browser, live }) =>
+        Effect.gen(function* () {
+          answering(browser);
+          let mayLook = false;
+          const act = yield* runner({ allows: (action) => Effect.sync(() => action !== "snapshot" || mayLook) });
+          yield* browser.publish([opens("confirm")]);
+          const first = yield* act(changing.click(own));
+          mayLook = true;
+          const during = (url: string) =>
+            Effect.sync(() => {
+              browser.during.onSend = Effect.suspend(() => {
+                browser.during.onSend = Effect.void;
+                return browser.publish([opens("confirm", "Sure?", url)]);
+              });
+            });
+          yield* during("https://elsewhere.test/");
+          const second = yield* act(changing.click(first.id));
+          yield* during("about:srcdoc");
+          const third = yield* act(changing.click(second.id));
+          yield* browser.publish([opens("confirm"), navigated(tab.loader)]);
+          const fourth = yield* act(snapshot);
+          yield* browser.publish([opens("confirm")]);
+          yield* act(snapshot).pipe(Effect.tap(({ dialogs }) => Effect.sync(() => expect(dialogs?.[0]?.text).toBe("Sure?"))));
+          yield* browser.publish([opens("confirm")]);
+          live.standing = "otherAccount";
+          const fifth = yield* told(act(snapshot));
+          return { named: [first, second, third, fourth, fifth].map((answer) => Reflect.get(answer, "dialogs")) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ named: Array.from({ length: 5 }, () => [{ kind: "confirm", answer: "cancelled" }]) });
+  });
+
+  test("of another origin between two actions stays for the person", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          const accepted = answering(browser);
+          const first = yield* act(changing.click(own));
+          yield* browser.publish([opens("confirm", "Sure?", "https://elsewhere.test/")]);
+          for (let turns = 0; turns < 1000 && accepted.length === 0; turns += 1) yield* Effect.promise(() => setImmediate());
+          const look = yield* act(snapshot);
+          return { first: brief(first), dialogs: look.dialogs, accepted };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ first: ["delivered", "sent", "complete"], dialogs: undefined, accepted: [] });
+  });
+
+  test("after eight others ends the action with its reason, is answered too and only counted", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          const accepted = answering(browser);
+          browser.during.onSend = Effect.suspend(() => {
+            browser.during.onSend = Effect.void;
+            return browser.publish([...Array.from({ length: 10 }, () => opens("confirm")), { method: "Page.javascriptDialogOpening", sessionId: tab.session, skipped: true }]);
+          });
+          const { dialogs = [], furtherDialogs, cause, next } = yield* act(changing.click(own));
+          return { named: dialogs.length, furtherDialogs, cause, next: next.kind, accepted, sent: browser.sent() };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ named: 8, furtherDialogs: 3, cause: { _tag: "TooManyDialogs" }, next: "look_first", accepted: Array.from({ length: 11 }, () => false), sent: 2 });
+  });
+
+  test("shows its text masked and then cut, by its kind alone without a comparison, and in no log", async () => {
+    const logged: Array<string> = [];
+    const logger = Logger.make(({ message, cause }) => void logged.push(JSON.stringify([message, String(cause)])));
+    const text = `Key ${secret} ${"word ".repeat(600)}`;
+    const seen = await run(
+      at({}, ({ act, runner, session: own, browser }) =>
+        Effect.gen(function* () {
+          answering(browser);
+          yield* browser.publish([opens("confirm", text)]);
+          const shown = (yield* act(changing.click(own))).dialogs?.[0];
+          const bare = yield* runner({ custodians: Effect.succeed([]) });
+          yield* browser.publish([opens("confirm", text)]);
+          return { shown, size: shown?.text?.length, without: Reflect.get(yield* told(bare(snapshot)), "dialogs") };
+        }),
+      ).pipe(Effect.provideService(References.MinimumLogLevel, "All"), Effect.provide(Logger.layer([logger]))),
+    );
+    expect(seen).toMatchObject({ size: 2000, without: [{ kind: "confirm", answer: "cancelled" }] });
+    expect(Reflect.has(Object(Reflect.get(Object(seen.without), 0)), "text")).toBe(false);
+    expect([JSON.stringify(seen).includes(secret), seen.shown?.text?.startsWith("Key "), logged.some((line) => line.includes("Key "))]).toEqual([false, true, false]);
+  });
+});
+
 describe("the text of a page", () => {
   test("reads the same in the entry of the action and in the entry of its request, and a target is masked too", async () => {
     const opaque = ["9fK2mQ7x", "Lp4Rt8Vw", "Z3bN6cYd"].join("");

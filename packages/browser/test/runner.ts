@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import type { AuthorInput, AuthorTarget, PageStructure } from "@ownmcp.dev/contracts/authoring";
+import type { AuthorInput, AuthorNext, AuthorTarget, PageDialog, PageStructure } from "@ownmcp.dev/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp.dev/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
 import { FixtureSite, type Hold } from "@ownmcp.dev/fixture-site";
@@ -364,6 +364,68 @@ describe("an author action in Chrome", () => {
       }),
     );
     expect(seen).toEqual({ answers: [["TargetMissing", "not-started"], works, works, works, works], hits: "mousemove open,mousemove item,click item,mousemove ,mousemove delete,click delete", kept: [["hover", { role: "button", name: "Menu", selector: `button[id="open"]` }]] });
+  });
+
+  const asking: ReadonlyArray<readonly [what: string, script: string, read: unknown, dialogs: ReadonlyArray<PageDialog>, next: AuthorNext["kind"]]> = [
+    ["an alert", `alert("Saved")`, "undefined", [{ kind: "alert", answer: "confirmed", text: "Saved" }], "continue"],
+    ["a confirm", `confirm("Delete?")`, "false", [{ kind: "confirm", answer: "cancelled", text: "Delete?" }], "look_first"],
+    ["a prompt", `prompt("Name?", "Anna")`, "null", [{ kind: "prompt", answer: "cancelled", text: "Name?" }], "look_first"],
+    ["two in a row", `[alert("One"), confirm("Two")][1]`, "false", [{ kind: "alert", answer: "confirmed", text: "One" }, { kind: "confirm", answer: "cancelled", text: "Two" }], "look_first"],
+  ];
+
+  test.each(asking)("answers %s that a click opens, and the page goes on", async (_, script, read, dialogs, next) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        yield* page.evaluate(`document.body.innerHTML = '<button id="asks">Ask</button>'; window.reads = []; asks.onclick = () => void reads.push(String(${script})); 1`);
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const receipt = yield* act(click(own, "#asks"));
+            return { receipt: brief(receipt), dialogs: receipt.dialogs, next: receipt.next.kind, reads: yield* page.evaluate("reads.join()") };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ receipt: works, dialogs, next, reads: read });
+  });
+
+  test("keeps the page with unsaved input, hears a dialog between two actions and the request before a question, and ends a page that asks for ever", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, desk } = yield* at();
+        yield* page.evaluate(`document.body.innerHTML = '<textarea id="draft"></textarea><button id="later">Later</button><button id="sends">Send</button><button id="floods">Flood</button>'; window.reads = [];
+          onbeforeunload = (event) => event.preventDefault();
+          later.onclick = () => void setTimeout(() => reads.push(confirm("Later?")), 1500);
+          sends.onclick = () => { fetch("/controls?before"); reads.push(confirm("Sent?")); };
+          floods.onclick = () => { for (let turn = 0; turn < 20; turn += 1) confirm("Again?"); reads.push("free"); }; 1`);
+        return yield* desk(({ act, session: own, entries }) =>
+          Effect.gen(function* () {
+            const typed = yield* act({ action: "type", after: own, target: { selector: "#draft" }, text: "hello" });
+            const left = yield* act({ action: "navigate", after: typed.id, address: `${site.origin}/controls?next` });
+            const draft = yield* page.evaluate(`document.querySelector("#draft").value`);
+            const later = yield* act(click(left.id, "#later"));
+            yield* page.until("reads.length === 1");
+            const look = yield* act({ action: "snapshot" });
+            const sends = yield* act(click(later.id, "#sends"));
+            const floods = yield* act(click(sends.id, "#floods"));
+            return {
+              left: [left.dialogs?.map(({ kind, answer }) => [kind, answer]), left.next.kind, draft],
+              later: [later.dialogs, look.dialogs],
+              sends: [brief(sends), sends.dialogs, pathsIn(yield* entries(sends.capture.id), site.origin)],
+              floods: [floods.dialogs?.length, floods.cause, floods.next.kind],
+              reads: yield* page.evaluate("reads.join()"),
+            };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({
+      left: [[["beforeunload", "stayed"]], "look_first", "hello"],
+      later: [undefined, [{ kind: "confirm", answer: "cancelled", text: "Later?" }]],
+      sends: [works, [{ kind: "confirm", answer: "cancelled", text: "Sent?" }], ["/controls?before"]],
+      floods: [8, { _tag: "TooManyDialogs" }, "look_first"],
+      reads: "false,false,free",
+    });
   });
 
   const rooms = `<aside><ul><li><button>Alice Ng</button></li><li><button>Bob Ito</button></li></ul></aside>

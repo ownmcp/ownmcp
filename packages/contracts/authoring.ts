@@ -86,6 +86,7 @@ export const AuthorCause = Schema.TaggedUnion({
   AttemptOpen: { attempt: AttemptId },
   SessionEnded: {},
   OutcomeUnknown: {},
+  TooManyDialogs: {},
 });
 
 export type AuthorCause = typeof AuthorCause.Type;
@@ -105,7 +106,23 @@ export const AskedWait = Schema.Struct({ status: Schema.Int, retryAfter: Schema.
 
 export type AskedWait = typeof AskedWait.Type;
 
-const site = { standing: Schema.optionalKey(AuthorStanding), status: Schema.optionalKey(Schema.Int), wait: Schema.optionalKey(AskedWait) };
+export const mostDialogs = 8;
+
+export const PageDialog = Schema.Struct({
+  kind: Schema.Literals(["alert", "confirm", "prompt", "beforeunload"]),
+  answer: Schema.Literals(["confirmed", "cancelled", "stayed", "unknown"]),
+  text: Schema.optionalKey(Schema.String),
+});
+
+export type PageDialog = typeof PageDialog.Type;
+
+const site = {
+  standing: Schema.optionalKey(AuthorStanding),
+  status: Schema.optionalKey(Schema.Int),
+  wait: Schema.optionalKey(AskedWait),
+  dialogs: Schema.optionalKey(Schema.Array(PageDialog).check(Schema.isMaxLength(mostDialogs))),
+  furtherDialogs: Schema.optionalKey(count),
+};
 
 export const AuthorFailure = Schema.TaggedStruct("AuthorFailure", { dispatch: DispatchState, cause: AuthorCause, structure: Schema.optionalKey(PageStructure), ...site, next: AuthorNext });
 

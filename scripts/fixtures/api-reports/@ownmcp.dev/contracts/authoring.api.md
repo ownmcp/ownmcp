@@ -55,6 +55,7 @@ export const AuthorCause: Schema.TaggedUnion<{
     readonly PredecessorRunning: Schema.TaggedStruct<"PredecessorRunning", {}>;
     readonly PredecessorUnknown: Schema.TaggedStruct<"PredecessorUnknown", {}>;
     readonly SessionEnded: Schema.TaggedStruct<"SessionEnded", {}>;
+    readonly TooManyDialogs: Schema.TaggedStruct<"TooManyDialogs", {}>;
 }>;
 
 // @public (undocumented)
@@ -74,6 +75,12 @@ export const AuthorFailure: Schema.TaggedStruct<"AuthorFailure", {
         readonly status: Schema.Int;
         readonly retryAfter: Schema.optionalKey<Schema.String>;
     }>>;
+    readonly dialogs: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly kind: Schema.Literals<readonly ["alert", "confirm", "prompt", "beforeunload"]>;
+        readonly answer: Schema.Literals<readonly ["confirmed", "cancelled", "stayed", "unknown"]>;
+        readonly text: Schema.optionalKey<Schema.String>;
+    }>>>;
+    readonly furtherDialogs: Schema.optionalKey<Schema.Int>;
     readonly dispatch: Schema.Literals<readonly ["not-started", "sent", "unknown"]>;
     readonly cause: Schema.TaggedUnion<{
         readonly SignedOut: Schema.TaggedStruct<"SignedOut", {}>;
@@ -114,6 +121,7 @@ export const AuthorFailure: Schema.TaggedStruct<"AuthorFailure", {
         readonly PredecessorRunning: Schema.TaggedStruct<"PredecessorRunning", {}>;
         readonly PredecessorUnknown: Schema.TaggedStruct<"PredecessorUnknown", {}>;
         readonly SessionEnded: Schema.TaggedStruct<"SessionEnded", {}>;
+        readonly TooManyDialogs: Schema.TaggedStruct<"TooManyDialogs", {}>;
     }>;
     readonly structure: Schema.optionalKey<Schema.Struct<{
         readonly elements: Schema.$Array<Schema.Struct<{
@@ -276,6 +284,12 @@ export const AuthorReceipt: Schema.Struct<{
         readonly status: Schema.Int;
         readonly retryAfter: Schema.optionalKey<Schema.String>;
     }>>;
+    readonly dialogs: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly kind: Schema.Literals<readonly ["alert", "confirm", "prompt", "beforeunload"]>;
+        readonly answer: Schema.Literals<readonly ["confirmed", "cancelled", "stayed", "unknown"]>;
+        readonly text: Schema.optionalKey<Schema.String>;
+    }>>>;
+    readonly furtherDialogs: Schema.optionalKey<Schema.Int>;
     readonly id: Schema.String;
     readonly page: Schema.optionalKey<Schema.String>;
     readonly dispatch: Schema.Literals<readonly ["not-started", "sent", "unknown"]>;
@@ -319,6 +333,7 @@ export const AuthorReceipt: Schema.Struct<{
         readonly PredecessorRunning: Schema.TaggedStruct<"PredecessorRunning", {}>;
         readonly PredecessorUnknown: Schema.TaggedStruct<"PredecessorUnknown", {}>;
         readonly SessionEnded: Schema.TaggedStruct<"SessionEnded", {}>;
+        readonly TooManyDialogs: Schema.TaggedStruct<"TooManyDialogs", {}>;
     }>>;
     readonly capture: Schema.Struct<{
         readonly id: Schema.String;
@@ -451,10 +466,23 @@ export type DispatchState = typeof DispatchState.Type;
 export const longestWait = 30000;
 
 // @public (undocumented)
+export const mostDialogs = 8;
+
+// @public (undocumented)
 export const PageChange: Schema.Literals<readonly ["none", "sameDocument", "newDocument", "closed"]>;
 
 // @public (undocumented)
 export type PageChange = typeof PageChange.Type;
+
+// @public (undocumented)
+export const PageDialog: Schema.Struct<{
+    readonly kind: Schema.Literals<readonly ["alert", "confirm", "prompt", "beforeunload"]>;
+    readonly answer: Schema.Literals<readonly ["confirmed", "cancelled", "stayed", "unknown"]>;
+    readonly text: Schema.optionalKey<Schema.String>;
+}>;
+
+// @public (undocumented)
+export type PageDialog = typeof PageDialog.Type;
 
 // @public (undocumented)
 export const PageStructure: Schema.Struct<{

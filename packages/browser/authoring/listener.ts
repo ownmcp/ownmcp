@@ -1,4 +1,4 @@
-import type { AskedWait, AuthorCause, PageChange } from "@ownmcp.dev/contracts/authoring";
+import { type AskedWait, type AuthorCause, mostDialogs, type PageChange, type PageDialog } from "@ownmcp.dev/contracts/authoring";
 import { asksToWait, cooldownUntil } from "@ownmcp.dev/core/dispatcher";
 import type { Cooldown } from "@ownmcp.dev/core/executor";
 import { Clock, Deferred, Duration, Effect, Fiber, FiberSet, Option, PubSub, Schema, Scope, Semaphore } from "effect";
@@ -34,7 +34,14 @@ export interface Answers {
   readonly wait?: AskedWait;
 }
 
+export interface Dialogs {
+  readonly named: ReadonlyArray<PageDialog>;
+  readonly further: number;
+}
+
 export interface Watch {
+  readonly dialogs: Effect.Effect<Dialogs>;
+  readonly flooded: Effect.Effect<boolean>;
   readonly answers: Effect.Effect<Answers>;
   readonly check: Effect.Effect<void, AuthorCause>;
   readonly looked: Effect.Effect<void>;
@@ -65,6 +72,13 @@ interface Asked {
   readonly until?: number;
 }
 
+interface Dialog {
+  readonly session: string;
+  readonly kind: PageDialog["kind"];
+  text: string;
+  isConfirmed?: boolean;
+}
+
 interface View {
   change: PageChange;
   loader: string;
@@ -72,6 +86,7 @@ interface View {
   hasMissed: boolean;
   isUnknown: boolean;
   asked: { readonly until: number; readonly wait: AskedWait } | undefined;
+  dialogs: number;
   readonly addresses: Array<string>;
 }
 
@@ -91,6 +106,11 @@ const Sent = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String
 const Streams = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, type: Schema.Literals(["EventSource", "Media"]) }));
 const Ended = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String }));
 const Answered = Schema.decodeUnknownOption(Schema.Struct({ response: Schema.Struct({ url: Schema.String, status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String) }) }));
+
+const Opens = Schema.decodeUnknownOption(Schema.Struct({ type: Schema.Literals(["alert", "confirm", "prompt", "beforeunload"]), message: Schema.String, url: Schema.String }));
+const Closes = Schema.decodeUnknownOption(Schema.Struct({ result: Schema.Boolean }));
+
+const answerTo = ({ kind, isConfirmed }: Dialog): PageDialog["answer"] => (isConfirmed === undefined ? "unknown" : isConfirmed || kind === "alert" ? "confirmed" : kind === "beforeunload" ? "stayed" : "cancelled");
 
 const Documents = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, loaderId: Schema.NonEmptyString, response: Schema.Struct({ status: Schema.Number }) }));
 
@@ -122,6 +142,8 @@ const listen = ({ generation, target, origin }: Tab, entered: Entered, waits: (c
     const shared = new Set<string>();
     const views = new Set<View>();
     const statuses = new Map<string, number>();
+    const untold: Array<Dialog> = [];
+    let further = 0;
     let isLoading: boolean | undefined;
     let loadsUntil = Number.POSITIVE_INFINITY;
     let joining: typeof joinsAll | typeof joinsRunning = joinsAll;
@@ -174,6 +196,7 @@ const listen = ({ generation, target, origin }: Tab, entered: Entered, waits: (c
       if (!isTop) return;
       joined.set(page, { within: undefined, root: id, isService: false });
       [isUnknown, isUncounted] = [false, false];
+      if (views.size === 0) for (const dialog of untold) dialog.text = "";
       shows((view) => {
         if (loaderId !== view.loader) [view.change, view.loader] = ["newDocument", loaderId];
       });
@@ -281,6 +304,23 @@ const listen = ({ generation, target, origin }: Tab, entered: Entered, waits: (c
       }
     };
 
+    const answers = (session: string, { method, params }: Event) => {
+      if (method === "Page.javascriptDialogClosed") {
+        const open = untold.findLast((dialog) => dialog.session === session && dialog.isConfirmed === undefined);
+        const isConfirmed = Option.getOrUndefined(Closes(params))?.result;
+        if (open !== undefined && isConfirmed !== undefined) open.isConfirmed = isConfirmed;
+        return Effect.void;
+      }
+      if (method !== "Page.javascriptDialogOpening") return Effect.void;
+      const dialog = Option.getOrUndefined(Opens(params));
+      const from = dialog === undefined ? undefined : originOf(dialog.url);
+      if (from !== undefined && from !== origin && views.size === 0) return Effect.void;
+      shows((view) => void (view.dialogs += 1));
+      if (dialog === undefined || untold.length >= mostDialogs) further += 1;
+      else untold.push({ session, kind: dialog.type, text: from === origin ? dialog.message : "" });
+      return Effect.asVoid(FiberSet.run(work, Effect.ignore(generation.call("Page.handleJavaScriptDialog", { accept: false }, session))));
+    };
+
     const see = (event: Event): Effect.Effect<void> =>
       Effect.gen(function* () {
         const { method, params, sessionId = "" } = event;
@@ -291,6 +331,7 @@ const listen = ({ generation, target, origin }: Tab, entered: Entered, waits: (c
         if (from === undefined) return;
         if (method === "Target.attachedToTarget") return yield* joins(sessionId, params);
         if (from.isService) return;
+        yield* answers(sessionId, event);
         if (event.skipped === true) return misses(sessionId, event);
         entered.see(event);
         if (method === "Page.frameNavigated") yield* FiberSet.run(work, whileJoined(sessionId, answersFields(sessionId)));
@@ -333,7 +374,7 @@ const listen = ({ generation, target, origin }: Tab, entered: Entered, waits: (c
     const watch = (bound: Bound) =>
       Effect.gen(function* () {
         yield* caughtUp;
-        const view: View = { change: "none", loader: bound.loader, isBusy: false, hasMissed: false, isUnknown: false, asked: undefined, addresses: [] };
+        const view: View = { change: "none", loader: bound.loader, isBusy: false, hasMissed: false, isUnknown: false, asked: undefined, dialogs: 0, addresses: [] };
         yield* Effect.acquireRelease(Effect.sync(() => views.add(view)), () => Effect.sync(() => views.delete(view)));
         const seen = (settled: boolean): Look => ({ change: view.change, loader: view.loader, settled: settled && !view.hasMissed, addresses: [...view.addresses] });
         const isQuiet = Effect.map(Clock.currentTimeMillis, (at) => [...asked.values()].every(({ until = everything }) => until <= at) && !isUncounted && !(isLoading ?? at < loadsUntil));
@@ -348,13 +389,21 @@ const listen = ({ generation, target, origin }: Tab, entered: Entered, waits: (c
               yield* Effect.timeoutOption(Fiber.await(asking), looks.every);
             }
           });
+        const isFlooded = () => view.dialogs > mostDialogs;
         return {
+          dialogs: Effect.map(caughtUp, () => {
+            const told = { named: untold.splice(0).map((dialog) => ({ kind: dialog.kind, answer: answerTo(dialog), ...(dialog.text === "" ? {} : { text: dialog.text }) })), further };
+            further = 0;
+            return told;
+          }),
+          flooded: Effect.map(caughtUp, isFlooded),
           answers: Effect.map(caughtUp, () => {
             const status = statuses.get(view.loader);
             return { ...(status === undefined ? {} : { status }), ...(view.asked === undefined ? {} : { wait: view.asked.wait }) };
           }),
           check: Effect.flatMap(caughtUp, (): Effect.Effect<void, AuthorCause> => {
             if (isUnknown || view.isUnknown) return Effect.fail({ _tag: "SessionChanged" });
+            if (isFlooded()) return Effect.fail({ _tag: "TooManyDialogs" });
             return isOver ? Effect.fail(unavailable) : Effect.void;
           }),
           looked: Effect.map(caughtUp, () => {
@@ -369,7 +418,7 @@ const listen = ({ generation, target, origin }: Tab, entered: Entered, waits: (c
                 yield* caughtUp;
                 const at = yield* Clock.currentTimeMillis;
                 if (view.change === "closed") return seen(true);
-                if (isOver) return seen(false);
+                if (isOver || isFlooded()) return seen(false);
                 if (view.isBusy || !(yield* isQuiet)) quietSince = at;
                 view.isBusy = false;
                 if (!view.hasMissed && at - quietSince >= looks.quiet) {
