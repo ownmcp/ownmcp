@@ -46,6 +46,7 @@ const scripted = (alive: () => boolean, members: () => number): Launched => ({
   alive: Effect.sync(alive),
   members: Effect.sync(members),
   kill: Effect.void,
+  lastWords: Effect.succeed(""),
 });
 
 const shortSteps = { close: Duration.millis(500), terminate: Duration.millis(500), settle: Duration.millis(2000) };
@@ -488,6 +489,33 @@ describe.skipIf(process.platform === "win32")("leftovers of a killed engine", ()
       }
     });
   }, 40_000);
+});
+
+describe.skipIf(process.platform === "win32")("a browser that ends before its first answer", () => {
+  const saying = (data: string, ...lines: ReadonlyArray<string>) => {
+    const executable = path.join(data, "chrome-that-ends");
+    writeFileSync(executable, `#!/bin/sh\nexec 3<&- 4>&-\nsleep 0.2\ncat >&2 <<'LINES'\n${lines.join("\n")}\nLINES\nexit 1\n`);
+    chmodSync(executable, 0o755);
+    return executable;
+  };
+  const failureOf = (...lines: ReadonlyArray<string>) => withData((data, layout) => run(Effect.flip(Effect.scoped(generation({ executable: saying(data, ...lines), layout, admission: Effect.void })))));
+  const answerless = (detail: string) => new SetupFailed({ setup: "the first answer of Chrome", detail });
+  const noDisplay = "[7:7:0102/030405.060708:ERROR:ui/ozone/platform/x11/ozone_platform_x11.cc:259] Missing X server or $DISPLAY";
+
+  test("fails with its last three lines, without the place in the source of Chrome", async () => {
+    expect(await failureOf("one", "two", "[7:7:0102/030405.060708:ERROR:content/a.cc:1] three", "", "four")).toEqual(answerless("PipeEnded: two, three, four"));
+  });
+
+  test("fails without words if it says nothing", async () => {
+    expect(await failureOf()).toEqual(answerless("PipeEnded"));
+  });
+
+  test.each([
+    ["", "no display, DISPLAY is not set"],
+    [":77", "no display at :77, which DISPLAY names"],
+  ])("names the missing display if DISPLAY is %p", async (display, words) => {
+    expect(await withEnvironment({ DISPLAY: display }, () => failureOf(noDisplay))).toEqual(answerless(`PipeEnded: ${words}`));
+  });
 });
 
 describe("the start of a browser that keeps a sign-in", () => {
