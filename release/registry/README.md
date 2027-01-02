@@ -33,6 +33,9 @@ bun --no-install scripts/release/registry-drill.ts apps/desktop/target/debug/exa
 | --- | --- |
 | `bytes.ts` | Builds `recipes.json` bytes with zero packages. |
 | `candidate.ts` | Validates `registry.json` and `recipes/<id>/`, builds `recipes.json`, writes `summary.md`, and refuses broken rules by name. |
+| `take.ts` | Copies a released recipe from a commit of its repository into a checkout of the registry, and compares the registry with those commits (`check`). |
+| `check-folder.ts` | Checks the repository of a recipe on the computer of its author with the rules of a release, and names the version that the registry takes it as. |
+| `licences.ts` | Compares `recipes/LICENSE` with the reviewed text, and finds the licence of each logo in `NOTICE.md`. |
 | `sign.ts` | Signs a release (`release`), signs a new `timestamp.json` (`renew`), and checks days until expiry (`expiry`). |
 | `site.ts` | Defines the served layout (`1/metadata/`, `1/targets/`, `404.html`), verifies signatures and tree wholeness, enforces rising versions, and checks `timestamp.json` age (`age`). |
 | `state.ts` | Reads the newest signed state across `https://registry.ownmcp.dev/1/` and branch `served` against reviewed roots (`newest`, `news`, `check-renew`, `check-deploy`, `left`). |
@@ -43,7 +46,9 @@ bun --no-install scripts/release/registry-drill.ts apps/desktop/target/debug/exa
 | `workflows/` | Workflow templates `check.yml`, `publish.yml`, and `refresh.yml` for `ownmcp-integrations/registry`. |
 | `*.test.ts`, `*.fixture.ts` | Tests, test-key fixtures, and stand-ins for `vault-run`, `security`, and `gh`. |
 
-Online metadata (`targets.json`, `snapshot.json`, `timestamp.json`) takes Unix seconds at signing time as its version. Root metadata (`N.root.json`) takes sequential integers starting at `1`. `recipes.json` has a 4,000,000-byte limit.
+Online metadata (`targets.json`, `snapshot.json`, `timestamp.json`) takes Unix seconds at signing time as its version. Root metadata (`N.root.json`) takes sequential integers starting at `1`. `recipes.json` has a 32,000,000-byte limit, enough for 200 recipes of 59 KB with a README of 64 KB each. An app loads the file within 30 seconds or tries again later. 26 MB need a connection of 7 Mbit/s for that, 32 MB one of 9 Mbit/s. Each entry holds the repository and the commit of its recipe, the text of its `README.md` (64,000 bytes at most), and the length and SHA-256 of every file in `recipes/<id>/`. The signature covers `cases.json` through its SHA-256. `releaseOf` in `packages/format/release.ts` makes the page of a release from an entry and its `cases.json`, and refuses a file with other bytes.
+
+The README is the text of an author outside of OwnMCP. Show it without HTML and without loading images, and give it to an assistant only as text that is marked as the words of the author.
 
 `OWNMCP_SHA` in `check.yml`, `publish.yml`, and `refresh.yml` pins the `ownmcp/ownmcp` commit that supplies the scripts. Every workflow in `ownmcp-integrations/registry` must name the same `OWNMCP_SHA`. Every run refuses another pin or a commit outside `main` of `ownmcp/ownmcp`.
 
@@ -53,8 +58,10 @@ A release rebuilds `served` from the metadata and target files verified by the n
 
 | Path | Contents |
 | --- | --- |
-| `main`: `registry.json` | `recipes` entries (`id`, `version`, `source.repository`, `source.commit`, `sameId` items with `digest` and `read`, optional `accountsWait`) and `withdrawn` entries (`id`, `from`, `through`, `reason`). |
-| `main`: `recipes/<id>/` | `recipe.json`, `icon.svg`, and optional `cases.json`. |
+| `main`: `registry.json` | `recipes` entries (`id`, `version`, `source.repository`, `source.commit`, `sameId` items with `digest` and `read`, optional `accountsWait`), `withdrawn` entries (`id`, `from`, `through`, `reason`), and optional `retired` entries (`id`, `reason`). |
+| `main`: `recipes/<id>/` | `recipe.json`, `icon.svg`, and optional `cases.json` and `README.md`. |
+| `main`: `recipes/LICENSE` | The reviewed text of `Elastic-2.0`, the licence of every recipe. |
+| `main`: `NOTICE.md` | One table row for each logo: `` `recipes/<id>/icon.svg` `` in the first column, its licence in the last. |
 | `main`: `roots/N.root.json` | Copies of `release/registry/roots/` in `ownmcp/ownmcp`. |
 | `main`: `.github/workflows/` | `check.yml`, `publish.yml`, and `refresh.yml` from `release/registry/workflows/`. |
 | `served` | Tree served by GitHub Pages. Starts as 1 empty commit and receives writes from workflows only. |
@@ -209,11 +216,18 @@ Running releases in `ownmcp-integrations/registry` needs the real root.
 
 ### Release flow
 
-1. Open a pull request against `main`. `check.yml` compares against `HEAD^1` (`AGAINST=reviewed`), runs `recipe validate`, `recipe test`, and `recipe diff`, and writes the summary.
-2. Merge by squash merge. The push starts `publish.yml`, which runs `build` against the newest signed state across the host and `served` (`AGAINST=served`) without signing. The summary ends with `news=true` when a release would change the served tree.
-3. [Start a release](#starting-a-release). Only a run that names its commit runs the job `sign`.
-4. `sign` installs zero packages. It fails when the input `commit` differs from the run's commit, when `main` has a newer commit, or when another release was served since the build. In each case, start again from the newest summary. Otherwise `sign` rebuilds `recipes.json` with `bytes.ts`, checks its SHA-256 against `build`, signs, and pushes to `served`.
-5. `deploy` uploads `served` to GitHub Pages. `verify` runs `apps/desktop/crates/trust/examples/check.rs` against `https://registry.ownmcp.dev/1/` up to 30 times, 30 seconds apart, until the SHA-256 matches.
+1. Copy the recipe from its repository into a branch of `ownmcp-integrations/registry`, and add the row of a new logo to `NOTICE.md`. The commit must be on `main` of its repository, with no failed check. An id stays with the repository that first released it. `gh` needs access to that repository.
+
+   ```sh
+   bun release/registry/take.ts <registry checkout> <owner/repository> <full commit> <version>
+   bun release/registry/take.ts check <registry checkout>
+   ```
+
+2. Open a pull request against `main`. `check.yml` compares against `HEAD^1` (`AGAINST=reviewed`), runs `recipe validate`, `recipe test`, and `recipe diff`, and writes the summary.
+3. Run `take.ts check` again on the newest commit of the pull request. `check.yml` has no access to the repositories of the recipes, so it skips this comparison. Merge by squash merge once the command succeeds. The push starts `publish.yml`, which runs `build` against the newest signed state across the host and `served` (`AGAINST=served`) without signing. The summary ends with `news=true` when a release would change the served tree.
+4. [Start a release](#starting-a-release). Only a run that names its commit runs the job `sign`.
+5. `sign` installs zero packages. It fails when the input `commit` differs from the run's commit, when `main` has a newer commit, or when another release was served since the build. In each case, start again from the newest summary. Otherwise `sign` rebuilds `recipes.json` with `bytes.ts`, checks its SHA-256 against `build`, signs, and pushes to `served`.
+6. `deploy` uploads `served` to GitHub Pages. `verify` runs `apps/desktop/crates/trust/examples/check.rs` against `https://registry.ownmcp.dev/1/` up to 30 times, 30 seconds apart, until the SHA-256 matches.
 
 ### Starting a release
 
@@ -228,6 +242,7 @@ Running releases in `ownmcp-integrations/registry` needs the real root.
 ### Release rules
 
 - Name, origin, sign-in request, and version-step rules apply against `HEAD^1` and against the newest signed state (the host or `served`, including a signed release not yet deployed). Withdrawing the served version lifts those checks for the served version only.
+- A new origin for the sign-in of a recipe is refused (`OriginAdded`), and an app with an account keeps the old version. Such a recipe needs a decision of its own.
 - `accountsWait` needs a new plain-text reason each time the sign-in request changes again (`AccountsWaitRepeated` otherwise).
 - `roots/1.root.json` must equal `release/registry/root.json` at `OWNMCP_SHA` byte for byte.
 - `check.yml` and the `build` job of `publish.yml` refuse an `OWNMCP_SHA` that does not follow the one before this change (`HEAD^1`) on `main` of `ownmcp/ownmcp`. To undo a bad version of the tools, repair it on `main` of `ownmcp/ownmcp` and set `OWNMCP_SHA` to the newer commit.
