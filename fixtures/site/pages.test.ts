@@ -19,6 +19,13 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("a page of 
     return { site, run, ada, visit };
   };
 
+  const coloursOf = (picture: Uint8Array) => {
+    const bytes = Buffer.from(picture);
+    const [width, data] = [bytes.readUInt32BE(16), bytes.indexOf("IDAT")];
+    const colours = inflateSync(bytes.subarray(data + 4, data + 4 + bytes.readUInt32BE(data - 4)));
+    return (x: number, y: number) => [...colours.subarray(y * (width * 3 + 1) + 1 + x * 3, y * (width * 3 + 1) + 4 + x * 3)];
+  };
+
   const boardOf = async (page: Response) => /<img src="([^"]+)"/u.exec(await page.text())?.[1] ?? "";
 
   test("sends a visitor who is signed out to the sign-in and back to where it began", async () => {
@@ -57,10 +64,8 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("a page of 
     }
     const [dot, left, top] = [5, 152, 41];
     const digitOf = (picture: Uint8Array) => {
-      const bytes = Buffer.from(picture);
-      const [width, data] = [bytes.readUInt32BE(16), bytes.indexOf("IDAT")];
-      const colours = inflateSync(bytes.subarray(data + 4, data + 4 + bytes.readUInt32BE(data - 4)));
-      const isLit = (column: number, row: number) => (colours[(top + row) * dot * (width * 3 + 1) + 1 + (left + column) * dot * 3] ?? 0) > 128;
+      const colourAt = coloursOf(picture);
+      const isLit = (column: number, row: number) => (colourAt((left + column) * dot, (top + row) * dot)[0] ?? 0) > 128;
       return Array.from({ length: 7 }, (_row, row) => Array.from({ length: 5 }, (_column, column) => (isLit(column, row) ? "#" : ".")).join(""));
     };
     expect(pictures.map(digitOf)).toEqual([
@@ -74,6 +79,21 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("a page of 
     const [one, other] = [await boardOf(await visit("/crossings")), await boardOf(await visit("/crossings"))];
     expect(one).not.toBe(other);
     expect([(await visit(other)).status, (await visit(one)).status]).toEqual([200, 200]);
+  });
+
+  test("shows a red boat through a blob address, and a green tree beside the field for a code", async () => {
+    const { visit } = await started();
+    const pages = await Promise.all(["/picture", "/code"].map(async (path) => (await visit(path)).text()));
+    const pictures = await Promise.all(["/picture/today", "/code/picture"].map((path) => visit(path)));
+    const colours = await Promise.all(pictures.map(async (picture) => coloursOf(new Uint8Array(await picture.arrayBuffer()))));
+    expect(pictures.map(({ status, headers }) => [status, headers.get("content-type")])).toEqual([[200, "image/png"], [200, "image/png"]]);
+    expect(colours.map((colourAt) => [colourAt(240, 230), colourAt(240, 100)])).toEqual([[[204, 32, 38], [92, 58, 30]], [[122, 78, 40], [38, 140, 60]]]);
+    expect([pages[0]?.includes("createObjectURL"), pages[1]?.includes(`autocomplete="one-time-code"`), pages.some((page) => /boat|tree/iu.test(page))]).toEqual([true, true, false]);
+    const confirm = async (code: string) => {
+      const answer = await visit("/code", undefined, { method: "POST", body: new URLSearchParams({ code }) });
+      return [answer.status, (await answer.text()).includes("Thank you")];
+    };
+    expect([await confirm("482914"), await confirm("482913")]).toEqual([[403, false], [200, true]]);
   });
 
   test("finds a parcel only for the header of the desk", async () => {

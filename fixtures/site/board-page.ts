@@ -134,6 +134,16 @@ document.querySelector("#sign-in").addEventListener("submit", async (event) => {
 
 export const checkPage = `<h1>One moment</h1><p>The Board wants to know whether a person is here.</p><form method="post"><button>I am here</button></form>`;
 
+export const picturePage = `<h1>Picture of the day</h1><img alt="The picture of the day"><script>
+const show = async () => {
+  const answer = await fetch("/picture/today");
+  document.querySelector("img").src = URL.createObjectURL(await answer.blob());
+};
+void show();
+</script>`;
+
+export const codePage = `<h1>Enter your code</h1><img src="/code/picture" alt="The picture that you chose"><form method="post"><label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code"></label> <button>Confirm</button></form>`;
+
 export const messagesPage = (strict: boolean, opened: string) => `<style>#conversations { width: 320px; padding: 0; list-style: none } #conversations a { display: block; padding: 8px } #conversations span { display: block } main { position: absolute; left: 380px; top: 16px }</style>
 <h1>Messages</h1><ul id="conversations"></ul><button id="more" type="button" hidden>More conversations</button>${notice}
 <main><h2 id="peer">No conversation is open</h2><button id="older" type="button" hidden>Older messages</button><ol id="messages"></ol></main><script>${common(strict)}${updates}

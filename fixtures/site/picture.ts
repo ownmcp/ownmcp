@@ -54,3 +54,33 @@ export const written = (lines: readonly string[], scale = 5) => {
   fill((x, y) => x >= margin * scale && y >= margin * scale && isLit(lines, Math.floor(x / scale) - margin, Math.floor(y / scale) - margin), [255, 214, 92]);
   return png();
 };
+
+type Shape = readonly [colour: Colour, isInside: (x: number, y: number) => boolean];
+
+const drawn = (background: Colour, shapes: readonly Shape[]) => {
+  const { fill, png } = canvas(480, 320, background);
+  for (const [colour, isInside] of shapes) fill(isInside, colour);
+  return png();
+};
+
+const isIn = (left: number, top: number, right: number, bottom: number) => (x: number, y: number) => x >= left && x < right && y >= top && y < bottom;
+
+const isRound = (centre: number, middle: number, radius: number) => (x: number, y: number) => Math.hypot(x - centre, y - middle) < radius;
+
+export const boat = () =>
+  drawn([178, 220, 245], [
+    [[255, 255, 255], (x, y) => x > 250 && y > 50 && y < 195 && x - 250 < (y - 50) * 0.8],
+    [[255, 255, 255], (x, y) => x < 234 && y > 75 && y < 195 && 234 - x < (y - 75) * 0.7],
+    [[92, 58, 30], isIn(238, 35, 246, 210)],
+    [[204, 32, 38], (x, y) => y >= 205 && y < 262 && x > 120 + (y - 205) * 0.8 && x < 372 - (y - 205) * 0.8],
+    [[24, 84, 156], isIn(0, 250, 480, 320)],
+  ]);
+
+export const tree = () =>
+  drawn([250, 243, 224], [
+    [[122, 78, 40], isIn(222, 150, 258, 285)],
+    [[38, 140, 60], isRound(240, 100, 72)],
+    [[38, 140, 60], isRound(180, 145, 58)],
+    [[38, 140, 60], isRound(300, 145, 58)],
+    [[196, 178, 128], isIn(0, 280, 480, 320)],
+  ]);

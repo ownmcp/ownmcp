@@ -10,8 +10,9 @@ import { selfSigned } from "./certificate.ts";
 import { type Entry, type Feed, makeFeed } from "./feed.ts";
 import { type Gateway, makeGateway } from "./gateway.ts";
 import type { Ports } from "./ports.ts";
-import { checkPage, crossingsPage, crossingsQuery, deskHeader, deskValue, harboursPage, memberCookie, messagesPage, parcelsPage, savedPage, signInPage } from "./board-page.ts";
+import { checkPage, codePage, crossingsPage, crossingsQuery, deskHeader, deskValue, harboursPage, memberCookie, messagesPage, parcelsPage, picturePage, savedPage, signInPage } from "./board-page.ts";
 import { type Board, makeBoard } from "./board.ts";
+import { boat, tree } from "./picture.ts";
 import { type Applying, makeApplying } from "./applying.ts";
 import { type Changing, makeChanging } from "./changing.ts";
 import { reading, refusedByNode } from "./reading.ts";
@@ -541,6 +542,8 @@ const backTo = (request: HttpServerRequest.HttpServerRequest, status: 302 | 303 
 const boardRoutes = (state: State, csrf: CsrfOptions, strict: boolean, board: Board) => {
   const page = (title: string, body: string) => HttpServerResponse.setHeaders(document(title, body), uncached);
 
+  const pictured = (png: Uint8Array) => HttpServerResponse.uint8Array(png, { contentType: "image/png", headers: uncached });
+
   const forMember = (use: (visit: { readonly account: AccountId; readonly issue: () => string }) => Effect.Effect<Answer>) => (request: HttpServerRequest.HttpServerRequest) =>
     Effect.flatMap(visitor(state, board, request), (visit) => (visit === undefined ? Effect.succeed(askedBack("/sign-in", request)) : use(visit)));
 
@@ -565,8 +568,13 @@ const boardRoutes = (state: State, csrf: CsrfOptions, strict: boolean, board: Bo
     }))),
     HttpRouter.route("GET", "/crossings/board/:address", (request) => Effect.flatMap(pathParam("address"), (address) => signedIn(state, request.cookies, (account) => Effect.sync(() => {
       const picture = board.boardAt(address, account);
-      return picture === undefined ? failure(404, "not-found") : HttpServerResponse.uint8Array(picture, { contentType: "image/png", headers: uncached });
+      return picture === undefined ? failure(404, "not-found") : pictured(picture);
     })))),
+    HttpRouter.route("GET", "/picture", Effect.sync(() => page("Picture of the day", picturePage))),
+    HttpRouter.route("GET", "/picture/today", Effect.sync(() => pictured(boat()))),
+    HttpRouter.route("GET", "/code", Effect.sync(() => page("Enter your code", codePage))),
+    HttpRouter.route("POST", "/code", (request) => Effect.map(bodyOf(request), (body) => (new URLSearchParams(body).get("code") === oneTimeCode ? page("Confirmed", "<h1>Thank you</h1>") : HttpServerResponse.setStatus(page("Enter your code", codePage), 403)))),
+    HttpRouter.route("GET", "/code/picture", Effect.sync(() => pictured(tree()))),
     HttpRouter.route("GET", "/api/crossings", (request) =>
       Effect.gen(function* () {
         const { searchParams } = located(request);

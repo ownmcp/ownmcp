@@ -66,6 +66,26 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("a page of 
     expect(seen).toEqual({ rows: ["07:15Skerry Bay08:05Gannet", "09:40Gull Reach11:10Petrel"], isSeen: true, statuses: [[200, "image"], [200, "image"]], addresses: 2 });
   });
 
+  test("shows a picture from a blob address, and one above the field for a code that Tab reaches first", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, press, visit, settled } = yield* at("/picture");
+        const shown = page.evaluate(`(() => { const image = document.querySelector("img"); const canvas = new OffscreenCanvas(480, 320).getContext("2d"); canvas.drawImage(image, 0, 0); return [image.src.split(":")[0], image.naturalWidth, [...canvas.getImageData(240, 230, 1, 1).data.slice(0, 3)]]; })()`);
+        yield* page.until(`document.querySelector("img")?.naturalWidth > 0`);
+        const first = yield* shown;
+        yield* visit("/code");
+        yield* settled("Enter your code");
+        const second = yield* shown;
+        yield* press("Tab");
+        yield* page.evaluate(`document.activeElement.value = "482913"`);
+        yield* press("Enter");
+        yield* settled("Confirmed");
+        return { first, second };
+      }),
+    );
+    expect(seen).toEqual({ first: ["blob", 480, [204, 32, 38]], second: ["http", 480, [122, 78, 40]] });
+  });
+
   test("tells the phone number of a harbour through the menu under the pointer alone", async () => {
     const seen = await run(
       Effect.gen(function* () {
