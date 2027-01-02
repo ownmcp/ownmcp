@@ -65,7 +65,7 @@ const start = (home: string, args: readonly string[] = [origin], program = proce
     notices: new Response(whole).text(),
     noticed: (line: string) => within(noticed(line), 8_000, line),
     send: async (bytes: Uint8Array) => {
-      child.stdin.write(bytes);
+      await child.stdin.write(bytes);
       await child.stdin.flush();
     },
     gone: (ms: number) => within(child.exited, ms, "The end of the host"),
