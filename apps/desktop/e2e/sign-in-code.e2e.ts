@@ -135,6 +135,39 @@ test.describe("a code that runs out", () => {
     await expect.poll(async () => (await calls(page)).starts).toEqual([1, 2].map(() => ({ integration: "whatsapp", account: "whatsapp-1" })));
   });
 
+  const expires = async (page: Page, times: number) => {
+    const starts = async () => (await calls(page)).starts.length;
+    const before = await starts();
+    for (let renewals = 1; renewals <= times; renewals += 1) {
+      await move(page, { state: "expired", source: "provider" });
+      await expect.poll(starts).toBe(before + renewals);
+      await move(page, shows("one"));
+      await expect(page.getByRole("img", { name: "QR code" })).toBeVisible();
+    }
+  };
+
+  test("five times in a row ends there, and asks for no further code overnight", async ({ page }) => {
+    await page.clock.install();
+    const { dialog, press } = await linking(page);
+    await expires(page, 5);
+    await move(page, { state: "expired", source: "provider" });
+    await expect(dialog).toHaveAccessibleName("Sign-in to WhatsApp did not finish");
+    await expect(dialog).toHaveAccessibleDescription(`The time for this sign-in ran out before you were signed in. ${hint}`);
+    await page.clock.runFor("08:00:00");
+    expect((await calls(page)).starts).toHaveLength(6);
+    await press("Try again").click();
+    await move(page, shows("one"));
+    await expires(page, 5);
+  });
+
+  test("is renewed five times again after the phone used one", async ({ page }) => {
+    const { code } = await linking(page);
+    await expires(page, 5);
+    await move(page, { state: "checking", step: shows("one").step });
+    await expect(code).toHaveCount(0);
+    await expires(page, 5);
+  });
+
   test("before any code was there ends the sign-in", async ({ page }) => {
     const { first, dialog } = await open(page);
     await first.click();
