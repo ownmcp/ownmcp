@@ -195,9 +195,9 @@
       "id": "whatsapp-file-host-outside-the-family",
       "suite": "cases.json",
       "case": "file-host-outside-the-family",
-      "caseSha256": "3b3973c3778870eb450a703602277c737a42914dc886e5913ac329cba13f91f8",
+      "caseSha256": "81e87eec128e5a91dc4f2986b882b8b80d5b92367453725f1a8dd0bed0ea6b3d",
       "expectation": {
-        "basis": "`fetch` rejects a refused address with `RequestRefused`, and `webSocket` throws it.",
+        "basis": "`fetch` and `webSocket` reject a refused address with `RequestRefused`.",
         "sha256": "8092e635dbd60daa2a89940bc79741606dd926c2078b4eaa2ee8e2543f6e705f"
       },
       "integrationRevision": "bridge-sdk draft",
