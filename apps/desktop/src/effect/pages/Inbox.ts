@@ -178,7 +178,7 @@ export const InboxNoDeps = Html.component({
                 h.div.class("flex items-center gap-2").children(
                   Button(h, {
                     variant: "outline",
-                    class: "h-7 rounded-lg px-2.5",
+                    size: "sm",
                     props: { disabled: intent?.state === "sending" },
                     onPress: InboxMessage.ToggledRead({ id: selected.id, unread: intent?.state === "unconfirmed" ? intent.unread : !selected.unread }),
                   })
