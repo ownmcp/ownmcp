@@ -1,0 +1,220 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { RecipeVersion } from "@ownmcp.dev/format/registry";
+import { Effect, Schema } from "effect";
+import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, scriptedBrowser } from "../test/connect-engine.ts";
+import { siteTextWith } from "../test/edited-recipe.ts";
+import { scratch } from "../test/harness.ts";
+import { actionOver, callAction, fixtureLogo, fixtureRecipe, integration } from "../test/platform-engine.ts";
+import { answerOf, assistantAt, closeAll, until } from "../test/registered-accounts.ts";
+import { absentShell, entryOf, standInRegistry, withdrawal } from "../test/stand-in-registry.ts";
+import { type PrivateVersion, privateFileIn } from "./private-recipe-file.ts";
+import { makePrivateRecipes, type PrivateRecipes } from "./private-recipes.ts";
+import type { RecipeChanges, RecipeFollower } from "./recipe-changes.ts";
+import { followRegistry } from "./registry.ts";
+
+const engines: Array<ConnectEngine> = [];
+
+afterEach(async () => {
+  await closeAll();
+  for (const engine of engines.splice(0).reverse()) await engine.stop();
+});
+
+const version = Schema.decodeUnknownSync(RecipeVersion);
+
+const withTool = (...names: ReadonlyArray<string>) => Object.fromEntries(names.map((name) => [`tools.${name}`, { ...fixtureRecipe.document.tools["whoami"], description: `Reads the account, ${name}.` }]));
+
+const ownWith = (names: ReadonlyArray<string>, base = "1.0.0"): PrivateVersion => ({ recipe: siteTextWith({ id: integration, ...withTool(...names) }), logo: fixtureLogo, sameId: [], base: { version: version(base), digest: "0" } });
+
+const deviceOf = (label: string) => {
+  const root = scratch(`private-${label}`);
+  const browser = scriptedBrowser(root);
+  const registry = standInRegistry(path.join(scratch(`private-files-${label}`), "1"));
+  const start = async (options: ConnectOptions = {}, changed: (changes: RecipeChanges["Service"]) => RecipeChanges["Service"] = (changes) => changes) => {
+    const made = Promise.withResolvers<PrivateRecipes>();
+    const follow: RecipeFollower = (changes) => Effect.andThen(Effect.map(makePrivateRecipes(changed(changes)), made.resolve), followRegistry(changes));
+    const engine = await connectEngineAt(root, browser, { shell: registry.shell, follow, ...options });
+    engines.push(engine);
+    const own = await made.promise;
+    const refresh = () => callAction(engine.target, "integration refresh", {});
+    const call = async (account: string, tool: string) => {
+      const answer: unknown = await answerOf(actionOver(engine.target, "tool call", { tool, account, input: {} }));
+      return Reflect.get(Object(answer), "result") ?? answer;
+    };
+    const release = (released: PrivateVersion) => Effect.runPromise(own.release(integration, released));
+    const withdraw = () => Effect.runPromise(own.withdraw(integration));
+    const states = async (): Promise<ReadonlyArray<unknown>> => {
+      const { file, recipes } = await Effect.runPromise(own.states);
+      return [file, ...recipes.map(({ runs, base, newer }) => [runs, base, newer])];
+    };
+    return { ...engine, refresh, call, release, withdraw, states };
+  };
+  return { root, browser, registry, start };
+};
+
+const connectedDevice = async (label: string) => {
+  const device = deviceOf(label);
+  device.registry.publish([entryOf("1.0.0")]);
+  const engine = await device.start();
+  return { ...device, engine, account: await connectedAs(engine, device.browser, "ann") };
+};
+
+const ann = { id: "ann" };
+
+const failureOf = (work: Promise<void>) => work.then(() => "done", (error: unknown): unknown => Reflect.get(Object(error), "_tag"));
+
+const answersOf = async (engine: { readonly call: (account: string, tool: string) => Promise<unknown> }, account: string, tools: ReadonlyArray<string>) => {
+  const answers: Record<string, boolean> = {};
+  for (const tool of tools) answers[tool] = Bun.deepEquals(await engine.call(account, tool), ann);
+  return answers;
+};
+
+describe("a private recipe", () => {
+  test("gives its tool to a client that stays connected, and keeps it after a look at the registry and a new start", async () => {
+    const { registry, start, engine, account } = await connectedDevice("release");
+    const assistant = await assistantAt(engine.target);
+    await engine.release(ownWith(["own_tool"]));
+    await until(async () => (await assistant.listed()).includes("own_tool"));
+    registry.publish([entryOf("1.1.0", withTool("public_tool"))]);
+    await engine.refresh();
+    const tools = ["whoami", "own_tool", "public_tool"];
+    const looked: ReadonlyArray<unknown> = [await answersOf(engine, account, tools), await engine.states()];
+    await engine.stop();
+    const next = await start();
+    await next.refresh();
+    const kept: ReadonlyArray<unknown> = [{ whoami: true, own_tool: true, public_tool: false }, ["whole", ["current", "1.0.0", "1.1.0"]]];
+    const restarted: ReadonlyArray<unknown> = [await answersOf(next, account, tools), await next.states()];
+    expect([looked, restarted]).toEqual([kept, kept]);
+  });
+
+  test("goes back one step at a time: to the private one before, then to the newest public one", async () => {
+    const { registry, engine, account } = await connectedDevice("back");
+    await engine.release(ownWith(["first"]));
+    await engine.release(ownWith(["second"]));
+    await engine.release(ownWith(["second"]));
+    registry.publish([entryOf("1.1.0", withTool("public_tool"))]);
+    await engine.refresh();
+    const seen: Array<unknown> = [];
+    const tools = ["first", "second", "public_tool"];
+    for (const _ of ["to the first", "to the public one"]) {
+      await engine.withdraw();
+      await engine.refresh();
+      seen.push(await answersOf(engine, account, tools));
+    }
+    const over = await failureOf(engine.withdraw());
+    expect({ seen, states: await engine.states(), over }).toEqual({
+      seen: [
+        { first: true, second: false, public_tool: false },
+        { first: false, second: false, public_tool: true },
+      ],
+      states: ["whole"],
+      over: "InputInvalid",
+    });
+  });
+
+  test("that no longer loads gives way to the one before, then to the public one", async () => {
+    const { root, start, engine, account } = await connectedDevice("fallback");
+    await engine.release(ownWith(["first"]));
+    await engine.release(ownWith(["second"]));
+    await engine.stop();
+    const breaks = (part: "current" | "before") => {
+      const file = JSON.parse(readFileSync(privateFileIn(root), "utf8"));
+      file.recipes[0][part].recipe = "{}";
+      writeFileSync(privateFileIn(root), JSON.stringify(file));
+    };
+    const seen: Array<unknown> = [];
+    for (const part of ["current", "before"] as const) {
+      breaks(part);
+      const next = await start();
+      await next.refresh();
+      seen.push([await answersOf(next, account, ["whoami", "first", "second"]), await next.states()]);
+      await next.stop();
+    }
+    expect(seen).toEqual([
+      [{ whoami: true, first: true, second: false }, ["whole", ["before", "1.0.0", undefined]]],
+      [{ whoami: true, first: false, second: false }, ["whole", ["public", undefined, undefined]]],
+    ]);
+  });
+
+  test("goes off when the version it started from is withdrawn, stays off after a start without a registry, and comes back with the version", async () => {
+    const { registry, start, engine, account } = await connectedDevice("withdrawn");
+    await engine.release(ownWith(["own_tool"]));
+    registry.publish([entryOf("1.1.0")], [withdrawal("1.0.0")]);
+    await engine.refresh();
+    const off = [await engine.call(account, "own_tool"), await engine.states()];
+    await engine.stop();
+    const alone = await start({ shell: absentShell });
+    const restarted = [await alone.call(account, "own_tool"), await alone.states()];
+    await alone.stop();
+    const next = await start();
+    registry.publish([entryOf("1.1.0")]);
+    await next.refresh();
+    const gone = "RecipeRemoved";
+    expect({ off, restarted, back: await next.call(account, "own_tool") }).toEqual({ off: [gone, ["whole", ["off", "1.0.0", "1.1.0"]]], restarted: [gone, ["whole", ["off", "1.0.0", undefined]]], back: ann });
+  });
+
+  test("leaves a public one behind that still goes off when its version is withdrawn, also in an engine that started with the private one", async () => {
+    const { registry, start, engine, account } = await connectedDevice("public-off");
+    await engine.release(ownWith(["own_tool"]));
+    await engine.stop();
+    const next = await start();
+    await next.refresh();
+    await next.withdraw();
+    const back = await next.call(account, "whoami");
+    registry.publish([], [withdrawal("1.0.0")]);
+    await next.refresh();
+    expect({ back, off: await next.call(account, "whoami") }).toEqual({ back: ann, off: "RecipeRemoved" });
+  });
+
+  test("is the old one as a whole or the new one as a whole when the engine ends between the file and the change of the running engine", async () => {
+    const { root, start, engine, account } = await connectedDevice("killed");
+    await engine.release(ownWith(["first"]));
+    await engine.stop();
+    const ending = await start({}, (changes) => ({ ...changes, replace: (_, decide) => Effect.andThen(decide, Effect.never) }));
+    void ending.release(ownWith(["second"])).catch(() => {});
+    await until(async () => (await ending.states()).length > 1 && readFileSync(privateFileIn(root), "utf8").includes("second"));
+    const tools = ["first", "second"];
+    const before = await answersOf(ending, account, tools);
+    await ending.stop();
+    expect({ before, after: await answersOf(await start(), account, tools) }).toEqual({ before: { first: true, second: false }, after: { first: false, second: true } });
+  });
+});
+
+describe("the file of the private recipes", () => {
+  test("that is damaged stays as a copy, the public recipe answers, and a release starts a new file", async () => {
+    const { root, start, engine, account } = await connectedDevice("damaged");
+    await engine.stop();
+    writeFileSync(privateFileIn(root), "{ damaged");
+    const next = await start();
+    await next.refresh();
+    const before = [await next.states(), await next.call(account, "whoami")];
+    await next.release(ownWith(["own_tool"]));
+    const copies = readdirSync(root).filter((name) => name.startsWith("private-recipes.json.unread-"));
+    expect({ before, copies: copies.map((name) => readFileSync(path.join(root, name), "utf8")), after: [await next.states(), await next.call(account, "own_tool")] }).toEqual({
+      before: [["damaged"], ann],
+      copies: ["{ damaged"],
+      after: [["whole", ["current", "1.0.0", undefined]], ann],
+    });
+  });
+
+  test("that cannot be read or written refuses a release, and the tools stay as they are", async () => {
+    const { root, start, engine, account } = await connectedDevice("unreadable");
+    await engine.stop();
+    mkdirSync(privateFileIn(root));
+    const next = await start();
+    const refused = await failureOf(next.release(ownWith(["own_tool"])));
+    expect({ refused, states: await next.states(), answers: await answersOf(next, account, ["whoami", "own_tool"]) }).toEqual({ refused: "NotSaved", states: ["unreadable"], answers: { whoami: true, own_tool: false } });
+  });
+});
+
+test("a private recipe of a site without a public one connects, answers, and is gone after its withdrawal", async () => {
+  const { browser, start } = deviceOf("alone");
+  const engine = await start({ shell: absentShell });
+  const { base: _, ...own } = ownWith(["own_tool"]);
+  await engine.release(own);
+  const account = await connectedAs(engine, browser, "ann");
+  const answer = await engine.call(account, "own_tool");
+  await engine.withdraw();
+  expect({ answer, after: await engine.call(account, "own_tool"), states: await engine.states() }).toEqual({ answer: ann, after: "RecipeRemoved", states: ["whole"] });
+});
