@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { builtinModules } from "node:module";
 import { importStops, type KnownPlace, type TreeFile } from "./bridge-imports.ts";
 
 const folder = "node_modules/lib";
@@ -126,6 +127,25 @@ describe("the imports of a library", () => {
     ["the variable that makes OwnMCP a plain Bun", 'const env = { BUN_BE_BUN: "1" };', has("BUN_BE_BUN", "2:15")],
     ["the same variable in quotes", 'process.env["BUN_BE_BUN"] = "1";', has("BUN_BE_BUN", "2:13")],
     ["the variable with options for Bun", 'process.env.BUN_OPTIONS = "--preload=./a.js";', has("BUN_OPTIONS", "2:13")],
+    ["the network in an import", 'import net from "node:net";', has("network", "2:17")],
+    ["the network through require", 'const http = require("http");', has("network", "2:22")],
+    ["the network through a made require", 'import { createRequire } from "node:module"; createRequire(import.meta.url)("dns");', has("network", "2:77")],
+    ["the network of the process", 'process.getBuiltinModule("tls");', has("network", "2:26")],
+    ["the network in an import call", 'await import("node:dns/promises");', has("network", "2:14")],
+    ["fetch", 'await fetch("https://example.com");', has("network", "2:7")],
+    ["fetch of the global object", 'await globalThis.fetch("https://example.com");', has("network", "2:7")],
+    ["fetch of the global object in brackets", 'await globalThis["fetch"]("https://example.com");', has("network", "2:7")],
+    ["fetch as a default", "const open = (own = globalThis.fetch) => own;", has("network", "2:21")],
+    ["fetch of the global object under another name", 'const root = typeof globalThis === "undefined" ? self : globalThis; root.fetch("a");', has("network", "2:69")],
+    ["fetch under another name", "const send = own ?? fetch;", has("network", "2:21")],
+    ["fetch out of the global object", 'const { fetch } = globalThis; fetch("a");', has("network", "2:9")],
+    ["fetch out of the global object under another name", "const { fetch: send } = globalThis;", has("network", "2:9")],
+    ["fetch assigned out of the global object", "let send; ({ fetch: send } = globalThis);", has("network", "2:14")],
+    ["fetch in an object", "const own = { fetch };", has("network", "2:15")],
+    ["a WebSocket", 'new WebSocket("wss://example.com");', has("network", "2:5")],
+    ["a stream of events", 'new EventSource("https://example.com");', has("network", "2:5")],
+    ["a request of a page", "new XMLHttpRequest();", has("network", "2:5")],
+    ["fetch of Bun", 'await Bun.fetch("https://example.com");', has("network", "2:7")],
     ["a file that is no JavaScript", "const = ;", has("a syntax error", "2:7")],
   ])("stop at %s, with file and line", async (_, text, stop) => {
     expect(await stopsOf(text)).toContain(stop);
@@ -184,6 +204,18 @@ describe("the imports of a library", () => {
     expect(await stopsOf(text)).toEqual([]);
   });
 
+  test.each([
+    ["a name of its own", "const start = (fetch) => fetch(1); function WebSocket() {} new WebSocket();"],
+    ["a name from another file", 'import { fetch } from "./other.js"; fetch(1);'],
+    ["a name that it exports", 'export { fetch } from "./other.js";'],
+    ["a key", 'const held = { fetch: own, WebSocket: 1, "EventSource": 2, fetch() {} };'],
+    ["a member of something else", "host.fetch(1); const { fetch } = host; fetch(2); class Client { fetch() { return this.fetch; } }"],
+    ["a question", 'if (globalThis.fetch && typeof WebSocket === "function" && !fetch) go(held instanceof WebSocket);'],
+    ["a word", 'const words = ["net", "node:http", "fetch"]; words.includes("dns"); go(words, "tls");'],
+  ])("may have a word of the network as %s", async (_, text) => {
+    expect(await importStops([tree({ "index.mjs": text, "other.js": "export const fetch = (a) => a;" })], [])).toEqual([]);
+  });
+
   test("may stand beside octal numbers and escapes of CommonJS", async () => {
     expect(await importStops([tree({ "index.cjs": 'module.exports = ["\\033[40m", "\\8", 010, 09];' })], [])).toEqual([]);
   });
@@ -191,6 +223,36 @@ describe("the imports of a library", () => {
   test("are read in the tree of each target", async () => {
     const files = tree({ "index.mjs": 'import "in-tree";' });
     expect(await importStops([files, files.filter(({ file }) => !file.startsWith("node_modules/in-tree/"))], [])).toEqual([`${folder}/index.mjs:1 imports in-tree, which leads to nothing in the tree.`]);
+  });
+});
+
+describe("each name of Bun", () => {
+  const stopsEach = async (texts: ReadonlyMap<string, string>) => {
+    const stops = await importStops([tree(Object.fromEntries([...texts.values()].map((text, index) => [`${index}.mjs`, text])))], []);
+    return [...texts.keys()].filter((_, index) => stops.some((stop) => stop.startsWith(`${folder}/${index}.mjs`))).toSorted();
+  };
+
+  const stoppedModules = [
+    "_http_agent", "_http_client", "_http_common", "_http_incoming", "_http_outgoing", "_http_server", "_tls_common", "_tls_wrap",
+    "dgram", "dns", "dns/promises", "http", "http2", "https", "inspector", "inspector/promises", "net", "tls", "undici", "ws",
+    "bun", "bun:ffi", "child_process", "cluster", "vm",
+  ];
+  const openModules = [
+    "_stream_duplex", "_stream_passthrough", "_stream_readable", "_stream_transform", "_stream_wrap", "_stream_writable", "assert", "assert/strict", "async_hooks", "buffer", "bun:jsc", "bun:sqlite", "bun:test", "console", "constants", "crypto", "diagnostics_channel", "domain", "events", "fs", "fs/promises", "module", "node:sqlite", "os", "path", "path/posix", "path/win32", "perf_hooks", "process", "punycode", "querystring", "readline", "readline/promises", "repl", "stream", "stream/consumers", "stream/promises", "stream/web", "string_decoder", "sys", "timers", "timers/promises", "trace_events", "tty", "url", "util", "util/types", "v8", "wasi", "worker_threads", "zlib",
+  ];
+  const stoppedMembers = ["$", "FFI", "FetchSession", "ModuleGraph", "RedisClient", "S3Client", "SQL", "WebView", "connect", "cron", "dns", "fetch", "listen", "openInEditor", "plugin", "postgres", "redis", "s3", "serve", "spawn", "spawnSync", "sql", "udpSocket"];
+  const openMembers = [
+    "Archive", "ArrayBufferSink", "CSRF", "Cookie", "CookieMap", "CryptoHasher", "FileSystemRouter", "Glob", "Image", "JSON5", "JSONC", "JSONL", "MD4", "MD5", "SHA1", "SHA224", "SHA256", "SHA384", "SHA512", "SHA512_256", "TOML", "Terminal", "Transpiler", "XML", "YAML", "allocUnsafe", "argv", "build", "color", "concatArrayBuffers", "deepEquals", "deepMatch", "deflateSync", "diff", "embeddedFiles", "enableANSIColors", "env", "escapeHTML", "file", "fileURLToPath", "gc", "generateHeapSnapshot", "gunzipSync", "gzipSync", "hash", "indexOfLine", "inflateSync", "inspect", "isMainThread", "isStandaloneExecutable", "main", "markdown", "mmap", "nanoseconds", "password", "pathToFileURL", "peek", "randomUUIDv5", "randomUUIDv7", "readableStreamToArray", "readableStreamToArrayBuffer", "readableStreamToBlob", "readableStreamToBytes", "readableStreamToFormData", "readableStreamToJSON", "readableStreamToText", "resolve", "resolveSync", "revision", "secrets", "semver", "sha", "shrink", "sleep", "sleepSync", "sliceAnsi", "stderr", "stdin", "stdout", "stringWidth", "stripANSI", "unsafe", "version", "which", "wrapAnsi", "write", "zstdCompress", "zstdCompressSync", "zstdDecompress", "zstdDecompressSync",
+  ];
+
+  test("stops as a module that reaches the network or a program, or is known to do neither", async () => {
+    expect(builtinModules.toSorted()).toEqual([...stoppedModules, ...openModules].toSorted());
+    expect(await stopsEach(new Map(builtinModules.map((name) => [name, `import ${JSON.stringify(name)};`])))).toEqual(stoppedModules.toSorted());
+  });
+
+  test("stops as a member of Bun that reaches the network or a program, or is known to do neither", async () => {
+    expect(Object.keys(Bun).toSorted()).toEqual([...stoppedMembers, ...openMembers].toSorted());
+    expect(await stopsEach(new Map(Object.keys(Bun).map((name) => [name, `start(Bun.${name});`])))).toEqual(stoppedMembers.toSorted());
   });
 });
 
