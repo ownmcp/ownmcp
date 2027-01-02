@@ -1,6 +1,6 @@
 import { client, field, type Get, GitHubError, keepIssue, pages, type Post, workflowText } from "./github.ts";
 import { testedOnce } from "./mac-requests.ts";
-import { endedTrainRuns, trainRunOn } from "./tested-trees.ts";
+import { endedTrainRuns, testedBy } from "./tested-trees.ts";
 
 export const packageJobs = ["package macos-latest", "update drill macos-latest"] as const;
 export const untestedAfter = 3 * 60 * 60 * 1000;
@@ -120,8 +120,8 @@ const readCommit = async (source: Source, listed: unknown, trains: Promise<reado
   const sha = text(field(listed, "sha"), "commit");
   const runs = (await pages(source.get, `${runsUrl(source)}?head_sha=${sha}&per_page=100`, (body) => field(body, "workflow_runs"))).filter((run) => field(run, "event") !== "pull_request");
   const tree = text(field(field(field(listed, "commit"), "tree"), "sha"), "tree");
-  const train = await trainRunOn({ ...source, ...source.watched }, tree, trains);
-  if (train !== undefined) runs.push(train);
+  const train = await testedBy({ ...source, ...source.watched }, tree, trains);
+  if (train !== undefined) runs.push(train.run);
   return { sha, landed: time(field(field(field(listed, "commit"), "committer"), "date")), runs: await Promise.all(runs.map((run) => readRun(source, run))) };
 };
 
