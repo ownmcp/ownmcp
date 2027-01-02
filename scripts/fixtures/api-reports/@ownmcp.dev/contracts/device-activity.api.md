@@ -17,7 +17,7 @@ export const AccountConnectAttempt: Schema.Struct<{
         readonly attempt: Schema.String;
     }>]>;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
-        readonly state: Schema.Literals<readonly ["opening", "waiting", "checking", "connected", "cancelled"]>;
+        readonly state: Schema.Literals<readonly ["opening", "waiting", "step", "checking", "connected", "cancelled", "expired", "refused"]>;
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;
@@ -434,7 +434,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
         readonly attempt: Schema.String;
     }>]>;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
-        readonly state: Schema.Literals<readonly ["opening", "waiting", "checking", "connected", "cancelled"]>;
+        readonly state: Schema.Literals<readonly ["opening", "waiting", "step", "checking", "connected", "cancelled", "expired", "refused"]>;
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;
@@ -914,7 +914,7 @@ export const DeviceAttempts: Schema.Struct<{
             readonly attempt: Schema.String;
         }>]>;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
-            readonly state: Schema.Literals<readonly ["opening", "waiting", "checking", "connected", "cancelled"]>;
+            readonly state: Schema.Literals<readonly ["opening", "waiting", "step", "checking", "connected", "cancelled", "expired", "refused"]>;
             readonly kind: Schema.Literal<"returned">;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"failed">;
@@ -1400,7 +1400,7 @@ export const DeviceAttemptsShown: Schema.Struct<{
             readonly attempt: Schema.String;
         }>]>;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
-            readonly state: Schema.Literals<readonly ["opening", "waiting", "checking", "connected", "cancelled"]>;
+            readonly state: Schema.Literals<readonly ["opening", "waiting", "step", "checking", "connected", "cancelled", "expired", "refused"]>;
             readonly kind: Schema.Literal<"returned">;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"failed">;
@@ -1985,7 +1985,7 @@ export const ListedAttempt: Schema.Union<readonly [Schema.Struct<{
         readonly attempt: Schema.String;
     }>]>;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
-        readonly state: Schema.Literals<readonly ["opening", "waiting", "checking", "connected", "cancelled"]>;
+        readonly state: Schema.Literals<readonly ["opening", "waiting", "step", "checking", "connected", "cancelled", "expired", "refused"]>;
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;

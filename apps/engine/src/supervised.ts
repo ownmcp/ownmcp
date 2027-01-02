@@ -1,17 +1,19 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { type AccountNeeds, type AssistantArrival, control, type FolderOpened, type RegistryState } from "@ownmcp.dev/actions/control";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { lines } from "@ownmcp.dev/front/lines";
-import { Context, Deferred, Duration, Effect, Layer, Schedule, Stream } from "effect";
+import { Context, Deferred, Duration, Effect, Layer, Redacted, Schedule, Stream } from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
 export type SupervisorChannel = {
   readonly announce: (endpoint: string) => Effect.Effect<void>;
   readonly ended: Effect.Effect<void>;
+  readonly isApp: (key: Redacted.Redacted<string> | undefined) => boolean;
 };
 
 export const SupervisorChannel = Context.Reference<SupervisorChannel>("ownmcp/engine/SupervisorChannel", {
-  defaultValue: () => ({ announce: () => Effect.void, ended: Effect.never }),
+  defaultValue: () => ({ announce: () => Effect.void, ended: Effect.never, isApp: () => false }),
 });
 
 export type ShellControl = {
@@ -62,6 +64,18 @@ const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
 export const supervisorRecords = <E>(bytes: Stream.Stream<Uint8Array, E>) => Stream.map(lines(bytes, supervisorRecordBytes), (line) => decoder.decode(line).replace(/\r?\n$/u, ""));
 
+const keyWord = "key ";
+
+const digestOf = (key: Redacted.Redacted<string>) => createHash("sha256").update(Redacted.value(key)).digest();
+
+const appKey = () => {
+  let held: Uint8Array | undefined;
+  return {
+    hold: (key: string) => void (held ??= digestOf(Redacted.make(key))),
+    isApp: (key: Redacted.Redacted<string> | undefined) => held !== undefined && key !== undefined && timingSafeEqual(held, digestOf(key)),
+  };
+};
+
 export type SupervisorPipes = {
   readonly input: () => ReadableStream<Uint8Array>;
   readonly output: (bytes: string | Uint8Array) => Promise<void>;
@@ -76,7 +90,11 @@ export const supervisorChannelOver = ({ input, output }: SupervisorPipes) =>
     const forward = replies.writable.getWriter();
     const encoder = new TextEncoder();
     const records = supervisorRecords(Stream.fromReadableStream({ evaluate: input, onError: () => "stdin failed" }));
-    const route = (line: string) => (line === "ping" ? say("pong") : Effect.promise(() => forward.write(encoder.encode(`${line}\n`))));
+    const { hold, isApp } = appKey();
+    const route = (line: string) => {
+      if (line === "ping") return say("pong");
+      return line.startsWith(keyWord) ? Effect.sync(() => hold(line.slice(keyWord.length))) : Effect.promise(() => forward.write(encoder.encode(`${line}\n`)));
+    };
     yield* Effect.forkScoped(
       Stream.runForEach(records, route).pipe(
         Effect.ignore,
@@ -106,7 +124,7 @@ export const supervisorChannelOver = ({ input, output }: SupervisorPipes) =>
       arrived: (arrival) => Effect.asVoid(asked(client("assistant.arrived", arrival))),
       openFolder: (folder) => asked(client("folder.open", { folder })),
     };
-    return { channel: { announce: (endpoint) => Effect.asVoid(Effect.andThen(say(`ready ${endpoint}`), Deferred.succeed(announced, undefined))), ended: Deferred.await(ended) } satisfies SupervisorChannel, shell };
+    return { channel: { announce: (endpoint) => Effect.asVoid(Effect.andThen(say(`ready ${endpoint}`), Deferred.succeed(announced, undefined))), ended: Deferred.await(ended), isApp } satisfies SupervisorChannel, shell };
   });
 
 export const supervisorChannel = Effect.suspend(() => {

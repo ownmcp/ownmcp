@@ -17,4 +17,4 @@ export const commandsIn = (text: string) => linesOf(text).filter((line) => termi
 
 export const preparationIn = (text: string, platform = process.platform) => linesOf(text).filter((line) => terminalOf(line) === platform);
 
-export const connectsAccount = (command: string) => command.startsWith("ownmcp account connect ");
+export const connectsAccount = (command: string) => /(?:^|\| )ownmcp account connect /u.test(command);

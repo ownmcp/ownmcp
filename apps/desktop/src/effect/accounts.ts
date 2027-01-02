@@ -1,4 +1,4 @@
-import type { AccountConnectRequest, AccountConnectState, ConnectPhase } from "@ownmcp.dev/contracts/connect";
+import type { AccountConnectRequest, AccountConnectState } from "@ownmcp.dev/contracts/connect";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { Clock, Effect, Option, Result, Semaphore, Stream, SubscriptionRef } from "effect";
@@ -6,7 +6,7 @@ import { Command } from "effect/ui";
 import { rereads, waitingText } from "$lib/current.ts";
 import { allowEngineFront, engine, enginePhases, openedEngine } from "$lib/shell.ts";
 import { listAccountsAndSignIns } from "./access/contract.ts";
-import { answered, begun, cancelling, checkEnded, cooled, coolsUntil, type FollowEnd, followed, type Known, lacksIntegration, type Listed, noted, nothingKnown, phaseOf, read, refused, rested, shownLack, shownSignIn, signInOf, type Started, startedBetween, type Target, told, tried, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
+import { answered, begun, cancelling, checkEnded, cooled, coolsUntil, type FollowEnd, followed, type Known, knownState, lacksIntegration, type Listed, noted, nothingKnown, phaseOf, read, refused, rested, shownLack, shownSignIn, signInOf, type Started, startedBetween, type Target, told, tried, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
 import { forgetEnded } from "./deletion-run.ts";
 import { isLoading } from "./integration-state.ts";
 import { takingTurn } from "./pages/reads.ts";
@@ -130,11 +130,11 @@ const triesUnanswered = 3;
 
 export const follow = (attempt: string) =>
   Effect.gen(function* () {
-    let phase: ConnectPhase | undefined;
+    let seen: ReturnType<typeof knownState> = {};
     let lost = 0;
     let pause = firstPause;
     while (now().signIns.some((held) => held.attempt === attempt && phaseOf(held) !== undefined)) {
-      const reply = yield* ask({ form: "follow", attempt, ...(phase === undefined ? {} : { state: phase }) });
+      const reply = yield* ask({ form: "follow", attempt, ...seen });
       if (reply._tag !== "Unsent") {
         pause = firstPause;
         lost = reply._tag === "Failure" && reply.error._tag === "OutcomeUnknown" ? lost + 1 : 0;
@@ -143,12 +143,12 @@ export const follow = (attempt: string) =>
         const engine = yield* afterPause(pause);
         if (engine === "stopped") yield* arrived(attempt, { _tag: "Failure", error: noResult });
         pause = engine === "same" ? longer(pause) : firstPause;
-        phase = undefined;
+        seen = {};
         continue;
       }
       yield* arrived(attempt, reply);
       const held = now().signIns.find((one) => one.attempt === attempt);
-      phase = held === undefined ? undefined : phaseOf(held);
+      seen = held === undefined ? {} : knownState(held);
     }
   });
 
@@ -176,7 +176,10 @@ const cancelInTheEnd = (attempt: string) =>
 const runningFor = ({ integration, account }: Target, { attempts }: Listed) =>
   attempts.find((one) => one.integration === integration && one.account === (account ?? undefined)) ?? attempts.find((one) => one.integration === integration && one.account === undefined);
 
-const listedPhase = ({ attempt, state }: Listed["attempts"][number]): AccountConnectState => (state === "waiting" ? { state, attempt, finish: "close_window" } : { state, attempt });
+const listedPhase = ({ attempt, state }: Listed["attempts"][number]): AccountConnectState => {
+  if (state === "waiting") return { state, attempt, finish: "close_window" };
+  return { state: state === "step" ? "opening" : state, attempt };
+};
 
 const took = (started: Started, answer: AccountConnectState) =>
   Effect.gen(function* () {

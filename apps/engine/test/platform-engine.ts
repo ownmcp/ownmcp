@@ -265,7 +265,12 @@ export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.
     await stdin.writable.close();
     return exit;
   };
-  return { logs, announced: announced.promise, exit, stop };
+  const tell = async (line: string) => {
+    const writer = stdin.writable.getWriter();
+    await writer.write(new TextEncoder().encode(`${line}\n`));
+    writer.releaseLock();
+  };
+  return { logs, announced: announced.promise, exit, stop, tell };
 };
 
 export const actionCall = <Name extends ActionName>(target: Endpoint, name: Name, input: Input<Name>, face?: Face) =>

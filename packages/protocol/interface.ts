@@ -1,5 +1,5 @@
 import { InstallationId, ProfileId } from "@ownmcp.dev/contracts/profile";
-import { Effect, Schema } from "effect";
+import { Effect, Redacted, Schema } from "effect";
 
 export const Route = Schema.Literals(["mcp", "rpc", "fence"]);
 
@@ -10,6 +10,8 @@ export const maxPrefaceBytes = 512;
 const lineFeed = 0x0a;
 
 const installationMark = "installation=";
+
+const keyMark = "key=";
 
 const fenceMark = "fence=";
 
@@ -41,7 +43,7 @@ const routedOf = (line: Uint8Array): Named | undefined => {
   if (word !== "ownmcp" || !isRoute(route)) return undefined;
   if (route === "fence") {
     const [token, ...others] = rest;
-    return others.length === 0 && token !== undefined && isFenceToken(token) ? { route, profile: undefined, installation: undefined, fence: token } : undefined;
+    return others.length === 0 && token !== undefined && isFenceToken(token) ? { route, profile: undefined, installation: undefined, fence: token, key: undefined } : undefined;
   }
   const [first, ...others] = rest;
   const profile = first?.includes("=") === true ? undefined : first;
@@ -49,12 +51,13 @@ const routedOf = (line: Uint8Array): Named | undefined => {
   if (!named.every((given) => isNamedWord(given))) return undefined;
   const [installation, ...installations] = valuesOf(named, installationMark);
   const [fence, ...fences] = valuesOf(named, fenceMark);
-  if (installations.length > 0 || fences.length > 0) return undefined;
+  const [key, ...keys] = valuesOf(named, keyMark);
+  if (installations.length > 0 || fences.length > 0 || keys.length > 0) return undefined;
   if (route !== "mcp" && (profile !== undefined || installation !== undefined || fence !== undefined)) return undefined;
   if (profile !== undefined && !isProfile(profile)) return undefined;
   if (installation !== undefined && !isInstallation(installation)) return undefined;
   if (fence !== undefined && !isFenceToken(fence)) return undefined;
-  return { route, profile, installation, fence };
+  return { route, profile, installation, fence, key: key === undefined ? undefined : Redacted.make(key) };
 };
 
 const joined = (head: Uint8Array, tail: Uint8Array) => {
@@ -65,8 +68,8 @@ const joined = (head: Uint8Array, tail: Uint8Array) => {
 };
 
 type Named =
-  | { readonly route: Exclude<Route, "fence">; readonly profile: string | undefined; readonly installation: string | undefined; readonly fence: string | undefined }
-  | { readonly route: "fence"; readonly profile: undefined; readonly installation: undefined; readonly fence: string };
+  | { readonly route: Exclude<Route, "fence">; readonly profile: string | undefined; readonly installation: string | undefined; readonly fence: string | undefined; readonly key: Redacted.Redacted<string> | undefined }
+  | { readonly route: "fence"; readonly profile: undefined; readonly installation: undefined; readonly fence: string; readonly key: undefined };
 
 export type Routed = Named & { readonly readable: ReadableStream<Uint8Array> };
 
