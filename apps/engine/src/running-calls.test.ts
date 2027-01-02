@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Executor, type ExecutorFailure, SessionUnavailable, type SessionRequest } from "@ownmcp.dev/core/executor";
+import { type ExecutorFailure, type PageExecutor, SessionUnavailable, type SessionRequest } from "@ownmcp.dev/core/executor";
 import { Admitted } from "@ownmcp.dev/core/journal";
 import { Clock, Duration, Effect, Exit, Fiber, Option, Scope } from "effect";
 import { TestClock } from "effect/testing";
@@ -9,7 +9,13 @@ const request: SessionRequest = { account: "a", operation: "sendMessage", method
 
 const reply = { status: 200, headers: {}, body: "" };
 
-const executor: Executor = { prepare: () => Effect.void, read: () => Effect.succeed(reply), write: () => Effect.succeed(reply) };
+const executor: PageExecutor = {
+  name: "desktop",
+  prepare: () => Effect.void,
+  read: () => Effect.succeed(reply),
+  write: () => Effect.succeed(reply),
+  visits: () => Effect.die(new Error("These calls open no page.")),
+};
 
 const settled = Effect.replicateEffect(Effect.yieldNow, 20, { discard: true });
 
@@ -37,7 +43,7 @@ const world = Effect.gen(function* () {
 });
 
 test("an executor keeps its name while a call borrows it", () => {
-  const lent = runningCalls().lent({ sends: false }, { ...executor, name: "desktop" } as const, new SessionUnavailable({ account: "a" }));
+  const lent = runningCalls().lent({ sends: false }, executor, new SessionUnavailable({ account: "a" }));
   expect(lent.name).toBe("desktop");
 });
 

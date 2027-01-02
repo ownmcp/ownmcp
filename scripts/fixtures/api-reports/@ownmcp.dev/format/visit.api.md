@@ -9,6 +9,9 @@ import { Schema } from 'effect';
 import { YieldableError } from 'effect/Cause';
 
 // @public (undocumented)
+export const askedPages: (input: Pick<SectionsTask, "sections">, asked: ReadonlyArray<string>) => ReadonlyArray<string>;
+
+// @public (undocumented)
 export const askedSections: (input2: SectionsTask, input: JsonObject) => ReadonlyArray<string>;
 
 // @public (undocumented)
@@ -32,6 +35,9 @@ export const pageAnswer: (input: CompiledPage, task: Pick<PageTask, "region" | "
     }[];
     cut?: true;
 } | undefined;
+
+// @public (undocumented)
+export const pageOfSubject: (pages: ReadonlyMap<string, CompiledPage>, input: Pick<SectionsTask, "head" | "sections">) => string | undefined;
 
 // @public (undocumented)
 export const pageValueOf: (input: Extract<PagePaging, {

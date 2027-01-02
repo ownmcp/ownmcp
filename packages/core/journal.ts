@@ -292,7 +292,7 @@ export type SpentClasses = Readonly<Record<string, number>>;
 export type Settlement =
   | { readonly outcome: "committed"; readonly value?: Schema.Json; readonly continuation?: Schema.Json; readonly classes?: SpentClasses }
   | { readonly outcome: "rejected"; readonly retry?: Retry; readonly classes?: SpentClasses; readonly cooldown?: Cooldown }
-  | { readonly outcome: "maybe_committed"; readonly cooldown?: Cooldown };
+  | { readonly outcome: "maybe_committed"; readonly classes?: SpentClasses; readonly cooldown?: Cooldown };
 
 const attemptOfSettlement = (claim: string, settlement: Settlement): StoredAttempt => {
   switch (settlement.outcome) {
@@ -703,7 +703,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
           WHERE id = ${claim} AND state = 'dispatched' AND (outcome IS NULL OR outcome = 'maybe_committed')`;
         if (row === undefined) return yield* new NotSettleable({ claim, state: yield* stateOf(claim) });
         yield* accounted(claim, result, now);
-        if (settlement.outcome !== "maybe_committed" && settlement.classes !== undefined) yield* unspent(claim, row.account, settlement.classes);
+        if (settlement.classes !== undefined) yield* unspent(claim, row.account, settlement.classes);
         yield* sql`UPDATE claim SET state = ${unknown ? "dispatched" : "settled"}, outcome = ${settlement.outcome}, settled_at = ${now}, attempt = ${encodeAttempt(attemptOfSettlement(claim, settlement), cooldown?.until)} WHERE id = ${claim}`;
         if (row.outcome === null) yield* freed(claim);
         yield* bumpFences(claim, row.account);
