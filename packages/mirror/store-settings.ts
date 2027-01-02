@@ -5,7 +5,7 @@ export const mostLoggedPages = 8_000;
 export const provingPages = 16_000;
 export const joinedPages = 32;
 
-export const limits = { waitedFor: 2_000, answersWithin: 30_000, closedWithin: 5_000 };
+export const limits = { opensWithin: 5_000, waitedFor: 2_000, answersWithin: 30_000, closedWithin: 5_000 };
 export type Limits = typeof limits;
 
 const loggedPageBytes = 4_120;
