@@ -108,6 +108,7 @@ export type MockedShell = {
   settling: Settling | null;
   accountsFailing: CatalogError | null;
   unreadableSites: readonly string[];
+  newerVersions: Readonly<Record<string, string>>;
   whyAbsent: CatalogError;
   resume: Answered;
   pause: Answered;
@@ -129,6 +130,9 @@ export type MockedShell = {
   activity: Activity;
   route: Routed;
   refusing: unknown;
+  settings: { readonly autostart: boolean; readonly updates: boolean };
+  settingRefusal: Extract<CatalogError, { readonly _tag: "SettingRefused" }> | null;
+  settingChanges: unknown[];
   signInRefusal: Refused | null;
   signInOpens: SignInMove;
   savingSignIn: boolean;
@@ -194,7 +198,6 @@ const episodeOf = (payload: unknown) => {
 };
 
 const answers: Readonly<Record<string, unknown>> = {
-  "settings show": { autostart: true, updates: true },
   "client group": { id: "claude-desktop", label: "Claude Desktop", desktopControl: true },
 };
 
@@ -582,9 +585,20 @@ const turnedRoute = (payload: unknown): unknown => {
 let revisions = 1;
 let attempts = 0;
 
+const changedSettings = (payload: unknown): unknown => {
+  const { settings, settingRefusal } = window.ownmcpShell;
+  window.ownmcpShell.settingChanges.push(payload);
+  if (settingRefusal !== null) return { refused: settingRefusal };
+  return (window.ownmcpShell.settings = Object.assign({}, settings, payload));
+};
+
 const answerOf = (tag: string, payload: unknown): unknown => {
   const access = window.ownmcpShell.access;
   switch (tag) {
+    case "settings show":
+      return window.ownmcpShell.settings;
+    case "settings set":
+      return changedSettings(payload);
     case "client access": {
       const row = rowOf(access, channelOf(payload, "principal"));
       return row === undefined ? { refused: unknownProfile } : { grant: row.grant, revision: row.revision };
@@ -619,7 +633,10 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return {
         integrations: Object.entries(access.integrations)
           .filter(([integration]) => !window.ownmcpShell.unreadableSites.includes(integration))
-          .map(([integration, { label, logo, auth = "browserSession" }]) => ({ integration, label, logo, auth })),
+          .map(([integration, { label, logo, auth = "browserSession" }]) => {
+            const newerVersion = window.ownmcpShell.newerVersions[integration];
+            return { integration, label, logo, auth, ...(newerVersion === undefined ? {} : { newerVersion }) };
+          }),
       };
     case "account resume":
       return switched(channelOf(payload, "account"), window.ownmcpShell.resume, window.ownmcpShell.resumes);
@@ -842,6 +859,7 @@ window.ownmcpShell = {
   settling: null,
   accountsFailing: null,
   unreadableSites: [],
+  newerVersions: {},
   whyAbsent: { _tag: "RecipeRemoved" },
   resume: { state: "active" },
   pause: { state: "paused" },
@@ -872,6 +890,9 @@ window.ownmcpShell = {
   activity: { writes: [], changes: {}, device: [], journalSince: null, refused: {}, restores: [] },
   route: { shown: { on: false, state: "off", captive: "unchecked" }, unread: null, turned: null },
   refusing: null,
+  settings: { autostart: true, updates: true },
+  settingRefusal: null,
+  settingChanges: [],
   signInRefusal: null,
   signInOpens: { state: "opening" },
   savingSignIn: false,

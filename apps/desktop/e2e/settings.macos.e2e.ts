@@ -23,6 +23,7 @@ test("Settings shows its rows in order with their text, running and stopped", as
       rows: [
         ["Open at login", "OwnMCP starts with your Mac and waits in the menu bar", ""],
         ["OwnMCP 0.1.0"],
+        ["Update automatically", "OwnMCP and integrations. OwnMCP restarts itself when idle.", ""],
         [desktopCopy.title, desktopCopy.subtitle],
         [storageCopy.title, storageCopy.subtitle],
       ],
@@ -38,6 +39,7 @@ test("Settings shows its rows in order with their text, running and stopped", as
       rows: [
         ["Open at login", "OwnMCP starts with your Mac and waits in the menu bar", ""],
         ["OwnMCP 0.1.0", "The engine stopped at 14:10", "Restart engine"],
+        ["Update automatically", "OwnMCP and integrations. OwnMCP restarts itself when idle.", ""],
         [desktopCopy.title, desktopCopy.subtitle],
         [storageCopy.title, storageCopy.subtitle],
       ],

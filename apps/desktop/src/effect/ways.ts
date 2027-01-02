@@ -34,5 +34,5 @@ export const WayButtons = <Msg>(
   offers.map(({ way, variant }) =>
     way === "copy"
       ? Button(h, { variant, size: "sm", class: extra, onPress: onCopy }).key("copy").children(Icon(h, copied === true ? CheckIcon : CopyIcon), copied === true ? integrationCopy.copied : integrationCopy.copy)
-      : TryAgain(h, { trying, variant, class: extra, ...(way === "check" ? { label: integrationCopy.check } : {}), onPress: onCheck }).key("check"),
+      : TryAgain(h, { trying, variant, class: extra, ...(way === "again" ? {} : { label: integrationCopy[way] }), onPress: onCheck }).key("check"),
   );
