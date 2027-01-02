@@ -37,7 +37,11 @@ const recipe = siteRecipeWith({
     outcomes: [{ status: 201, equal: { "#/to": { from: "role", role: "live", field: "id" } }, outcome: "committed" }],
   },
   "tools.send_now": { description: "Sends a message to a person.", task: { kind: "write", live: { operation: "personNow", targets: [{ compare: [{ field: "id", input: "person" }, { field: "name", input: "name" }], to: "id" }] }, write: "sendNow", message: { text: "text", read: "list_messages" } } },
-  "limits.classes.changes": { window: "utcDay", recommended: 100, maximum: 200, apartSeconds: apart },
+  "limits.classes.changes": { window: "utcDay", recommended: 400, maximum: 500, apartSeconds: apart },
+  "limits.classes.read": { window: "utcDay", recommended: 4_000, maximum: 5_000 },
+  "limits.routes.send": { perMinute: 4_000 },
+  "limits.routes.api": { perMinute: 4_000 },
+  "limits.accountPerDay": 9_000,
 });
 
 const decodeWrites = Schema.decodeUnknownSync(Schema.Struct({ attempts: Schema.Array(Schema.Struct({ state: Schema.String })) }));
@@ -77,7 +81,7 @@ type Call = { readonly name: string; readonly arguments: Schema.JsonObject };
 
 const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "ended-input", version: "1.0.0" }, "io.modelcontextprotocol/clientCapabilities": {} };
 
-const lineOf = ({ name, arguments: input }: Call) => `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input, _meta: meta } })}\n`;
+const lineOf = ({ name, arguments: input }: Call, id = 1) => `${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: input, _meta: meta } })}\n`;
 
 const shimOf = ({ command, env }: Started) => {
   const shim = Bun.spawn(command, { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
@@ -86,8 +90,8 @@ const shimOf = ({ command, env }: Started) => {
     await shim.exited;
   });
   const answer = new Response(shim.stdout).text();
-  const ask = async (call: Call) => {
-    shim.stdin.write(lineOf(call));
+  const ask = async (call: Call, id?: number) => {
+    shim.stdin.write(lineOf(call, id));
     await shim.stdin.flush();
   };
   return { ask, endInput: async () => void (await shim.stdin.end()), answer };
@@ -160,6 +164,25 @@ describe("the end of the input of ownmcp stdio", () => {
     await started.pass(2);
     await started.settled();
     expect({ waited, before, state: await started.stateOf(), sent: started.sent() }).toEqual({ waited: true, before: 1, state: "not_sent", sent: 1 });
+  }, 60_000);
+
+  test("keeps every waiting message from its site if the input ends behind more open calls than one connection takes", async () => {
+    const reads = gate();
+    const started = await engine((site) => ({ ...site, read: (request) => Effect.andThen(reads.wait, site.read(request)) }));
+    const shim = shimOf(started);
+    for (let id = 1; id <= 160; id += 1) {
+      await shim.ask(started.write(`Message ${id}`), id);
+      await Bun.sleep(5);
+    }
+    await reads.reached;
+    await shim.endInput();
+    await Bun.sleep(700);
+    reads.open();
+    for (let turn = 0; turn < 4; turn += 1) {
+      await Bun.sleep(200);
+      await started.pass(apart + 1);
+    }
+    expect(started.sent()).toBe(0);
   }, 60_000);
 
   test("tells a caller that still listens why its message was not sent", async () => {
