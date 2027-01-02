@@ -44,11 +44,12 @@ const deviceOf = (label: string) => {
     };
     const release = (released: PrivateVersion) => Effect.runPromise(own.release(integration, released));
     const withdraw = () => Effect.runPromise(own.withdraw(integration));
+    const turn = (tool: string, isOn: boolean) => Effect.runPromise(own.turn(integration, tool, isOn));
     const states = async (): Promise<ReadonlyArray<unknown>> => {
       const { file, recipes } = await Effect.runPromise(own.states);
       return [file, ...recipes.map(({ runs, base, newer }) => [runs, base, newer])];
     };
-    return { ...engine, refresh, call, release, withdraw, states };
+    return { ...engine, refresh, call, release, withdraw, turn, states };
   };
   return { root, browser, registry, start };
 };
@@ -165,6 +166,39 @@ describe("a private recipe", () => {
     registry.publish([], [withdrawal("1.0.0")]);
     await next.refresh();
     expect({ back, off: await next.call(account, "whoami") }).toEqual({ back: ann, off: "RecipeRemoved" });
+  });
+
+  test("keeps a tool off that the person turned off, in a new release, after a new start and until it is turned on, while the public one has it", async () => {
+    const { registry, start, engine, account } = await connectedDevice("turned-off");
+    registry.publish([entryOf("1.1.0", withTool("shared_tool"))]);
+    await engine.refresh();
+    const assistant = await assistantAt(engine.target);
+    await engine.release(ownWith(["own_tool", "shared_tool"]));
+    await until(async () => (await assistant.listed()).includes("own_tool"));
+    for (const tool of ["own_tool", "shared_tool"]) await engine.turn(tool, false);
+    const listed = async () => (await assistant.listed()).filter((name) => ["whoami", "own_tool", "shared_tool"].includes(name));
+    await until(async () => (await listed()).length === 1);
+    const tools = ["whoami", "own_tool", "shared_tool"];
+    const off = await answersOf(engine, account, tools);
+    await engine.release(ownWith(["own_tool", "shared_tool", "third_tool"]));
+    const released = await answersOf(engine, account, [...tools, "third_tool"]);
+    await engine.stop();
+    const next = await start();
+    await next.refresh();
+    const restarted = await answersOf(next, account, tools);
+    await next.turn("own_tool", true);
+    const on = await answersOf(next, account, tools);
+    const unknown = await failureOf(next.turn("no_tool", false));
+    for (const _ of ["to the first", "to the public one"]) await next.withdraw();
+    const quiet = { whoami: true, own_tool: false, shared_tool: false };
+    expect({ off, released, restarted, on, back: await answersOf(next, account, tools), unknown }).toEqual({
+      off: quiet,
+      released: { ...quiet, third_tool: true },
+      restarted: quiet,
+      on: { ...quiet, own_tool: true },
+      back: { whoami: true, own_tool: false, shared_tool: true },
+      unknown: "InputInvalid",
+    });
   });
 
   test("is the old one as a whole or the new one as a whole when the engine ends between the file and the change of the running engine", async () => {

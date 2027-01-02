@@ -151,14 +151,15 @@ export const makeOffered = (source: AccountSource["Service"], recipes: Recipes["
     known.set(provider, offer);
     return offer;
   };
+  const isOn = (provider: Provider, tool: string) => !recipes.isOff(provider.id, tool);
   const takenFrom = (provider: Provider) =>
-    provider.tools.flatMap(({ name: tool }): ReadonlyArray<Taken> => {
+    provider.tools.filter(({ name }) => isOn(provider, name)).flatMap(({ name: tool }): ReadonlyArray<Taken> => {
       const holder = holders.get(tool) ?? provider.id;
       return holder === provider.id ? [] : [{ tool, holder }];
     });
   const checked = (provider: Provider) => {
     const taken = takenFrom(provider);
-    return { taken, tools: Result.map(offeredBy(provider), (definitions) => definitions.filter(({ name }) => !taken.some(({ tool }) => tool === name))) };
+    return { taken, tools: Result.map(offeredBy(provider), (definitions) => definitions.filter(({ name }) => isOn(provider, name) && !taken.some(({ tool }) => tool === name))) };
   };
   const offerOf = (integration: string) =>
     Option.map(installed(integration), (provider): Offer => {
