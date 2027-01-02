@@ -388,4 +388,21 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("a page of 
     );
     expect(seen).toMatchObject({ missed: "1/2", met: "2/2", presses: 1, applications: [{ job: "4100000001", answers: { "Mobile phone number": "555 0147", "Follow this company to stay up to date with its page": "no" } }] });
   });
+
+  test("loads the noise of a large website with each page of the messages, also with an unknown one", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, visit, idOf } = yield* messagesAt();
+        const noise = `performance.getEntriesByType("resource").filter(({ name }) => name.includes("/api/parts/"))`;
+        const loaded = (path: string) =>
+          Effect.gen(function* () {
+            yield* visit(path);
+            yield* page.until(`location.pathname === ${JSON.stringify(path)} && ${noise}.length === 60`);
+            return Number(yield* page.evaluate(`${noise}.reduce((sum, { decodedBodySize }) => sum + decodedBodySize, 0)`));
+          });
+        return yield* Effect.forEach([`/messages/${yield* idOf("Lee")}`, "/messages", "/messages/unknown"], loaded);
+      }),
+    );
+    expect(seen.filter((characters) => characters > 250_000)).toHaveLength(3);
+  });
 });

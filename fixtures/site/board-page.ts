@@ -1,3 +1,4 @@
+import { noiseParts } from "./noise.ts";
 import { escaped } from "./reading.ts";
 import { siteVersion, versionHeader } from "./strict.ts";
 
@@ -78,6 +79,11 @@ const follow = (does) => {
   });
 };
 const forget = () => { document.cookie = "${memberCookie}=; path=/; max-age=0"; };`;
+
+const noise = (strict: boolean) => `
+for (const part of ${JSON.stringify(noiseParts)}) fetch("/api/parts/" + part${strict ? `, { headers: { "${versionHeader}": "${siteVersion}" } }` : ""}).then((answer) => answer.text()).catch(() => {});`;
+
+export const unknownConversation = (strict: boolean) => `<h1>This conversation does not exist</h1><script>${noise(strict)}</script>`;
 
 const notice = `<p id="notice" role="status"></p>`;
 
@@ -204,7 +210,7 @@ export interface Moves {
 export const messagesPage = (strict: boolean, opened: string, { losesRow, isSwitching }: Moves) => `<style>#conversations { width: 320px; padding: 0; list-style: none } #conversations a { display: block; padding: 8px } #conversations span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis } #notice { min-height: 1.2em; width: 320px } textarea { display: block; width: 300px; height: 48px } main { position: absolute; left: 380px; top: 16px }</style>
 <h1>Messages</h1><ul id="conversations"></ul><button id="more" type="button" hidden>More conversations</button>${notice}
 <section><h2>Winter timetable</h2><p>The harbour office asks for your comments until Friday.</p><p id="count"></p><label>Your comment <textarea id="comment"></textarea></label><button id="send-comment" type="button">Send</button></section>
-<main><h2 id="peer">No conversation is open</h2><div id="answering" hidden><label>Your answer <textarea id="answer"></textarea></label><button id="send" type="button">Send</button></div><button id="older" type="button" hidden>Older messages</button><ol id="messages"></ol></main><script>${common(strict)}${updates}${writing(strict)}
+<main><h2 id="peer">No conversation is open</h2><div id="answering" hidden><label>Your answer <textarea id="answer"></textarea></label><button id="send" type="button">Send</button></div><button id="older" type="button" hidden>Older messages</button><ol id="messages"></ol></main><script>${common(strict)}${updates}${writing(strict)}${noise(strict)}
 let open = ${JSON.stringify(opened)};
 let [next, older, wanted] = ["0", null, open];
 let [isSwitching, ahead] = [${isSwitching}, undefined];

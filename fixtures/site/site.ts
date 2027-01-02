@@ -10,8 +10,9 @@ import { selfSigned } from "./certificate.ts";
 import { type Entry, type Feed, makeFeed } from "./feed.ts";
 import { type Gateway, makeGateway } from "./gateway.ts";
 import type { Ports } from "./ports.ts";
-import { checkPage, codePage, crossingsPage, crossingsQuery, deskHeader, deskValue, harboursPage, memberCookie, messagesPage, parcelsPage, picturePage, savedPage, signInPage, writePage } from "./board-page.ts";
+import { checkPage, codePage, crossingsPage, crossingsQuery, deskHeader, deskValue, harboursPage, memberCookie, messagesPage, parcelsPage, picturePage, savedPage, signInPage, unknownConversation, writePage } from "./board-page.ts";
 import { type Board, makeBoard } from "./board.ts";
+import { noiseOf, noiseParts } from "./noise.ts";
 import { boat, tree } from "./picture.ts";
 import { type Applying, makeApplying } from "./applying.ts";
 import { type Changing, makeChanging } from "./changing.ts";
@@ -553,6 +554,7 @@ const askedBack = (path: string, request: HttpServerRequest.HttpServerRequest) =
 const backTo = (request: HttpServerRequest.HttpServerRequest, status: 302 | 303 = 302) => HttpServerResponse.redirect(ownPath(located(request).searchParams.get("to")) ?? "/home", { status, headers: uncached });
 
 const boardRoutes = (state: State, csrf: CsrfOptions, strict: boolean, board: Board) => {
+  let turns = 0;
   const page = (title: string, body: string) => HttpServerResponse.setHeaders(document(title, body), uncached);
 
   const pictured = (png: Uint8Array) => HttpServerResponse.uint8Array(png, { contentType: "image/png", headers: uncached });
@@ -565,7 +567,7 @@ const boardRoutes = (state: State, csrf: CsrfOptions, strict: boolean, board: Bo
       Effect.gen(function* () {
         if (board.isChecked(account)) return askedBack("/check", request);
         if (id === "" || Option.isSome(yield* state.conversation(account, id))) return page("Messages", messagesPage(strict, id, board.movesFor(request.cookies[sessionCookie] ?? "")));
-        return HttpServerResponse.setStatus(page("No such conversation", "<h1>This conversation does not exist</h1>"), 404);
+        return HttpServerResponse.setStatus(page("No such conversation", unknownConversation(strict)), 404);
       }),
     )(request);
 
@@ -631,6 +633,7 @@ const boardRoutes = (state: State, csrf: CsrfOptions, strict: boolean, board: Bo
         return HttpServerResponse.empty({ status: 204 });
       }),
     ),
+    HttpRouter.route("GET", "/api/parts/:id", Effect.map(pathId, (part) => foundOr404(noiseParts.includes(part) ? noiseOf(part, (turns += 1)) : undefined))),
     HttpRouter.route("GET", "/api/comments", (request) => signedIn(state, request.cookies, () => Effect.sync(() => foundOr404(board.commented())))),
     HttpRouter.route("POST", "/api/comments", (request) =>
       proven(request, (account) =>
