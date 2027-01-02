@@ -221,7 +221,7 @@ Running releases in `ownmcp-integrations/registry` needs the real root.
    ```
 
 2. Open a pull request against `main`. `check.yml` compares against `HEAD^1` (`AGAINST=reviewed`), runs `recipe validate`, `recipe test`, and `recipe diff`, and writes the summary.
-3. Merge by squash merge. The push starts `publish.yml`, which runs `build` against the newest signed state across the host and `served` (`AGAINST=served`) without signing. The summary ends with `news=true` when a release would change the served tree.
+3. Run `take.ts check` again on the newest commit of the pull request. `check.yml` has no access to the repositories of the recipes, so it skips this comparison. Merge by squash merge once the command succeeds. The push starts `publish.yml`, which runs `build` against the newest signed state across the host and `served` (`AGAINST=served`) without signing. The summary ends with `news=true` when a release would change the served tree.
 4. [Start a release](#starting-a-release). Only a run that names its commit runs the job `sign`.
 5. `sign` installs zero packages. It fails when the input `commit` differs from the run's commit, when `main` has a newer commit, or when another release was served since the build. In each case, start again from the newest summary. Otherwise `sign` rebuilds `recipes.json` with `bytes.ts`, checks its SHA-256 against `build`, signs, and pushes to `served`.
 6. `deploy` uploads `served` to GitHub Pages. `verify` runs `apps/desktop/crates/trust/examples/check.rs` against `https://registry.ownmcp.dev/1/` up to 30 times, 30 seconds apart, until the SHA-256 matches.
