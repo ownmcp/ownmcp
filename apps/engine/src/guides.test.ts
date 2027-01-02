@@ -50,9 +50,16 @@ describe("the installed guides", () => {
     fs.rmdirSync(local);
     fs.writeFileSync(local, "setup");
     const one = guidesBeside(engine);
-    const [leaveClient, startFresh, signedOut] = [path.join(folder, "leave-client.txt"), path.join(folder, "start-fresh.txt"), path.join(folder, "signed-out.txt")];
-    for (const file of [leaveClient, startFresh, signedOut]) fs.writeFileSync(file, "guide");
-    expect({ none, directory, one, all: guidesBeside(engine) }).toEqual({ none: {}, directory: {}, one: { local }, all: { local, leaveClient, startFresh, signedOut } });
+    expect({ none, directory, one }).toEqual({ none: {}, directory: {}, one: { local } });
+  });
+
+  test("are all named in an installation with every guide", () => {
+    const engine = path.join(scratch("guides"), "bin", "ownmcp-engine");
+    const folder = guidesFolder(engine);
+    fs.mkdirSync(folder, { recursive: true });
+    const written = guides.map(({ name }) => path.join(folder, name));
+    for (const file of written) fs.writeFileSync(file, "guide");
+    expect(Object.values(guidesBeside(engine)).toSorted()).toEqual(written.toSorted());
   });
 
   test.skipIf(process.platform === "win32")("are not named when a link leads out of the installation", () => {
