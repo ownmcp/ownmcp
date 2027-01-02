@@ -45,6 +45,7 @@ export const Grant = Schema.Struct({
   selection: Schema.Union([Schema.Struct({ kind: Schema.Literal("allAccounts"), defaultLevel: Level }), Schema.Struct({ kind: Schema.Literal("namedAccounts") })]),
   newTools: Schema.Literals(["level", "off"]),
   known: Names,
+  knownReads: Schema.optionalKey(Names),
   entries: Schema.Array(Entry),
 });
 

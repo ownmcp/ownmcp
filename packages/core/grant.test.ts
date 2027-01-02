@@ -96,6 +96,18 @@ describe("checkGrant", () => {
     });
   });
 
+  test("under new tools off unlists a tool that was known as a read and now changes something, and keeps one that was known as a change", () => {
+    const became = { ...read, effect: "write" } as const;
+    const off = allAccounts("readWrite", { newTools: "off", known: [read.name, write.name], knownReads: [read.name] });
+    const call = { tool: read.name, account: "a1" };
+    expect({ before: answer(off, call), after: answer(off, call, [became, write]), kept: names(off, [became, write]), atLevel: answer({ ...off, newTools: "level" }, call, [became, write]) }).toEqual({
+      before: `${read.name} on a1`,
+      after: "Unlisted",
+      kept: [write.name],
+      atLevel: `${read.name} on a1`,
+    });
+  });
+
   test("applies entries and tool exceptions, and denies an unknown account like an ungranted one", () => {
     const named: Grant = {
       principal,

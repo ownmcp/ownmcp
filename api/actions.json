@@ -774,6 +774,12 @@
                   "type": "string"
                 }
               },
+              "knownReads": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "entries": {
                 "type": "array",
                 "items": {
@@ -1010,6 +1016,12 @@
                 ]
               },
               "known": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "knownReads": {
                 "type": "array",
                 "items": {
                   "type": "string"
@@ -1352,6 +1364,12 @@
                 ]
               },
               "known": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "knownReads": {
                 "type": "array",
                 "items": {
                   "type": "string"

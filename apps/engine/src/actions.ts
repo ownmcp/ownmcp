@@ -12,7 +12,7 @@ import { OpenRpc, type Rpc } from "effect/rpc";
 import { type ClosedProfile, defaultProfile } from "@ownmcp.dev/contracts/profile";
 import { type Connected, type Disconnected, type LeftReason, type LocalDefinition, localClients, type ManagedReason, type OtherEntry, type Undone } from "@ownmcp.dev/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp.dev/core/attempt";
-import { grantDenied } from "@ownmcp.dev/core/grant";
+import { grantDenied, withoutNewWrites } from "@ownmcp.dev/core/grant";
 import { accountEffective, connectAccount, deleteAccount, deleteAccountData, disconnectAccount, erasedBefore, openAccountFolder, pauseAccount, resumeAccount, showAccountFiles } from "./account-actions.ts";
 import { accountsRead, inventory } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
@@ -356,7 +356,8 @@ const handlers = {
   "client access": ({ principal }) =>
     Effect.gen(function* () {
       const access = principal.entry === "tailscale" ? (yield* Registrations).access(registrationOf(principal)) : (yield* Profiles).access(principal);
-      return yield* Effect.mapError(access, pointedAt(unknownAt(principal)));
+      const held = yield* Effect.mapError(access, pointedAt(unknownAt(principal)));
+      return held.grant.newTools === "off" ? { ...held, grant: withoutNewWrites(held.grant, (yield* inventory).tools) } : held;
     }),
   "client grant": (request) =>
     recorded(
@@ -595,7 +596,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "settings set": toolOf(settingsSet, handlers["settings set"]),
   "client list": toolOf(clientList, handlers["client list"]),
   "client group": toolOf(clientGroup, handlers["client group"]),
-  "client access": toolOf(clientAccess, handlers["client access"]),
+  "client access": toolOf(clientAccess, (request) => Effect.provideContext(handlers["client access"](request), services)),
   "client grant": toolOf(clientGrant, (request) => Effect.provideContext(handlers["client grant"](request), services)),
   "client remove": toolOf(clientRemove, handlers["client remove"]),
   "client detect": toolOf(clientDetect, handlers["client detect"]),
