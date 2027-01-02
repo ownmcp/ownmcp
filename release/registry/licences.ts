@@ -13,7 +13,7 @@ const reviewed = await readFile(fixtureOf(ownLicence), "utf8");
 
 export const isOwnLicence = (text: string) => normalized(text) === normalized(reviewed);
 
-const namesLicence = (notice: string, file: string) =>
+export const namesLicence = (notice: string, file: string) =>
   normalized(notice)
     .split("\n")
     .map((line) => line.split("|").map((cell) => cell.trim()))
