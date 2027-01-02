@@ -24,7 +24,7 @@ const view = (page: Page) => {
 
 test("a person adds an account in the window of Chrome, cancels, signs in as another person, and signs in again after a sign-out", async ({ page, engine, assistant }) => {
   const { dialog, row, badge, step, press, opens } = view(page);
-  const add = page.getByRole("button", { name: "Add account", exact: true });
+  const add = page.getByRole("button", { name: "Add integration", exact: true });
   await page.goto("/accounts");
 
   await add.click();
@@ -65,7 +65,7 @@ test("a person adds an account in the window of Chrome, cancels, signs in as ano
 
   const needs = page.locator("[data-part=needs]").getByRole("listitem");
   const activity = page.getByRole("link", { name: "Activity", exact: true });
-  const list = page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Accounts", exact: true });
+  const list = page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Integrations", exact: true });
   await activity.click();
   await expect(needs).toHaveText(["You are signed out of Fixture siteOpen account"]);
   await needs.getByRole("link").click();
@@ -105,7 +105,7 @@ test("a person adds an account in the window of Chrome, cancels, signs in as ano
 
 test("a person keeps the window open while the site wants a pause, closes it after that and is connected", async ({ page, engine }) => {
   const { dialog, badge, press, opens } = view(page);
-  const add = page.getByRole("button", { name: "Add account", exact: true });
+  const add = page.getByRole("button", { name: "Add integration", exact: true });
   await page.goto("/accounts");
 
   await add.click();
@@ -123,7 +123,7 @@ test("a person keeps the window open while the site wants a pause, closes it aft
 test("a person who closes the window during a pause of the site gets the time of the next try", async ({ page, engine }) => {
   const { dialog, press, opens } = view(page);
   await page.goto("/accounts");
-  await page.getByRole("button", { name: "Add account", exact: true }).click();
+  await page.getByRole("button", { name: "Add integration", exact: true }).click();
   await press("Connect");
   await opens();
   await engine.siteAsksToWait(600);

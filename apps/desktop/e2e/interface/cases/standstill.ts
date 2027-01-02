@@ -25,7 +25,7 @@ const opensTheOnlyChrome = async (page: Page, engine: Engine) => {
 
 test("a person whose first Connect meets a disk that stands still for 12 seconds cancels, and the second Connect opens the only Chrome", async ({ page, engine }) => {
   const { dialog, press } = dialogOn(page);
-  const add = page.getByRole("button", { name: "Add account", exact: true });
+  const add = page.getByRole("button", { name: "Add integration", exact: true });
   await page.goto("/accounts");
 
   const disk = await engine.diskStandsStill("the next COMMIT", 12);
@@ -43,7 +43,7 @@ test("a person whose first Connect meets a disk that stands still for 12 seconds
 test("a person whose Connect comes while the disk stands still for 15 seconds waits, and that one Connect opens the only Chrome", async ({ page, engine }) => {
   const { dialog, press } = dialogOn(page);
   await page.goto("/accounts");
-  await page.getByRole("button", { name: "Add account", exact: true }).click();
+  await page.getByRole("button", { name: "Add integration", exact: true }).click();
 
   const disk = await engine.diskStandsStill("now", 15);
   await press("Connect");
@@ -56,7 +56,7 @@ test("a person whose Connect comes while the disk stands still for 15 seconds wa
 test("a person whose Connect comes while the disk stands still for 40 seconds reads that the sign-in did not finish, and Try again opens the only Chrome", async ({ page, engine }) => {
   const { dialog, press } = dialogOn(page);
   await page.goto("/accounts");
-  await page.getByRole("button", { name: "Add account", exact: true }).click();
+  await page.getByRole("button", { name: "Add integration", exact: true }).click();
 
   const disk = await engine.diskStandsStill("now", 40);
   await press("Connect");

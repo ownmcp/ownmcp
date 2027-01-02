@@ -28,7 +28,7 @@ for (const [from, to] of [
     await expect(updates).toBeEnabled();
     await expect(autostart).toBeChecked({ checked: !from });
     expect(await changes()).toEqual([{ updates: to }]);
-    await page.getByRole("link", { name: "Accounts", exact: true }).click();
+    await page.getByRole("link", { name: "Integrations", exact: true }).click();
     await expect(updates).toHaveCount(0);
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await expect(updates).toBeEnabled();

@@ -92,7 +92,7 @@ test.describe("the accounts of an assistant", () => {
     });
   }
 
-  test("follow the order of the page Accounts and leave out a site without a level", async ({ page }) => {
+  test("follow the order of the page Integrations and leave out a site without a level", async ({ page }) => {
     const accounts = [held("Slack"), held("Gmail"), held("LinkedIn"), held("Notion")];
     const grant = only("claude-code", accounts.toReversed());
     await open(page, { accounts, grants: [{ ...grant, entries: grant.entries.map((entry) => (entry.integration === "gmail" ? { ...entry, level: "none" } : entry)) }] });
