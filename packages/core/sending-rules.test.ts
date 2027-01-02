@@ -319,6 +319,23 @@ describe.each(sending)("a %s task", (kind, sender) => {
     expect(seen).toEqual(control === "repeatOf" ? { outcomes: ["OutcomeUnknown", "AttemptHeld", "sent"], sent: 2 } : { outcomes: ["OutcomeUnknown", "AttemptHeld", "AttemptHeld"], sent: 1 });
   });
 
+  test("sends one more copy for the same yes once the site refused the last one, and none for a new intent", async () => {
+    const seen = await played(sender, [], ({ first, journal, sent, loses }) => Effect.gen(function* () {
+      loses();
+      const outcomes = [yield* first("change", sender.input("1"))];
+      const newest = Effect.map(journal.attemptsOf("account-a", "profile-1", "change", 1), ([attempt]) => attempt?.attemptId ?? "");
+      const repeatOf = yield* newest;
+      yield* advance(61 * second);
+      loses();
+      const yes = Effect.tap(first("change", { ...sender.input("1"), repeatOf }), () => advance(second));
+      outcomes.push(yield* yes);
+      yield* journal.settle(yield* newest, { outcome: "rejected" }, "platformRefused");
+      outcomes.push(yield* first("change", changes("1", "new")), yield* yes, yield* yes);
+      return { outcomes: outcomes.map(tagOf), named: namedIn(outcomes[2]) === repeatOf, sent: sent().length };
+    }));
+    expect(seen).toEqual({ outcomes: ["OutcomeUnknown", "OutcomeUnknown", "AttemptOpen", "sent", "sent"], named: true, sent: 3 });
+  });
+
   test("asks again about a second lost copy, also if the clock was set back", async () => {
     const seen = await played(sender, [], ({ first, sent, loses }) => Effect.gen(function* () {
       loses();

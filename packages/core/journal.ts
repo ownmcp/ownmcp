@@ -609,8 +609,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
 
   const [unsent, stopped] = [encodeAttempt({ state: "not_sent", retry: "as_is" }), encodeAttempt({ state: "rejected", retry: "as_is" })];
 
-  const detached = (claim: string) =>
-    Effect.map(sql`UPDATE claim SET intent = NULL, repeat_of = NULL WHERE id = ${claim} AND ((state = 'released' AND attempt = ${unsent}) OR (state = 'settled' AND attempt = ${stopped})) RETURNING id`, (rows) => rows.length > 0);
+  const detached = (claim: string, isRepeat: 0 | 1) =>
+    Effect.map(sql`UPDATE claim SET intent = NULL, repeat_of = NULL WHERE id = ${claim} AND ((state = 'released' AND (${isRepeat} OR attempt = ${unsent})) OR (state = 'settled' AND (attempt = ${stopped} OR (${isRepeat} AND outcome = 'rejected')))) RETURNING id`, (rows) => rows.length > 0);
 
   const cooling = (call: CoolingCall, now: number) =>
     Effect.gen(function* () {
@@ -633,7 +633,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, { at = () => Effect.void, 
         const { account, origin } = admission;
         if (admission.effect === "write") {
           const found = yield* matching(admission, now);
-          if (found !== undefined && !(yield* detached(found.id))) return resolved(found);
+          if (found !== undefined && !(yield* detached(found.id, admission.repeatOf === undefined ? 0 : 1))) return resolved(found);
         }
         yield* opened(now);
         yield* cooling({ ...admission, identity: admission.identity ?? null }, now);
