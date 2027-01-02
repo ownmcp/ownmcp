@@ -21,7 +21,7 @@ export const captureLimits = {
   store: 1024 * mebibyte,
   capture: 16 * mebibyte,
   bodies: 15 * mebibyte,
-  disk: 40 * mebibyte,
+  disk: 56 * mebibyte,
   row: 64,
   outcome: 512,
   shownFor: 30 * 24 * 60 * 60 * 1000,
