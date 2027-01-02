@@ -12,7 +12,7 @@ import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, fixture, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
 import { makeOrigin } from "../../core/test/origin.ts";
-import { AnswerTooLarge, type BrowserFailure, PipeEnded, Refused } from "../errors.ts";
+import { NoAnswer, AnswerTooLarge, type BrowserFailure, PipeEnded, Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
 import { type Desk, type Keys, makeKeys, noRoom, owner, type Post, refusing, seated, secret, told, without } from "../test/author.ts";
 import { exchange, makeFeed, navigated, tab } from "../test/feed.ts";
@@ -54,9 +54,10 @@ const makePage = Effect.gen(function* () {
     () => Effect.sync(() => void (listeners -= 1)),
   );
   const feed = yield* makeFeed(ended);
-  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object>, state: "complete" };
+  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object>, state: "complete", takesInput: true, hears: Effect.succeed(false) as Effect.Effect<boolean> };
   const during: { before: (method: string, index: number, params: object | undefined, sessionId: string | undefined) => Effect.Effect<void, BrowserFailure>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
   const calls: Array<string> = [];
+  let questions = 0;
   const answered = (value: unknown) => Effect.succeed({ result: { value } });
   const answersTo = (method: string): Effect.Effect<unknown> | undefined => {
     switch (method) {
@@ -90,6 +91,10 @@ const makePage = Effect.gen(function* () {
         return answered(page.isVisible);
       case "paintedInPage":
         return answered(true);
+      case "hearsInPage":
+        return Effect.acquireUseRelease(Effect.sync(() => void (questions += 1)), () => Effect.flatMap(page.hears, answered), () => Effect.sync(() => void (questions -= 1)));
+      case "arrivalsInPage":
+        return answered(page.takesInput ? calls.filter((name) => name.startsWith("Input.")).length : 0);
       case "readInPage":
         return answered({ nodes: page.nodes, cut: false, isDone: true, isChanging: false });
       case "Page.navigate":
@@ -113,7 +118,7 @@ const makePage = Effect.gen(function* () {
       }),
   };
   const place: Tab = { generation, current: Effect.sync(() => Option.map(page.current, (directory) => ({ directory }))), target: tab.target, origin: fixture };
-  return { page, during, calls, replies: feed.replies, tab: place, sent: () => calls.filter((method) => acting.has(method)).length, publish: feed.publish, listeners: () => listeners, end: (failure: BrowserFailure) => Effect.asVoid(Deferred.succeed(end, failure)) };
+  return { page, during, calls, replies: feed.replies, tab: place, sent: () => calls.filter((method) => acting.has(method)).length, publish: feed.publish, listeners: () => listeners, questions: () => questions, end: (failure: BrowserFailure) => Effect.asVoid(Deferred.succeed(end, failure)) };
 });
 
 type Page = Effect.Success<typeof makePage>;
@@ -324,7 +329,7 @@ describe("a changing action", () => {
     expect([seen.length > 3, seen[0]?.at]).toEqual([true, "Network.enable"]);
     for (const { at: during, before, commands, index, dispatch, outcome, cause } of seen) {
       const after = commands.slice(index + 1).filter((method) => acting.has(method)).length;
-      expect([during, after, dispatch === "not-started"]).toEqual([during, before === 1 && acting.has(during) ? releases[name] : 0, before === 0]);
+      expect([during, after, dispatch === "not-started"]).toEqual([during, before === 1 && (acting.has(during) || during === "arrivalsInPage") ? releases[name] : 0, before === 0]);
       if (before === 0) expect([during, outcome, cause]).toEqual([during, "notSent", "SessionChanged"]);
     }
   });
@@ -1145,6 +1150,76 @@ describe("the binding of an action", () => {
     );
     const { id, dispatch, outcome } = seen.first;
     expect([brief(seen.first), seen.first.next, seen.sent, seen.last]).toEqual([answer, { kind: "ask_the_user", after: id }, commands, { dispatch, outcome, cause: { _tag: "PasswordField" } }]);
+  });
+
+  test.each([
+    ["click", "gets none of it"],
+    ["press", "gets none of it"],
+    ["click", "does not say so"],
+    ["press", "does not say so"],
+  ] as const)("says that a %s is unknown when the page %s, lets go of it and sends it once", async (name, how) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.page.takesInput = how !== "gets none of it";
+          browser.during.before = (method) => (how === "does not say so" && method === "arrivalsInPage" && browser.sent() > 0 ? Effect.fail(new NoAnswer({ method })) : Effect.void);
+          const { id, next, ...receipt } = yield* act(changing[name](own));
+          return { receipt: brief(receipt), isNext: next.after === id, next: next.kind, sent: browser.sent() };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ receipt: ["OutcomeUnknown", "unknown", "complete"], isNext: true, next: "check_outcome", sent: 2 });
+  });
+
+  test.each(["click", "press"] as const)("says that a %s was delivered when the page heard it and was gone before it could count", async (name) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          const arrived = yield* Deferred.make<boolean>();
+          browser.page.hears = Deferred.await(arrived);
+          browser.during.onSend = Effect.asVoid(Deferred.succeed(arrived, true));
+          browser.during.before = (method) => (method === "arrivalsInPage" && browser.sent() > 0 ? Effect.fail(new Refused({ method, detail: "gone" })) : Effect.void);
+          return { receipt: brief(yield* act(changing[name](own))), sent: browser.sent() };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ receipt: ["delivered", "sent", "complete"], sent: 2 });
+  });
+
+  test.each(["click", "press"] as const)("lets go of a %s while the page still owes its count, and then says what the page counted", async (name) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          const isUp = yield* Deferred.make<void>();
+          browser.during.onSend = Effect.suspend(() => (browser.sent() === 2 ? Effect.asVoid(Deferred.succeed(isUp, undefined)) : Effect.void));
+          browser.during.before = (method) => (method === "arrivalsInPage" && browser.sent() > 0 ? Deferred.await(isUp) : Effect.void);
+          return brief(yield* act(changing[name](own)));
+        }),
+      ),
+    );
+    expect(seen).toEqual(["delivered", "sent", "complete"]);
+  });
+
+  test.each(["is cancelled", "loses its session"])("leaves no question open in the page when a press %s before the key goes down", async (how) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          const [asked, goesOn] = [yield* Deferred.make<number>(), yield* Deferred.make<void>()];
+          browser.page.hears = Effect.never;
+          browser.during.before = (method) => (method === "arrivalsInPage" ? Effect.andThen(Effect.suspend(() => Deferred.succeed(asked, browser.questions())), Deferred.await(goesOn)) : Effect.void);
+          const pressing = yield* Effect.forkChild(told(act(changing.press(own))));
+          const open = yield* Deferred.await(asked);
+          if (how === "is cancelled") yield* Fiber.interrupt(pressing);
+          else {
+            browser.page.current = Option.none();
+            yield* Deferred.succeed(goesOn, undefined);
+            yield* Fiber.join(pressing);
+          }
+          return { open, left: browser.questions(), sent: browser.sent() };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ open: 1, left: 0, sent: 0 });
   });
 
   test("holds a key back until the page painted a frame", async () => {
