@@ -3,7 +3,7 @@ import { SqlClient } from "effect/sql";
 import { Credentials, keyFor, type Purpose, type StoreOpening, type StoreState, storeStateOf } from "./credential.ts";
 import type { Fence } from "./fence.ts";
 import { StoreLocked } from "./gate.ts";
-import { type FenceCheck, makeMirror, type Mirror, mirrorMigrations } from "./mirror.ts";
+import { type FenceCheck, makeMirror, type Mirror, mirrorMigrations, pauseAfter } from "./mirror.ts";
 import type { Growth } from "./storage-authority.ts";
 import { diagnosed } from "./storage-limit.ts";
 import { type Migrations, mirrorStore, openWithThread, proverOf, readOpened } from "./store.ts";
@@ -335,8 +335,15 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
 
 export type Handles = Effect.Success<ReturnType<typeof makeHandles>>;
 
+export type Finishes = (opened: Pick<Lifetime, "sql" | "mirror">) => Effect.Effect<void, unknown>;
+
+const untilDone = (work: Effect.Effect<void, unknown>) =>
+  Effect.gen(function* () {
+    for (let failures = 0; Exit.isFailure(yield* Effect.exit(work)); failures += 1) yield* Effect.sleep(pauseAfter(failures));
+  });
+
 export const mirrorAcquire =
-  (pathOf: (account: string, generation: string) => string, migrations: Migrations = mirrorMigrations, growth?: Growth, fence?: FenceCheck, wake?: (account: string) => Effect.Effect<void>) =>
+  (pathOf: (account: string, generation: string) => string, migrations: Migrations = mirrorMigrations, growth?: Growth, fence?: FenceCheck, wake?: (account: string) => Effect.Effect<void>, finishes?: Finishes) =>
   (key: HandleKey) =>
     Effect.gen(function* () {
       const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained");
@@ -354,5 +361,6 @@ export const mirrorAcquire =
         ...(fence === undefined ? {} : { fence: { account: key.account, check: fence } }),
         ...(wake === undefined ? {} : { wake: wake(key.account) }),
       }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      if (finishes !== undefined) yield* Effect.forkScoped(untilDone(finishes({ sql, mirror })));
       return { sql, read, mirror } satisfies Lifetime;
     });
