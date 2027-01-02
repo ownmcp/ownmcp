@@ -141,7 +141,7 @@ test.describe("what a person sees", () => {
     await set(page, { holding: [] });
     await release(page);
     await expect(page.getByText("Limits", { exact: true })).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "Back to Accounts" })).toBeFocused();
+    await expect(page.getByRole("link", { name: "Back to Integrations" })).toBeFocused();
   });
 
   test("a slider takes no change and keeps the focus while the account is gone and the list does not load, and the page says so", async ({ page }) => {
@@ -162,7 +162,7 @@ test.describe("what a person sees", () => {
     await set(page, { accountsFailing: null });
     await reread(page);
     await expect(page.getByText("Limits", { exact: true })).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "Back to Accounts" })).toBeFocused();
+    await expect(page.getByRole("link", { name: "Back to Integrations" })).toBeFocused();
   });
 
   test("limits that do not load say so in one line, the page stays, and a later read shows them", async ({ page }) => {
