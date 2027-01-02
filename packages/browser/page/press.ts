@@ -1,7 +1,7 @@
 import { type Element, type Press, type PressRead, takesLanguage } from "@ownmcp.dev/format/change";
 import { landsOn, type Page } from "@ownmcp.dev/format/page";
 import { OriginDenied, ReplyLost, SessionUnavailable } from "@ownmcp.dev/core/executor";
-import { Clock, Data, Duration, Effect, Exit, Schema, type Scope } from "effect";
+import { Clock, Data, Duration, Effect, Exit, Option, Schema, type Scope } from "effect";
 import type { Generation } from "../supervisor.ts";
 import type { Refusal } from "./activity.ts";
 import { acting, type Course, judging, listening, looking, releasing, type RowAt, type Standing, type Wanted } from "./aim.ts";
@@ -22,7 +22,7 @@ export type PressVisit<Refused = never> = {
   readonly proof?: { readonly url: string; readonly shows: Element | { readonly row: RowAt } };
 };
 
-export type Unpressed = { readonly kind: "absent" | "changed" | "differs" | "elsewhere" | "language" | "late" | "unread"; readonly landing: string } | ({ readonly kind: "status" } & Refusal);
+export type Unpressed = { readonly kind: "absent" | "changed" | "differs" | "draft" | "elsewhere" | "language" | "late" | "several" | "unread"; readonly landing: string } | ({ readonly kind: "status" } & Refusal);
 
 export type Pressed = { readonly kind: "did"; readonly did: PressRead } | Unpressed;
 
@@ -55,9 +55,13 @@ const between = Duration.millis(200);
 
 const looksBeforePress = 3;
 
+const FieldLooked = Schema.Struct({ label: Schema.String, kind: Schema.Literals(["text", "number", "list", "choice", "choices", "suggestion", "checkbox", "unknown"]), required: Schema.Boolean, value: Schema.optionalKey(Schema.String), options: Schema.optionalKey(Schema.Array(Schema.String)) });
+
 const FormLooked = Schema.Struct({
-  fields: Schema.Array(Schema.Struct({ label: Schema.String, kind: Schema.Literals(["text", "number", "list", "choice", "choices", "suggestion", "checkbox", "unknown"]), required: Schema.Boolean, value: Schema.optionalKey(Schema.String), options: Schema.optionalKey(Schema.Array(Schema.String)) })),
+  fields: Schema.Array(FieldLooked),
   boxes: Schema.Array(Schema.Boolean),
+  unseen: Schema.Array(FieldLooked),
+  ticksUnseen: Schema.Boolean,
   nexts: Schema.Number,
   submits: Schema.Number,
   text: Schema.String,
@@ -85,8 +89,6 @@ const Verdict = Schema.Literals(["none", "begun", "clicked", "stopped", "cut"]);
 
 const folded = (text: string) => text.normalize("NFKC").trim().replaceAll(/\s+/gu, " ").toLowerCase();
 
-const shapeOf = (form: FormSeen | undefined) => JSON.stringify(form === undefined ? undefined : { ...form, text: "" }) ?? "";
-
 const same = (left: string, right: string) => folded(left) !== "" && folded(left) === folded(right);
 
 const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpaused, row, compare = [], answers, keepsBox, proof }: PressVisit<Refused>, handOver: HandOver<Refused>) => {
@@ -113,7 +115,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
     if (refusal !== undefined) return ended({ kind: "status", ...refusal });
     if (!landsOn({}, url, pathname) && !landsOn(press, url, pathname)) return refused("elsewhere");
     if (!takesLanguage(press, language)) return refused("language");
-    if ((asks && !isAwaited) || forms.length > 1 || (kept !== undefined && shapeOf(form) !== kept)) return refused("changed");
+    if ((asks && !isAwaited) || forms.length > 1 || (kept !== undefined && JSON.stringify(form) !== kept)) return refused("changed");
     const counts = [...(row === undefined ? [] : [rows]), ...compared.map(({ seen }) => seen)];
     if (counts.some((count) => count !== 1)) return refused(isAccepted || counts.some((count) => count > 1) ? "changed" : "absent");
     if (!compared.every(({ text }, index) => same(text, compare[index]?.value ?? ""))) return refused(isAccepted ? "changed" : "differs");
@@ -144,7 +146,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
       const seen = yield* look(wanted);
       const now = yield* Clock.currentTimeMillis;
       const shape = JSON.stringify(seen);
-      if (seen === undefined || !seen.answer.loaded || activity.asking(seen.loaderId, press.needed) || shape !== before || !isReady(seen.answer)) since = now;
+      if (seen === undefined || !seen.answer.loaded || activity.asking(seen.loaderId, press.needed) || activity.unanswered(press.needed, seen.loaderId) || shape !== before || !isReady(seen.answer)) since = now;
       before = shape;
       if (seen !== undefined && isAccepted) yield* onCourse(seen.loaderId, seen.answer.standing, dialogs.length > 0 && !isReady(seen.answer));
       yield* inTime(notAfter);
@@ -216,13 +218,14 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
   const walkedForm = walked<Ended | PageFailure | Refused>(
     {
       changed: refused("changed"),
+      several: refused("several"),
       look: Effect.tap(Effect.map(look(), (seen) => seen?.answer), () => inTime(notAfter)),
       settled: settled(undefined, ({ standing: { form } }) => form !== undefined && form.nexts + form.submits > 0, formQuietFor),
       pressed: opened,
       typed,
       chosen: (label, option) => Effect.andThen(unpaused, acted({ label, option })),
       left: acted("leave"),
-      kept: (form) => Effect.sync(() => void (kept = form === undefined ? undefined : shapeOf(form))),
+      kept: (form) => Effect.sync(() => void (kept = JSON.stringify(form))),
     },
     press.effect === "read" ? undefined : (answers ?? {}),
     keepsBox === true,
@@ -256,8 +259,9 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
       Effect.gen(function* () {
         const exit = yield* Effect.exit(restore(work));
         if (!isOpened || isSent) return yield* exit;
-        const isGone = yield* Effect.orElseSucceed(Effect.raceFirst(discarded, tab.over), () => true);
-        return yield* isGone || Exit.hasInterrupts(exit) ? exit : refused("changed");
+        const isGone = yield* Effect.orElseSucceed(Effect.raceFirst(discarded, tab.over), () => undefined);
+        const isNamed = Exit.isSuccess(exit) || Option.exists(Exit.findErrorOption(exit), (failure) => failure instanceof Ended);
+        return yield* isGone === true || Exit.hasInterrupts(exit) || (isGone === undefined && !isNamed) ? exit : refused("draft");
       }),
     );
 

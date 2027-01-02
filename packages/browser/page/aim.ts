@@ -101,7 +101,13 @@ const look = ({ around, collapsed, fits, hitAt, isSeen, rootsIn, seenIn }: Sight
     }
   };
   const submits = [...course.submits, ...course.dialogs.map(({ submit }) => submit)];
+  const isFilling = wanted?.as === "fills" || wanted?.as === "picks" || wanted?.as === "unchecks";
+  const hits = (path: ReadonlyArray<Found>, element: Found) => {
+    const inner = path.slice(0, path.indexOf(element));
+    return path.includes(element) && !(isFilling && inner.some((part) => part.matches?.(`a[href], button, [role="link"], [role="button"]`)));
+  };
   const submitsAt = (path: ReadonlyArray<Found>) => wanted?.as !== "submits" && wanted?.as !== "sends" && path.some((part) => submits.some((submit) => fits(part, submit)));
+  const places = [[0.5, 0.5], ...[0.25, 0.75, 0.05, 0.95].flatMap((across) => [0.5, 0.2, 0.8].map((down) => [across, down] as const))] as ReadonlyArray<readonly [number, number]>;
   const spotOf = (found: ReadonlyArray<Found>): Spot => {
     const [element] = found;
     if (element === undefined) return { kind: "none" };
@@ -109,11 +115,13 @@ const look = ({ around, collapsed, fits, hitAt, isSeen, rootsIn, seenIn }: Sight
     if (element.matches?.(`:disabled, [aria-disabled="true"]`) === true) return { kind: "disabled" };
     element.scrollIntoView({ block: "center", behavior: "instant" });
     const { left, top, width, height } = element.getBoundingClientRect();
-    const [x, y] = [(Math.max(0, left) + Math.min(innerWidth, left + width)) / 2, (Math.max(0, top) + Math.min(innerHeight, top + height)) / 2];
-    const path = around(hitAt(document, x, y));
-    return submitsAt(around(element)) || submitsAt(path) ? { kind: "submit" } : path.includes(element) ? { kind: "at", x, y } : { kind: "covered" };
+    const [from, to] = [{ x: Math.max(0, left), y: Math.max(0, top) }, { x: Math.min(innerWidth, left + width), y: Math.min(innerHeight, top + height) }];
+    const points = (isFilling ? places : places.slice(0, 1)).map(([across, down]) => ({ x: from.x + (to.x - from.x) * across, y: from.y + (to.y - from.y) * down }));
+    const seen = points.map((point) => ({ ...point, path: around(hitAt(document, point.x, point.y)) }));
+    const point = seen.find(({ path }) => hits(path, element));
+    if (submitsAt(around(element)) || submitsAt(point?.path ?? seen[0]?.path ?? [])) return { kind: "submit" };
+    return point === undefined ? { kind: "covered" } : { kind: "at", x: point.x, y: point.y };
   };
-  const isFilling = wanted?.as === "fills" || wanted?.as === "picks" || wanted?.as === "unchecks";
   const shapeOf = ({ form: seen, ...rest }: Standing) => JSON.stringify(isFilling ? [rest, seen?.fields.map(({ label, kind }) => [label, kind])] : [rest, seen]);
   const found = wantedOnes();
   const spot = spotOf(found);
@@ -129,7 +137,7 @@ const look = ({ around, collapsed, fits, hitAt, isSeen, rootsIn, seenIn }: Sight
     verdict: "none",
     holds: (event) => {
       const [again, ...more] = wantedOnes();
-      return spot.kind === "at" && again === element && more.length === 0 && event.composedPath().includes(element) && !submitsAt(around(element ?? null)) && shapeOf(standing()) === before;
+      return spot.kind === "at" && element !== undefined && again === element && more.length === 0 && hits(event.composedPath() as ReadonlyArray<Found>, element) && !submitsAt(around(element)) && shapeOf(standing()) === before;
     },
   };
   return seen;
