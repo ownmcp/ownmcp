@@ -337,16 +337,6 @@ jobs:
           else
             bun run e2e:browser
           fi
-      - &test-the-chrome-executor-against-the
-        name: Test the Chrome executor against the fixture site
-        if: env.LEFT_THE_SUITES != 'true'
-        timeout-minutes: 10
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bun run e2e:executor
-          else
-            bun run e2e:executor
-          fi
       - &test-one-chrome-per-account-against
         name: Test one Chrome per account against the fixture site
         if: env.LEFT_THE_SUITES != 'true'
@@ -400,6 +390,15 @@ jobs:
             xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bun run e2e:recorder
           else
             bun run e2e:recorder
+          fi
+      - &test-the-chrome-executor-against-the
+        name: Test the Chrome executor against the fixture site
+        timeout-minutes: 10
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bun run e2e:executor
+          else
+            bun run e2e:executor
           fi
       - &test-the-sign-in-window-against-a
         name: Test the sign-in window against an invented school
@@ -708,7 +707,6 @@ jobs:
       - *keyring-debs-cache
       - *hold-chrome-back-while-the-gnome
       - *save-keyring-debs
-      - *test-the-chrome-executor-against-the
       - *test-the-page-reader-against-the
       - *test-one-chrome-per-account-against
       - *record
@@ -740,6 +738,7 @@ jobs:
       - *build-or-verify-the-icu-library
       - *test-the-browser-runner-against-the
       - *test-the-recorder-against-the-fixture
+      - *test-the-chrome-executor-against-the
       - *test-the-sign-in-window-against-a
       - *record
 
@@ -827,7 +826,7 @@ jobs:
     name: platform macos-latest
     if: inputs.platform
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 75
     permissions:
       actions: read
       contents: read
@@ -939,8 +938,6 @@ jobs:
           fi
       - *test-the-browser-supervisor-against-google
       - *compare-the-chrome-build
-      - *test-the-chrome-executor-against-the
-      - *compare-the-chrome-build
       - *test-the-page-reader-against-the
       - *compare-the-chrome-build
       - *test-one-chrome-per-account-against
@@ -979,6 +976,8 @@ jobs:
       - *test-the-browser-runner-against-the
       - *compare-the-chrome-build
       - *test-the-recorder-against-the-fixture
+      - *compare-the-chrome-build
+      - *test-the-chrome-executor-against-the
       - *compare-the-chrome-build
       - *test-the-sign-in-window-against-a
       - *compare-the-chrome-build
