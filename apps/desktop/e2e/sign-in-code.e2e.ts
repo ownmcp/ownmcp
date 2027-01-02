@@ -46,9 +46,9 @@ const view = (page: Page) => {
   };
 };
 
-const open = async (page: Page, accounts: MockedShell["access"]["accounts"] = []) => {
+const open = async (page: Page, accounts: MockedShell["access"]["accounts"] = [], integrations: MockedShell["access"]["integrations"] = chats) => {
   await page.goto("/accounts");
-  await enroll(page, accounts, chats);
+  await enroll(page, accounts, integrations);
   await set(page, { codes });
   await running(page);
   await expect(page.getByText("Starting OwnMCP", { exact: true })).toHaveCount(0);
@@ -85,7 +85,7 @@ const linking = async (page: Page) => {
 
 test("the list of sites stays inside its dialog in a narrow window", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 720 });
-  const { add, dialog } = await open(page, [account("linkedin-1", "alex-morgan-consulting-for-small-and-medium-sized-companies", "linkedin", "active"), phone("active")]);
+  const { add, dialog } = await open(page, [account("linkedin-1", "alex-morgan-consulting-for-small-and-medium-sized-companies", "linkedin", "active"), phone("active")], sites);
   await add.click();
   await settle(page);
   const [frame, list] = await Promise.all([dialog.boundingBox(), dialog.getByRole("list").boundingBox()]);
