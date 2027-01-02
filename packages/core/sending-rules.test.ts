@@ -8,7 +8,7 @@ import { TestClock } from "effect/testing";
 import { type Edit, refusedAt } from "../format/test/people.ts";
 import { ReplyLost } from "./executor.ts";
 import type { Presses } from "./page-press.ts";
-import { assistantsOf, idOf, type Input, namedIn, type Parts, reached, type Scratch, second, tagOf } from "./test/changes.ts";
+import { assistantsOf, idOf, type Input, namedIn, type Parts, reached, type Reply, type Scratch, second, tagOf } from "./test/changes.ts";
 import { advance, start } from "./test/journal-store.ts";
 
 const scratch = async <A>(use: (file: string) => Promise<A>) => {
@@ -81,7 +81,7 @@ const senders: { readonly [Kind in Task["kind"]]: Sender | "reads" } = {
 
 const sending = Object.entries(senders).flatMap(([kind, sender]) => (sender === "reads" ? [] : [[kind, sender] as const]));
 
-const played = <A>({ edits }: Sender, more: ReadonlyArray<Edit>, use: (parts: Parts & { readonly sent: () => ReadonlyArray<number>; readonly loses: () => void; readonly hangs: () => () => void }) => Effect.Effect<A, unknown>, stored: Scratch = scratch, generation?: "fresh" | "retained") => {
+const played = <A>({ edits }: Sender, more: ReadonlyArray<Edit>, use: (parts: Parts & { readonly sent: () => ReadonlyArray<number>; readonly loses: (reply?: Reply) => void; readonly hangs: () => () => void }) => Effect.Effect<A, unknown>, stored: Scratch = scratch, generation?: "fresh" | "retained") => {
   const pressed: number[] = [];
   const ends: Array<"lost" | Promise<void>> = [];
   const presses: Presses = (visit, handOver) =>
@@ -100,9 +100,9 @@ const played = <A>({ edits }: Sender, more: ReadonlyArray<Edit>, use: (parts: Pa
     );
   return assistantsOf(stored, { tools: ["change", "get_messages"], presses: ["archive"], reads: ["get_messages"] }, () => presses, generation)((parts) => {
     parts.site.answers["/api/token"] = { token: "t-1" };
-    const loses = () => {
+    const loses = (reply: Reply = "arrives unseen") => {
       ends.push("lost");
-      parts.site.replies.push("arrives unseen");
+      parts.site.replies.push(reply);
     };
     const hangs = () => {
       const { promise, resolve } = Promise.withResolvers<void>();
@@ -334,6 +334,23 @@ describe.each(sending)("a %s task", (kind, sender) => {
       return { outcomes: outcomes.map(tagOf), named: namedIn(outcomes[2]) === repeatOf, sent: sent().length };
     }));
     expect(seen).toEqual({ outcomes: ["OutcomeUnknown", "OutcomeUnknown", "AttemptOpen", "sent", "sent"], named: true, sent: 3 });
+  });
+
+  const unclear: ReadonlyArray<Reply> = kind === "press" ? ["arrives unseen"] : ["arrives unseen", 500, 503, 422, "is refused"];
+  test.each(unclear)("sends nothing more for a yes whose copy may have arrived: %s", async (reply) => {
+    const seen = await played(sender, [], ({ first, journal, sent, loses }) => Effect.gen(function* () {
+      loses();
+      const outcomes = [yield* first("change", sender.input("1"))];
+      const [lost] = yield* journal.attemptsOf("account-a", "profile-1", "change", 1);
+      const yes = { ...sender.input("1"), repeatOf: lost?.attemptId ?? "" };
+      for (const wait of [61 * second, second, 61 * second]) {
+        loses(reply);
+        yield* advance(wait);
+        outcomes.push(yield* first("change", yes));
+      }
+      return { outcomes: outcomes.map(tagOf), sent: sent().length };
+    }));
+    expect(seen).toEqual({ outcomes: ["OutcomeUnknown", "OutcomeUnknown", "AttemptOpen", "AttemptOpen"], sent: 2 });
   });
 
   test("asks again about a second lost copy, also if the clock was set back", async () => {
