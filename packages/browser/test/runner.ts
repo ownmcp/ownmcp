@@ -406,6 +406,8 @@ describe("an author action in Chrome", () => {
     ["an alert", `alert("Saved")`, "undefined", [{ kind: "alert", answer: "confirmed", text: "Saved" }], "continue"],
     ["a confirm", `confirm("Delete?")`, "false", [{ kind: "confirm", answer: "cancelled", text: "Delete?" }], "look_first"],
     ["a prompt", `prompt("Name?", "Anna")`, "null", [{ kind: "prompt", answer: "cancelled", text: "Name?" }], "look_first"],
+    ["an alert that Chrome shows whole", `alert("a b ".repeat(2560).slice(1))`, "undefined", [{ kind: "alert", answer: "confirmed", text: "a b ".repeat(2560).slice(1, 2001) }], "continue"],
+    ["an alert that Chrome cuts", `alert("a b ".repeat(2560) + "c")`, "undefined", [{ kind: "alert", answer: "confirmed" }], "continue"],
     ["two in a row", `[alert("One"), confirm("Two")][1]`, "false", [{ kind: "alert", answer: "confirmed", text: "One" }, { kind: "confirm", answer: "cancelled", text: "Two" }], "look_first"],
   ];
 

@@ -18,6 +18,8 @@ const loadsWithin = 10_000;
 
 const heardOnly = { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 1 } as const;
 
+const cutByChrome = 10_240;
+
 const joinsAll = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true } as const;
 
 const joinsRunning = { ...joinsAll, waitForDebuggerOnStart: false } as const;
@@ -317,7 +319,7 @@ const listen = ({ generation, target, origin }: Tab, entered: Entered, waits: (c
       if (from !== undefined && from !== origin && views.size === 0) return Effect.void;
       shows((view) => void (view.dialogs += 1));
       if (dialog === undefined || untold.length >= mostDialogs) further += 1;
-      else untold.push({ session, kind: dialog.type, text: from === origin ? dialog.message : "" });
+      else untold.push({ session, kind: dialog.type, text: from === origin && dialog.message.length < cutByChrome ? dialog.message : "" });
       return Effect.asVoid(FiberSet.run(work, Effect.ignore(generation.call("Page.handleJavaScriptDialog", { accept: false }, session))));
     };
 
