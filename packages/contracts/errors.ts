@@ -30,7 +30,7 @@ export const SessionUnavailableReason = Schema.Literal("chromeSilent");
 
 export type SessionUnavailableReason = typeof SessionUnavailableReason.Type;
 
-export const HeldReason = Schema.Literals(["underway", "sent", "newer"]);
+export const HeldReason = Schema.Literals(["underway", "sent"]);
 
 export type HeldReason = typeof HeldReason.Type;
 
@@ -81,7 +81,7 @@ export const CatalogError = Schema.Union([
     AnswerUnreadable: {},
     EngineStopped: {},
     AttemptRejected: {},
-    AttemptOpen: { attempt: Schema.String, look: Schema.optionalKey(Schema.Struct({ tool: Schema.optionalKey(Schema.String) })) },
+    AttemptOpen: { attempt: Schema.String, until: Schema.optionalKey(Instant), look: Schema.optionalKey(Schema.Struct({ tool: Schema.optionalKey(Schema.String) })) },
     AttemptHeld: { attempt: Schema.String, reason: HeldReason, at: Schema.optionalKey(Instant), until: Schema.optionalKey(Instant), another: Schema.optionalKey(Schema.Literal(true)) },
     RecipientMismatch: {},
     Redirected: {},
@@ -224,8 +224,7 @@ const heldText = ({ attempt, reason, at, another }: Member<"AttemptHeld">) => {
   const owner = another === true ? " of another assistant" : "";
   const time = at === undefined ? "" : ` at ${DateTime.formatIso(at)}`;
   if (reason === "underway") return `Attempt ${attempt}${owner} went out less than a minute ago, and its result is still open.`;
-  if (reason === "sent") return `Attempt ${attempt}${owner} sent the same content${time}. If the user wants it sent a second time, call again with repeatOf ${attempt}.`;
-  return `repeatOf names an older attempt. The newest attempt with this content is ${attempt}${owner}.`;
+  return `Attempt ${attempt}${owner} sent the same content${time}. Ask the person whether it goes out once more; after a yes, call again with repeatOf ${attempt}.`;
 };
 
 type Entries = { readonly [C in ErrorClass]: Entry<C> };
@@ -274,20 +273,17 @@ export const catalog = {
   AttemptOpen: {
     code: "attempt_open",
     summary: "An earlier attempt at this write is still open.",
-    details: ({ attempt, look }) =>
+    details: ({ attempt, look, until }) =>
       engineText(
-        `Attempt ${attempt} may have reached the site. Nothing was sent now. ${look === undefined ? "" : `${look.tool === undefined ? "Look on the site" : `Look for it with ${look.tool}`} and tell the person whether it is there. `}Ask the person before you send it again; after a yes, call again with a new intentId and without repeatOf.`,
+        `Attempt ${attempt} may have reached the site. Nothing was sent now. ${look === undefined ? "" : `${look.tool === undefined ? "Look on the site" : `Look for it with ${look.tool}`} and tell the person whether it is there. `}Ask the person before you send it again; after a yes${until === undefined ? "" : ` and not before ${DateTime.formatIso(until)}`}, call again with a new intentId and without repeatOf.`,
       ),
-    next: () => ({ kind: "ask_before_new_attempt" }),
+    next: ({ until }) => ({ kind: "ask_before_new_attempt", ...(until === undefined ? {} : { after: until }) }),
   },
   AttemptHeld: {
     code: "attempt_held",
     summary: "An earlier attempt has the same content, so nothing was sent now.",
     details: (error) => engineText(heldText(error)),
-    next: ({ reason, until }) => {
-      if (reason === "newer") return correctInput();
-      return reason === "underway" && until !== undefined ? waitUntil({ until, untilOrigin: "core" }) : askTheUser();
-    },
+    next: ({ reason, until }) => (reason === "underway" && until !== undefined ? waitUntil({ until, untilOrigin: "core" }) : askTheUser()),
   },
   RecipientMismatch: {
     code: "recipient_mismatch",

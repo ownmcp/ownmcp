@@ -132,7 +132,7 @@ test("a change that arrived stays unclear if the site refuses the second copy th
   await plan(...(["send", "invite"] as const).flatMap((call): Turn[] => [{ call, answers: "lost-and-repeated", arrives: "at-once" }, { call, answers: "refused" }]));
   const outcomes = [await send(hello), await send(hello), await invite(bram), await invite(bram)];
   expect({ outcomes, sends: await sends(), invites: await invites() }).toEqual({
-    outcomes: ["OutcomeUnknown", "AttemptHeld", "OutcomeUnknown", "OutcomeUnknown"],
+    outcomes: ["OutcomeUnknown", "AttemptOpen", "OutcomeUnknown", "OutcomeUnknown"],
     sends: { requests: 2, effects: 1, repeats: 1 },
     invites: { requests: 2, effects: 1, repeats: 0 },
   });

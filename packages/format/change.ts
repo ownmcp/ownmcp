@@ -123,8 +123,9 @@ const holds = (comparison: Comparison, live: Values, input: Values) => {
   const seen = own(live, comparison.field);
   const wanted = "input" in comparison ? own(input, comparison.input) : comparison.equal;
   if (seen === undefined || seen === null || wanted === undefined || wanted === null) return false;
-  if (!Array.isArray(wanted)) return same(seen, wanted);
-  return wanted.length > 0 && Array.isArray(seen) && wanted.every((entry: Schema.Json) => seen.some((item: Schema.Json) => same(item, entry)));
+  const named = (entry: Schema.Json) => !("input" in comparison) || typeof entry !== "string" || folded(entry) !== "";
+  if (!Array.isArray(wanted)) return named(wanted) && same(seen, wanted);
+  return wanted.length > 0 && Array.isArray(seen) && wanted.every((entry: Schema.Json) => named(entry) && seen.some((item: Schema.Json) => same(item, entry)));
 };
 
 const inputsOf = ({ compare }: Target) => compare.flatMap((comparison) => ("input" in comparison ? [comparison.input] : []));
