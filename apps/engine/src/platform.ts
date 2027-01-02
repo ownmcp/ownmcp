@@ -176,7 +176,13 @@ const journalStore = "the device journal";
 
 const settingsStore = "the settings store";
 
-const journalOpener = (place: MirrorPlace): Opener<Journal> => ({
+const emptied = (registry: AccountRegistry, journal: Journal) =>
+  Effect.gen(function* () {
+    const rows = yield* registry.known;
+    yield* journal.forget(rows.filter((row) => row.held?._tag === "Erased").map((row) => row.account));
+  }).pipe(Effect.catchCause((cause) => Effect.logWarning(`The record of the writes of deleted accounts was not emptied: ${described(Cause.squash(cause))}`)));
+
+const journalOpener = (place: MirrorPlace, registry: AccountRegistry): Opener<Journal> => ({
   name: journalStore,
   key: place.stores.keys.journal,
   store: "journal",
@@ -187,7 +193,7 @@ const journalOpener = (place: MirrorPlace): Opener<Journal> => ({
     Effect.gen(function* () {
       const journal = makeJournal(sql);
       const recovered = yield* Effect.exit(journal.recover);
-      if (Exit.isSuccess(recovered)) return journal;
+      if (Exit.isSuccess(recovered)) return yield* Effect.as(emptied(registry, journal), journal);
       const error = Cause.squash(recovered.cause);
       const limit = yield* diagnosed(sql, file, error);
       return yield* Effect.fail(limit === undefined ? error : storageFull(journalStore, limit));
@@ -433,7 +439,7 @@ export const layerPlatform = (place: MirrorPlace) =>
       const inUse = Effect.gen(function* () {
         return register === undefined || (yield* hasAccounts(registry, place.installation)) || (yield* inRegister(yield* register.current));
       });
-      const journal = yield* deviceAt(journalOpener(place), journalFile(place.installation), services, inUse);
+      const journal = yield* deviceAt(journalOpener(place, registry), journalFile(place.installation), services, inUse);
       const { device } = journal;
       const mirror = Context.get(yield* Layer.build(layerMirror(place, fencesOf(device), services)), Mirror);
       register = mirror;
@@ -565,9 +571,10 @@ export const layerPlatform = (place: MirrorPlace) =>
         const barred = refused !== undefined || after.some(({ state }) => state === "locked");
         return yield* Effect.forEach([...after, yield* listSeen], (held) => Effect.map(renewedAts[held.store], (renewedAt) => ({ ...held, canRenew: held.canRenew && !barred, renewedAt })));
       });
+      const emptying = Effect.ignore(device.use((opened) => emptied(registry, opened)));
       const deleting = <A>({ handles, fence: register, captures, files }: StartedMirror, use: (deletions: Deletions) => Effect.Effect<A, unknown>) =>
         Effect.catch(
-          Effect.flatMap(services, (context) => use(deletionsOf(handles, register, Context.get(context, Credentials), registry, captures, files))),
+          Effect.tap(Effect.flatMap(services, (context) => use(deletionsOf(handles, register, Context.get(context, Credentials), registry, captures, files))), () => emptying),
           refusedAs("the account register", fence),
         );
       const inCaptures = <A>(none: A, use: (captures: Captures) => Effect.Effect<A, unknown>) =>

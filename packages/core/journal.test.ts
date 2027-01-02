@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createDecipheriv } from "node:crypto";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { AttemptRecord } from "@ownmcp.dev/contracts/attempt";
@@ -7,8 +8,8 @@ import { Cause, Effect, Exit, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import type { Cooldown } from "./executor.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
-import { type Admission, type Budget, type Budgets, type Journal, journalMigrations, type ListedAttempt, markRenewed, type RoleReservation, type Step } from "./journal.ts";
-import { advance, budgetOf, carrier, day, hour, migrationsBefore, readOf, runAt, start, withJournal, withOlderJournal, withSql, writeOf } from "./test/journal-store.ts";
+import { type Admission, type Budget, type Budgets, type Journal, type Settlement, journalMigrations, type ListedAttempt, markRenewed, type RoleReservation, type Step } from "./journal.ts";
+import { advance, budgetOf, carrier, day, hour, journalKey, migrationsBefore, readOf, runAt, start, withJournal, withOlderJournal, withSql, writeOf } from "./test/journal-store.ts";
 import { dataVersion, offsetAt, offsetChanges, type TimeZone } from "./time.ts";
 import { periodWindow, zonedBudget } from "./windows.ts";
 
@@ -462,6 +463,138 @@ describe("the migration to the indexes of open calls", () => {
         }),
       ),
     );
+  });
+});
+
+describe("the record of a deleted account", () => {
+  const [text, person] = ["Lunch-at-noon", "pat-ray"];
+  const write = (identity: string, overrides: Partial<Admission> = {}) => writeOf({ identity: `${person}-${identity}`, intent: `to-${person}-${identity}`, invalidates: [`conversation:${person}`], ...overrides });
+  const answered = { outcome: "committed", value: { to: person, text }, continuation: { id: person } } as const;
+  const arrived = (journal: Journal, admission: Admission, occurrence?: string, settlement: Settlement = answered) =>
+    Effect.gen(function* () {
+      const { claim } = yield* journal.admit(budgetOf({ classLimit: 5_000, routeLimit: 5_000, dayLimit: 5_000 }), admission);
+      yield* journal.handoff(claim.id, Effect.void, occurrence === undefined ? {} : { occurrence: { source: "feed", place: occurrence } });
+      yield* journal.settle(claim.id, settlement, "succeeded");
+      return claim.id;
+    });
+  const tellingCells = (file: string) =>
+    withSql(file, journalMigrations, (sql) =>
+      Effect.gen(function* () {
+        const tables = yield* sql<{ readonly name: string }>`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`;
+        const cells = yield* Effect.forEach(tables, ({ name }) =>
+          Effect.map(sql.unsafe<Readonly<Record<string, unknown>>>(`SELECT * FROM "${name}"`), (rows) => rows.flatMap((row) => Object.entries(row).flatMap(([column, value]) => ([text, person].some((told) => String(value).includes(told)) ? [`${name}.${column}`] : [])))),
+        );
+        return [...new Set(cells.flat())].toSorted();
+      }),
+    );
+  const everything = ["claim.attempt", "claim.identity", "claim.intent", "fence.entity", "invalidation.entity"];
+
+  const [pageSize, kept] = [4096, 4016];
+  const clear = (page: Buffer, first: boolean) => {
+    const cipher = createDecipheriv("aes-256-cbc", journalKey, page.subarray(kept, kept + 16)).setAutoPadding(false);
+    return Buffer.concat([cipher.update(page.subarray(first ? 16 : 0, kept)), cipher.final()]).toString("latin1");
+  };
+  const pagesOf = async (file: string) => {
+    const [stored, log] = [await readFile(file), await readFile(`${file}-wal`)];
+    const pages = Array.from({ length: stored.length / pageSize }, (_, index) => clear(stored.subarray(index * pageSize, (index + 1) * pageSize), index === 0));
+    const frames = Array.from({ length: Math.floor((log.length - 32) / (pageSize + 24)) }, (_, index) => log.subarray(32 + index * (pageSize + 24)));
+    return [...pages, ...frames.map((frame) => clear(frame.subarray(24, 24 + pageSize), frame.readUInt32BE(0) === 1))].join("\n");
+  };
+  const tracesIn = async (file: string) => {
+    const pages = await pagesOf(file);
+    return { other: pages.includes("conversation:sam-lee"), person: pages.split(person).length - 1, text: pages.split(text).length - 1 };
+  };
+  const many = (journal: Journal) =>
+    Effect.gen(function* () {
+      yield* arrived(journal, writeOf({ account: "account-b", identity: "other", intent: "other", invalidates: ["conversation:sam-lee"] }), undefined, { outcome: "committed", value: { to: "sam-lee" } });
+      for (const index of Array.from({ length: 900 }, (_, place) => place)) yield* arrived(journal, write(String(index), { account: `account-${index % 3}` }));
+    });
+  const deleted = ["account-0", "account-1", "account-2"];
+  const withoutVacuum = {
+    ...carrier,
+    prepare: (...[handle, statement]: Parameters<typeof carrier.prepare>) => {
+      if (statement === "VACUUM") throw new Error("the engine ended");
+      return carrier.prepare(handle, statement);
+    },
+  };
+
+  test("has neither the text nor the recipient in any column, and keeps what happened when", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const id = yield* arrived(journal, write("one"), "42");
+          const before = yield* journal.writesOf({ limit: 5 });
+          yield* journal.release((yield* journal.admit(budgetOf(), write("two"))).claim.id, "platformRefused");
+          const all = yield* Effect.promise(() => runAt(tellingCells(file)));
+          yield* journal.forget(["account-a"]);
+          yield* journal.forget(["account-a"]);
+          const after = yield* journal.writesOf({ limit: 5 });
+          return { all, kept: after.writes.find(({ attemptId }) => attemptId === id), was: before.writes[0], attempt: yield* journal.attemptOf(id), history: (yield* journal.extract("account-a")).length, occurrences: yield* journal.occurrences, id };
+        }), fresh),
+      );
+      expect(seen.all).toEqual(everything);
+      expect(seen.kept).toEqual(seen.was);
+      expect({ attempt: seen.attempt, history: seen.history, occurrences: seen.occurrences.map(({ place }) => place) }).toEqual({ attempt: Option.some({ state: "committed", receipt: seen.id, value: null, continuation: null }), history: 1, occurrences: ["42"] });
+      expect(await runAt(tellingCells(file))).toEqual([]);
+    });
+  });
+
+  test("leaves no trace in the pages and in the log of the file, and the record of another account stays", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          yield* many(journal);
+          const before = yield* Effect.promise(() => tracesIn(file));
+          yield* journal.forget(deleted);
+          return { told: before.person > 0 && before.text > 0, after: yield* Effect.promise(() => tracesIn(file)) };
+        }), fresh),
+      );
+      expect(seen).toEqual({ told: true, after: { other: true, person: 0, text: 0 } });
+    });
+  });
+
+  test("leaves no trace after an end in the middle either, once it is emptied again", async () => {
+    await scratch(async (file) => {
+      const ended = await runAt(withJournal(file, (journal) => Effect.andThen(many(journal), Effect.exit(journal.forget(deleted))), { ...fresh, carrier: withoutVacuum }));
+      const after = await runAt(withJournal(file, (journal) => Effect.andThen(journal.forget(deleted), Effect.promise(() => tracesIn(file)))));
+      expect({ ended: Exit.isFailure(ended), after }).toEqual({ ended: true, after: { other: true, person: 0, text: 0 } });
+    });
+  });
+
+  test("keeps the fence of a write that is still on its way until it ends, then has nothing of it", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          yield* arrived(journal, write("before"));
+          const { claim } = yield* journal.admit(budgetOf(), write("open"));
+          yield* sent(journal, claim.id);
+          yield* journal.forget(["account-a"]);
+          const open = { fence: yield* journal.storable("account-a", `conversation:${person}`, yield* journal.fenceOf("account-a", `conversation:${person}`)), cells: yield* Effect.promise(() => runAt(tellingCells(file))) };
+          yield* journal.settle(claim.id, answered, "succeeded");
+          return { open, outcome: (yield* journal.claims).map(({ outcome }) => outcome) };
+        }), fresh),
+      );
+      expect(seen).toEqual({ open: { fence: false, cells: ["claim.identity", "claim.intent", "fence.entity", "invalidation.entity"] }, outcome: ["committed", "committed"] });
+      expect(await runAt(tellingCells(file))).toEqual([]);
+    });
+  });
+
+  test("has nothing of a write that was on its way when the engine ended, once the journal is open again", async () => {
+    await scratch(async (file) => {
+      await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          yield* sent(journal, (yield* journal.admit(budgetOf(), write("open"))).claim.id);
+          yield* journal.forget(["account-a"]);
+        }), fresh),
+      );
+      const left = await runAt(tellingCells(file));
+      const outcomes = await runAt(withJournal(file, (journal) => Effect.gen(function* () {
+        yield* journal.recover;
+        yield* journal.forget(["account-a"]);
+        return (yield* journal.claims).map(({ outcome }) => outcome);
+      })));
+      expect({ left: left.length > 0, outcomes, cells: await runAt(tellingCells(file)) }).toEqual({ left: true, outcomes: ["maybe_committed"], cells: [] });
+    });
   });
 });
 

@@ -693,7 +693,37 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
   const handoff = <A, E, R>(claim: string, send: Effect.Effect<A, E, R>, marker: Marker = {}) =>
     Effect.flatMap(marked(claim, marker), (account) => Effect.provideService(send, Admitted, { claim, account }));
 
+  const swept = "";
+  const forgotten = new Set<string>();
+
+  const emptied = (accounts: ReadonlyArray<string>) => {
+    const theirs = sql`account IN (SELECT value FROM json_each(${JSON.stringify(accounts)}))`;
+    const ended = sql`${theirs} AND NOT (state = 'dispatched' AND outcome IS NULL)`;
+    const emptying = Effect.gen(function* () {
+      yield* sql`UPDATE claim SET identity = ${swept}, intent = NULL, attempt = CASE json_extract(attempt, '$.attempt.state') WHEN 'committed' THEN json_set(attempt, '$.attempt.value', NULL, '$.attempt.continuation', NULL) ELSE attempt END
+        WHERE ${ended} AND (identity IS NOT NULL OR intent IS NOT NULL OR json_extract(attempt, '$.attempt.value') IS NOT NULL OR json_extract(attempt, '$.attempt.continuation') IS NOT NULL OR id IN (SELECT claim FROM invalidation))`;
+      yield* sql`DELETE FROM invalidation WHERE claim IN (SELECT id FROM claim WHERE ${ended})`;
+      yield* sql`DELETE FROM fence WHERE ${theirs} AND NOT EXISTS (SELECT 1 FROM claim JOIN invalidation ON invalidation.claim = claim.id WHERE claim.account = fence.account AND invalidation.entity = fence.entity)`;
+      return (yield* sql`SELECT id FROM claim WHERE ${theirs} AND identity = ${swept} LIMIT 1`).length > 0;
+    });
+    return Effect.gen(function* () {
+      if (!(yield* sql.withTransaction(emptying))) return;
+      yield* sql`VACUUM`;
+      const [written] = yield* sql<{ readonly busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
+      if (written?.busy === 0) yield* sql`UPDATE claim SET identity = NULL WHERE ${theirs} AND identity = ${swept}`;
+    });
+  };
+
+  const forget = (accounts: ReadonlyArray<string>) =>
+    Effect.suspend(() => {
+      for (const account of accounts) forgotten.add(account);
+      return accounts.length === 0 ? Effect.void : emptied(accounts);
+    });
+
   const settle = (claim: string, settlement: Settlement, result: HistoryResult) =>
+    Effect.flatMap(settled(claim, settlement, result), (account) => (forgotten.has(account) ? Effect.ignore(emptied([account])) : Effect.void));
+
+  const settled = (claim: string, settlement: Settlement, result: HistoryResult) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
@@ -709,6 +739,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         yield* bumpFences(claim, row.account);
         if (cooldown !== undefined) yield* coolDownIn(row.account, row.origin, cooldown);
         yield* sql`UPDATE occurrence SET consumed = ${now} WHERE claim = ${claim} AND consumed IS NULL`;
+        return row.account;
       }),
     );
 
@@ -969,7 +1000,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
   const captureEnded = ({ account, scope }: SessionOwner, id: string, disposition: CaptureDisposition) =>
     Effect.asVoid(sql`UPDATE author_action SET disposition = ${disposition} WHERE claim = ${id} AND disposition = 'pending' AND session IN (SELECT id FROM author_session WHERE account = ${account} AND scope = ${scope})`);
 
-  return { openSession, endSession, isSessionOpen, chainPosition, receiptOf, markAction, pendingCaptures, captureEnded, admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, longestCooldown, cooldownAfter, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
+  return { openSession, endSession, isSessionOpen, chainPosition, receiptOf, markAction, pendingCaptures, captureEnded, admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, longestCooldown, cooldownAfter, takeOver, passedOn, forget, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;
