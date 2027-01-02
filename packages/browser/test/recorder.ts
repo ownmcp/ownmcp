@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { memoryCustodian } from "@ownmcp.dev/core/redact";
 import { FixtureSite } from "@ownmcp.dev/fixture-site";
 import { Duration, Effect, Schema } from "effect";
-import { type ActionSeen, makeMarks, type Observation, type Receipt, record, type RecorderOptions } from "../authoring/recorder.ts";
+import { type ActionSeen, type CookieObservation, makeMarks, type Observation, type Receipt, record, type RecorderOptions } from "../authoring/recorder.ts";
 import type { Generation } from "../supervisor.ts";
-import { data, opened, printSamplesAtTheEnd, run, signIn, started, waitFor } from "./chrome.ts";
+import { data, hiddenOpened, opened, printSamplesAtTheEnd, run, signIn, started, waitFor } from "./chrome.ts";
 import { mixed } from "./feed.ts";
 
 printSamplesAtTheEnd();
@@ -19,20 +19,22 @@ const recording = <A>(browser: Generation, page: Pick<Page, "targetId">, options
   Effect.scoped(
     Effect.gen(function* () {
       const requests: Array<Observation> = [];
+      const cookies: Array<CookieObservation> = [];
       const recorder = yield* record<never>({
         generation: browser,
         target: page.targetId,
         navigates: false,
         typed: [],
+        types: true,
         required: ["accounts"],
         custodians: Effect.succeed([memoryCustodian("accounts", [])]),
         marks: makeMarks("s"),
         ...options,
-        sink: { request: (request) => Effect.sync(() => void requests.push(request)), observed: () => Effect.void, stopped: Effect.never },
+        sink: { request: (request) => Effect.sync(() => void requests.push(request)), cookie: (cookie) => Effect.sync(() => void cookies.push(cookie)), observed: () => Effect.void, stopped: Effect.never },
       });
       const startedAt = Date.now();
       const seen = yield* during;
-      return { requests, receipt: yield* recorder.end({ startedAt, listeners: [], ...action(seen) }), seen };
+      return { requests, cookies, receipt: yield* recorder.end({ startedAt, listeners: [], ...action(seen) }), seen };
     }),
   );
 
@@ -113,6 +115,184 @@ describe("a recording in Chrome", () => {
     ]);
   });
 
+  test("names each cookie that a reply sets, deletes or that Chrome refuses, with its request, and why a request failed", async () => {
+    const page = { "content-type": "text/html", "cache-control": "no-store" };
+    const answers: Readonly<Record<string, readonly [number, ReadonlyArray<[string, string]>]>> = {
+      "/start": [200, [["set-cookie", `li_at=${mixed}; Path=/; HttpOnly; Max-Age=600`], ["set-cookie", "theme=dark; Path=/"]]],
+      "/one": [302, [["location", "/two"], ["set-cookie", "step=1; Path=/"]]],
+      "/two": [302, [["location", "/ended"], ["set-cookie", "li_at=; Path=/; Max-Age=0"]]],
+      "/ended": [200, [["set-cookie", "theme=x; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT"], ["set-cookie", "far=1; Domain=other.example; Path=/"]]],
+      "/framed": [200, [["set-cookie", "in_frame=1; Path=/"]]],
+    };
+    const { requests, cookies, receipt, origin } = await run(
+      Effect.gen(function* () {
+        const server = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            Bun.serve({
+              port: 0,
+              hostname: "127.0.0.1",
+              fetch: ({ url }) => {
+                const [status, headers] = answers[new URL(url).pathname] ?? [200, []];
+                return new Response("<h1>Shop</h1>", { status, headers: [...Object.entries(page), ...headers] });
+              },
+            }),
+          ),
+          (running) => Effect.promise(() => running.stop(true)),
+        );
+        const { origin } = server.url;
+        const browser = yield* started(yield* data);
+        const tab = yield* opened(browser, origin);
+        const seen = yield* recording(
+          browser,
+          tab,
+          {},
+          tab.evaluate(`(async () => {
+            await (await fetch("/start")).text();
+            await (await fetch("/one")).text();
+            await new Promise((resolve) => document.body.append(Object.assign(document.createElement("iframe"), { src: "/framed", onload: resolve })));
+            await fetch("http://127.0.0.1:1/").catch(() => {});
+          })()`),
+        );
+        return { ...seen, origin };
+      }),
+    );
+    const pathOf = (reference: number | undefined) => requests.find((request) => request.reference === reference)?.address?.replace(origin, "");
+    expect(receipt.closed).toBe("ended");
+    expect(cookies.map(({ request, by, change, name, reasons }): unknown => [pathOf(request), by, change, name, reasons])).toEqual([
+      ["/start", "reply", "set", "li_at", []],
+      ["/start", "reply", "set", "theme", []],
+      ["/one", "reply", "set", "step", []],
+      ["/two", "reply", "deleted", "li_at", []],
+      ["/ended", "reply", "deleted", "theme", []],
+      ["/ended", "browser", "refused", "far", ["InvalidDomain"]],
+      [undefined, "reply", "set", "in_frame", []],
+    ]);
+    expect(withoutIcon(requests, origin).map(({ address, redirectedFrom, failed, kind }): unknown => [address?.replace(origin, ""), pathOf(redirectedFrom), failed, kind])).toEqual([
+      ["/start", undefined, undefined, "Fetch"],
+      ["/one", undefined, undefined, "Fetch"],
+      ["/two", "/one", undefined, "Fetch"],
+      ["/ended", "/two", undefined, "Fetch"],
+      ["http://127.0.0.1:1/", undefined, { error: "net::ERR_UNSAFE_PORT" }, "Fetch"],
+    ]);
+    for (const { at, until = 0 } of requests) expect([until >= at, until - at < 30_000]).toEqual([true, true]);
+    expect(JSON.stringify([requests, cookies])).not.toContain(mixed);
+  });
+
+  test("tells a session that a reply ended from one that a script, another program or the server ended", async () => {
+    const page = { "content-type": "text/html", "cache-control": "no-store" };
+    const session = (more = "; HttpOnly") => `li_at=${mixed}; Path=/; Max-Age=600${more}`;
+    const answers: Readonly<Record<string, readonly [number, Readonly<Record<string, string>>]>> = {
+      "/start": [200, { "set-cookie": session() }],
+      "/open": [200, { "set-cookie": session("") }],
+      "/out": [200, { "set-cookie": "li_at=; Path=/; Max-Age=0" }],
+      "/cleared": [200, { "clear-site-data": '"cookies"' }],
+      "/feed": [302, { location: "/checkpoint" }],
+    };
+    const endings = await run(
+      Effect.gen(function* () {
+        const server = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            Bun.serve({
+              port: 0,
+              hostname: "127.0.0.1",
+              fetch: ({ url }) => {
+                const [status, headers] = answers[new URL(url).pathname] ?? [200, {}];
+                return new Response("<h1>Shop</h1>", { status, headers: { ...page, ...headers } });
+              },
+            }),
+          ),
+          (running) => Effect.promise(() => running.stop(true)),
+        );
+        const { origin } = server.url;
+        const browser = yield* started(yield* data);
+        const tab = yield* opened(browser, origin);
+        const asks = (path: string) => tab.evaluate(`fetch("${path}").then((response) => response.text())`);
+        const ended = (start: string, ending: Effect.Effect<unknown, unknown>) =>
+          Effect.gen(function* () {
+            yield* asks(start);
+            const { requests, cookies, receipt } = yield* recording(browser, tab, {}, Effect.andThen(asks("/feed"), ending));
+            const pathOf = (reference: number | undefined) => requests.find((request) => request.reference === reference)?.address?.replace(origin, "");
+            const shown = withoutIcon(requests, origin).map(({ address, status, cookies: sent }): unknown => [address?.replace(origin, ""), status, sent]);
+            return { closed: receipt.closed, compared: receipt.cookies, shown, cookies: cookies.map(({ request, by, change, name, httpOnly }): unknown => [pathOf(request), by, change, name, httpOnly]), isClean: !JSON.stringify([requests, cookies]).includes(mixed) };
+          });
+        return {
+          reply: yield* ended("/start", asks("/out")),
+          cleared: yield* ended("/start", asks("/cleared")),
+          script: yield* ended("/open", tab.evaluate(`document.cookie = "li_at=; Path=/; Max-Age=0"`)),
+          program: yield* ended("/start", browser.call("Storage.clearCookies")),
+          server: yield* ended("/start", Effect.void),
+        };
+      }),
+    );
+    const feed = [["/feed", 302, ["li_at"]], ["/checkpoint", 200, ["li_at"]]];
+    const whole = { closed: "ended", compared: "compared", isClean: true };
+    expect<unknown>(endings).toEqual({
+      reply: { ...whole, shown: [...feed, ["/out", 200, ["li_at"]]], cookies: [["/out", "reply", "deleted", "li_at", false]] },
+      cleared: { ...whole, shown: [...feed, ["/cleared", 200, ["li_at"]]], cookies: [["/cleared", "reply", "deleted", "li_at", true]] },
+      script: { ...whole, shown: feed, cookies: [[undefined, "unheard", "deleted", "li_at", false]] },
+      program: { ...whole, shown: feed, cookies: [[undefined, "unheard", "deleted", "li_at", true]] },
+      server: { ...whole, shown: feed, cookies: [] },
+    });
+  });
+
+  test("masks a cookie that no request carries, and reads the end of a cookie as Chrome does", async () => {
+    const member = ["48392", "01748"].join("");
+    const cookies: Readonly<Record<string, string>> = { "/zero": `zero=${member}; Path=/; Expires=0`, "/late": `late=1; Path=/; Expires=${new Date(Date.now() - 1_800_000).toUTCString()}` };
+    const seen = await run(
+      Effect.gen(function* () {
+        const server = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            Bun.serve({
+              port: 0,
+              hostname: "127.0.0.1",
+              fetch: ({ url }) => {
+                const { pathname } = new URL(url);
+                const cookie = cookies[pathname];
+                const headers = { "cache-control": "no-store", ...(cookie === undefined ? {} : { "set-cookie": cookie }), ...(pathname === "/late" ? { date: new Date(Date.now() - 3_600_000).toUTCString() } : {}) };
+                return pathname === "/api/name" ? Response.json({ name: member, shown: "kept" }, { headers }) : new Response("<h1>Shop</h1>", { headers: { ...headers, "content-type": "text/html" } });
+              },
+            }),
+          ),
+          (running) => Effect.promise(() => running.stop(true)),
+        );
+        const { origin } = server.url;
+        const browser = yield* started(yield* data);
+        const tab = yield* opened(browser, origin);
+        yield* tab.evaluate(`location.href = "/app/start"`);
+        yield* tab.until(`location.pathname === "/app/start" && document.readyState === "complete"`);
+        const during = (script: string) => Effect.map(recording(browser, tab, {}, Effect.andThen(tab.evaluate(`(async () => { ${script} })()`), Effect.sleep(Duration.millis(600)))), ({ requests, cookies: changes, receipt }) => ({ text: JSON.stringify([requests, receipt, changes]), changes: changes.map(({ by, change, name, expires, at }): unknown => [by, change, name, expires === undefined ? undefined : Math.round((expires - at) / 60_000)]) }));
+        return {
+          script: yield* during(`const { name } = await (await fetch("/api/name")).json(); document.cookie = "sid=" + name; await (await fetch("/api/users/" + name)).text();`),
+          zero: yield* during(`await (await fetch("/zero")).text();`),
+          late: yield* during(`await (await fetch("/late")).text();`),
+          longer: yield* during(`document.cookie = "zero=${member}; Path=/; Max-Age=3600";`),
+        };
+      }),
+    );
+    expect(Object.values(seen).map(({ text }) => text.includes(member))).toEqual([false, false, false, false]);
+    expect(seen.script.text).toContain("kept");
+    expect(Object.values(seen).map(({ changes }) => changes)).toEqual([[["unheard", "set", "sid", undefined]], [["reply", "set", "zero", undefined]], [["reply", "set", "late", 30]], [["unheard", "set", "zero", 60]]]);
+  });
+
+  test("names the last closed window as the cause when a cookie without an expiry goes with it", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const browser = yield* started(yield* data);
+        const window = yield* opened(browser, site.origin);
+        const tab = yield* hiddenOpened(browser, site.origin);
+        yield* tab.evaluate(`document.cookie = "short=1; Path=/"; document.cookie = "dated=1; Path=/; Max-Age=600"`);
+        const pages = Effect.map(Effect.flatMap(browser.call("Target.getTargets"), Targets), ({ targetInfos }) => targetInfos.filter(({ type, targetId }) => type === "page" && targetId !== tab.targetId));
+        const closes = (isLast: boolean) => Effect.flatMap(pages, Effect.forEach(({ targetId }) => (isLast === (targetId === window.targetId) ? browser.call("Target.closeTarget", { targetId }) : Effect.void), { discard: true }));
+        yield* closes(false);
+        const { cookies, receipt } = yield* recording(browser, tab, {}, Effect.andThen(closes(true), Effect.sleep(Duration.seconds(1))));
+        return { compared: receipt.cookies, cookies: cookies.map(({ by, change, name, reasons }): unknown => [by, change, name, reasons]), left: yield* tab.evaluate("document.cookie") };
+      }),
+    );
+    const keepsCookies = process.platform === "darwin";
+    expect(seen).toEqual({ compared: "compared", cookies: keepsCookies ? [] : [["browser", "deleted", "short", ["LastWindowClosed"]]], left: keepsCookies ? "short=1; dated=1" : "dated=1" });
+  });
+
   test("holds nothing of the typed text of a field that asks after each key", async () => {
     const typed = "hello wor";
     const { stored, paths, states } = await run(
@@ -133,7 +313,7 @@ describe("a recording in Chrome", () => {
       }),
     );
     for (let length = 3; length <= typed.length; length += 1) for (const written of [typed.slice(0, length), encodeURIComponent(typed.slice(0, length)), typed.slice(0, length).replaceAll(" ", "+")]) expect(stored).not.toContain(written);
-    expect(paths.toSorted()).toEqual(["/typing/form", "/typing/json", "/typing/path/[typed]", "/typing/query?lang=en&q=[typed]"]);
+    expect(paths.toSorted()).toEqual(["/typing/form", "/typing/json", "/typing/path/[typed:1]", "/typing/query?lang=en&q=[typed:1]"]);
     expect(states).toEqual(new Set(["absent", "complete"]));
   });
 
@@ -192,15 +372,39 @@ describe("a recording in Chrome", () => {
     expect(paths).toEqual(new Set(["/open/status"]));
   });
 
-  test("ends with the document when a click leaves it, and keeps no address of it", async () => {
-    const receipt = await run(
+  test("ends with the document when a click leaves it, and keeps the names of its last requests without an address", async () => {
+    const { receipt, requests, origin } = await run(
       Effect.gen(function* () {
-        const { browser, page } = yield* at("/typing");
-        const { receipt: end } = yield* recording(browser, page, {}, Effect.andThen(page.evaluate(`location.href = "/home"`), page.until(`location.pathname === "/home" && document.readyState === "complete"`)));
-        return end;
+        const { site, browser, page } = yield* at("/typing");
+        const saves = `fetch("/typing/json?draft=first-draft", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "a first draft", tags: [1, null] }) }).then((response) => response.text())`;
+        const seen = yield* recording(browser, page, {}, Effect.andThen(page.evaluate(`${saves}.then(() => void (location.href = "/home"))`), page.until(`location.pathname === "/home" && document.readyState === "complete"`)));
+        return { ...seen, origin: site.origin };
       }),
     );
-    expect([receipt.closed, receipt.unheard, candidatesOf(receipt).map(({ path }) => path)]).toEqual(["lost", 1, [undefined]]);
+    const shown = (text: unknown) => String(text).replaceAll(/\[value:[a-z]+:\d+\]/gu, "[#]").replaceAll(/\[path:\d+\]/gu, "[part]");
+    const [saved, left] = withoutIcon(requests, origin);
+    expect([receipt.closed, receipt.unheard, candidatesOf(receipt).map(({ path }) => path)]).toEqual(["lost", 1, [undefined, undefined]]);
+    expect([saved?.method, saved?.status, shown(saved?.address), saved !== undefined && "text" in saved.sent && shown(saved.sent.text)]).toEqual(["POST", 200, `${origin}/[part]/[part]?draft=[#]`, '{"text":"[#]","tags":["[value:short]",null]}']);
+    expect([left?.method, shown(left?.address)]).toEqual(["GET", `${origin}/[part]`]);
+    expect(JSON.stringify(requests)).not.toMatch(/first|typing|home/u);
+  });
+
+  test.each([
+    ["the person closes the tab", "Target.closeTarget"],
+    ["Chrome crashes", "Browser.crash"],
+  ] as const)("keeps the names, the times and the reason when %s", async (_, method) => {
+    const { requests, receipt, origin } = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* at("/typing");
+        const saves = `fetch("/typing/json", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "a first draft" }) }).then((response) => response.text())`;
+        const ends = Effect.andThen(Effect.forkDetach(Effect.ignore(browser.call(method, { targetId: page.targetId }))), Effect.sleep(Duration.seconds(1)));
+        return { ...(yield* recording(browser, page, {}, Effect.andThen(page.evaluate(saves), ends))), origin: site.origin };
+      }),
+    );
+    const [saved] = withoutIcon(requests, origin);
+    expect<ReadonlyArray<unknown>>([receipt.closed, receipt.cookies, receipt.unheard > 0, saved?.method, saved?.status, (saved?.at ?? 0) > 0]).toEqual(["lost", "unread", true, "POST", 200, true]);
+    expect(saved !== undefined && "text" in saved.sent && Object.keys(JSON.parse(saved.sent.text))).toEqual(["text"]);
+    expect(JSON.stringify(requests)).not.toContain("first draft");
   });
 
   test("has no cookie of the session, neither from the answer nor from a header", async () => {
@@ -294,7 +498,7 @@ describe("a recording in Chrome", () => {
       }),
     );
     if (count > 0 || unheard > 0) expect(JSON.stringify(requests)).not.toContain(mixed);
-    expect([receipt.closed, receipt.unheard, requests.some(({ received }) => "text" in received)]).toEqual([unheard === 0 ? "ended" : "lost", unheard, unheard === 0]);
+    expect([receipt.closed, receipt.unheard, requests.some(({ received }) => received.state === "complete")]).toEqual([unheard === 0 ? "ended" : "lost", unheard, unheard === 0]);
   });
 
   test("masks what an answer issues when Chrome shows its use neither in an address nor in a text", async () => {
@@ -318,7 +522,6 @@ describe("a recording in Chrome", () => {
             yield* page.evaluate(`Object.assign(document.createElement("a"), { href: "/open/status?access_token=${file}", download: "" }).click()`);
             yield* page.evaluate(sends("near", "/open/status", frame));
             yield* page.evaluate(sends("far", `${site.origin.replace("127.0.0.1", "localhost")}/open/status`, far));
-            yield* page.evaluate(sends("onward", "/controls/sent", "plain"));
             yield* page.evaluate(sends("words", "/controls/sent", words).replace('<input type="file" name="file">', "").replace(/const chosen.*?chosen\.files; /u, "").replace('enctype="multipart/form-data" ', ""));
             yield* waitFor("the uses of the credentials", site.count("status"), ({ requests: used }) => used >= 2, Duration.seconds(10));
             yield* Effect.sleep(Duration.millis(400));
@@ -412,7 +615,7 @@ describe("a recording in Chrome", () => {
         yield* page.evaluate(`globalThis.left = new Set(); globalThis.kept = []; globalThis.count = 0; void (globalThis.more = setInterval(() => { if (left.size >= 4) return; const number = (count += 1); left.add(number); ${starts.replace("OTHER", other)} }, ${gap}))`);
         const pause = (round: number) => Effect.sleep(Duration.millis((round % 8) * 5));
         for (let round = 0; round < rounds || (round < 5 * rounds && (yield* page.evaluate(`count <= 10`)) === true); round += 1) {
-          if (round % 3 === 0) yield* Effect.scoped(Effect.andThen(record<never>({ generation: browser, target: page.targetId, navigates: false, typed: [], required: [], custodians: Effect.succeed([]), marks: makeMarks("s"), sink: { request: () => Effect.void, observed: () => Effect.void, stopped: Effect.never } }), pause(round)));
+          if (round % 3 === 0) yield* Effect.scoped(Effect.andThen(record<never>({ generation: browser, target: page.targetId, navigates: false, typed: [], required: [], custodians: Effect.succeed([]), marks: makeMarks("s"), sink: { request: () => Effect.void, cookie: () => Effect.void, observed: () => Effect.void, stopped: Effect.never } }), pause(round)));
           else yield* recording(browser, page, {}, pause(round));
         }
         yield* page.evaluate(`clearInterval(more); new Promise((resolve) => { const since = Date.now(); const look = setInterval(() => { if (left.size > 0 && Date.now() - since < 10_000) return; clearInterval(look); resolve(); }, 50); })`);
@@ -488,7 +691,7 @@ describe("a recording in Chrome", () => {
     );
     expect(seen).toEqual({
       read: ["ended", ["complete", "complete"], ["absent", "cut"], ["absent", "unavailable"], ["absent", "overLimit"]],
-      unread: ["lost", ["unavailable", "unavailable"]],
+      unread: ["lost", ["unavailable", "outline"]],
       alive: 2,
     });
   });

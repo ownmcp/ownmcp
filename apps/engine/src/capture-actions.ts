@@ -1,7 +1,8 @@
 import type { CaptureDelete, CaptureDeletion } from "@ownmcp.dev/contracts/capture";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { grantDenied } from "@ownmcp.dev/core/grant";
-import type { CaptureOwner } from "@ownmcp.dev/mirror/fence";
+import type { OwnerSummary } from "@ownmcp.dev/mirror/capture";
+import type { CaptureSelection } from "@ownmcp.dev/mirror/fence";
 import { Effect } from "effect";
 import { AccountData } from "./account-data.ts";
 import { Principal } from "./profiles.ts";
@@ -10,9 +11,17 @@ const oneOwner: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core
 
 const siteOf = (named: string) => URL.parse(/^\s*[a-z][a-z0-9+.-]*:\/\//iu.test(named) ? named.trim() : `https://${named.trim()}`)?.host ?? named;
 
-const ownerOf = ({ account, site }: CaptureDelete): CaptureOwner | undefined => {
+const ownerOf = ({ account, site }: CaptureDelete): CaptureSelection | undefined => {
   if (account !== undefined) return { _tag: "Account", account };
   return site === undefined ? undefined : { _tag: "Site", site: siteOf(site) };
+};
+
+const shownOwners = (held: ReadonlyArray<OwnerSummary>): CaptureDeletion["owners"] => {
+  const sites = Map.groupBy(held.filter(({ owner }) => owner._tag === "Site"), ({ owner }) => (owner._tag === "Site" ? owner.site : ""));
+  return [
+    ...held.flatMap(({ owner, bytes, opens }) => (owner._tag === "Account" ? [{ account: owner.account, bytes, opens }] : [])),
+    ...[...sites].map(([site, stores]) => ({ site, bytes: stores.reduce((total, { bytes }) => total + bytes, 0), opens: stores.every(({ opens }) => opens) })),
+  ];
 };
 
 export const deleteCaptures = (request: CaptureDelete) =>
@@ -22,6 +31,6 @@ export const deleteCaptures = (request: CaptureDelete) =>
     const { captureOwners, eraseCaptures } = yield* AccountData;
     const owner = ownerOf(request);
     const cause = owner === undefined ? undefined : yield* eraseCaptures(owner);
-    const owners = (yield* captureOwners).map(({ owner: held, bytes, opens }) => (held._tag === "Account" ? { account: held.account, bytes, opens } : { site: held.site, bytes, opens }));
+    const owners = shownOwners(yield* captureOwners);
     return { deletion: owner === undefined ? null : cause === undefined ? { result: "erased" } : { result: "held", cause }, owners } satisfies CaptureDeletion;
   });

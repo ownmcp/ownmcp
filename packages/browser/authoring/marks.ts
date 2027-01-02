@@ -5,7 +5,13 @@ import { isWord } from "./plain.ts";
 import { releasedIn } from "./released.ts";
 import { decodings } from "./typed.ts";
 
+export interface MarkKey {
+  readonly label: string;
+  readonly key: Uint8Array;
+}
+
 export interface Marks {
+  readonly isKept: boolean;
   readonly of: (value: string) => string;
   readonly clear: () => void;
 }
@@ -16,19 +22,21 @@ const letters = "bcdfghjklmnpqrstvwxz";
 
 const session = () => Array.from({ length: 5 }, () => letters[randomInt(letters.length)]).join("");
 
-export const makeMarks = (label = session(), limit = bound): Marks => {
+export const makeMarks = (label = session(), limit = bound, kept?: MarkKey): Marks => {
   const key = randomBytes(32);
   const numbers = new Map<string, number>();
   let open = true;
+  const counted = (value: string) => {
+    if (!open) return label;
+    const digest = createHmac("sha256", key).update(value).digest("base64");
+    const number = numbers.get(digest) ?? (numbers.size < limit ? numbers.size + 1 : undefined);
+    if (number === undefined) return label;
+    numbers.set(digest, number);
+    return `${label}:${number}`;
+  };
   return {
-    of: (value) => {
-      if (!open) return label;
-      const digest = createHmac("sha256", key).update(value).digest("base64");
-      const number = numbers.get(digest) ?? (numbers.size < limit ? numbers.size + 1 : undefined);
-      if (number === undefined) return label;
-      numbers.set(digest, number);
-      return `${label}:${number}`;
-    },
+    isKept: kept !== undefined,
+    of: kept === undefined ? counted : (value) => (open ? `${kept.label}:${createHmac("sha256", kept.key).update(value).digest().readBigUInt64BE()}` : kept.label),
     clear: () => {
       open = false;
       key.fill(0);
@@ -39,9 +47,13 @@ export const makeMarks = (label = session(), limit = bound): Marks => {
 
 const floor = 8;
 
+const namedFloor = 4;
+
 const longest = 4096;
 
-const own = /^\[(?:(?:redacted|value):[a-z]+(?::[a-z]+)?(?::\d+)*|typed|protected)\]$/u;
+const own = /^\[(?:(?:redacted|value):[a-z]+(?::[a-z]+)?(?::\d+)*|(?:typed|path)(?::\d+)?|protected)\]$/u;
+
+export const isMark = (text: string) => own.test(text);
 
 const readOf = (written: string) => {
   const read = decodings(written) ?? [];
@@ -53,8 +65,11 @@ export const markerOf = (marks: Marks, isNamed: (value: string) => boolean): Mar
   if (rule === "header" || rule === "shape" || written.length > longest) return `[redacted:${rule}]`;
   const read = readOf(written);
   const value = /^".*"$/su.test(read) ? read.slice(1, -1) : read;
-  return value.length < floor || (rule === "known" && !isNamed(value)) ? `[redacted:${rule}]` : `[redacted:${rule}:${marks.of(value)}]`;
+  const named = isNamed(value);
+  return value.length < (named ? namedFloor : floor) || (rule === "known" && !named) ? `[redacted:${rule}]` : `[redacted:${rule}:${marks.of(value)}]`;
 };
+
+export const valueMark = (marks: Marks, value: string) => (value.length < floor ? "[value:short]" : `[value:${marks.of(value)}]`);
 
 const nameFloor = 16;
 
@@ -134,12 +149,23 @@ const isLongName = (run: string) => run.length >= nameFloor && (run.match(/\d/gu
 
 const isRandomName = (run: string, word: string) => word.length >= randomNameFloor && (run.split(/[_-]+/u).some((part) => isScattered(part.replace(/\d+/gu, ""))) || isTangled(run) || isTangled(word));
 
+const control = /^(?:[A-Z][a-z]{2,})+\d{1,3}$/u;
+
+const joinsBefore = new RegExp(String.raw`[A-Za-z]\w*(?:\$|${nested}24)$`, "u");
+
+const joinsAfter = new RegExp(String.raw`(?:\$|${nested}24)[A-Za-z]\w{2}`, "uy");
+
+const isControl = (run: string, text: string, start: number, end: number) => {
+  joinsAfter.lastIndex = end;
+  return control.test(run) && (joinsBefore.test(text.slice(Math.max(0, start - 32), start)) || joinsAfter.test(text));
+};
+
 const candidatesIn = (text: string) =>
   [...text.matchAll(words)].flatMap(({ 1: word, index }) => {
     if (word === undefined || word.length < floor) return [];
     return runsIn(word)
       .map(({ text: run, at }) => ({ run, start: index + at, end: index + at + run.length }))
-      .filter(({ run, start, end }) => isLongName(run) || isRandomName(run, word) || !isName(text, start, end));
+      .filter(({ run, start, end }) => isRandomName(run, word) || (!isControl(run, text, start, end) && (isLongName(run) || !isName(text, start, end))));
   });
 
 const base64 = /(?<![\w+/=.:%-])(?!\/)[A-Za-z\d+/]{8,}={0,2}(?![\w+/=-])/gu;

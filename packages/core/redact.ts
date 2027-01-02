@@ -171,7 +171,12 @@ const markerOf: Marker = (rule) => `[redacted:${rule}]`;
 
 const plainName = (name: string) => name.toLowerCase().replace(/[-_]/gu, "");
 
-const namesIn = (name: string) => plainName(name).split(/[[\]]+/u).filter((part) => part !== "");
+const isOfCard = (name: string, above: string) => /^number$/iu.test(name) && /card$/u.test(plainName(above));
+
+const namesIn = (name: string) => {
+  const parts = plainName(name).split(/[[\]]+/u).filter((part) => part !== "");
+  return parts.map((part, index) => (isOfCard(part, parts[index - 1] ?? "") ? `card${part}` : part));
+};
 
 const headerNames = ["cookie", "set-cookie", "authorization", "proxy-authorization"].map(plainName);
 
@@ -179,7 +184,15 @@ const listed = [...headerNames, ...["passphrase", "secret", "client_secret", "ac
 
 const lengthy = /^(?:token|session)$/u;
 
-export type CredentialName = string | RegExp;
+export interface CodeName {
+  readonly name: RegExp;
+  readonly value: { readonly test: (text: string) => boolean };
+  readonly numbers: boolean;
+}
+
+export type CredentialName = string | RegExp | CodeName;
+
+const isCodeName = (name: CredentialName): name is CodeName => typeof name === "object" && !(name instanceof RegExp);
 
 const lengthFloor = 16;
 
@@ -194,6 +207,7 @@ type Names = {
   readonly inline: (name: string) => boolean;
   readonly strongest: (labels: ReadonlyArray<string>) => string | undefined;
   readonly covers: (name: string, value: () => string) => boolean;
+  readonly numbers: (name: string, value: () => string) => boolean;
 };
 
 const once = <A>(find: (name: string) => A) => {
@@ -210,6 +224,8 @@ const namesKept = 4096;
 const naming = (credentials: ReadonlyArray<CredentialName>): Names => {
   const extra = credentials.filter((name) => typeof name === "string");
   const patterns = credentials.filter((name) => name instanceof RegExp);
+  const codes = credentials.filter(isCodeName);
+  const codesOf = once((name) => codes.filter((code) => namesIn(name).some((key) => code.name.test(key))));
   const floorOf = once((name) => {
     const keys = namesIn(name);
     if (keys.some((key) => patterns.some((pattern) => pattern.test(key)))) return nameFloor;
@@ -221,12 +237,14 @@ const naming = (credentials: ReadonlyArray<CredentialName>): Names => {
   const always = once((name) => listedOrCsrf(name) || isPasswordName(name));
   const covers = (name: string, value: () => string) => {
     if (always(name)) return true;
-    const floor = floorOf(name);
-    if (floor === undefined) return false;
+    const [floor, ofCode] = [floorOf(name), codesOf(name)];
+    if (floor === undefined && ofCode.length === 0) return false;
     const text = value();
+    if (ofCode.some((code) => code.value.test(text.trim()))) return true;
+    if (floor === undefined) return false;
     return text.length >= floor && !/\s/u.test(text);
   };
-  return { always, inline: once(within(inline)), strongest: (labels) => labels.find(always) ?? labels.find((label) => floorOf(label) !== undefined), covers };
+  return { always, inline: once(within(inline)), strongest: (labels) => labels.find(always) ?? labels.find((label) => floorOf(label) !== undefined) ?? labels.find((label) => codesOf(label).length > 0), covers, numbers: (name, value) => always(name) || codesOf(name).some((code) => code.numbers && code.value.test(value())) };
 };
 
 const decoded = (text: string) => {
@@ -322,6 +340,11 @@ const redirectCodes = (text: string): ReadonlyArray<Mark> =>
       return { start: end - (match[1]?.length ?? 0), end, rule: "param" };
     });
   });
+
+const spokenCode = /(?:code|(?<![\p{L}\p{N}])(?:pin|otp|tan))(?![\p{L}\p{N}])[^\p{N}\r\n"]{0,24}(?<![\p{N}.,])(\p{N}{3}[ -]?\p{N}{3}|\p{N}{7,8})(?![\p{N}])/giu;
+
+const spokenCodes = (text: string): ReadonlyArray<Mark> =>
+  [...text.matchAll(spokenCode)].map(({ 0: whole, 1: code = "", index }): Mark => ({ start: index + whole.length - code.length, end: index + whole.length, rule: "shape" }));
 
 const multipart = (text: string, { covers }: Names) =>
   underNames(text, covers, {
@@ -421,6 +444,17 @@ const members = (text: string, { covers }: Names) => {
       if (match[4] !== undefined) return closing(match[4], start);
       return match[3] === undefined ? number(start) : list(`${match[1] ?? ""}"`, start);
     },
+  });
+};
+
+const numbered = (text: string, { numbers }: Names) => {
+  const [number, list] = [firstOf(text, /[^\d.eE+-]/gu), firstOf(text, /\]/gu)];
+  return underNames(text, numbers, {
+    heads: /(?<![\w\\$-])(?:\\*["'])?([\w-]{1,128})(?:\\*["'])?\s*:\s*(\[\s*)?(?=-?\d)/gu,
+    rule: "name",
+    name: (match) => match[1] ?? "",
+    value: (written) => written,
+    endOf: (start, match) => (match[2] === undefined ? number : list)(start),
   });
 };
 
@@ -603,13 +637,14 @@ const tooDeep = new RegExp(`%(?:25){${percentLevels},}`, "u");
 const unreadRuns = (text: string): ReadonlyArray<Mark> =>
   tooDeep.test(text) ? [...text.matchAll(/[^\s"'<>]+/gu)].filter(({ 0: run }) => tooDeep.test(run)).map(({ 0: run, index }) => ({ start: index, end: index + run.length, rule: "shape" })) : [];
 
-const recognizable = /[:=.%&<\\\n]|bearer|basic|-----BEGIN/iu;
+const recognizable = /[:=.%&<\\\n]|bearer|basic|code\b|\b(?:pin|otp|tan)\b|-----BEGIN/iu;
 
 const recognized = (text: string, names: Names) => [
   ...unreadRuns(text),
   ...(recognizable.test(text) ? readings(text) : []).flatMap(({ text: read, original }) =>
     [
       ...members(read, names),
+      ...numbered(read, names),
       ...pairs(read, names),
       ...underValue(read, names),
       ...belowPasswords(read),
@@ -617,6 +652,7 @@ const recognized = (text: string, names: Names) => [
       ...literals(read, names),
       ...params(read, names),
       ...redirectCodes(read),
+      ...spokenCodes(read),
       ...multipart(read, names),
       ...fields(read, names),
       ...elements(read, names),
@@ -781,7 +817,7 @@ const redactor = (comparison: Established, names: Names, marker: Marker, found: 
         const [first] = joined(yield* known(text));
         if (first !== undefined && first.start === 0 && first.end === text.length) return marker("known", text);
       }
-      if (!(node instanceof NumberText) || name === undefined || !names.always(name)) return node;
+      if (!(node instanceof NumberText) || name === undefined || !names.numbers(name, () => spelling)) return node;
       found(spelling);
       return marker("name", spelling);
     });
@@ -796,7 +832,7 @@ const redactor = (comparison: Established, names: Names, marker: Marker, found: 
       const keys = yield* inKeys(Object.keys(node));
       const entries: Array<readonly [string, Node]> = [];
       for (const [index, [key, inner]] of Object.entries(node).entries()) {
-        const under = heldBelow.test(key) ? (names.strongest([...labels, ...(name === undefined ? [] : [name]), key]) ?? key) : key;
+        const under = heldBelow.test(key) ? (names.strongest([...labels, ...(name === undefined ? [] : [name]), key]) ?? key) : name !== undefined && isOfCard(key, name) ? `card${key}` : key;
         entries.push([keys[index] ?? key, yield* inNode(inner, depth, under, describing.test(key) ? undefined : password)]);
       }
       return Object.fromEntries(entries);
@@ -811,6 +847,12 @@ export const redact: {
 } = (value: Json, comparison: Established, names: ReadonlyArray<CredentialName>, marker: Marker = markerOf) =>
   Effect.suspend(() => Effect.map(redactor(comparison, naming(names), marker)(nodeOf(value), 0), (copy) => jsonOf(copy) as RedactedText));
 
+export const holdsKnown = (text: string, comparison: Established): Effect.Effect<boolean, CustodianUnavailable> =>
+  Effect.gen(function* () {
+    for (const { text: level } of unescapedLevels({ text, original: (range) => range })) if ((yield* comparison.find(level)).length > 0) return true;
+    return false;
+  });
+
 export const valuesUnderNames = (text: string, names: ReadonlyArray<CredentialName>): Effect.Effect<ReadonlySet<string>> =>
   Effect.suspend(() => {
     const values = new Set<string>();
@@ -822,7 +864,7 @@ export const serialized = (copy: RedactedJson) => JSON.stringify(copy) as Redact
 
 export const clip = (text: RedactedText, maxBytes: number) => text.slice(0, new TextEncoder().encodeInto(text, new Uint8Array(maxBytes)).read) as RedactedText;
 
-export type Credential = { readonly value: string; readonly identified: boolean };
+export type Credential = { readonly value: string; readonly identified: boolean; readonly isCode?: true };
 
 const base64 = (bytes: Uint8Array) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
 
@@ -880,22 +922,75 @@ const bytesOf = (value: string): ReadonlyArray<string> => [
 
 const runFloor = 8;
 
-const base64Run = /[\w+/-]+={0,2}/gu;
+const isOfBase64 = (text: string, at: number) => /^[\w+/-]$/u.test(text.charAt(at));
+
+const coresOf = (bytes: string): ReadonlyArray<string> =>
+  [0, 1, 2].flatMap((before) => {
+    const whole = btoa("\0".repeat(before) + bytes);
+    const core = whole.slice(Math.ceil((before * 8) / 6), Math.floor(((before + bytes.length) * 8) / 6));
+    return [core, core.replaceAll("+", "-").replaceAll("/", "_")];
+  });
 
 const holdingOne = (values: ReadonlyArray<string>) => {
-  const search = searching(values);
-  const shortest = Math.ceil((values.reduce((least, { length }) => Math.min(least, length), Infinity) * 4) / 3);
-  return (text: string) => [...text.matchAll(base64Run)].flatMap(({ 0: run, index }): ReadonlyArray<Range> => {
-    if (run.length < shortest) return [];
-    const holds = [0, 1, 2, 3].some((offset) => search(bytesIn(run.slice(offset))).next().done !== true);
-    return holds ? [{ start: index, end: index + run.length }] : [];
-  });
+  const search = searching([...new Set(values.flatMap(coresOf))]);
+  return function* (text: string): Generator<Range> {
+    let reach = 0;
+    for (const found of search(text)) {
+      if (found.end <= reach) continue;
+      let [start, end] = [Math.max(found.start, reach), found.end];
+      while (start > reach && isOfBase64(text, start - 1)) start -= 1;
+      while (end < text.length && isOfBase64(text, end)) end += 1;
+      for (let padding = 0; padding < 2 && text[end] === "="; padding += 1) end += 1;
+      reach = end;
+      yield { start, end };
+    }
+  };
+};
+
+const codeSeed = 4;
+
+const insideFrom = 6;
+
+const around = 32;
+
+const opens = /(?:^|["'>=&?#\r\n]|(?<![\d/])\/)[ \t]*$/u;
+
+const closes = /^[ \t]*(?:$|["'<>&#?/\r\n])/u;
+
+const opensInList = /(?:(?:["']\s*:|=|\[)\s*|,)$/u;
+
+const closesInList = /^\s*[,;}\]]/u;
+
+const standingAlone = (codes: ReadonlyArray<string>) => {
+  const [inside, lengths, starts] = [new Map<string, boolean>(), new Map<string, Set<number>>(), new Uint8Array(0x10000)];
+  for (const code of codes) for (const written of spellings(code)) {
+    inside.set(written, written !== code || code.length >= insideFrom);
+    const key = written.slice(0, codeSeed);
+    lengths.set(key, (lengths.get(key) ?? new Set()).add(written.length));
+    starts[firstTwo(written, 0)] = 1;
+  }
+  const stands = (text: string, start: number, end: number, isInside: boolean) => {
+    const [before, after] = [text.slice(Math.max(0, start - around), start), text.slice(end, end + around)];
+    return (opens.test(before) && closes.test(after)) || (opensInList.test(before) && closesInList.test(after)) || (isInside && !/[\p{L}\p{N}]$/u.test(before) && !/^[\p{L}\p{N}]/u.test(after));
+  };
+  return function* (text: string): Generator<Range> {
+    if (inside.size === 0) return;
+    for (let start = 0; start <= text.length - codeSeed; start += 1) {
+      if (starts[firstTwo(text, start)] === 0) continue;
+      for (const length of lengths.get(text.slice(start, start + codeSeed)) ?? []) {
+        const isInside = inside.get(text.slice(start, start + length));
+        if (isInside !== undefined && stands(text, start, start + length, isInside)) yield { start, end: start + length };
+      }
+    }
+  };
 };
 
 export const memoryCustodian = (id: string, credentials: ReadonlyArray<Credential>): Custodian => {
+  const codes = [...new Set(credentials.flatMap(({ value, isCode }) => (isCode === true && value.length >= codeSeed ? [value] : [])))];
+  const alone = standingAlone(codes);
   const values = [
     ...new Set(
-      credentials.flatMap(({ value, identified }) => {
+      credentials.filter(({ isCode }) => isCode !== true).flatMap(({ value, identified }) => {
         const floor = identified ? 1 : lengthFloor;
         const bare = unquoted(value);
         return bare.length < floor ? [] : [value, bare, ...(decoded(bare).length < floor ? [] : [decoded(bare)])];
@@ -903,9 +998,9 @@ export const memoryCustodian = (id: string, credentials: ReadonlyArray<Credentia
     ),
   ];
   const written = searching([...new Set(values.flatMap(spellings))]);
-  const holding = holdingOne([...new Set(values.filter((value) => value.length >= runFloor).flatMap(bytesOf))]);
-  const find = (text: string) => readings(text).flatMap(({ text: read, original }) => [...written(read), ...holding(read)].map(original));
-  return { id, find: (text) => Effect.sync(() => (values.length === 0 ? [] : find(text))) };
+  const holding = holdingOne([...new Set([...values, ...codes].filter((value) => value.length >= runFloor).flatMap(bytesOf))]);
+  const find = (text: string) => readings(text).flatMap(({ text: read, original }) => [...written(read), ...holding(read), ...alone(read)].map(original));
+  return { id, find: (text) => Effect.sync(() => (credentials.length === 0 ? [] : find(text))) };
 };
 
 const cookieFloor = 8;

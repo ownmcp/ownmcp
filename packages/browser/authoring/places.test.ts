@@ -353,7 +353,7 @@ describe("JSON that has its values apart from their names", () => {
       { id: "broken", answered: plain, body: whole.slice(0, -2) },
       { id: "script", answered: { "content-type": "text/javascript" }, body: script },
     ]);
-    expect(requests.map(({ received }) => ("text" in received ? String(received.text).replace(/;[^;]*;/gu, "|") : received.state))).toEqual(['|{"t":1,"s":"[typed]"}|{"t":1,"s":"blue"}', "invalid", '|($R=>$R[0]={color:"blue"})($R["a"])']);
+    expect(requests.map(({ received }) => ("text" in received ? String(received.text).replace(/;[^;]*;/gu, "|") : received.state))).toEqual(['|{"t":1,"s":"[typed:1]"}|{"t":1,"s":"blue"}', "invalid", '|($R=>$R[0]={color:"blue"})($R["a"])']);
   });
 
   test("stays with a marker that says no, and is no list of numbers", async () => {

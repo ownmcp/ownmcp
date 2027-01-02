@@ -8,7 +8,7 @@ type Withheld = "absent" | "overLimit" | "unsupported" | "invalid" | "unavailabl
 
 type Kind = "json" | "form" | "text" | "bytes";
 
-export type ObservedBody = { readonly state: "complete" | "cut"; readonly text: RedactedText } | { readonly state: Withheld };
+export type ObservedBody = { readonly state: "complete" | "cut" | "outline"; readonly text: RedactedText } | { readonly state: Withheld };
 
 export type HeldBody = { readonly state: "held"; readonly text: string } | { readonly state: Withheld };
 
@@ -33,7 +33,8 @@ export const isBinary = (text: string) => binary.test(text);
 export const textIn = (body: string, base64: boolean): string | undefined => {
   if (!base64) return body;
   try {
-    return strict.decode(Buffer.from(body, "base64"));
+    const text = strict.decode(Buffer.from(body, "base64"));
+    return text.includes("\0") ? undefined : text;
   } catch {
     return undefined;
   }

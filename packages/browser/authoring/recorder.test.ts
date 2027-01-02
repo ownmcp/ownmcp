@@ -2,13 +2,18 @@ import { describe, expect, test } from "bun:test";
 import { CustodianUnavailable } from "@ownmcp.dev/core/redact";
 import { Deferred, Duration, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { NoAnswer, PipeEnded, Refused } from "../errors.ts";
+import { type BrowserFailure, NoAnswer, PipeEnded, Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
-import { alone, exchange, type Feed, gone, makeFeed, mixed, navigated, opened, recorded, recordedOn, recordingOn, requested, shared, site, slashed, tab, windowOpened } from "../test/feed.ts";
+import { alone, exchange, type Exchange, type Feed, gone, makeFeed, mixed, navigated, opened, recorded, recordedOn, recordingOn, requested, shared, site, slashed, stored, type StoredCookie, tab, type Taken, windowOpened, withCookies, written } from "../test/feed.ts";
+import { makeCookies } from "./cookies.ts";
+import { searchedAtMost } from "./posted.ts";
 import { makeMarks, type Observation, type ObservedBody, record, type Recorder } from "./recorder.ts";
 import { framesIn, unreported } from "./reported.ts";
+import { makeRoom } from "./room.ts";
 
 const mebibyte = 1024 * 1024;
+
+const outlined = `{"a":"[value:short]"}`;
 
 const textOf = (body: ObservedBody | undefined): string | undefined => (body !== undefined && "text" in body ? body.text : undefined);
 
@@ -32,7 +37,7 @@ describe("a recording that missed an event", () => {
     ["another tab", "other", "ended"],
   ] as const)("of %s says so, and holds text only when it missed nothing", async (_, session, closed) => {
     const { requests, receipt, observed } = await recorded({}, [worker("w"), { id: "before", body: "{}" }, skipped(session), { id: "after", body: "{}" }]);
-    const text = closed === "ended" ? "complete" : "unavailable";
+    const text = closed === "ended" ? "complete" : "outline";
     expect([receipt.closed, observed?.closed, requests.map(({ received: { state } }) => state)]).toEqual([closed, closed, [text, text]]);
   });
 
@@ -96,7 +101,7 @@ describe("a recording that missed an event", () => {
     expect([receipt.closed, receipt.unheard]).toEqual(["ended", 0]);
   });
 
-  test("holds no text when it misses the event while it ends", async () => {
+  test("holds names alone when it misses the event while it ends", async () => {
     const { requests, receipt } = await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
@@ -109,7 +114,7 @@ describe("a recording that missed an event", () => {
         );
       }),
     );
-    expect([receipt.closed, requests.map(({ received: { state } }) => state)]).toEqual(["lost", ["unavailable"]]);
+    expect([receipt.closed, requests.map(({ received: { state } }) => state)]).toEqual(["lost", ["outline"]]);
   });
 });
 
@@ -134,15 +139,16 @@ describe("the scope of a recording", () => {
     expect(requests).toEqual([]);
   });
 
-  test("ends with the document of a click and goes on into the one successor of a navigation, and holds nothing of a document that it left", async () => {
+  test("ends with the document of a click and goes on into the one successor of a navigation, and holds no value of a document that it left", async () => {
     const steps = [{ id: "asked", url: `${site}/asked`, body: "{}" }, worker("w"), { id: "worked", url: `${site}/worked`, session: "w", frame: undefined, body: "{}" }, { id: "open", url: `${site}/next`, loader: "l2", until: "answered" }, navigated("l2"), { id: "after", url: `${site}/after`, loader: "l2", body: "{}" }, { id: "late", url: `${site}/late`, session: "w", frame: undefined, body: "{}" }] as const;
+    const left = (part: number) => `${site}/[path:${part}]`;
     const clicked = await recorded({ navigates: false }, steps);
     const moved = await recorded({ navigates: true }, steps);
     const again = await recorded({ navigates: true }, [...steps, navigated("l3"), { id: "later", url: `${site}/later`, loader: "l3" }]);
     expect([clicked, moved, again].map(({ requests, receipt }) => [requests.map(({ address, received: { state } }) => [address, state]), receipt.closed, receipt.unheard])).toEqual<ReadonlyArray<unknown>>([
-      [[[null, "unavailable"], [null, "unavailable"], [null, "incomplete"]], "lost", 1],
+      [[[left(1), "outline"], [left(2), "outline"], [left(3), "incomplete"]], "lost", 1],
       [[[null, "unavailable"], [null, "unavailable"], [`${site}/next`, "incomplete"], [`${site}/after`, "complete"]], "ended", 0],
-      [[[null, "unavailable"], [null, "unavailable"], [null, "incomplete"], [null, "unavailable"]], "lost", 1],
+      [[[left(1), "outline"], [left(2), "outline"], [left(3), "incomplete"], [left(4), "outline"]], "lost", 1],
     ]);
   });
 
@@ -181,7 +187,7 @@ describe("the scope of a recording", () => {
         return yield* recordedOn(feed, { navigates }, () => feed.publish([...events, ...exchange({ id: "r", loader: navigates ? "l2" : tab.loader })]));
       }),
     );
-    expect([receipt.unheard, receipt.closed, requests.map(({ received: body }) => textOf(body))]).toEqual([unheard, unheard === 0 ? "ended" : "lost", [unheard === 0 ? `{"a":1}` : undefined]]);
+    expect([receipt.unheard, receipt.closed, requests.map(({ received: body }) => textOf(body))]).toEqual([unheard, unheard === 0 ? "ended" : "lost", [unheard === 0 ? `{"a":1}` : outlined]]);
   });
 
   const inTab = "session of two";
@@ -341,7 +347,7 @@ describe("the scope of a recording", () => {
     expect(receipt.unheard).toBe(unheard);
   });
 
-  test.each([detached, { method: "Inspector.targetCrashed", params: {}, sessionId: tab.session }])("ends when the tab goes, says so and holds nothing: %p", async (ending) => {
+  test.each([detached, { method: "Inspector.targetCrashed", params: {}, sessionId: tab.session }])("ends when the tab goes, says so and holds names alone: %p", async (ending) => {
     const { requests, receipt } = await recorded({}, [
       { id: "done", body: `{"a":1}` },
       { id: "open", until: "sent" },
@@ -349,7 +355,7 @@ describe("the scope of a recording", () => {
       { id: "late" },
     ]);
     expect([receipt.closed, receipt.unheard]).toEqual(["lost", 1]);
-    expect(requests.map(({ address, received: { state } }) => [address, state])).toEqual([[null, "unavailable"], [null, "incomplete"]]);
+    expect<unknown>(requests.map(({ address, received: { state } }) => [address, state])).toEqual([[`${site}/[path:1]`, "outline"], [`${site}/[path:1]`, "incomplete"]]);
   });
 
   test("ends when Chrome goes", async () => {
@@ -382,6 +388,45 @@ describe("a request in a recording", () => {
     ]);
   });
 
+  test("says when it was sent, which request led to it and why it has no answer", async () => {
+    const failing = (requestId: string, params: object): Event => ({ method: "Network.loadingFailed", params: { requestId, ...params }, sessionId: tab.session });
+    const { requests } = await recorded({}, [
+      { id: "r", at: 5_000.4, until: "sent" },
+      { id: "other", at: 5_001, until: "sent" },
+      { id: "r", at: 5_002, redirects: { status: 302, headers: {} }, until: "sent" },
+      failing("r", { errorText: "net::ERR_CONNECTION_REFUSED" }),
+      failing("other", { errorText: mixed, canceled: true, blockedReason: "mixed-content", corsErrorStatus: { corsError: "MissingAllowOriginHeader", failedParameter: mixed } }),
+    ]);
+    expect(requests.map(({ reference, at, redirectedFrom, failed }): unknown => ({ reference, at, redirectedFrom, failed }))).toEqual([
+      { reference: 1, at: 5_000, redirectedFrom: undefined, failed: undefined },
+      { reference: 2, at: 5_001, redirectedFrom: undefined, failed: { blocked: "mixed-content", cors: "MissingAllowOriginHeader", canceled: true } },
+      { reference: 3, at: 5_002, redirectedFrom: 1, failed: { error: "net::ERR_CONNECTION_REFUSED" } },
+    ]);
+  });
+
+  test("says when it ended and its kind, and the size of a reply only when its text is left out", async () => {
+    const { requests } = await recorded({}, [
+      { id: "whole", at: 5_000, took: 320, type: "XHR", body: '{"a":"ü"}' },
+      { id: "failed", at: 5_001, took: 9_000, until: "failed", size: 7 },
+      { id: "r", at: 5_002, until: "sent" },
+      { id: "r", at: 5_050, took: 5, redirects: { status: 302, headers: {} }, body: "" },
+      { id: "running", at: 5_003, until: "answered", type: "EventSource" },
+      { id: "odd", at: 5_004, type: mixed },
+      { id: "image", at: 5_005, answered: { "content-type": "image/png" }, size: 9 },
+      { id: "largest", at: 5_006, size: 8 * mebibyte + 1 },
+    ]);
+    expect(requests.map(({ at, until, kind, size }): unknown => [at, until, kind, size])).toEqual([
+      [5_000, 5_320, "XHR", undefined],
+      [5_001, 14_001, "Fetch", undefined],
+      [5_002, 5_050, "Fetch", undefined],
+      [5_050, 5_055, "Fetch", undefined],
+      [5_003, undefined, "EventSource", undefined],
+      [5_004, 5_004, undefined, undefined],
+      [5_005, 5_005, "Fetch", 9],
+      [5_006, 5_006, "Fetch", 8 * mebibyte + 1],
+    ]);
+  });
+
   test("names why a body is not there", async () => {
     const { requests } = await recorded({}, [
       { id: "interrupted", until: "failed" },
@@ -389,6 +434,7 @@ describe("a request in a recording", () => {
       { id: "code", type: "Script", answered: { "content-type": "text/javascript" }, body: "run()" },
       { id: "invalid", body: `{"a":` },
       { id: "bytes", body: new Uint8Array([0x22, 0xff, 0x22]) },
+      { id: "wide", answered: { "content-type": "application/x-ndjson" }, body: Buffer.from(`{"token":"${mixed}"}\n`, "utf16le") },
       { id: "evicted" },
       { id: "empty", body: "" },
       { id: "undelivered", body: "", answered: { "content-type": "application/json", "content-length": "9" } },
@@ -399,6 +445,7 @@ describe("a request in a recording", () => {
       ["absent", "incomplete"],
       ["absent", "unsupported"],
       ["absent", "unsupported"],
+      ["absent", "invalid"],
       ["absent", "invalid"],
       ["absent", "invalid"],
       ["absent", "unavailable"],
@@ -511,7 +558,7 @@ describe("a request in a recording", () => {
             required: ["never"],
             custodians: Effect.succeed([]),
             marks: makeMarks("s"),
-            sink: { request: (request) => Effect.sync(() => void seen.push(request)), observed: () => Effect.void, stopped: Effect.never },
+            sink: { request: (request) => Effect.sync(() => void seen.push(request)), cookie: () => Effect.void, observed: () => Effect.void, stopped: Effect.never },
           });
           yield* feed.publish(Array.from({ length: 17 }, (_, index) => exchange({ id: `${index}`, method: "POST", sent: "x".repeat(2 * mebibyte), until: "sent" })).flat());
           while ((yield* recorder.held) < 32 * mebibyte) yield* Effect.sleep(1);
@@ -540,7 +587,7 @@ describe("a request in a recording", () => {
         const recorder = yield* Effect.scoped(
           Effect.gen(function* () {
             const begun = yield* record<never>({ generation: feed.generation, target: tab.target, navigates: false, typed: [], required: [], marks: makeMarks("s"),
-            custodians: Effect.succeed([]), sink: { request: () => Effect.void, observed: () => Effect.void, stopped: Effect.never } });
+            custodians: Effect.succeed([]), sink: { request: () => Effect.void, cookie: () => Effect.void, observed: () => Effect.void, stopped: Effect.never } });
             yield* feed.publish(exchange({ id: "r", method: "POST", headers: { "x-handle": "a-handle" }, sent: "text", until: "sent" }));
             while ((yield* begun.held) === 0) yield* Effect.sleep(1);
             return begun;
@@ -593,7 +640,7 @@ describe("a request in a recording", () => {
             required: [],
             custodians: Effect.succeed([]),
             marks: makeMarks("s"),
-            sink: { request: () => Effect.void, observed: () => Effect.void, stopped: Deferred.await(deleted) },
+            sink: { request: () => Effect.void, cookie: () => Effect.void, observed: () => Effect.void, stopped: Deferred.await(deleted) },
           });
           yield* feed.publish(exchange({ id: "r", method: "POST", sent: "text", until: "sent" }));
           while ((yield* recorder.held) === 0) yield* Effect.sleep(1);
@@ -607,6 +654,902 @@ describe("a request in a recording", () => {
       ),
     );
     expect([before, after, hops]).toEqual([true, 0, 0]);
+  });
+});
+
+describe("a cookie in a recording", () => {
+  const over = "li_at=; Path=/; Max-Age=0";
+
+  test("names the reply that set, deleted or refused it, also in a chain of redirects", async () => {
+    const { cookies } = await recorded({}, [
+      withCookies("r", { sets: ["one=1; Path=/; HttpOnly", "old=x; Expires=Thu, 01 Jan 1970 00:00:00 GMT"] }),
+      { id: "r", url: `${site}/one`, until: "sent" },
+      { id: "r", url: `${site}/two`, redirects: { status: 302, headers: {} }, until: "sent" },
+      { id: "r", url: `${site}/three`, redirects: { status: 307, headers: {}, isTold: false }, until: "sent" },
+      withCookies("r", { sets: [over], refused: [["far=1; Domain=other.example", "InvalidDomain"]] }),
+      { id: "r", url: `${site}/four`, redirects: { status: 302, headers: {} } },
+    ]);
+    expect(cookies.map(({ request, by, change, name, domain, reasons }): unknown => [request, by, change, String(name), domain, reasons])).toEqual([
+      [1, "reply", "set", "one", undefined, []],
+      [1, "reply", "deleted", "old", undefined, []],
+      [3, "reply", "deleted", "li_at", undefined, []],
+      [3, "browser", "refused", "far", "other.example", ["InvalidDomain"]],
+    ]);
+  });
+
+  test("is there when its reply belongs to a frame, or to a request from before the recording", async () => {
+    const { cookies, requests } = await recorded({}, [
+      { id: "framed", frame: "child", until: "sent" },
+      withCookies("framed", { sets: ["in_frame=1"] }),
+      withCookies("earlier", { sets: [over] }),
+      withCookies("elsewhere", { session: "another tab", sets: ["foreign=1"] }),
+    ]);
+    expect(requests).toEqual([]);
+    expect(cookies.map(({ request, change, name }): unknown => [request, change, String(name)])).toEqual([
+      [undefined, "set", "in_frame"],
+      [undefined, "deleted", "li_at"],
+    ]);
+  });
+
+  test("is there when its page goes away after the reply", async () => {
+    const { cookies, receipt } = await recorded({ navigates: true }, [{ id: "r" }, withCookies("r", { sets: [over] }), navigated("l2")]);
+    expect([receipt.closed, cookies.map(({ request, change, name }): unknown => [request, change, String(name)])]).toEqual(["ended", [[1, "deleted", "li_at"]]]);
+  });
+
+  test("that Chrome holds back is there once, and one of another path is not", async () => {
+    const withheld = [["li_at", mixed, "SameSiteLax"], ["deep", "1", "NotOnPath"], ["sent", "1", ""]] as const;
+    const { cookies } = await recorded({}, [{ id: "a" }, withCookies("a", { withheld }), { id: "b" }, withCookies("b", { withheld })]);
+    expect(cookies.map(({ request, by, change, name, reasons }): unknown => [request, by, change, String(name), reasons])).toEqual([[1, "browser", "withheld", "li_at", ["SameSiteLax"]]]);
+  });
+
+  test("has a mark in place of its value, the same for the same value, and no secret in its name, its domain or its path", async () => {
+    const { cookies } = await recorded({ typed: ["hunter family"], holds: [slashed] }, [
+      { id: "a" },
+      withCookies("a", { sets: [`li_at=${mixed}; Path=/`, `again=${mixed}`, "other=1", `${mixed}=1`, "hunter family=1", `known=1; Domain=${mixed}.example; Path=/${slashed}`], refused: [[`lost=${mixed}`, "SecureOnly"]] }),
+      withCookies("a", { withheld: [["held", mixed, "SameSiteLax"]] }),
+    ]);
+    const valueOf = (of: string): unknown => cookies.find(({ name }) => String(name) === of)?.value;
+    expect(valueOf("li_at")).toMatch(/^\[value:s:\d+\]$/u);
+    expect([valueOf("again"), valueOf("lost"), valueOf("held")]).toEqual([valueOf("li_at"), valueOf("li_at"), valueOf("li_at")]);
+    expect(valueOf("other")).toBe("[value:short]");
+    expect(cookies).toHaveLength(8);
+    for (const secret of [mixed, slashed, "hunter"]) expect(JSON.stringify(cookies)).not.toContain(secret);
+  });
+
+  test("keeps the others, and its own change without its name, when its name cannot be read", async () => {
+    const { cookies, requests } = await recorded({}, [
+      { id: "a", body: "{}" },
+      withCookies("a", { sets: [`${"n".repeat(5_000)}=1; Path=/`, "kept=1", over], refused: [[`${"%25".repeat(9)}%41=1; Domain=${"d".repeat(5_000)}`, "SecureOnly"]] }),
+    ]);
+    expect(states(requests)).toEqual([["absent", "complete"]]);
+    expect(cookies.map(({ request, change }): unknown => [request, change])).toEqual([[1, "set"], [1, "set"], [1, "deleted"], [1, "refused"]]);
+    expect(cookies.slice(0, 3).map(({ name }) => String(name))).toEqual(["[redacted:shape]", "kept", "li_at"]);
+    expect(JSON.stringify(cookies)).not.toMatch(/n{20}|d{20}/u);
+  });
+
+  const member = written("48392", "01748");
+
+  test.each([
+    ["of a page of another website that a request goes out without", { withheld: [["sid", member, "SameSiteLax"]] }],
+    ["of another path", { withheld: [["sid", member, "NotOnPath"]] }],
+    ["without a name that Chrome holds back", { withheld: [["", member, "SameSiteLax"]] }],
+    ["without a name that a reply sets", { sets: [member] }],
+    ["that Chrome refused", { refused: [[`sid=${member}`, "SecureOnly"]] }],
+  ] as const)("%s stands in no body and no address", async (_, jar) => {
+    const { requests } = await recorded({}, [{ id: "a", body: JSON.stringify({ member, shown: "kept" }) }, { id: "b", url: `${site}/users/${member}/inbox?of=${member}` }, withCookies("b", jar)]);
+    expect(textOf(requests[0]?.received)).toContain("kept");
+    expect(JSON.stringify(requests)).not.toContain(member);
+  });
+
+  test("is the same cookie in a header, which has one letter per byte, and in Chrome's own words", async () => {
+    const [words, bytes] = [`Müller-${member}`, Buffer.from(`Müller-${member}`).toString("latin1")];
+    const reply = withCookies("a", { sets: [`sid=${bytes}`, `far=${bytes}`], refused: [] });
+    const { cookies } = await recorded({}, [{ id: "a" }, withCookies("a", { withheld: [["sid", words, "SameSiteLax"]] }), { ...reply, params: { ...Object(reply.params), blockedCookies: [{ cookieLine: `far=${words}`, blockedReasons: ["SecureOnly"] }] } }]);
+    expect(cookies.map(({ change, name }): unknown => [change, String(name)])).toEqual([["withheld", "sid"], ["set", "sid"], ["refused", "far"]]);
+    expect(new Set(cookies.map(({ value }) => value)).size).toBe(1);
+  });
+
+  test("masks a word as its value only under the name of a credential, also when another name came first", async () => {
+    const words = async (...names: ReadonlyArray<string>) => textOf((await recorded({}, [{ id: "a", body: '{"to":"harbor-blue"}' }, withCookies("a", { withheld: names.map((name) => [name, "harbor-blue", "NotOnPath"]) })])).requests[0]?.received);
+    expect(await words("theme")).toContain("harbor-blue");
+    expect(await words("theme", "session")).not.toContain("harbor-blue");
+  });
+
+  const ends = async (attributes: string, date?: string) => {
+    const answered = withCookies("a", { sets: [`sid=1; ${attributes}`] });
+    const headers = { ...Object(Reflect.get(Object(answered.params), "headers")), ...(date === undefined ? {} : { Date: date }) };
+    const { cookies } = await recorded({}, [{ id: "a" }, { ...answered, params: { ...Object(answered.params), headers } }]);
+    expect(cookies).toHaveLength(1);
+    const { change, expires, at } = cookies[0] ?? {};
+    return [change, expires, at] as const;
+  };
+
+  test.each([
+    "Expires=0",
+    "Expires=-1",
+    "Expires=2000",
+    "Expires=Thu, 01 Jan 1970",
+    "Expires=Thu, 01 Foo 1970 00:00:00 GMT",
+    "Expires=Sat, 31 Feb 1970 00:00:00 GMT",
+    "Expires=Thu, 01 Jan 1970 25:00:00 GMT",
+    "Expires=session",
+    "Expires",
+  ])("is set for the session by a reply that Chrome reads no date in: %s", async (attributes) => {
+    expect((await ends(attributes)).slice(0, 2)).toEqual(["set", undefined]);
+  });
+
+  test.each([
+    ["Thu, 01 Jan 1970 00:00:00 GMT", 0],
+    ["Thu, 01-Jan-1970 00:00:10 GMT", 10_000],
+    ["Thu, 01-Jan-70 00:00:10 GMT", 10_000],
+    ["01 January 1970 0:0:10", 10_000],
+    ["jan 1 00:00:10 1970", 10_000],
+    ["Wed, 31 Dec 2098 23:59:59 GMT", undefined],
+  ] as const)("ends at the date of its reply in every form that Chrome reads: %s", async (date, past) => {
+    const [change, expires, at = 0] = await ends(`Expires=${date}`);
+    if (past !== undefined) expect([change, expires]).toEqual(["deleted", undefined]);
+    else expect([change, Number(expires) - at]).toEqual(["set", 400 * 24 * 60 * 60 * 1000]);
+  });
+
+  test("ends by the clock of its server", async () => {
+    const from = (minutes: number) => new Date(Math.floor(Date.now() / 1000) * 1000 + minutes * 60_000).toUTCString();
+    const lasts = async (attributes: string, date?: string) => {
+      const [change, expires, at = 0] = await ends(attributes, date);
+      return [change, expires === undefined ? undefined : Math.round((expires - at) / 60_000)];
+    };
+    expect(await lasts(`Expires=${from(-30)}`, from(-60))).toEqual(["set", 30]);
+    expect(await lasts(`Expires=${from(30)}`, from(60))).toEqual(["deleted", undefined]);
+    expect(await lasts(`Expires=${from(30)}`)).toEqual(["set", 30]);
+    expect(await lasts(`Expires=${from(30)}`, "no date")).toEqual(["set", 30]);
+    expect(await lasts(`Max-Age=1800; Expires=${from(-90)}`, from(-60))).toEqual(["set", 30]);
+  });
+
+  test("keeps its name also where a part of it reads like a secret, and masks a part that is one", async () => {
+    const hash = written("0a1b2c3d4e5f6071", "8293a4b5c6d7e8f9");
+    const names = [`SSESS${hash}`, `wordpress_logged_in_${hash}`, written("sb-abcdefghij", "klmnopqrst-auth-token"), "ASPSESSIONIDQQCDRTSA", `${hash}_mixpanel`];
+    const named = async (sets: ReadonlyArray<string>) => (await recorded({}, [{ id: "a" }, withCookies("a", { sets })])).cookies.map(({ name }) => String(name));
+    expect(await named(names.map((name) => `${name}=1`))).toEqual(names);
+    const [own] = await named([`wordpress_${hash}=1`, `session=${hash}`]);
+    expect(own).toMatch(/^wordpress_\[redacted:known/u);
+  });
+
+  test("that Chrome holds back is there again when the room was full the first time", async () => {
+    const withheld = [["li_at", "x".repeat(1.5 * mebibyte), "SameSiteLax"]] as const;
+    const fills = Array.from({ length: 7 }, (_, index) => ({ id: `${index}`, url: `${site}/${"x".repeat(mebibyte)}`, until: "sent" }) as const);
+    const { receipt } = await recorded({}, [...fills, { id: "a", until: "sent" }, withCookies("a", { withheld }), withCookies("b", { withheld })]);
+    expect(receipt.excluded).toBe(2);
+  });
+
+  test("keeps no value when the recording missed an event", async () => {
+    const { cookies, receipt } = await recorded({}, [{ id: "a" }, withCookies("a", { sets: [over] }), skipped(tab.session)]);
+    expect([receipt.closed, cookies.map(({ name, change, value }): unknown => [name, change, value])]).toEqual(["lost", [["li_at", "deleted", undefined]]]);
+  });
+
+  test("counts as excluded when the room is full, and the next reply keeps its request", async () => {
+    const { cookies, receipt } = await recorded({}, [
+      ...Array.from({ length: 7 }, (_, index) => ({ id: `${index}`, url: `${site}/${"x".repeat(mebibyte)}`, until: "sent" }) as const),
+      { id: "r", until: "sent" },
+      withCookies("r", { sets: [`large=${"x".repeat(1.5 * mebibyte)}`] }),
+      { id: "r", redirects: { status: 302, headers: {} }, until: "answered" },
+      withCookies("r", { sets: [over] }),
+    ]);
+    expect([receipt.excluded, cookies.map(({ request, name }): unknown => [request, String(name)])]).toEqual([1, [[9, "li_at"]]]);
+  });
+});
+
+describe("a request in a recording that missed something", () => {
+  const word = written("harbor", "seven");
+  const lost = async (exchanges: ReadonlyArray<Exchange | Event>, setup: Parameters<typeof recorded>[0] = {}) => await recorded(setup, [...exchanges, skipped(tab.session)]);
+  const numbered = (text: unknown) => String(text).replace(/\[value:[a-z]+:\d+\]/gu, "[#]");
+
+  test("names each cookie as a whole recording does", async () => {
+    const names = [written("SSESS0a1b2c3d4e5f60", "718293a4b5c6d7e8f9"), ".AspNetCore.Session", "li_at"];
+    const jar = [withCookies("a", { sets: [...names, word].map((name) => `${name}=1`) }), withCookies("a", { sends: [...names, word].map((name) => [name, "1"] as const) })];
+    const exchanges = [{ id: "a", body: JSON.stringify({ word }) }, ...jar];
+    const { requests, cookies } = await lost(exchanges);
+    expect(cookies.map(({ name }) => String(name))).toEqual([...names, word]);
+    expect(requests[0]?.cookies?.map(String)).toEqual([...names, word]);
+    expect((await recorded({}, exchanges)).cookies.map(({ name }) => String(name))).toEqual([...names, word]);
+  });
+
+  test("has its host, its status, and the names of its fields and headers, and a mark for each value", async () => {
+    const { requests, receipt } = await lost([
+      {
+        id: "a",
+        url: `${site}:8443/members/${word}?page=2&filter=${word}#${word}`,
+        method: "POST",
+        status: 403,
+        headers: { "x-shop-note": word, "content-type": "application/x-www-form-urlencoded" },
+        sent: `first=${word}&second=`,
+        answered: { "content-type": "application/json", "x-shop-place": word },
+        body: JSON.stringify({ items: [{ title: word, count: 1_234_567_890, isNew: true, gone: null, empty: "" }, []] }),
+      },
+    ]);
+    const [request] = requests;
+    expect([receipt.closed, request?.status, request?.method, numbered(request?.address)]).toEqual(["lost", 403, "POST", `${site}:8443/[path:1]/[path:2]?page=[value:short]&filter=[#]#[#]`]);
+    expect(JSON.parse(numbered(JSON.stringify(request?.headers)))).toEqual({ sent: { "x-shop-note": "[#]", "content-type": "[#]" }, received: { "content-type": "[#]", "x-shop-place": "[#]" } });
+    expect([request?.sent.state, numbered(textOf(request?.sent))]).toEqual(["outline", "first=[#]&second="]);
+    expect([request?.received.state, numbered(textOf(request?.received))]).toEqual(["outline", '{"items":[{"title":"[#]","count":"[#]","isNew":"[value:short]","gone":null,"empty":""},[]]}']);
+  });
+
+  test("keeps the time and the error of a request without any reply", async () => {
+    const { requests, receipt } = await lost([
+      { id: "a", at: 5_000, url: `${site}/${word}`, until: "sent" },
+      { method: "Network.loadingFailed", params: { requestId: "a", errorText: "net::ERR_INTERNET_DISCONNECTED" }, sessionId: tab.session },
+    ]);
+    const [request] = requests;
+    expect([receipt.closed, request?.at, request?.failed, request?.status, numbered(request?.address)]).toEqual(["lost", 5_000, { error: "net::ERR_INTERNET_DISCONNECTED" }, null, `${site}/[path:1]`]);
+  });
+
+  test("tells the parts of its paths apart, short ones too, and tells nothing else about them", async () => {
+    const paths = ["/api/cart", "/api/user", `/${word}/cart/`, `/${encodeURIComponent(`${word} ü`)}`, `/${word}%20%C3%BC`, "//"];
+    const { requests, cookies } = await lost([...paths.map((path, at) => ({ id: String(at), url: `${site}${path}?a=${word}` })), withCookies("0", { sets: [`sid=${word}; Path=/${word}/cart`] })]);
+    expect(requests.map(({ address }) => String(address).replace(/\?.*/u, "").replace(site, ""))).toEqual(["/[path:3]/[path:2]", "/[path:3]/[path:4]", "/[path:1]/[path:2]/", "/[path:5]", "/[path:5]", "//"]);
+    expect([cookies.map(({ path }) => String(path)), JSON.stringify(requests).includes(word)]).toEqual([["/[path:1]/[path:2]"], false]);
+  });
+
+  test("has a mark for the name of a cookie from 65 letters on, and a whole recording has the name", async () => {
+    const [long, next] = ["app.".padEnd(65, "plain."), "app.".padEnd(64, "plain.")];
+    const jar = [[long, "1"], [next, "1"]] as const;
+    const exchanges = [{ id: "a" }, withCookies("a", { sends: jar }), withCookies("a", { sets: jar.map(([name]) => `${name}=1`) })];
+    const shown = ({ requests, cookies }: Taken) => [requests[0]?.cookies?.map(String), cookies.map(({ name }) => String(name))];
+    expect(shown(await lost(exchanges))).toEqual([[expect.stringMatching(/^\[value:[a-z]+:\d+\]$/u), next], [expect.stringMatching(/^\[value:[a-z]+:\d+\]$/u), next]]);
+    expect(shown(await recorded({}, exchanges))).toEqual([[long, next], [long, next]]);
+  });
+
+  test("has the same mark for the same value in each place, and no number for a short one", async () => {
+    const spaced = `${word} ü@shop.example`;
+    const { requests } = await lost([
+      { id: "a", url: `${site}/${word}?a=${word}&b=${slashed.replace("/", "-")}`, headers: { "x-shop-note": word }, body: JSON.stringify({ c: word, d: "4938" }) },
+      { id: "b", url: `${site}/${encodeURIComponent(spaced)}?a=${encodeURIComponent(spaced)}#${encodeURIComponent(spaced)}`, body: JSON.stringify([spaced]) },
+    ]);
+    for (const request of requests) {
+      const marks = JSON.stringify(request).match(/\[value:[a-z]+:\d+\]/gu) ?? [];
+      expect(marks.filter((mark) => mark === marks[0])).toHaveLength(3);
+    }
+    expect(JSON.stringify(requests)).toContain('\\"d\\":\\"[value:short]\\"');
+  });
+
+  test("takes no number of the recordings that follow, and its marks are its own", async () => {
+    const marks = makeMarks("s", 3);
+    const body = (...values: ReadonlyArray<string>) => JSON.stringify(values.map((value) => `${value} ${mixed}`));
+    await lost([{ id: "a", body: body("one", "two", "three", "four") }], { marks });
+    const { requests } = await recorded({ marks }, [{ id: "a", body: JSON.stringify([mixed, mixed]) }]);
+    expect(textOf(requests[0]?.received)).toBe('["[value:s:1]","[value:s:1]"]');
+    const again = await lost([{ id: "a", body: JSON.stringify([mixed]) }], { marks });
+    expect(textOf(again.requests[0]?.received)).toMatch(/^\["\[value:(?!s:)[a-z]+:\d\]"\]$/u);
+  });
+
+  test("has the marks of the whole recordings when they come from a kept key", async () => {
+    const marks = makeMarks(undefined, undefined, { label: "kept", key: new Uint8Array(32).fill(1) });
+    const exchanges = [{ id: "a", body: JSON.stringify([mixed]) }];
+    const [whole, outline] = [await recorded({ marks }, exchanges), await lost(exchanges, { marks })];
+    expect([outline.requests[0]?.received.state, textOf(outline.requests[0]?.received)]).toEqual(["outline", textOf(whole.requests[0]?.received)]);
+  });
+
+  const shapes: ReadonlyArray<readonly [place: string, exchange: Omit<Exchange, "id">]> = [
+    ["a segment of the path", { url: `${site}/a/${word}/b` }],
+    ["an encoded segment", { url: `${site}/a/${encodeURIComponent(`${word} ü`)}` }],
+    ["the query", { url: `${site}/?q=${word}` }],
+    ["a query that is no field", { url: `${site}/?${word}` }],
+    ["a query that ends in padding", { url: `${site}/?${word}==` }],
+    ["a query that ends in one sign of padding", { url: `${site}/?${word}=` }],
+    ["a text that is sent as a form", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, sent: `Dear ${word}, one & two = three` }],
+    ["a form that is no field", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, sent: word }],
+    ["the user of the address", { url: `https://${word}:${word}@shop.example/` }],
+    ["a header", { headers: { authorization: word } }],
+    ["a header that is readable otherwise", { headers: { accept: word } }],
+    ["a header of the reply", { answered: { location: `/${word}`, "content-type": "text/html" } }],
+    ["a JSON string", { body: JSON.stringify([word]) }],
+    ["JSON in JSON", { body: JSON.stringify({ inner: JSON.stringify({ deep: word }) }) }],
+    ["a page", { answered: { "content-type": "text/html" }, body: `<p>${word}</p>` }],
+    ["plain text", { answered: { "content-type": "text/plain" }, body: word }],
+    ["an event stream", { answered: { "content-type": "text/event-stream" }, body: `event: ${word}\ndata: {"a":"${word}"}\n\n` }],
+    ["lines of JSON", { answered: { "content-type": "application/x-ndjson" }, body: `{"a":"${word}"}\n{"b":"${word}"}` }],
+    ["JSON that is broken", { body: `{"a":"${word}"` }],
+    ["a form", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, sent: `a=${word}&b=${word}` }],
+    ["the type of the reply", { answered: { "content-type": `application/json; charset=${word}` }, body: "{}" }],
+  ];
+
+  test.each(shapes)("holds no text that nobody knows as a secret in %s", async (_, one) => {
+    const taken = await lost([{ id: "a", body: "", ...one }, withCookies("a", { sets: [`li_at=${word}; Path=/${word}`] })]);
+    expect(taken.requests).toHaveLength(1);
+    for (const secret of [word, word.toUpperCase()]) expect(JSON.stringify(taken)).not.toContain(secret);
+  });
+
+  test("has a mark for a random text that stands between the fields, with and without padding, and the name of an empty field", async () => {
+    const short = written("kQ7mP2v", "L9rT");
+    const { requests } = await lost([short, `${short}=`, `${short}==`].map((one, at) => ({ id: `${at}`, url: `${site}/?page=1&${one}&empty=` })));
+    expect(requests.map(({ address }) => [String(address).includes(short), String(address).endsWith("&empty=")])).toEqual([[false, true], [false, true], [false, true]]);
+  });
+
+  const named = async (names: ReadonlyArray<string>, beside: ReadonlyArray<Exchange | Event> = [], setup: Parameters<typeof recorded>[0] = {}) => {
+    const { requests } = await lost([{ id: "a", body: JSON.stringify(Object.fromEntries(names.map((name) => [name, null]))) }, ...beside], setup);
+    return Object.keys(JSON.parse(textOf(requests[0]?.received) ?? "null"));
+  };
+  const holder = written("harbor-", "4938170026");
+
+  test.each<readonly [secret: string, name: string, beside: ReadonlyArray<Exchange | Event>, setup: Parameters<typeof recorded>[0]]>([
+    ["a secret of an account", holder, [], { holds: [holder] }],
+    ["the value of a cookie", holder, [withCookies("a", { sets: [`who=${holder}; Path=/`] })], {}],
+    ["a token of another reply", holder, [{ id: "b", body: JSON.stringify({ access_token: holder }) }], {}],
+    ["a typed text", holder, [], { typed: [holder] }],
+    ["a random text", mixed, [], {}],
+  ])("has a mark in place of %s in a name, alone and as a part of it", async (_, secret, beside, setup) => {
+    const [alone, part, plain] = await named([secret, `user.${secret}`, "plain"], beside, setup);
+    expect([alone, part].join()).not.toContain(secret);
+    expect([alone?.startsWith("["), part?.startsWith("user.["), plain]).toEqual([true, true, "plain"]);
+  });
+
+  test("has a known secret, a typed text and a random text out of the names of fields and headers, too", async () => {
+    const { requests } = await lost([{ id: "a", url: `${site}/?${word}=1&${mixed}=1&known_name=1`, headers: { [mixed]: "1", [word]: "1" } }], { typed: [word], holds: ["known_name"] });
+    for (const secret of [mixed, word, "known_name"]) expect(JSON.stringify(requests)).not.toContain(secret);
+  });
+
+  test("has a mark in place of a name with more than 64 characters", async () => {
+    expect(await named(["plain ".repeat(11), "plain"])).toEqual([expect.stringMatching(/^\[value:[a-z]+:\d\]$/u), "plain"]);
+  });
+
+  test("keeps each other name: of a structure, of an ordinary field whose name is a value elsewhere, of a person", async () => {
+    const names = ["@type", "$type", "*elements", "first name", "items[]", "a.b", "address1", "x-y", "title", "likes", "ghopper", "user_48213", "ids[4915112345678]", "ada@shop.example", "urn:li:fsd_profile:ada"];
+    const beside = [{ id: "b", url: `${site}/?sort=title`, body: JSON.stringify({ field: "likes", owner: "ghopper" }) }];
+    expect(await named(names, beside)).toEqual(names);
+    const person = { first: "Ada", last: "Example" };
+    const people = { ada: person, bob: person, eve: person };
+    const { requests } = await lost([{ id: "a", body: JSON.stringify({ people }) }]);
+    expect(Object.keys(JSON.parse(textOf(requests[0]?.received) ?? "{}").people)).toEqual(["ada", "bob", "eve"]);
+  });
+
+  test("keeps two fields apart whose names have the same mark", async () => {
+    expect(await named(["493817", "493818"], [], { typed: ["493817", "493818"] })).toHaveLength(2);
+  });
+
+  test("has the cookies of its replies, with the request, and no guess about a change without one", async () => {
+    const taken = await lost([{ id: "a" }, withCookies("a", { sends: [["li_at", mixed]] }), withCookies("a", { sets: ["li_at=; Path=/; Max-Age=0"] })]);
+    expect(taken.cookies.map(({ request, by, change, name }): unknown => [request, by, change, String(name)])).toEqual([[1, "reply", "deleted", "li_at"]]);
+    expect([taken.requests[0]?.cookies?.map(String), taken.observed?.cookies]).toEqual([["li_at"], "unread"]);
+  });
+
+  test("names no request for a cookie when it is open which one of a chain it belongs to", async () => {
+    const taken = await lost([{ id: "a", until: "sent" }, { id: "a", redirects: { status: 302, headers: {} } }, withCookies("a", { sets: ["li_at=; Path=/; Max-Age=0"] })]);
+    expect(taken.cookies.map(({ request, change }): unknown => [request, change])).toEqual([[undefined, "deleted"]]);
+  });
+
+  test.each([[true, lost], [false, async (exchanges: ReadonlyArray<Exchange | Event>) => await recorded({}, exchanges)]] as const)("names no request for a cookie of a chain whose first request went out before, and the recording is lost: %p", async (isLost, taking) => {
+    const went = { method: "Network.requestWillBeSent", params: { requestId: "a", loaderId: tab.loader, documentURL: site, type: "Fetch", timestamp: 1, wallTime: 1, request: { url: `${site}/next`, method: "GET", headers: {} }, redirectResponse: { status: 302, headers: {} }, redirectHasExtraInfo: true }, sessionId: tab.session };
+    const taken = await taking([withCookies("a", { sets: ["li_at=1; Path=/"] }), went, withCookies("a", { sends: [["li_at", "1"]] })]);
+    expect([taken.receipt.closed === "lost", taken.cookies.map(({ request, change, name }): unknown => [request, change, String(name)]), taken.requests.map(({ cookies }) => cookies)]).toEqual([isLost, [[undefined, "set", "li_at"]], [undefined]]);
+  });
+
+  test("is bare when a place for known secrets does not answer", async () => {
+    const taken = await lost([{ id: "a", body: JSON.stringify({ name: word }) }], { custodians: Effect.succeed([]) });
+    expect([taken.requests.map(({ address, received: { state } }): unknown => [address, state]), taken.cookies]).toEqual([[[null, "unavailable"]], []]);
+  });
+
+  test("keeps its full masked text when it failed and nothing was missed", async () => {
+    const { requests, receipt } = await recorded({}, [{ id: "a", url: `${site}/orders`, until: "failed" }, { id: "b", url: `${site}/login`, status: 401, body: JSON.stringify({ reason: "signed out" }) }]);
+    expect([receipt.closed, requests.map(({ address, received: body }): unknown => [String(address), textOf(body)])]).toEqual(["ended", [[`${site}/orders`, undefined], [`${site}/login`, '{"reason":"signed out"}']]]);
+  });
+});
+
+describe("the end of a session in a recording", () => {
+  const over = "li_at=; Path=/; Max-Age=0";
+  const session = stored("li_at", mixed, { httpOnly: true });
+
+  const ending = (before: ReadonlyArray<StoredCookie>, after: ReadonlyArray<StoredCookie>, events: ReadonlyArray<Exchange | Event> = [], setup: Parameters<typeof recorded>[0] = {}, windows: ReadonlyArray<string> = []) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.earlier.push(alone("window"), alone("hidden"));
+        for (const window of windows) feed.replies.set(`Browser.getWindowForTarget ${window}`, Effect.succeed({ windowId: 1 }));
+        feed.stored.push(...before);
+        return yield* recordedOn(feed, setup, () =>
+          Effect.andThen(
+            feed.publish(events.flatMap((item) => ("id" in item ? exchange(item) : [item]))),
+            Effect.sync(() => void feed.stored.splice(0, feed.stored.length, ...after)),
+          ),
+        );
+      }),
+    );
+
+  const told = ({ cookies }: Taken) => cookies.map(({ request, by, change, name, httpOnly }): unknown => [request, by, change, String(name), httpOnly]);
+
+  test("is the deletion in a reply, once, when a reply deleted the cookie", async () => {
+    const taken = await ending([session], [], [{ id: "a" }, { id: "b" }, withCookies("b", { sets: [over] })]);
+    expect([told(taken), taken.observed?.cookies]).toEqual([[[2, "reply", "deleted", "li_at", false]], "compared"]);
+  });
+
+  test("holds no value that a script cannot read, also when no request sent its cookie", async () => {
+    const plain = written("green", "-curtains");
+    const seen = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.stored.push(stored("refresh", mixed, { httpOnly: true, path: "/renew" }), stored("look", plain));
+        feed.answer("a", JSON.stringify({ notes: [`Hello ${mixed}.`, `Hello ${plain}.`] }));
+        return yield* recordedOn(feed, {}, () => feed.publish(exchange({ id: "a", answered: { "content-type": "application/json" } })));
+      }),
+    );
+    const body = textOf(seen.requests[0]?.received) ?? "";
+    expect([body.includes(mixed), body.includes(plain)]).toEqual([false, true]);
+  });
+
+  test("holds no value that a script cannot read when its cookie is gone at the end", async () => {
+    const plain = written("green", "-curtains");
+    const seen = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.stored.push(stored("look", plain, { httpOnly: true }));
+        feed.answer("a", JSON.stringify({ note: `Hello ${plain}.` }));
+        return yield* recordedOn(feed, {}, () => Effect.andThen(Effect.sync(() => void (feed.stored.length = 0)), feed.publish(exchange({ id: "a", answered: { "content-type": "application/json" } }))));
+      }),
+    );
+    expect([textOf(seen.requests[0]?.received) !== undefined, JSON.stringify(seen.requests).includes(plain)]).toEqual([true, false]);
+  });
+
+  test("holds no value that a WebSocket sets for the site alone", async () => {
+    const plain = written("green", "-curtains");
+    const shaken = (attribute: string) => ({ method: "Network.webSocketHandshakeResponseReceived", params: { requestId: "ws", timestamp: 1, response: { status: 101, statusText: "", headers: { "Set-Cookie": `look=${plain}; Path=/${attribute}` } } }, sessionId: tab.session });
+    const bodies = await Promise.all(["; HttpOnly", ""].map(async (attribute) => textOf((await recorded({}, [shaken(attribute), { id: "a", body: JSON.stringify({ note: `Hello ${plain}.` }) }])).requests[0]?.received) ?? ""));
+    expect(bodies.map((body) => [body !== "", body.includes(plain)])).toEqual([[true, false], [true, true]]);
+  });
+
+  test("holds no value that a person typed into a password or code field, nor its first letters, and a short one only as a whole value", async () => {
+    const [password, code] = [written("Winter", "garten42"), written("60", "41")];
+    const typing = (value: string) => Array.from(value, (_, at): Event => ({ method: "Runtime.bindingCalled", params: { name: "entered", payload: `1 ${value.slice(0, at + 1)}`, executionContextId: 7 }, sessionId: tab.session }));
+    const words = ["Wint", password.slice(0, 9), password, code, "harbor", "19"];
+    const seen = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.answer("a", JSON.stringify({ notes: words.map((word) => `Hello ${word}.`), values: words, apart: [...code], other: [..."7294"] }));
+        return yield* recordedOn(feed, {}, () => Effect.andThen(feed.publish([...typing(password), ...typing(code), ...typing("19")]), feed.publish(exchange({ id: "a", answered: { "content-type": "application/json" } }))));
+      }),
+    );
+    const body = textOf(seen.requests[0]?.received) ?? "";
+    expect([words.filter((word) => body.includes(`Hello ${word}.`)), words.filter((word) => body.includes(`"${word}"`))]).toEqual([["Wint", password.slice(0, 9), code, "harbor", "19"], ["harbor", "19"]]);
+    expect([body.includes(JSON.stringify([...code])), body.includes(JSON.stringify([..."7294"]))]).toEqual([false, true]);
+  });
+
+  test("is the reply that cleared all cookies of its site", async () => {
+    const taken = await ending([session, stored("other", "1", { domain: ".elsewhere.example" })], [], [{ id: "a" }, { id: "b" }, { method: "Network.responseReceivedExtraInfo", params: { requestId: "b", headers: { "Clear-Site-Data": '"cache", "cookies"' } }, sessionId: tab.session }]);
+    expect(told(taken)).toEqual([[2, "reply", "deleted", "li_at", true]]);
+  });
+
+  test("has no reply when no reply deleted the cookie, and tells whether a script can", async () => {
+    const taken = await ending([session, stored("theme", "dark")], [], [{ id: "a" }, withCookies("a", { sets: ["theme=dark; Path=/", "li_at=; Path=/deep; Max-Age=0", "li_at=; Domain=other.example; Max-Age=0"] })]);
+    expect(told(taken).slice(3)).toEqual([[undefined, "unheard", "deleted", "li_at", true], [undefined, "unheard", "deleted", "theme", false]]);
+  });
+
+  test("is the expiry of the cookie when its time is over", async () => {
+    const taken = await ending([stored("li_at", mixed, { expires: 1 }), stored("kept", "1", { expires: 99_999_999_999 })], []);
+    expect(told(taken)).toEqual([[undefined, "expiry", "deleted", "li_at", false], [undefined, "unheard", "deleted", "kept", false]]);
+  });
+
+  test("is Chrome's own when the last window closed and took every cookie without an expiry with it", async () => {
+    const [dated, other] = [stored("dated", "1", { expires: 99_999_999_999 }), stored("other", "1", { domain: ".elsewhere.example" })];
+    const taken = await ending([session, dated, other], [dated], [gone("window")], {}, ["window"]);
+    expect(taken.cookies.map(({ by, change, name, reasons, expires }): unknown => [by, change, String(name), reasons, expires])).toEqual([["browser", "deleted", "li_at", ["LastWindowClosed"], undefined]]);
+    expect(told(await ending([session, dated], [dated]))).toEqual([[undefined, "unheard", "deleted", "li_at", true]]);
+    for (const [after, closed, windows] of [[[other], "window", ["window"]], [[dated], "window", ["window", "other"]], [[dated], "window", ["window", tab.target]], [[dated], "hidden", ["window"]]] as const) expect(told(await ending([session, dated, other], [...after], [gone(closed)], {}, windows)).at(0)).toEqual([undefined, "unheard", "deleted", "li_at", true]);
+    const late = await ending([session, dated], [], [gone("window")], {}, ["window"]);
+    expect(late.cookies.map(({ by, name, expires }): unknown => [by, String(name), expires])).toEqual([["browser", "li_at", undefined], ["unheard", "dated", 99_999_999_999_000]]);
+  });
+
+  test("has no change of a cookie when the cookie is still there, and the request names it", async () => {
+    const taken = await ending([session, stored("held", "1")], [session, stored("held", "1")], [
+      { id: "a", status: 401 },
+      withCookies("a", { withheld: [["li_at", mixed, ""], ["li_at", mixed, ""], [slashed, "1", ""], ["held", "1", "SameSiteLax"]] }),
+      { id: "b" },
+    ], { holds: [slashed] });
+    expect(taken.requests.map(({ status, cookies }): unknown => [status, cookies?.map(String)])).toEqual([[401, ["li_at", expect.stringMatching(/^\[redacted:/u)]], [200, undefined]]);
+    expect([told(taken), taken.observed?.cookies]).toEqual([[[1, "browser", "withheld", "held", false]], "compared"]);
+  });
+
+  test("names a cookie that a script set, with a mark in place of its value", async () => {
+    const taken = await ending([], [stored("fresh", mixed), stored("replied", "1")], [{ id: "a" }, withCookies("a", { sets: ["replied=1; Path=/"] })]);
+    expect(told(taken)).toEqual([[1, "reply", "set", "replied", false], [undefined, "unheard", "set", "fresh", false]]);
+    expect(taken.cookies[1]?.value).toMatch(/^\[value:s:\d+\]$/u);
+    expect(JSON.stringify(taken)).not.toContain(mixed);
+  });
+
+  const member = written("48392", "01748");
+  const asks = [{ id: "a", body: JSON.stringify({ member, shown: "kept" }) }, { id: "b", url: `${site}/api/users/${member}/inbox?of=${member}` }] as const;
+
+  test.each([
+    ["a script sets for another path", [], [stored("sid", member, { path: "/app" })], {}],
+    ["has no name", [], [stored("", member)], {}],
+    ["is set behind the last request", [], [stored("sid", member)], { behind: true }],
+    ["was there before the action and no request carries", [stored("sid", member, { path: "/app" })], [stored("sid", member, { path: "/app" })], {}],
+    ["went away during the action", [stored("sid", member, { path: "/app" })], [], {}],
+  ] as const)("holds no value of a cookie that %s, in a body or an address", async (_, before, after, { behind = false }: { readonly behind?: boolean }) => {
+    const { requests } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.answer("a", asks[0].body);
+        feed.stored.push(...before);
+        const changes = Effect.sync(() => void feed.stored.splice(0, feed.stored.length, ...after));
+        const asked = Effect.andThen(feed.publish(asks.flatMap(exchange)), Effect.sleep("300 millis"));
+        return yield* recordedOn(feed, {}, () => (behind ? Effect.andThen(asked, changes) : Effect.andThen(changes, asked)));
+      }),
+    );
+    expect(textOf(requests[0]?.received)).toContain("kept");
+    expect(JSON.stringify(requests)).not.toContain(member);
+  });
+
+  test("masks a header that is the short value of a cookie only Chrome's list has", async () => {
+    const shown = async (cookies: ReadonlyArray<StoredCookie>) => JSON.stringify((await ending(cookies, cookies, [{ id: "a", headers: { "x-shop-check": "Ab3!x" } }])).requests[0]?.headers);
+    expect(await shown([])).toContain("Ab3!x");
+    expect(await shown([stored("guard", '"Ab3!x"')])).not.toContain("Ab3!x");
+  });
+
+  const inSeconds = (seconds: number) => Date.now() / 1000 + seconds;
+
+  const ends = ({ cookies }: Taken) => cookies.map(({ by, change, name, expires }): unknown => [by, change, String(name), expires === undefined ? undefined : Math.round((expires - Date.now()) / 60_000)]);
+
+  test("names a new end that a script gives a cookie, and none that a reply gave it", async () => {
+    const renewed = (seconds: number) => ending([session], [{ ...session, expires: inSeconds(seconds) }], [{ id: "a" }, withCookies("a", { sets: [`li_at=${mixed}; Path=/; Max-Age=3600`] })]);
+    expect(ends(await ending([session], [{ ...session, expires: inSeconds(3600) }]))).toEqual([["unheard", "set", "li_at", 60]]);
+    expect(ends(await ending([{ ...session, expires: inSeconds(3600) }], [session]))).toEqual([["unheard", "set", "li_at", undefined]]);
+    expect(ends(await renewed(3600))).toEqual([["reply", "set", "li_at", 60]]);
+    expect(ends(await renewed(7200))).toEqual([["reply", "set", "li_at", 60], ["unheard", "set", "li_at", 120]]);
+  });
+
+  test("has one change with the last end for a cookie that a script renews all the time, and the next value apart", async () => {
+    const long = `${mixed}${"x".repeat(4_000)}`;
+    const at = (end: number, value = long) => stored("sliding", value, { expires: end });
+    const taken = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.stored.push(at(10_000));
+        return yield* recordedOn(feed, {}, () =>
+          Effect.gen(function* () {
+            for (let turn = 1; turn <= 2_500; turn += 1) {
+              feed.stored.splice(0, 1, at(10_000 + turn, turn > 2_490 ? "next" : long));
+              yield* TestClock.adjust("250 millis");
+            }
+          }),
+        );
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect(taken.observed?.cookies).toBe("compared");
+    expect(taken.cookies.map(({ by, change, expires }): unknown => [by, change, expires])).toEqual([["unheard", "set", 12_490_000], ["unheard", "set", 12_491_000], ["unheard", "set", 12_500_000]]);
+  });
+
+  const plain = written("harbor", "lights");
+
+  test("has no text when Chrome did not list its cookies at the start, though it does at the end", async () => {
+    const taken = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.replies.set("Storage.getCookies undefined", Effect.fail(new Refused({ method: "Storage.getCookies", detail: "" })));
+        feed.answer("a", JSON.stringify({ name: plain }));
+        return yield* recordedOn(feed, {}, () =>
+          Effect.andThen(
+            feed.publish(exchange({ id: "a", body: JSON.stringify({ name: plain }) })),
+            Effect.sync(() => void feed.replies.delete("Storage.getCookies undefined")),
+          ),
+        );
+      }),
+    );
+    expect([taken.observed?.cookies, taken.requests.length, JSON.stringify(taken).includes(plain)]).toEqual(["unread", 1, false]);
+  });
+
+  test("has no random part of the domain of a cookie", async () => {
+    const taken = await ending([], [stored("sid", "1", { domain: `.${mixed.toLowerCase()}.shop.example` })], [{ id: "a", url: `https://${mixed.toLowerCase()}.shop.example/items` }]);
+    expect(taken.cookies.map(({ domain }) => String(domain))).toEqual([expect.stringMatching(/^\.\[[^\]]+\]\.shop\.example$/u)]);
+  });
+
+  test("names no cookie that the recorded website cannot receive, also when the page asks another site", async () => {
+    const before = [stored("foreign", "1", { domain: ".elsewhere.example" }), stored("near", "1", { domain: "deep.shop.example" }), stored("api", "1", { domain: "api.shop.example" }), stored("wide", "1", { domain: ".shop.example" }), stored("host", "1")];
+    const taken = await ending(before, [], [{ id: "a", url: "https://www.elsewhere.example/pixel" }, { id: "b", url: "https://api.shop.example/items" }]);
+    expect(taken.cookies.map(({ name }) => String(name))).toEqual(["api", "wide", "host"]);
+  });
+
+  const listing = async (answers: (feed: Feed) => Effect.Effect<object, BrowserFailure>) =>
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.stored.push(session);
+        feed.answer("a", JSON.stringify({ name: plain }));
+        return yield* recordedOn(feed, {}, () =>
+          Effect.gen(function* () {
+            feed.stored.splice(0, 1, stored("sid", plain));
+            feed.replies.set("Storage.getCookies undefined", answers(feed));
+            yield* feed.publish(exchange({ id: "a", url: `${site}/people/${plain}`, body: JSON.stringify({ name: plain }) }));
+          }),
+        );
+      }),
+    );
+  const unlisted = Effect.fail(new Refused({ method: "Storage.getCookies", detail: "" }));
+
+  test("keeps names alone, without a guess and without a text that could hold an unknown cookie, when Chrome did not list its cookies", async () => {
+    const taken = await listing(() => unlisted);
+    expect([taken.receipt.closed, taken.receipt.unheard, taken.observed?.cookies, taken.cookies]).toEqual(["lost", 1, "unread", []]);
+    expect(Object.keys(JSON.parse(textOf(taken.requests[0]?.received) ?? "{}"))).toEqual(["name"]);
+    expect(JSON.stringify(taken)).not.toContain(plain);
+  });
+
+  test("keeps its text when Chrome lists its cookies on a later try", async () => {
+    const taken = await listing((feed) => {
+      let tries = 0;
+      return Effect.suspend((): Effect.Effect<object, BrowserFailure> => ((tries += 1) % 3 === 0 ? Effect.succeed({ cookies: feed.stored }) : unlisted));
+    });
+    expect([taken.receipt.closed, taken.observed?.cookies, taken.requests[0]?.received.state]).toEqual(["ended", "compared", "complete"]);
+    expect(JSON.stringify(taken)).not.toContain(plain);
+  });
+
+  test("has the time of the change, also when a reply deletes the same cookie later", async () => {
+    const taken = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.stored.push(session);
+        return yield* recordedOn(feed, {}, () =>
+          Effect.gen(function* () {
+            feed.stored.length = 0;
+            yield* Effect.sleep("2500 millis");
+            yield* feed.publish([...exchange({ id: "a" }), withCookies("a", { sets: [over] })]);
+          }),
+        );
+      }),
+    );
+    expect(told(taken)).toEqual([[1, "reply", "deleted", "li_at", false], [undefined, "unheard", "deleted", "li_at", true]]);
+    expect(Number(taken.cookies[0]?.at) - Number(taken.cookies[1]?.at)).toBeGreaterThan(1_500);
+  });
+
+  test.each([["/a/folder/of/many/letters/in", "compared"], ["/in", "compared"], [`/${"letters/".repeat(200)}in`, "unread"]] as const)("is unread when the folders of its requests need more room than there is", async (path, kept) => {
+    const cookies = makeCookies(makeRoom(1_000), tab.session, () => undefined);
+    cookies.look({ cookies: [] }, 0);
+    for (const event of exchange({ id: "a", url: `${site}${path}` })) cookies.see(event, 100);
+    cookies.look({ cookies: [] }, 250);
+    expect(cookies.isCompared()).toBe(kept === "compared");
+  });
+
+  const placed = ({ cookies }: Taken) => cookies.map(({ by, change, name, path }): unknown => [by, change, String(name), String(path)]);
+
+  test.each(["", "; Path=", "; Path=out", "; Path"])("is the script's when a reply deletes the cookie of its own folder alone, as a reply with %p does", async (path) => {
+    const out = [{ id: "a", url: `${site}/api/session/out` }, withCookies("a", { sets: [`li_at=; Max-Age=0${path}`] })];
+    const own = ["reply", "deleted", "li_at", "/api/session"];
+    expect(placed(await ending([session], [session], out))).toEqual([own]);
+    expect(placed(await ending([session], [], out))).toEqual([own, ["unheard", "deleted", "li_at", "/"]]);
+    expect(placed(await ending([{ ...session, path: "/api/session" }], [], out))).toEqual([own]);
+  });
+
+  test.each(["/out", "/", ""])("is the reply's when a reply from %p names no path", async (address) => {
+    expect(placed(await ending([session], [], [{ id: "a", url: `${site}${address}` }, withCookies("a", { sets: ["li_at=; Max-Age=0"] })]))).toEqual([["reply", "deleted", "li_at", "/"]]);
+  });
+
+  test("names the cookie that a script sets for the whole website beside the one of a reply's folder", async () => {
+    const taken = await ending([], [stored("li_at", mixed, { path: "/api/session" }), session], [{ id: "a", url: `${site}/api/session/in` }, withCookies("a", { sets: [`li_at=${mixed}`] })]);
+    expect(placed(taken)).toEqual([["reply", "set", "li_at", "/api/session"], ["unheard", "set", "li_at", "/"]]);
+  });
+
+  const inTurns = (steps: ReadonlyArray<(feed: Feed) => Effect.Effect<unknown>>, before: ReadonlyArray<StoredCookie> = [session]) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.stored.push(...before);
+        return yield* recordedOn(feed, {}, () => Effect.forEach(steps, (step) => Effect.andThen(step(feed), TestClock.adjust("250 millis"))));
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+  const holds = (...cookies: ReadonlyArray<StoredCookie>) => (feed: Feed) => Effect.sync(() => void feed.stored.splice(0, feed.stored.length, ...cookies));
+  const waits = () => Effect.void;
+
+  test("is the script's when a reply deleted the cookie a moment earlier and a script set it again", async () => {
+    const signsOut = (feed: Feed) => Effect.andThen(holds()(feed), feed.publish([...exchange({ id: "a" }), withCookies("a", { sets: [over] })]));
+    const taken = await inTurns([signsOut, holds(session), holds()]);
+    expect(told(taken)).toEqual([[1, "reply", "deleted", "li_at", false], [undefined, "unheard", "set", "li_at", true], [undefined, "unheard", "deleted", "li_at", true]]);
+  });
+
+  test("is the reply's when a script deleted the cookie a moment earlier and set it again", async () => {
+    const signsOut = (feed: Feed) => Effect.andThen(holds()(feed), feed.publish([...exchange({ id: "a" }), withCookies("a", { sets: [over] })]));
+    const taken = await inTurns([holds(), holds(session), signsOut]);
+    expect(told(taken).slice(1)).toEqual([[undefined, "unheard", "deleted", "li_at", true], [undefined, "unheard", "set", "li_at", true]]);
+    expect(taken.cookies.slice(1).map(({ at }) => at)).toEqual([250, 500]);
+  });
+
+  test("has no change beside the replies that renew a cookie, also when they are heard together", async () => {
+    const until = (expires: number) => stored("li_at", mixed, { expires });
+    const renews = (feed: Feed) => feed.publish(["a", "b"].flatMap((id) => [...exchange({ id }), withCookies(id, { sets: [`li_at=${mixed}; Path=/; Max-Age=3600`] })]));
+    const taken = await inTurns([holds(until(3_600)), holds(until(3_601)), renews], [until(1_800)]);
+    expect(told(taken)).toEqual([[1, "reply", "set", "li_at", false], [2, "reply", "set", "li_at", false]]);
+  });
+
+  test.each([[3, "compared"], [4, "unread"]] as const)("is complete only when Chrome listed its cookies every second: %i lists in a row failed", async (failing, kept) => {
+    const fails = (feed: Feed) => Effect.sync(() => void feed.replies.set("Storage.getCookies undefined", unlisted));
+    const answers = (feed: Feed) => Effect.sync(() => void feed.replies.delete("Storage.getCookies undefined"));
+    const taken = await inTurns([holds(), fails, ...Array.from({ length: failing - 1 }, () => waits), answers, holds(stored("late", "1"))]);
+    expect([taken.receipt.closed, taken.observed?.cookies, told(taken)]).toEqual(["ended", kept, [[undefined, "unheard", "deleted", "li_at", true], [undefined, "unheard", "set", "late", false]]]);
+  });
+
+  const clearing = { method: "Network.responseReceivedExtraInfo", params: { requestId: "b", headers: { "Clear-Site-Data": '"cookies"' } }, sessionId: tab.session };
+  const script = [undefined, "unheard", "deleted", "li_at", true];
+
+  test.each([
+    ["deletes the cookie, asked before the list showed the change", 200, withCookies("b", { sets: [over] }), [[1, "reply", "deleted", "li_at", false]]],
+    ["deletes the cookie, asked afterwards", 260, withCookies("b", { sets: [over] }), [[1, "reply", "deleted", "li_at", false], script]],
+    ["clears the website, asked before the list showed the change", 200, clearing, [[1, "reply", "deleted", "li_at", true]]],
+    ["clears the website, asked afterwards", 260, clearing, [script]],
+  ])("is the script's when no reply could be the cause: a reply %s", async (_, at, reply, kept) => {
+    expect(told(await inTurns([holds(), waits, (feed) => feed.publish([...exchange({ id: "b", at }), reply])]))).toEqual(kept);
+  });
+
+  test("is the script's when a reply sets the same value and was asked afterwards", async () => {
+    const sets = withCookies("b", { sets: [`li_at=${mixed}; Path=/`] });
+    const taken = async (at: number) => told(await inTurns([holds(session), waits, (feed) => feed.publish([...exchange({ id: "b", at }), sets])], []));
+    expect(await taken(200)).toEqual([[1, "reply", "set", "li_at", false]]);
+    expect(await taken(260)).toEqual([[1, "reply", "set", "li_at", false], [undefined, "unheard", "set", "li_at", true]]);
+  });
+
+  test("is the script's when the redirect that deletes the cookie was asked afterwards, though its chain began before", async () => {
+    const chain = [...exchange({ id: "b", at: 200, until: "sent" }), withCookies("b", { sets: [] }), ...exchange({ id: "b", at: 260, redirects: { status: 302, headers: {} } }), withCookies("b", { sets: [over] })];
+    expect(told(await inTurns([holds(), waits, (feed) => feed.publish(chain)]))).toEqual([[2, "reply", "deleted", "li_at", false], script]);
+  });
+
+  test("keeps nobody waiting for more than 3 s when Chrome lists no cookies, at the start and at the end", async () => {
+    const turns = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.replies.set("Storage.getCookies undefined", Effect.never);
+        const seen: Array<string> = [];
+        const recording = yield* Effect.forkChild(Effect.andThen(recordedOn(feed, {}, () => Effect.sync(() => void seen.push("started"))), Effect.sync(() => void seen.push("ended"))));
+        for (const time of ["2900 millis", "150 millis", "2800 millis", "400 millis"] as const) {
+          yield* TestClock.adjust(time);
+          seen.push(time);
+        }
+        yield* Fiber.interrupt(recording);
+        return seen;
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect(turns).toEqual(["2900 millis", "started", "150 millis", "2800 millis", "ended", "400 millis"]);
+  });
+
+  test("is the reply that cleared the website, also for a cookie of another host there", async () => {
+    const before = [session, stored("api", "1", { domain: "api.shop.example" }), stored("wide", "1", { domain: ".shop.example" })];
+    const taken = await ending(before, [], [{ id: "a", url: "https://api.shop.example/items" }, { id: "b", url: "https://www.shop.example/cleared" }, clearing]);
+    expect(told(taken)).toEqual([[2, "reply", "deleted", "li_at", true], [2, "reply", "deleted", "api", false], [2, "reply", "deleted", "wide", false]]);
+  });
+
+  test.each([[site, "shop.example", "https://www.elsewhere.example"], ["http://10.0.0.1", "10.0.0.1", "http://192.168.0.1"], ["http://localhost", "localhost", "http://shop.localhost"]])("is no reply of another website: on %s", async (page, domain, other) => {
+    const taken = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.replies.set(`Page.getFrameTree ${tab.session}`, Effect.succeed({ frameTree: { frame: { id: tab.frame, loaderId: "first", url: page } } }));
+        feed.stored.push(stored("sid", "1", { domain }));
+        return yield* recordedOn(feed, {}, () => Effect.andThen(holds()(feed), feed.publish([...exchange({ id: "b", url: `${other}/cleared` }), clearing])));
+      }),
+    );
+    expect(told(taken)).toEqual([[undefined, "unheard", "deleted", "sid", false]]);
+  });
+
+  test.each([
+    ["was there before, also when it is gone at the end", true, false],
+    ["joined before the recorder heard the page", false, true],
+  ])("is there for a frame that %s, and not for the one of another website", async (_, isThere, isLeft) => {
+    const taken = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        const childFrames = [{ frame: { id: "near", url: "about:blank" }, childFrames: [{ frame: { id: "sign in", url: "https://accounts.shop.example/" } }] }];
+        let looks = 0;
+        const tree = () => ({ frameTree: { frame: { id: tab.frame, loaderId: "first", url: site }, childFrames: ((looks += 1) === 1 ? isThere : isLeft) ? childFrames : [] } });
+        const far = worker("f", "iframe");
+        const joins = `Target.setAutoAttach ${tab.session}`;
+        feed.replies.set(joins, Effect.andThen(Effect.sync(() => void feed.replies.delete(joins)), Effect.as(feed.publish([{ ...far, params: { ...far.params, waitingForDebugger: false } }]), {})));
+        feed.replies.set(`Page.getFrameTree ${tab.session}`, Effect.sync(tree));
+        feed.replies.set("Page.getFrameTree f", Effect.succeed({ frameTree: { frame: { id: "target of f", loaderId: "first of f", url: "https://www.elsewhere.example/" } } }));
+        feed.stored.push(stored("insid", "1", { domain: "accounts.shop.example" }), stored("ad", "1", { domain: "www.elsewhere.example" }));
+        return yield* recordedOn(feed, {}, () => holds()(feed));
+      }),
+    );
+    expect(told(taken)).toEqual([[undefined, "unheard", "deleted", "insid", false]]);
+  });
+});
+
+describe("a header of a request in a recording", () => {
+  const sentOf = (requests: ReadonlyArray<Observation>, at = 0): unknown => Reflect.get(Object(requests[at]?.headers), "sent");
+
+  const shown = async (headers: Readonly<Record<string, string>>, sends: ReadonlyArray<readonly [string, string]> = [], setup: Parameters<typeof recorded>[0] = {}) => {
+    const { requests } = await recorded(setup, [{ id: "r", headers }, withCookies("r", { sends })]);
+    return sentOf(requests);
+  };
+
+  test.each(["2.0.0", "1.12", "7", "42", "493", "true", "web", "en_US", "de-DE", "desktop", "h2", "a b"])("is shown when it is as plain as %s", async (value) => {
+    expect(await shown({ "x-restli-protocol-version": value })).toEqual({ "x-restli-protocol-version": value });
+  });
+
+  test.each(["4938", "493817", "493 817", "493-817", "1234.5", "ab12cd", "2.0.0-b", "desktops", "192.168.1.20"])("is masked when it reads %s", async (value) => {
+    expect(await shown({ "x-shop-version": value })).toEqual({ "x-shop-version": "[redacted:header]" });
+  });
+
+  test.each(["x-csrf-token", "x-pin", "x-pin-entry", "x-2fa", "x-mfa", "x-pw", "x-codes", "x-otp", "x-session-version", "authorization"])("is masked under the name %s, also when it is plain", async (name) => {
+    expect(await shown({ [name]: "42" })).toEqual({ [name]: "[redacted:header]" });
+  });
+
+  test.each([["x-otp", "482913"], ["x-pin", "4829"], ["x-2fa", "482913"], ["X-GitHub-OTP", "482913"], ["x-access-token", "ab12cd"]])("holds no one-time code and no short token: %s", async (name, value) => {
+    const { requests } = await recorded({}, [{ id: "r", headers: { [name]: value } }]);
+    expect(sentOf(requests)).toEqual({ [name]: "[redacted:header]" });
+    expect(JSON.stringify(requests)).not.toContain(value);
+  });
+
+  test.each([["in quotes", '"Ab3!x"', "Ab3!x"], ["with percent signs", "a%2Fb", "a/b"], ["in quotes and with percent signs", '"a%2Fb"', "a/b"], ["as it is", "Ab3!x", "Ab3!x"]])("is masked when it is the short value of a cookie that stands %s", async (_, cookie, value) => {
+    const masked = { "x-shop-check": "[redacted:header]" };
+    expect(await shown({ "x-shop-check": value })).toEqual({ "x-shop-check": value });
+    expect(await shown({ "x-shop-check": value }, [["guard", cookie]])).toEqual(masked);
+    const { requests } = await recorded({}, [{ id: "r", headers: { "x-shop-check": value } }, withCookies("r", { withheld: [["guard", cookie, "NotOnPath"]] })]);
+    expect(sentOf(requests)).toEqual(masked);
+  });
+
+  test("is masked when a cookie, the typed text or a known credential has the same value, also one of another request", async () => {
+    const masked = { "x-shop-version": "[redacted:header]" };
+    expect(await shown({ "x-shop-version": "2.0.0" }, [["version", "2.0.0"]])).toEqual(masked);
+    expect(await shown({ "x-shop-version": "42" }, [], { typed: ["42"] })).toEqual(masked);
+    const { requests } = await recorded({}, [{ id: "r", headers: { "x-shop-version": "2.0.0" } }, { id: "s" }, withCookies("s", { sets: ["version=2.0.0"] })]);
+    expect(sentOf(requests)).toEqual(masked);
+  });
+
+  test.each([
+    ["as it is", "ajax:4938170026", "ajax:4938170026", "[cookie:JSESSIONID:raw]"],
+    ["with its quotes", `"ajax:4938170026"`, `"ajax:4938170026"`, "[cookie:JSESSIONID:raw]"],
+    ["without its quotes", `"ajax:4938170026"`, "ajax:4938170026", "[cookie:JSESSIONID:unquote]"],
+    ["decoded", "ajax%3A4938170026%3D", "ajax:4938170026=", "[cookie:JSESSIONID:decode]"],
+    ["behind a scheme", "ajax:4938170026", "Bearer ajax:4938170026", "Bearer [cookie:JSESSIONID:raw]"],
+  ])("names the cookie that its value is, and how it differs from it: %s", async (_, cookie, value, kept) => {
+    const headers = await shown({ "csrf-token": value, accept: "*/*" }, [["theme", "dark"], ["JSESSIONID", cookie]]);
+    expect(headers).toEqual({ "csrf-token": kept, accept: "*/*" });
+  });
+
+  test.each([
+    ["another value", [["JSESSIONID", "ajax:4938170027"]], "ajax:4938170026"],
+    ["a part of the value", [["JSESSIONID", "ajax:4938170026"]], "ajax:4938170026;x"],
+    ["its value in quotes of the header alone", [["JSESSIONID", "ajax:4938170026"]], `"ajax:4938170026"`],
+    ["a short value", [["theme", "dark-1"]], "dark-1"],
+    ["the same value in two cookies", [["JSESSIONID", "ajax:4938170026"], ["copy", "ajax:4938170026"]], "ajax:4938170026"],
+  ] as const)("names no cookie for %s", async (_, sends, value) => {
+    expect(await shown({ "csrf-token": value }, sends)).toEqual({ "csrf-token": "[redacted:header]" });
+  });
+
+  test("names a cookie only for the value that a tool sends, the first of its name", async () => {
+    const sends = [["sid", "ajax:7710442938"], ["sid", "ajax:4938170026"]] as const;
+    expect(await shown({ "csrf-token": "ajax:7710442938" }, sends)).toEqual({ "csrf-token": "[cookie:sid:raw]" });
+    expect(await shown({ "csrf-token": "ajax:4938170026" }, sends)).toEqual({ "csrf-token": "[redacted:header]" });
+  });
+
+  test("has neither value of a cookie that changes during the action", async () => {
+    const [first, second] = ["ajax:4938170026", "ajax:7710442938"];
+    const { requests, cookies } = await recorded({}, [
+      { id: "a", headers: { "csrf-token": first } },
+      withCookies("a", { sends: [["JSESSIONID", first]] }),
+      withCookies("a", { sets: [`JSESSIONID="${second}"; Path=/`] }),
+      { id: "b", headers: { "csrf-token": first } },
+      withCookies("b", { sends: [["JSESSIONID", second]] }),
+      { id: "c", headers: { "csrf-token": second } },
+      withCookies("c", { sends: [["JSESSIONID", second]] }),
+    ]);
+    expect([0, 1, 2].map((at) => sentOf(requests, at))).toEqual([{ "csrf-token": "[cookie:JSESSIONID:raw]" }, { "csrf-token": "[redacted:header]" }, { "csrf-token": "[cookie:JSESSIONID:raw]" }]);
+    for (const value of [first, second, "4938170026", "7710442938"]) expect(JSON.stringify([requests, cookies])).not.toContain(value);
+  });
+
+  test("has no secret in the name of its cookie", async () => {
+    expect(JSON.stringify(await shown({ "csrf-token": "ajax:4938170026" }, [[mixed, "ajax:4938170026"], ["sid", mixed]]))).toMatch(/\[cookie:\[redacted:known[^\]]*\]:raw\]/u);
+  });
+});
+
+describe("a text that an earlier action typed", () => {
+  const earlier = { typed: ["Ann", "en", "meet me at the pier", "42"], types: false };
+
+  test("is named by the number of its action in every later recording", async () => {
+    const body = JSON.stringify({ to: "Ann", text: "meet me at the pier", begun: "meet me", note: `so ${"meet me at the pier"}` });
+    const { requests } = await recorded(earlier, [{ id: "r", method: "POST", url: `${site}/send?text=meet+me+at+the+pier`, headers: { "content-type": "application/json" }, sent: body, body }]);
+    const kept = `{"to":"[typed:1]","text":"[typed:3]","begun":"[typed:3]","note":"so [typed:3]"}`;
+    expect([String(requests[0]?.address), textOf(requests[0]?.sent), textOf(requests[0]?.received)]).toEqual([`${site}/send?text=[typed:3]`, kept, kept]);
+  });
+
+  test("stays as it is below three characters, and is named in the recording of its own action", async () => {
+    const body = JSON.stringify({ lang: "en", size: "42", count: 42 });
+    expect(await received(body, earlier)).toBe(body);
+    expect(await received(body, { ...earlier, types: true })).toBe(`{"lang":"en","size":"[typed:4]","count":"[typed:4]"}`);
+  });
+
+  test("is named when it was typed one letter at a time", async () => {
+    expect(await received(`{"said":"hello","other":"help"}`, { typed: [..."hello"], types: false })).toBe(`{"said":"[typed:1]","other":"help"}`);
   });
 });
 
@@ -665,7 +1608,7 @@ describe("a credential in a recording", () => {
         return yield* recordedOn(feed, {}, () => feed.publish([worker("f", "iframe"), ...exchange({ id: "issue" }), ...exchange({ id: "use", session, method: "POST", sent: "omitted" })]));
       }),
     );
-    expect([receipt.unheard, textOf(requests[0]?.received)?.replace(":s:1", "")]).toEqual([unheard, unheard === 0 ? `{"t":"[redacted:known]"}` : undefined]);
+    expect([receipt.unheard, textOf(requests[0]?.received)?.replace(/:[a-z]+:\d(?=\])/u, "")]).toEqual([unheard, unheard === 0 ? `{"t":"[redacted:known]"}` : `{"t":"[value]"}`]);
     expect(JSON.stringify(requests)).not.toContain(mixed);
   });
 
@@ -708,25 +1651,13 @@ describe("a credential in a recording", () => {
   const message = (opcode: number, payloadData: string) => ({ method: "Network.webSocketFrameSent", params: { requestId: "socket", response: { opcode, payloadData } }, sessionId: tab.session });
   const replaced = (of: Parameters<typeof exchange>[0]) => exchange({ ...of, until: "failed" }).filter(({ method }) => method !== "Network.responseReceived");
   const next = { id: "form", loader: "form", frame: "child", type: "Document" } as const;
-  const downloads = (url: string, frameId = "child") => ({ method: "Page.downloadWillBegin", params: { frameId, guid: "g", url, suggestedFilename: "a.csv" }, sessionId: tab.session });
   const sentOn = (status: number) => ({ redirects: { status, headers: {} } });
   test.each([
-    ["a form with a file whose answer is empty", {}, exchange({ ...upload, status: 204, until: "failed" }), 0],
-    ["a form with a file whose answer is a download", {}, [...exchange({ ...upload, until: "failed" }), downloads(`${site}/api`)], 0],
-    ["a form with a file whose download Chrome reports before the failure", {}, [...exchange({ ...upload, until: "answered" }), downloads(`${site}/api#part`), ...exchange({ ...upload, until: "failed" }).slice(-1)], 0],
-    ["a form with a file that an empty page replaces after its answer, before a link downloads the same address", {}, [...exchange({ ...upload, until: "failed" }), navigated("blank", "child"), downloads(`${site}/api`)], 1],
-    ["a form with a file that another page replaces after its answer, while a link downloads the same address", {}, [...exchange({ ...upload, until: "failed" }), ...exchange({ ...next, id: "other", loader: "other", url: `${site}/other`, until: "answered" }), downloads(`${site}/api`)], 1],
-    ["a form with a file that is replaced after its answer", {}, exchange({ ...upload, until: "failed" }), 1],
-    ["a form with a file that is replaced after its answer, beside a download of another address", {}, [...exchange({ ...upload, until: "failed" }), downloads(`${site}/other`)], 1],
-    ["a form with a file that is replaced after its answer, beside a download in another frame", {}, [...exchange({ ...upload, until: "failed" }), downloads(`${site}/api`, tab.frame)], 1],
-    ["a form with a file that is replaced after its answer, and the same form again with a download", {}, [...exchange({ ...upload, id: "before", loader: "before", until: "failed" }), ...exchange({ ...upload, until: "failed" }), downloads(`${site}/api`)], 1],
+    ["a form with a file whose answer is empty", {}, exchange({ ...upload, status: 204, until: "failed" }), 1],
+    ["a form with a file whose answer is a download", {}, [...exchange({ ...upload, until: "failed" }), { method: "Page.downloadWillBegin", params: { frameId: "child", guid: "g", url: `${site}/api`, suggestedFilename: "a.csv" }, sessionId: tab.session }], 1],
     ["a form with a file that another navigation replaces before its answer", {}, replaced(upload), 1],
-    ["a form with a file that a 303 sends on", {}, [...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(303) })], 0],
-    ["a form with a file that a 302 sends on", {}, [...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(302) })], 0],
-    ["a form with a file that a 303 sends on to a request that is replaced", {}, [...exchange({ ...upload, until: "sent" }), ...replaced({ ...next, ...sentOn(303) })], 1],
-    ["a form with a file that a 307 sends on to a request that is replaced", {}, [...exchange({ ...upload, until: "sent" }), ...replaced({ ...upload, ...sentOn(307) })], 2],
+    ["a form with a file that a 303 sends on", {}, [...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(303) })], 1],
     ["a form with a file that a 307 sends on and that has no answer yet", {}, [...exchange({ ...upload, until: "sent" }), ...exchange({ ...upload, ...sentOn(307), until: "sent" })], 2],
-    ["a form with a file beside another one that a 303 sends on", {}, [...exchange({ ...upload, id: "other", loader: "other", until: "sent" }), ...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(303) })], 1],
     ["a large form without a file that a 303 sends on", {}, [...exchange({ id: "form", ...framed, until: "sent" }), ...exchange({ ...next, ...sentOn(303) })], 1],
     ["a large form without a file whose answer is no document", {}, exchange({ id: "form", ...framed, until: "failed" }), 1],
     ["a request of a script with a file that a 303 sends on", {}, [...exchange({ ...upload, loader: tab.loader, until: "sent" }), ...exchange({ ...next, loader: tab.loader, ...sentOn(303) })], 1],
@@ -768,20 +1699,39 @@ describe("a credential in a recording", () => {
     expect(taken).toMatchObject({ _tag: "Success", value: { receipt: { unheard: 2 } } });
   });
 
+  test("that a form with a file uses is no text in the recording when Chrome hands over nothing and a 303 sends the form on", async () => {
+    const { requests, receipt } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.answer("issue", JSON.stringify({ t: mixed }));
+        feed.replies.set("Network.getRequestPostData s", neverThere);
+        return yield* recordedOn(feed, {}, () => feed.publish([...exchange({ id: "issue" }), ...exchange({ ...upload, until: "sent" }), ...exchange({ ...next, ...sentOn(303) })]));
+      }),
+    );
+    expect([receipt.closed, JSON.stringify(requests).includes(mixed)]).toEqual(["lost", false]);
+  });
+
   const line = "name,city,number\n";
+  const room = searchedAtMost - said.length - 1;
+  const lines = (length: number) => line.repeat(Math.ceil(length / line.length)).slice(-length);
+  const picture = Buffer.concat(Array.from({ length: 2000 }, () => Buffer.from([0xff, 0, 1, 2, ...Buffer.from("plain"), 3])));
   test.each([
-    ["at its start", `${said}\n${line.repeat(600_000)}`],
-    ["at its end", `${line.repeat(600_000)}${said}`],
-  ])("a large body leaves the content of a recording as it is, and what it uses %s is masked", async (_, large) => {
+    ["at the start of 64 KiB", Buffer.from(`${said}\n${lines(room)}`), true],
+    ["in the middle of 64 KiB", Buffer.from(`${lines(room / 2)}${said}\n${lines(room / 2)}`), true],
+    ["at the end of 64 KiB", Buffer.from(`${lines(room)}\n${said}`), true],
+    ["behind a picture", Buffer.concat([...Array.from({ length: 40 }, () => picture), Buffer.from(`\n${said}`)]), true],
+    ["in the middle of more text", Buffer.from(`${lines(room)}${said}\n${lines(room)}`), false],
+  ])("is masked everywhere when a held-back body uses it %s, and the recording keeps only names when the text is too long to search", async (_, body, isWhole) => {
     const { requests, receipt } = await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
         feed.answer("issue", JSON.stringify({ t: mixed, other: "plain" }));
-        feed.replies.set("Network.getRequestPostData s", Effect.succeed({ postData: Buffer.from(large).toString("base64"), base64Encoded: true }));
+        feed.replies.set("Network.getRequestPostData s", Effect.succeed({ postData: body.toString("base64"), base64Encoded: true }));
         return yield* recordedOn(feed, {}, () => feed.publish([...exchange({ id: "issue" }), ...exchange({ id: "use", method: "POST", sent: "omitted" })]));
       }),
     );
-    expect([receipt.unheard, textOf(requests[0]?.received)?.replace(":s:1", "")]).toEqual([0, `{"t":"[redacted:known]","other":"plain"}`]);
+    const received = textOf(requests[0]?.received)?.replace(":s:1", "");
+    expect([receipt.unheard, receipt.closed, received === `{"t":"[redacted:known]","other":"plain"}`, JSON.stringify(requests).includes(mixed)]).toEqual([isWhole ? 0 : 1, isWhole ? "ended" : "lost", isWhole, false]);
   });
 
   const orders = [
@@ -868,7 +1818,7 @@ describe("a credential in a recording", () => {
         return [taken, feed.calls.filter(({ method }) => method === "Target.attachToTarget").map(({ params }) => Reflect.get(params ?? {}, "targetId")), feed.calls.filter(({ method }) => method === "Target.detachFromTarget").map(({ params }) => Reflect.get(params ?? {}, "sessionId"))] as const;
       }),
     );
-    expect(requests.map(({ received: body }) => textOf(body)?.replace(/:s:\d/u, ""))).toEqual(tabs.map(() => `{"t":"[redacted:known]"}`));
+    expect(requests.map(({ received: body }) => textOf(body)?.replace(/:[a-z]+:\d(?=\])/u, ""))).toEqual(tabs.map(() => `{"t":"[redacted:known]"}`));
     expect(followed.toSorted()).toEqual([tab.target, ...tabs].toSorted());
     expect(left.toSorted()).toEqual([tab.session, "watcher", ...tabs.map((id) => `session of ${id}`)].toSorted());
     expect(receipt.unheard).toBe(0);
@@ -919,7 +1869,7 @@ describe("a credential in a recording", () => {
     ["the page crashes and answers no more", 1, [{ method: "Inspector.targetCrashed", params: {}, sessionId: tab.session }], [["Runtime.evaluate s", nothing]]],
   ];
 
-  test.each(silences)("may be in a tab, a frame or a worker, and one that is not heard keeps the recording bare: %s", async (_, unheard, events, replies, earlier = []) => {
+  test.each(silences)("may be in a tab, a frame or a worker, and one that is not heard leaves names alone in the recording: %s", async (_, unheard, events, replies, earlier = []) => {
     const { requests, receipt } = await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
@@ -932,13 +1882,13 @@ describe("a credential in a recording", () => {
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     );
     expect([receipt.unheard, receipt.closed]).toEqual([unheard, unheard === 0 ? "ended" : "lost"]);
-    expect(requests.map(({ received: body }) => textOf(body))).toEqual([unheard === 0 ? `{"a":1}` : undefined]);
+    expect(requests.map(({ received: body }) => textOf(body))).toEqual([unheard === 0 ? `{"a":1}` : outlined]);
   });
 
   test.each([
     ["answers the last question", Effect.succeed({}), 0],
     ["never answers the last question", nothing, 1],
-  ])("is left out when a worker refuses to join others at the end and %s", async (_, last, unheard) => {
+  ])("leaves names alone when a worker refuses to join others at the end and %s", async (_, last, unheard) => {
     const { requests, receipt } = await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
@@ -950,7 +1900,7 @@ describe("a credential in a recording", () => {
         return yield* Fiber.join(recording);
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     );
-    expect([receipt.unheard, receipt.closed, requests.map(({ received: body }) => textOf(body))]).toEqual([unheard, unheard === 0 ? "ended" : "lost", [unheard === 0 ? `{"a":1}` : undefined]]);
+    expect([receipt.unheard, receipt.closed, requests.map(({ received: body }) => textOf(body))]).toEqual([unheard, unheard === 0 ? "ended" : "lost", [unheard === 0 ? `{"a":1}` : outlined]]);
   });
 
   test("may be in a shared worker, which is masked and never stands in the recording", async () => {
@@ -979,12 +1929,12 @@ describe("a credential in a recording", () => {
     expect(took).toBe(true);
   });
 
-  const lateNews: ReadonlyArray<readonly [string, Event, string, ReadonlyArray<Event>, number, string | undefined, number?]> = [
-    ["with a tab", opened("late"), "Browser.getVersion undefined", [], 1, undefined],
-    ["with a shared worker", shared("one"), "Browser.getVersion undefined", [], 1, undefined],
-    ["with a worker that has a worker", worker("w"), "Target.setAutoAttach w", [worker("v", "worker", "w")], 1, undefined],
+  const lateNews: ReadonlyArray<readonly [string, Event, string, ReadonlyArray<Event>, number, string, number?]> = [
+    ["with a tab", opened("late"), "Browser.getVersion undefined", [], 1, `{"t":"[value]"}`],
+    ["with a shared worker", shared("one"), "Browser.getVersion undefined", [], 1, `{"t":"[value]"}`],
+    ["with a worker that has a worker", worker("w"), "Target.setAutoAttach w", [worker("v", "worker", "w")], 1, `{"t":"[value]"}`],
     ["with a worker, and the page gets a frame after its answer", worker("w"), "Target.setAutoAttach w", [worker("f", "iframe")], 0, `{"t":"[value]"}`],
-    ["with a worker, and with a frame that ran before", worker("w"), "Target.setAutoAttach w", [{ ...worker("f", "iframe"), params: { sessionId: "f", targetInfo: { type: "iframe", targetId: "f" } } }], 1, undefined],
+    ["with a worker, and with a frame that ran before", worker("w"), "Target.setAutoAttach w", [{ ...worker("f", "iframe"), params: { sessionId: "f", targetInfo: { type: "iframe", targetId: "f" } } }], 1, `{"t":"[value]"}`],
   ];
 
   test.each(lateNews)("is masked or left out when Chrome reports something new during the last answer of the page, %s", async (_, first, call, meanwhile, unheard, text, wait = 0) => {
@@ -997,7 +1947,8 @@ describe("a credential in a recording", () => {
         return yield* recordedOn(feed, {}, () => feed.publish(exchange({ id: "issue" })));
       }),
     );
-    expect([receipt.unheard, textOf(requests[0]?.received)?.replace(":s:1", "")]).toEqual([unheard, text]);
+    expect([receipt.unheard, textOf(requests[0]?.received)?.replace(/:[a-z]+:\d(?=\])/u, "")]).toEqual([unheard, text]);
+    expect(JSON.stringify(requests)).not.toContain(issued);
   });
 
   test("is looked for in each frame and worker, however deep", async () => {
@@ -1192,7 +2143,7 @@ describe("a credential in a recording", () => {
             required: [],
             custodians: Effect.succeed([]),
             marks: makeMarks("s"),
-            sink: { request: (request) => Effect.sync(() => void requests.push(request)), observed: () => Effect.void, stopped: Deferred.await(deleted) },
+            sink: { request: (request) => Effect.sync(() => void requests.push(request)), cookie: () => Effect.void, observed: () => Effect.void, stopped: Deferred.await(deleted) },
           });
           feed.answer("issue", JSON.stringify({ t: issued, rows: Array.from({ length: 2000 }, (_, index) => ({ name: `row ${index}` })) }));
           yield* feed.publish([...exchange({ id: "issue" }), ...exchange({ id: "u", url: `${site}/v/${issued}/x`, headers: bearer, until: "sent" })]);
@@ -1317,7 +2268,7 @@ describe("a credential in a recording", () => {
 
   test("leaves method and status alone when the comparison is not possible", async () => {
     const { requests, receipt } = await recorded({ required: ["accounts", "missing"] }, [{ id: "r", method: "POST", url: `${site}/private/name`, headers: { accept: "a/b" }, sent: "[{},{}]", body: `{"a":1}` }]);
-    expect(requests as ReadonlyArray<unknown>).toEqual([{ reference: 1, evidence: "batch", method: "POST", address: null, status: 200, headers: null, sent: { state: "unavailable" }, received: { state: "unavailable" } }]);
+    expect(requests as ReadonlyArray<unknown>).toEqual([{ reference: 1, at: 1, until: 1, kind: "Fetch", evidence: "batch", method: "POST", address: null, status: 200, headers: null, sent: { state: "unavailable" }, received: { state: "unavailable" } }]);
     expect(JSON.stringify(receipt)).not.toContain("private");
   });
 });
@@ -1331,6 +2282,43 @@ test("two bodies of one length with one redacted form leave the same capture, wi
 });
 
 describe("text that the person types", () => {
+  const digits = [..."482913"];
+  const form = { "content-type": "application/x-www-form-urlencoded" };
+  const json = { "content-type": "application/json" };
+
+  const sends = async (sent: string, headers: Readonly<Record<string, string>>, typed: ReadonlyArray<string>, url = `${site}/check`) => {
+    const { requests } = await recorded({ typed, types: false }, [{ id: "r", method: "POST", url, headers, sent, body: "{}" }]);
+    return [String(requests[0]?.address), textOf(requests[0]?.sent)] as const;
+  };
+
+  test.each([
+    ["a list", JSON.stringify({ otp: digits, kind: "sms" }), json],
+    ["a list of numbers", JSON.stringify({ otp: digits.map(Number) }), json],
+    ["fields of an object", JSON.stringify(Object.fromEntries(digits.map((digit, at) => [`d${at}`, digit]))), json],
+    ["a list of objects", JSON.stringify(digits.map((digit, at) => ({ place: `p${at}`, digit }))), json],
+    ["a list in a text of a body", JSON.stringify({ body: JSON.stringify({ otp: digits }) }), json],
+    ["a form", digits.map((digit, at) => `d${at}=${digit}`).join("&"), form],
+    ["a form with brackets", digits.map((digit, at) => `otp%5B${at}%5D=${digit}`).join("&"), form],
+    ["a list in a form", `digits=${encodeURIComponent(JSON.stringify(digits))}`, form],
+  ])("with one character per field is masked where %s carries it", async (_, sent, headers) => {
+    const shown = [await sends(sent, headers, digits), await sends(sent, headers, digits.slice(0, 5)), await sends(sent, headers, ["2", "other", ...digits])].map(([, text]) => text);
+    expect(shown.map((text) => (text?.match(/\[typed(?::\d)?\]/gu) ?? []).length)).toEqual([6, 5, 6]);
+    expect((await sends(sent, headers, digits.slice(0, 3)))[1]).not.toContain("[typed");
+    expect((await sends(sent, headers, digits.toReversed()))[1]).not.toContain("[typed");
+    expect((await sends(sent, headers, [...digits.slice(0, 3), "other", ...digits.slice(3)]))[1]).not.toContain("[typed");
+  });
+
+  test("with one character per field is masked where a body carries a part of the row", async () => {
+    expect((await sends(JSON.stringify({ begun: digits.slice(0, 5), rest: digits.slice(1) }), json, digits))[1]?.match(/\[typed(?::\d)?\]/gu)).toHaveLength(10);
+  });
+
+  test("with one character per field is masked in an address, and other fields of one character stay", async () => {
+    const [address, text] = await sends(JSON.stringify({ rating: ["4", "8", "1", "3"], page: 2 }), json, digits, `${site}/check?${digits.map((digit, at) => `d${at}=${digit}`).join("&")}&page=2`);
+    expect(address.match(/\[typed:\d\]/gu)).toHaveLength(6);
+    expect(address).toEndWith("&page=2");
+    expect(text).toBe(JSON.stringify({ rating: ["4", "8", "1", "3"], page: 2 }));
+  });
+
   const typed = "hello wor";
   const beginnings = Array.from({ length: typed.length }, (_, index) => typed.slice(0, index + 1));
 
@@ -1348,12 +2336,12 @@ describe("text that the person types", () => {
     for (const text of beginnings.filter(({ length }) => length >= 3)) for (const written of [text, encodeURIComponent(text), text.replaceAll(" ", "+")]) expect(stored).not.toContain(written);
     const last = requests.slice(-4);
     expect(last.map(({ address, sent }) => [String(address), textOf(sent)])).toEqual([
-      [`${site}/find?lang=en&q=[typed]`, undefined],
-      [`${site}/find/[typed]/all`, undefined],
-      [`${site}/api`, `{"variables":"{\\"text\\":\\"[typed]\\"}"}`],
-      [`${site}/api`, "lang=en&q=[typed]"],
+      [`${site}/find?lang=en&q=[typed:1]`, undefined],
+      [`${site}/find/[typed:1]/all`, undefined],
+      [`${site}/api`, `{"variables":"{\\"text\\":\\"[typed:1]\\"}"}`],
+      [`${site}/api`, "lang=en&q=[typed:1]"],
     ]);
-    expect(textOf(last[0]?.received)).toBe(`{"asked":"[typed]","hits":["other"]}`);
+    expect(textOf(last[0]?.received)).toBe(`{"asked":"[typed:1]","hits":["other"]}`);
   });
 
   test("is in no address of a header and in no part after the #", async () => {
@@ -1364,16 +2352,16 @@ describe("text that the person types", () => {
     };
     const { requests } = await recorded({ typed: [typed] }, [{ id: "r", answered }, { id: "s", answered: { link: "/find?q=hello+wor", refresh: "5" } }, { id: "t", answered: { location: "find?q=hello+wor#!/find/hello%20wor?q=hello+wor" } }]);
     expect<unknown>(requests.map(({ headers }) => headers)).toEqual([
-      { sent: {}, received: { location: `${site}/find?q=[typed]#q=[typed]`, link: `<${site}/find?q=[typed]&page=2>; rel="next", <${site}/[typed]>; rel="prev"`, refresh: `5; url=${site}/find?q=[typed]` } },
-      { sent: {}, received: { link: "/find?q=[typed]", refresh: "5" } },
-      { sent: {}, received: { location: "find?q=[typed]#!/find/[typed]?q=[typed]" } },
+      { sent: {}, received: { location: `${site}/find?q=[typed:1]#q=[typed:1]`, link: `<${site}/find?q=[typed:1]&page=2>; rel="next", <${site}/[typed:1]>; rel="prev"`, refresh: `5; url=${site}/find?q=[typed:1]` } },
+      { sent: {}, received: { link: "/find?q=[typed:1]", refresh: "5" } },
+      { sent: {}, received: { location: "find?q=[typed:1]#!/find/[typed:1]?q=[typed:1]" } },
     ]);
   });
 
   test("is looked for in addresses inside addresses only so deep, and an address that goes deeper goes", async () => {
     const nested = (levels: number) => Array.from({ length: levels }).reduce<string>((address) => `${site}/find?next=${encodeURIComponent(address)}`, `${site}/find?q=hello+wor`);
     const { requests } = await recorded({ typed: [typed] }, [{ id: "r", url: nested(1), answered: { "content-type": "application/json", location: nested(7) }, body: JSON.stringify({ to: nested(1), deep: nested(7), deeper: `hello&${"amp;".repeat(7)}#32;wor`, flat: "/#".repeat(20_000) }) }]);
-    const kept = `${site}/find?next=${encodeURIComponent(`${site}/find?q=`)}[typed]`;
+    const kept = `${site}/find?next=${encodeURIComponent(`${site}/find?q=`)}[typed:1]`;
     expect(String(requests[0]?.address)).toBe(kept);
     expect(JSON.parse(textOf(requests[0]?.received) ?? "")).toEqual({ to: kept, deep: "[redacted:shape]", deeper: "[typed]", flat: "/#".repeat(20_000) });
     expect<unknown>(requests[0]?.headers).toEqual({ sent: {}, received: { "content-type": "application/json", location: "[redacted:shape]" } });
@@ -1383,12 +2371,12 @@ describe("text that the person types", () => {
   const lines = "application/x-ndjson";
   const page = "text/html; charset=utf-8";
   const written: ReadonlyArray<readonly [string, string, string, string]> = [
-    ["an event stream", events, `event: hit\ndata: {"asked":"hello wor","n":1}\n\ndata: hello wor\n\n`, `event: hit\ndata: {"asked":"[typed]","n":1}\n\ndata: [typed]\n\n`],
-    ["lines of JSON", lines, `{"asked":"hello"}\n{"n":1,"asked":"hello wor"}\n`, `{"asked":"[typed]"}\n{"n":1,"asked":"[typed]"}\n`],
-    ["JSON behind a guard", "application/json", `)]}'\n{"asked":"hello wor"}`, `)]}'\n{"asked":"[typed]"}`],
-    ["a form that is sent as text", "text/plain;charset=UTF-8", "lang=en&q=hello%20wor", "lang=en&q=[typed]"],
-    ["an attribute, a link and the text of a page", page, `<input value="hello wor"><a href="/find?q=hello+wor&amp;page=2">next</a><b> hello wor </b><i>so hello wor</i><u>hello world</u>`, `<input value="[typed]"><a href="/find?q=[typed]&amp;page=2">next</a><b> [typed] </b><i>so hello wor</i><u>hello world</u>`],
-    ["a script of a page", page, `<script>window.state = {"asked":"hello wor","inner":"{\\"asked\\":\\"hello wor\\"}"}</script>`, `<script>window.state = {"asked":"[typed]","inner":"{\\"asked\\":\\"[typed]\\"}"}</script>`],
+    ["an event stream", events, `event: hit\ndata: {"asked":"hello wor","n":1}\n\ndata: hello wor\n\n`, `event: hit\ndata: {"asked":"[typed:1]","n":1}\n\ndata: [typed:1]\n\n`],
+    ["lines of JSON", lines, `{"asked":"hello"}\n{"n":1,"asked":"hello wor"}\n`, `{"asked":"[typed:1]"}\n{"n":1,"asked":"[typed:1]"}\n`],
+    ["JSON behind a guard", "application/json", `)]}'\n{"asked":"hello wor"}`, `)]}'\n{"asked":"[typed:1]"}`],
+    ["a form that is sent as text", "text/plain;charset=UTF-8", "lang=en&q=hello%20wor", "lang=en&q=[typed:1]"],
+    ["an attribute, a link and the text of a page", page, `<input value="hello wor"><a href="/find?q=hello+wor&amp;page=2">next</a><b> hello wor </b><i>so hello wor</i><u>hello world</u>`, `<input value="[typed:1]"><a href="/find?q=[typed:1]&amp;page=2">next</a><b> [typed:1] </b><i>so hello wor</i><u>hello world</u>`],
+    ["a script of a page", page, `<script>window.state = {"asked":"hello wor","inner":"{\\"asked\\":\\"hello wor\\"}"}</script>`, `<script>window.state = {"asked":"[typed:1]","inner":"{\\"asked\\":\\"[typed:1]\\"}"}</script>`],
   ];
 
   test.each([
@@ -1398,7 +2386,7 @@ describe("text that the person types", () => {
     const next = (...parts: ReadonlyArray<string>) => parts.map((part) => `<script>${opening}${JSON.stringify(part)}${closing}</script>`).join("<b>x</b>");
     const whole = `1:{"id":"${mixed}","password":"hunter2","asked":"${typed}"}`;
     const [first, second, third] = [whole.indexOf(mixed) + 7, whole.indexOf("hunter2") - 1, whole.indexOf(typed) + 4];
-    expect(await received(next(whole.slice(0, first), whole.slice(first, second), whole.slice(second, third), whole.slice(third)), { typed: [typed] }, page)).toBe(next(`1:{"id":"[value:s:1]","password":"[redacted:name]","asked":"[typed]"}`, "", "", ""));
+    expect(await received(next(whole.slice(0, first), whole.slice(first, second), whole.slice(second, third), whole.slice(third)), { typed: [typed] }, page)).toBe(next(`1:{"id":"[value:s:2]","password":"[redacted:known:s:1]","asked":"[typed:1]"}`, "", "", ""));
   });
 
   test.each(written)("is not in %s", async (_, type, body, kept) => {
@@ -1425,7 +2413,7 @@ describe("text that the person types", () => {
     const { requests } = await recorded({ typed: [lined] }, [
       { id: "r", method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, sent: "to=ann&note=Dear+Ann%2C%0D%0Athe+code+is+4711%2C+love", body: JSON.stringify({ note: "Dear Ann,\r\nthe code is 4711", start: "Dear Ann,\r\nthe" }) },
     ]);
-    expect([textOf(requests[0]?.sent), textOf(requests[0]?.received)]).toEqual(["to=ann&note=[typed]%2C+love", `{"note":"[typed]","start":"[typed]"}`]);
+    expect([textOf(requests[0]?.sent), textOf(requests[0]?.received)]).toEqual(["to=ann&note=[typed:1]%2C+love", `{"note":"[typed:1]","start":"[typed:1]"}`]);
   });
 
   test.each([
@@ -1435,22 +2423,22 @@ describe("text that the person types", () => {
     ["AC/DC live", "AC/DC%20live"],
   ])("goes when the site does not encode it: %s", async (text, query) => {
     const { requests } = await recorded({ typed: [text] }, [{ id: "r", url: `${site}/find?lang=en&q=${query}&page=2` }, { id: "s", url: `${site}/find/${query}` }]);
-    expect(requests.map(({ address }) => String(address))).toEqual([`${site}/find?lang=en&q=[typed]&page=2`, `${site}/find/[typed]`]);
+    expect(requests.map(({ address }) => String(address))).toEqual([`${site}/find?lang=en&q=[typed:1]&page=2`, `${site}/find/[typed:1]`]);
   });
 
   test("goes as a whole value also with one or two characters, and a part of it that short stays", async () => {
-    const { requests } = await recorded({ typed: ["ab", "xyz"] }, [{ id: "r", method: "POST", url: `${site}/find/ab?q=ab&r=xy`, headers: { "content-type": "application/x-www-form-urlencoded" }, sent: "q=ab&r=a", body: `{"asked":"ab","part":"xy"}` }]);
-    expect([String(requests[0]?.address), textOf(requests[0]?.sent), textOf(requests[0]?.received)]).toEqual([`${site}/find/[typed]?q=[typed]&r=xy`, "q=[typed]&r=a", `{"asked":"[typed]","part":"xy"}`]);
+    const { requests } = await recorded({ typed: ["xyz", "ab"] }, [{ id: "r", method: "POST", url: `${site}/find/ab?q=ab&r=xy`, headers: { "content-type": "application/x-www-form-urlencoded" }, sent: "q=ab&r=a", body: `{"asked":"ab","part":"xy"}` }]);
+    expect([String(requests[0]?.address), textOf(requests[0]?.sent), textOf(requests[0]?.received)]).toEqual([`${site}/find/[typed:2]?q=[typed:2]&r=xy`, "q=[typed:2]&r=a", `{"asked":"[typed:2]","part":"xy"}`]);
   });
 
   test("goes as a number, also as its beginning and in JSON inside a text", async () => {
     const body = { whole: 4711, begun: 471, other: 4712, inner: JSON.stringify({ whole: 4711, other: 11 }), short: 42 };
-    expect(JSON.parse((await received(JSON.stringify(body), { typed: ["4711", "42"] })) ?? "")).toEqual({ whole: "[typed]", begun: "[typed]", other: 4712, inner: `{"whole":"[typed]","other":11}`, short: "[typed]" });
+    expect(JSON.parse((await received(JSON.stringify(body), { typed: ["4711", "42"] })) ?? "")).toEqual({ whole: "[typed:1]", begun: "[typed:1]", other: 4712, inner: `{"whole":"[typed:1]","other":11}`, short: "[typed:2]" });
   });
 
   test("is looked for beside a backslash and a capital letter", async () => {
     const { requests } = await recorded({ typed: [typed] }, [{ id: "r", url: `${site}/find?in=C:\\Files\\New\\Users&q=hello%20wor`, body: `{"in":"C:\\\\Files\\\\Users","q":"hello wor"}` }]);
-    expect([String(requests[0]?.address), textOf(requests[0]?.received)]).toEqual([`${site}/find?in=C:\\Files\\New\\Users&q=[typed]`, `{"in":"C:\\\\Files\\\\Users","q":"[typed]"}`]);
+    expect([String(requests[0]?.address), textOf(requests[0]?.received)]).toEqual([`${site}/find?in=C:\\Files\\New\\Users&q=[typed:1]`, `{"in":"C:\\\\Files\\\\Users","q":"[typed:1]"}`]);
   });
 
   test.each([
@@ -1461,12 +2449,12 @@ describe("text that the person types", () => {
     ["its escape in JSON", "application/json", `{"note":"Dear Ann.\\u00a0 See you at nine"}`],
   ])("counts each kind of space as a space: %s", async (_, type, body) => {
     const { requests } = await recorded({ typed: ["Dear Ann.  See you at nine"] }, [{ id: "r", method: "POST", headers: { "content-type": type }, sent: body }]);
-    expect(textOf(requests[0]?.sent)).toContain("[typed]");
+    expect(textOf(requests[0]?.sent)).toContain("[typed:1]");
     expect(textOf(requests[0]?.sent)).not.toMatch(/Ann|nine/u);
   });
 
   test("with two spaces typed one after the other is found where the page shows one", async () => {
-    expect(await received(`{"note":"Dear Ann. See you at nine","begun":"Dear Ann. See"}`, { typed: [..."Dear Ann.  See you at nine"] })).toBe(`{"note":"[typed]","begun":"[typed]"}`);
+    expect(await received(`{"note":"Dear Ann. See you at nine","begun":"Dear Ann. See"}`, { typed: [..."Dear Ann.  See you at nine"] })).toBe(`{"note":"[typed:1]","begun":"[typed:1]"}`);
   });
 
   test("is looked for after a body of backslashes in a time that grows with the size alone", async () => {
@@ -1476,48 +2464,54 @@ describe("text that the person types", () => {
   test("of many lines is looked for in a time that grows with the size alone", async () => {
     const lines = Array.from({ length: 20_000 }, (_, index) => `line ${index} of a long letter`);
     const body = JSON.stringify(Array.from({ length: 8000 }, (_, index) => ({ id: index, note: `line of ${index}`, asked: lines[index] })));
-    expect(await received(body, { typed: [lines.join("\n")] })).toBe(JSON.stringify(Array.from({ length: 8000 }, (_, index) => ({ id: index, note: `line of ${index}`, asked: "[typed]" }))));
+    expect(await received(body, { typed: [lines.join("\n")] })).toBe(JSON.stringify(Array.from({ length: 8000 }, (_, index) => ({ id: index, note: `line of ${index}`, asked: "[typed:1]" }))));
   });
 
   test("goes out of a longer text from 16 characters on", async () => {
     const long = "a rather long line";
-    expect(await received(JSON.stringify({ a: `You asked: ${long}.`, b: "You asked: short" }), { typed: [long, "short"] })).toBe(`{"a":"You asked: [typed].","b":"You asked: short"}`);
+    expect(await received(JSON.stringify({ a: `You asked: ${long}.`, b: "You asked: short" }), { typed: [long, "short"] })).toBe(`{"a":"You asked: [typed:1].","b":"You asked: short"}`);
   });
 
   const three = "see you at nine\nbring the red folder\nand tell nobody";
 
   test.each([
-    ["elements", "text/html", `<div>${three.replaceAll("\n", "</div><div>")}</div>`, "<div>[typed]</div><div>[typed]</div><div>[typed]</div>"],
-    ["line breaks of a page", "text/html", `<p>${three.replaceAll("\n", "<br>")}</p>`, "<p>[typed]<br>[typed]<br>[typed]</p>"],
-    ["blocks of JSON", "application/json", JSON.stringify(three.split("\n").map((text) => ({ text }))), `[{"text":"[typed]"},{"text":"[typed]"},{"text":"[typed]"}]`],
-    ["events", "text/event-stream", `data: ${three.replaceAll("\n", "\ndata: ")}\n\n`, "data: [typed]\ndata: [typed]\ndata: [typed]\n\n"],
+    ["elements", "text/html", `<div>${three.replaceAll("\n", "</div><div>")}</div>`, "<div>[typed:1]</div><div>[typed:1]</div><div>[typed:1]</div>"],
+    ["line breaks of a page", "text/html", `<p>${three.replaceAll("\n", "<br>")}</p>`, "<p>[typed:1]<br>[typed:1]<br>[typed:1]</p>"],
+    ["blocks of JSON", "application/json", JSON.stringify(three.split("\n").map((text) => ({ text }))), `[{"text":"[typed:1]"},{"text":"[typed:1]"},{"text":"[typed:1]"}]`],
+    ["events", "text/event-stream", `data: ${three.replaceAll("\n", "\ndata: ")}\n\n`, "data: [typed:1]\ndata: [typed:1]\ndata: [typed:1]\n\n"],
   ])("goes line by line in %s", async (_, type, body, kept) => {
     expect(await received(body, { typed: [three] }, type)).toBe(kept);
   });
 
   test("goes also when the site joins what the person types in turns", async () => {
-    const code = await received(`{"code":"482913","part":"8291","other":"482914","last":"13"}`, { typed: [..."482913"] });
+    const code = await received(`{"spelled":"482913","part":"8291","other":"482914","last":"13"}`, { typed: [..."482913"] });
     const line = await recorded({ typed: ["one", "meet me ", "at the pier"] }, [{ id: "r", url: `${site}/find?q=meet+me+at+the+pier&page=2`, body: `{"said":"meet me at the pier","begun":"meet me at"}` }]);
     const name = await received(`{"name":"Ann Lee","other":"Ann Lind"}`, { typed: ["Ann", "Lee"] });
-    expect([code, String(line.requests[0]?.address), textOf(line.requests[0]?.received), name]).toEqual([`{"code":"[typed]","part":"[typed]","other":"482914","last":"[typed]"}`, `${site}/find?q=[typed]&page=2`, `{"said":"[typed]","begun":"[typed]"}`, `{"name":"[typed]","other":"Ann Lind"}`]);
+    expect([code, String(line.requests[0]?.address), textOf(line.requests[0]?.received), name]).toEqual([`{"spelled":"[typed:1]","part":"[typed:2]","other":"482914","last":"[typed:5]"}`, `${site}/find?q=[typed:2]&page=2`, `{"said":"[typed:2]","begun":"[typed:2]"}`, `{"name":"[typed:1]","other":"Ann Lind"}`]);
   });
 
   test("goes when the site puts a space between the turns", async () => {
-    expect(await received(`{"said":"meet me at the pier"}`, { typed: ["one", "meet me", "at the pier"] })).toBe(`{"said":"[typed]"}`);
+    expect(await received(`{"said":"meet me at the pier"}`, { typed: ["one", "meet me", "at the pier"] })).toBe(`{"said":"[typed:2]"}`);
+  });
+
+  test("keeps the short end of several turns out of the recording of the last one alone", async () => {
+    const body = `{"spelled":"482913","last":"13"}`;
+    expect(await received(body, { typed: [..."482913"] })).toBe(`{"spelled":"[typed:1]","last":"[typed:5]"}`);
+    expect(await received(body, { typed: [..."482913"], types: false })).toBe(`{"spelled":"[typed:1]","last":"13"}`);
   });
 
   test("goes as a beginning when the next part of a path begins like it too", async () => {
     const { requests } = await recorded({ typed: ["rock/pop hits"] }, [{ id: "r", url: `${site}/find/rock/pod` }]);
-    expect(String(requests[0]?.address)).toBe(`${site}/find/[typed]/pod`);
+    expect(String(requests[0]?.address)).toBe(`${site}/find/[typed:1]/pod`);
   });
 
   test("goes as a name in JSON, and a name that can be a field of the site stays", async () => {
     const question = "what is wrong with my knee";
-    expect(await received(JSON.stringify({ hits: { [question]: 3, "what is": 2, title: 1 } }), { typed: [question, "title"] })).toBe(`{"hits":{"[typed]":3,"[typed]:1":2,"title":1}}`);
+    expect(await received(JSON.stringify({ hits: { [question]: 3, "what is": 2, title: 1 } }), { typed: [question, "title"] })).toBe(`{"hits":{"[typed:1]":3,"[typed:1]:1":2,"title":1}}`);
   });
 
   test("that holds a credential is found after the credential is masked", async () => {
-    expect(await received(JSON.stringify({ a: "my key is k-55512345 ok" }), { typed: ["my key is k-55512345 ok"], holds: ["k-55512345"] })).toBe(`{"a":"[typed]"}`);
+    expect(await received(JSON.stringify({ a: "my key is k-55512345 ok" }), { typed: ["my key is k-55512345 ok"], holds: ["k-55512345"] })).toBe(`{"a":"[typed:1]"}`);
   });
 });
 

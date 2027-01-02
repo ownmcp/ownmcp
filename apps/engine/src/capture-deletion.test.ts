@@ -38,7 +38,7 @@ const decodeWrites = Schema.decodeUnknownSync(Schema.toType(WritePage));
 
 const host = "shop.example:8443";
 
-const site: CaptureOwner = { _tag: "Site", site: host };
+const site: CaptureOwner = { _tag: "Site", site: host, profile: "desk" };
 
 const ownedBy = (account: string): CaptureOwner => ({ _tag: "Account", account });
 
@@ -422,7 +422,7 @@ describe("capture delete", () => {
       const engine = await withRegister(scratch("capture-address"));
       const left = [];
       for (const address of addresses) {
-        await engine.record({ _tag: "Site", site: stored });
+        await engine.record({ _tag: "Site", site: stored, profile: "desk" });
         left.push(await engine.run(Effect.provideService(deleteCaptures({ site: address }), Principal, owner)));
       }
       expect(left).toEqual(addresses.map(() => ({ deletion: { result: "erased" }, owners: [] })));

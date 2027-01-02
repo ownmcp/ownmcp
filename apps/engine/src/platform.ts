@@ -12,11 +12,11 @@ import { MirrorAnswers, rowFenceOf } from "@ownmcp.dev/core/mirror-answers";
 import { MirrorPages } from "@ownmcp.dev/core/mirror-pages";
 import { CarrierUnavailable } from "@ownmcp.dev/mirror/carrier";
 import { Credentials, isMalformed, ready as keyringReady, removedWith, type StoreState, storeStateOf } from "@ownmcp.dev/mirror/credential";
-import type { CaptureOwner, Fence, Unnamed } from "@ownmcp.dev/mirror/fence";
+import type { CaptureSelection, Fence, Unnamed } from "@ownmcp.dev/mirror/fence";
 import { keyringLocked, StoreLocked as Lock } from "@ownmcp.dev/mirror/gate";
 import type { FenceCheck, Verdict } from "@ownmcp.dev/mirror/mirror";
 import { type StorageFull, storageFull } from "@ownmcp.dev/mirror/storage-authority";
-import type { Captures, OwnerSummary } from "@ownmcp.dev/mirror/capture";
+import type { Aging, Captures, OwnerSummary } from "@ownmcp.dev/mirror/capture";
 import type { ClassHeld } from "@ownmcp.dev/mirror/erase";
 import { cannotOpen, creationLimitOf, diagnosed, writeLimitIn } from "@ownmcp.dev/mirror/storage-limit";
 import { mirrorStore, StoreRefused } from "@ownmcp.dev/mirror/store";
@@ -73,7 +73,8 @@ export class DeviceStores extends Context.Service<
     readonly filesOf: (account: string) => Effect.Effect<ShownFiles, CatalogError>;
     readonly finish: (account: string) => Effect.Effect<boolean, CatalogError>;
     readonly captureOwners: Effect.Effect<ReadonlyArray<OwnerSummary>, CatalogError>;
-    readonly eraseCaptures: (owner: CaptureOwner) => Effect.Effect<ClassHeld["cause"] | undefined, CatalogError>;
+    readonly eraseCaptures: (owner: CaptureSelection) => Effect.Effect<ClassHeld["cause"] | undefined, CatalogError>;
+    readonly ageCaptures: (aging: Aging) => Effect.Effect<boolean, CatalogError>;
     readonly finishCaptures: Effect.Effect<boolean, CatalogError>;
     readonly unfinishedCaptures: Effect.Effect<void>;
     readonly look: Effect.Effect<ReadonlyArray<SeenStore>>;
@@ -619,6 +620,7 @@ export const layerPlatform = (place: MirrorPlace) =>
         captureOwners: inCaptures<ReadonlyArray<OwnerSummary>>([], ({ owners }) => owners),
         eraseCaptures: (owner) =>
           inCaptures<ClassHeld["cause"] | undefined>(undefined, ({ erase }) => Effect.catch(Effect.as(erase(owner), undefined), (error) => (error._tag === "ClassHeld" ? Effect.succeed(error.cause) : Effect.fail(error)))),
+        ageCaptures: (aging) => inCaptures(true, ({ age }) => age(aging)),
         finishCaptures: Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? Effect.catch(state.captures.finish, refusedAs("the account register", fence)) : Effect.succeed(true))),
         unfinishedCaptures: Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? state.captures.unfinished : Effect.never)),
         look,

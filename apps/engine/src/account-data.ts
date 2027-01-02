@@ -2,7 +2,7 @@ import type { DataClass, DataDeletion, FilesChoice } from "@ownmcp.dev/contracts
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { OwnerSummary } from "@ownmcp.dev/mirror/capture";
 import type { ClassHeld } from "@ownmcp.dev/mirror/erase";
-import type { CaptureOwner } from "@ownmcp.dev/mirror/fence";
+import type { CaptureSelection } from "@ownmcp.dev/mirror/fence";
 import type { Step } from "@ownmcp.dev/core/account";
 import { Context, Duration, Effect, Latch, Layer } from "effect";
 import type { ShownFiles } from "./account-erasers.ts";
@@ -19,7 +19,7 @@ export type AccountData = {
   readonly erase: (account: string, classes: ReadonlyArray<DataClass>, permitted?: Effect.Effect<void, CatalogError>, choice?: FilesChoice) => Effect.Effect<Answer, CatalogError>;
   readonly filesOf: (account: string) => Effect.Effect<ShownFiles, CatalogError>;
   readonly captureOwners: Effect.Effect<ReadonlyArray<OwnerSummary>, CatalogError>;
-  readonly eraseCaptures: (owner: CaptureOwner) => Effect.Effect<ClassHeld["cause"] | undefined, CatalogError>;
+  readonly eraseCaptures: (owner: CaptureSelection) => Effect.Effect<ClassHeld["cause"] | undefined, CatalogError>;
 };
 
 export const AccountData = Context.Reference<AccountData>("ownmcp/engine/AccountData", { defaultValue: () => ({ erase: () => Effect.fail({ _tag: "StoreRefused" }), filesOf: () => Effect.fail({ _tag: "StoreRefused" }), captureOwners: Effect.fail({ _tag: "StoreRefused" }), eraseCaptures: () => Effect.fail({ _tag: "StoreRefused" }) }) });
@@ -69,7 +69,7 @@ export const layerAccountData = Layer.effect(AccountData)(
           }),
         ),
       );
-    const eraseCaptures = (owner: CaptureOwner) => {
+    const eraseCaptures = (owner: CaptureSelection) => {
       const erasing = Effect.ensuring(stores.eraseCaptures(owner), held.open);
       if (owner._tag === "Site") return Effect.uninterruptible(erasing);
       return saved.inSettledTurn(owner.account, Effect.uninterruptible(Effect.tap(erasing, (cause) => (cause === undefined ? Effect.exit(finishing(owner.account)) : Effect.void))));

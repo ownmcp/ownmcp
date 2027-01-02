@@ -76,7 +76,24 @@ export const AuthorCause = Schema.TaggedUnion({
 
 export type AuthorCause = typeof AuthorCause.Type;
 
-export const AuthorFailure = Schema.TaggedStruct("AuthorFailure", { dispatch: DispatchState, cause: AuthorCause, next: AuthorNext });
+export const PageStructure = Schema.Struct({
+  elements: Schema.Array(Schema.Struct({ depth: count, role: Schema.String, name: Schema.optionalKey(Schema.String) })),
+  cut: Schema.Boolean,
+});
+
+export type PageStructure = typeof PageStructure.Type;
+
+export const AuthorStanding = Schema.Literals(["signedIn", "signedOut", "unknown", "none"]);
+
+export type AuthorStanding = typeof AuthorStanding.Type;
+
+export const AskedWait = Schema.Struct({ status: Schema.Int, retryAfter: Schema.optionalKey(Schema.String) });
+
+export type AskedWait = typeof AskedWait.Type;
+
+const site = { standing: Schema.optionalKey(AuthorStanding), status: Schema.optionalKey(Schema.Int), wait: Schema.optionalKey(AskedWait) };
+
+export const AuthorFailure = Schema.TaggedStruct("AuthorFailure", { dispatch: DispatchState, cause: AuthorCause, structure: Schema.optionalKey(PageStructure), ...site, next: AuthorNext });
 
 export type AuthorFailure = typeof AuthorFailure.Type;
 
@@ -110,13 +127,6 @@ export const CaptureHoldings = Schema.Struct({
 
 export type CaptureHoldings = typeof CaptureHoldings.Type;
 
-export const PageStructure = Schema.Struct({
-  elements: Schema.Array(Schema.Struct({ depth: count, role: Schema.String, name: Schema.optionalKey(Schema.String) })),
-  cut: Schema.Boolean,
-});
-
-export type PageStructure = typeof PageStructure.Type;
-
 export const AuthorReceipt = Schema.Struct({
   id: AttemptId,
   page: Schema.optionalKey(Schema.String),
@@ -127,6 +137,7 @@ export const AuthorReceipt = Schema.Struct({
   change: Schema.optionalKey(PageChange),
   settled: Schema.optionalKey(Schema.Boolean),
   structure: Schema.optionalKey(PageStructure),
+  ...site,
   next: AuthorNext,
 });
 

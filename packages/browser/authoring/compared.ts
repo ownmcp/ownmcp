@@ -4,11 +4,13 @@ import type { Event } from "../supervisor.ts";
 import { bodyLimits } from "./body.ts";
 import { HeaderFields, type Headers, keptAnswers, keptHeaders } from "./headers.ts";
 import type { Hop } from "./hops.ts";
-import { credentialNames } from "./names.ts";
+import { codesIn, issuing, taughtNames } from "./names.ts";
 import { isPlain } from "./plain.ts";
 import { rejoined } from "./rejoined.ts";
 import { makeRoom } from "./room.ts";
 import { decodings } from "./typed.ts";
+
+const httpOnly = /;\s*httponly\s*(?:;|$)/iu;
 
 export interface Learnt {
   readonly credentials: ReadonlyArray<Credential>;
@@ -17,6 +19,7 @@ export interface Learnt {
 
 export interface Compared {
   readonly learn: (event: Event) => void;
+  readonly cookie: (name: string, value: string) => void;
   readonly passing: (event: Event) => void;
   readonly posted: (text: string) => Effect.Effect<void>;
   readonly credentials: (hops: ReadonlyArray<Hop>) => Effect.Effect<Learnt | undefined>;
@@ -32,11 +35,9 @@ const Shaken = Schema.decodeUnknownOption(Schema.Struct({ request: Schema.Struct
 const Framed = Schema.decodeUnknownOption(Schema.Struct({ response: Schema.Struct({ opcode: Schema.Literals([1, 2]), payloadData: Schema.String }) }));
 const Extra = Schema.decodeUnknownOption(Schema.Struct({ headers: HeaderFields }));
 
-const usedFrom = 8;
+export const usedFrom = 8;
 
 const issuedFrom = 16;
-
-const issuing = /auth|token|sess|sid|csrf|xsrf|secret|key|jwt|pass|login|credential|signature|ticket|nonce|otp|verif|assertion|(?:^|[_-])(?:pin|code)$/iu;
 
 const setByBrowser = (name: string) =>
   /^(?:sec-(?!websocket-protocol$)|if-)/u.test(name) || ["accept-encoding", "cache-control", "connection", "content-length", "dnt", "host", "origin", "pragma", "priority", "purpose", "range", "referer", "te", "upgrade-insecure-requests", "user-agent"].includes(name);
@@ -47,6 +48,8 @@ const addresses = /[a-z][a-z\d+.-]{0,30}:\/\/[^\s"'<>|,;]+/giu;
 
 const isAddress = (value: string) => /^[a-z][a-z\d+.-]*:\/\//iu.test(value) || (value.startsWith("/") && !mixed(value.split(/[?#]/u)[0] ?? ""));
 
+export const isHeld = (before: Credential | undefined, found: Credential) => before !== undefined && (before.identified || !found.identified) && (before.isCode !== true || found.isCode === true);
+
 export const makeCompared = (): Compared => {
   const room = makeRoom(bodyLimits.compared);
   const known = new Map<string, Credential>();
@@ -56,7 +59,7 @@ export const makeCompared = (): Compared => {
 
   const credential = (found: Credential) => {
     const before = known.get(found.value);
-    if (before?.identified === true || before?.identified === found.identified) return;
+    if (isHeld(before, found)) return;
     if (before === undefined && !room.take(found.value.length)) complete = false;
     else known.set(found.value, found);
   };
@@ -86,9 +89,11 @@ export const makeCompared = (): Compared => {
     for (const text of read.length > 1 ? read.slice(1) : read) for (const piece of withoutAddresses(text).split(/[^\w+/~-]+/u)) if (piece !== value && piece.length >= Math.max(from, usedFrom) && !isPlain(piece)) learnt(piece);
   };
 
-  const cookie = (pair: string) => {
+  const cookie = (name: string, value: string) => teach(value, usedFrom, issuing.test(name));
+
+  const inHeader = (pair: string) => {
     const at = pair.indexOf("=");
-    teach(pair.slice(at + 1).trim(), usedFrom, issuing.test(pair.slice(0, Math.max(at, 0))));
+    cookie(pair.slice(0, Math.max(at, 0)), pair.slice(at + 1).trim());
   };
 
   const header = (key: string, value: string, from: number, spaced: boolean) => {
@@ -109,7 +114,7 @@ export const makeCompared = (): Compared => {
     for (const [name, value] of Object.entries(headers)) {
       const key = name.toLowerCase();
       if (keptHeaders.has(key) || setByBrowser(key) || key.startsWith(":")) continue;
-      if (key === "cookie") value.split(";").forEach(cookie);
+      if (key === "cookie") value.split(";").forEach(inHeader);
       else if (key.endsWith("authorization")) authorization(key, value);
       else if (!issuing.test(key) && isAddress(value)) written(value);
       else header(key, value, usedFrom, true);
@@ -119,7 +124,7 @@ export const makeCompared = (): Compared => {
   const issued = (headers: Headers) => {
     for (const [name, value] of Object.entries(headers)) {
       const key = name.toLowerCase();
-      if (key === "set-cookie") for (const line of value.split("\n")) for (const { value: found } of fromSetCookie(line)) teach(found, usedFrom, issuing.test(line.split("=")[0] ?? ""));
+      if (key === "set-cookie") for (const line of value.split("\n")) for (const { value: found } of fromSetCookie(line)) teach(found, usedFrom, issuing.test(line.split("=")[0] ?? "") || httpOnly.test(line));
       else if (!keptAnswers.has(key) && !key.startsWith("access-control-")) {
         const from = issuing.test(key) ? usedFrom : issuedFrom;
         for (const line of value.split("\n").map((one) => one.trim())) if (issuing.test(key) ? !line.includes("://") : !isAddress(line)) header(key, line, from, false);
@@ -159,12 +164,14 @@ export const makeCompared = (): Compared => {
   };
 
   const named = (text: string, from: number) =>
-    Effect.map(valuesUnderNames(text, credentialNames), (values) => {
-      for (const value of values) if (!value.includes("://")) teach(value, usedFrom, value.length >= from && (from === usedFrom || !/\s/u.test(value)), () => {});
+    Effect.map(valuesUnderNames(text, taughtNames), (values) => {
+      for (const value of values) codesIn(value).forEach(credential);
+      for (const value of values) if (!value.includes("://") && codesIn(value).length === 0) teach(value, usedFrom, value.length >= from && (from === usedFrom || !/\s/u.test(value)), () => {});
     });
 
   return {
     learn,
+    cookie,
     posted: (text) => named(text, usedFrom),
     passing: (event) => {
       const request = Option.getOrUndefined(Written(event.params))?.request;

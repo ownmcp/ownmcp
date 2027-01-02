@@ -7,6 +7,15 @@
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export const AskedWait: Schema.Struct<{
+    readonly status: Schema.Int;
+    readonly retryAfter: Schema.optionalKey<Schema.String>;
+}>;
+
+// @public (undocumented)
+export type AskedWait = typeof AskedWait.Type;
+
+// @public (undocumented)
 export const AuthorCause: Schema.TaggedUnion<{
     readonly SignedOut: Schema.TaggedStruct<"SignedOut", {}>;
     readonly OriginDenied: Schema.TaggedStruct<"OriginDenied", {}>;
@@ -53,6 +62,18 @@ export type AuthorCause = typeof AuthorCause.Type;
 
 // @public (undocumented)
 export const AuthorFailure: Schema.TaggedStruct<"AuthorFailure", {
+    readonly next: Schema.Struct<{
+        readonly kind: Schema.Literals<readonly ["continue", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
+        readonly after: Schema.optionalKey<Schema.String>;
+        readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+        readonly read: Schema.optionalKey<Schema.Literal<"storage show">>;
+    }>;
+    readonly standing: Schema.optionalKey<Schema.Literals<readonly ["signedIn", "signedOut", "unknown", "none"]>>;
+    readonly status: Schema.optionalKey<Schema.Int>;
+    readonly wait: Schema.optionalKey<Schema.Struct<{
+        readonly status: Schema.Int;
+        readonly retryAfter: Schema.optionalKey<Schema.String>;
+    }>>;
     readonly dispatch: Schema.Literals<readonly ["not-started", "sent", "unknown"]>;
     readonly cause: Schema.TaggedUnion<{
         readonly SignedOut: Schema.TaggedStruct<"SignedOut", {}>;
@@ -94,12 +115,14 @@ export const AuthorFailure: Schema.TaggedStruct<"AuthorFailure", {
         readonly PredecessorUnknown: Schema.TaggedStruct<"PredecessorUnknown", {}>;
         readonly SessionEnded: Schema.TaggedStruct<"SessionEnded", {}>;
     }>;
-    readonly next: Schema.Struct<{
-        readonly kind: Schema.Literals<readonly ["continue", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
-        readonly after: Schema.optionalKey<Schema.String>;
-        readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
-        readonly read: Schema.optionalKey<Schema.Literal<"storage show">>;
-    }>;
+    readonly structure: Schema.optionalKey<Schema.Struct<{
+        readonly elements: Schema.$Array<Schema.Struct<{
+            readonly depth: Schema.Int;
+            readonly role: Schema.String;
+            readonly name: Schema.optionalKey<Schema.String>;
+        }>>;
+        readonly cut: Schema.Boolean;
+    }>>;
 }>;
 
 // @public (undocumented)
@@ -185,6 +208,18 @@ export type AuthorOutcome = typeof AuthorOutcome.Type;
 
 // @public (undocumented)
 export const AuthorReceipt: Schema.Struct<{
+    readonly next: Schema.Struct<{
+        readonly kind: Schema.Literals<readonly ["continue", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
+        readonly after: Schema.optionalKey<Schema.String>;
+        readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+        readonly read: Schema.optionalKey<Schema.Literal<"storage show">>;
+    }>;
+    readonly standing: Schema.optionalKey<Schema.Literals<readonly ["signedIn", "signedOut", "unknown", "none"]>>;
+    readonly status: Schema.optionalKey<Schema.Int>;
+    readonly wait: Schema.optionalKey<Schema.Struct<{
+        readonly status: Schema.Int;
+        readonly retryAfter: Schema.optionalKey<Schema.String>;
+    }>>;
     readonly id: Schema.String;
     readonly page: Schema.optionalKey<Schema.String>;
     readonly dispatch: Schema.Literals<readonly ["not-started", "sent", "unknown"]>;
@@ -259,16 +294,16 @@ export const AuthorReceipt: Schema.Struct<{
         }>>;
         readonly cut: Schema.Boolean;
     }>>;
-    readonly next: Schema.Struct<{
-        readonly kind: Schema.Literals<readonly ["continue", "look_first", "look_then_open_session", "look_then_call_without_repeat", "call_again", "correct_input", "check_outcome", "wait_until", "sign_in_again", "repair_integration", "ask_the_user", "open_session"]>;
-        readonly after: Schema.optionalKey<Schema.String>;
-        readonly until: Schema.optionalKey<Schema.DateTimeUtcFromString>;
-        readonly read: Schema.optionalKey<Schema.Literal<"storage show">>;
-    }>;
 }>;
 
 // @public (undocumented)
 export type AuthorReceipt = typeof AuthorReceipt.Type;
+
+// @public (undocumented)
+export const AuthorStanding: Schema.Literals<readonly ["signedIn", "signedOut", "unknown", "none"]>;
+
+// @public (undocumented)
+export type AuthorStanding = typeof AuthorStanding.Type;
 
 // @public (undocumented)
 export const AuthorTarget: Schema.Union<readonly [Schema.Struct<{

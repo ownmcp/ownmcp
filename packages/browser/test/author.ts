@@ -16,7 +16,7 @@ import { openFence } from "../../mirror/test/lifetime-support.ts";
 import { carrier, fixedGrowth } from "../../mirror/test/support.ts";
 import { makeRunner, type Opening, type OpenRecording, type Runner, type RunnerOptions, type Standing, type Tab } from "../authoring/runner.ts";
 import { reconcile, type StoredCaptures } from "../authoring/reconciliation.ts";
-import { makeMarks } from "../authoring/recorder.ts";
+import { makeMarks, makeTaught } from "../authoring/recorder.ts";
 
 export const every: ReadonlySet<ChangingAction> = new Set(["navigate", "click", "type", "press"]);
 
@@ -137,6 +137,8 @@ export const seated = <A, E, R>(tab: Tab, { root, keys = makeKeys(), available =
           required: ["accounts"],
           custodians: Effect.sync(() => [memoryCustodian("accounts", [{ value: secret, identified: true }])]),
           marks: makeMarks("s"),
+          taught: makeTaught(),
+          masksEarlier: () => Effect.void,
           isSessionOpen: (id) => journal.isSessionOpen(session, id),
           cools: (cooldown) => journal.coolDown(session.account, tab.origin, cooldown),
         };
@@ -159,5 +161,7 @@ export const seated = <A, E, R>(tab: Tab, { root, keys = makeKeys(), available =
   );
 };
 
+const refusalIn = ({ _tag: _, cause, ...rest }: AuthorFailure) => ({ refused: cause, ...rest });
+
 export const told = <A, R>(ran: Effect.Effect<A, AuthorFailure, R>) =>
-  Effect.map(Effect.result(ran), (result) => (Result.isSuccess(result) ? result.success : { refused: result.failure.cause, dispatch: result.failure.dispatch, next: result.failure.next }));
+  Effect.map(Effect.result(ran), (result) => (Result.isSuccess(result) ? result.success : refusalIn(result.failure)));
