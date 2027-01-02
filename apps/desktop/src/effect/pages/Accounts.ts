@@ -289,7 +289,6 @@ export const AccountsNoDeps = Html.component({
                 h.p.class("truncate text-sm leading-5 font-medium").children(title),
                 title === label ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(label),
               ),
-              h.span.class("text-muted-foreground hidden w-28 shrink-0 text-sm leading-5 @2xl:block").children("This device"),
               h.div.class("flex shrink-0 @xl:w-32").children(lack === null || state === "removing" || state === "signingIn" ? StateBadge(h, state, { available: accountsOpen(stores), halt: account === null ? null : halted[account.selector] }) : LackBadge(h, lack)),
             ),
           ];

@@ -30,7 +30,7 @@ test("a person deletes the data of an account, and a second connection finds onl
   expect((await engine.ask("storage show", {})).accounts.map(({ selector }) => selector)).toEqual([ada]);
   expect(await assistant.call("get_conversation", { account: ben, id: "c-1" })).toMatchObject(refusedAs("GrantDenied"));
 
-  await expect(page.locator("[data-location]").getByRole("listitem").getByRole("link")).toHaveText(["Fixture siteAdaThis deviceConnected"]);
+  await expect(page.locator("[data-location]").getByRole("listitem").getByRole("link")).toHaveText(["Fixture siteAdaConnected"]);
 });
 
 test("a person who quits before the removal ends finds the account disconnected with its data, and can delete it", async ({ page, engine, assistant }) => {

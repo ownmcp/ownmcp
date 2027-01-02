@@ -52,12 +52,12 @@ test.describe("the list", () => {
   test("shows every account in the order of the engine with the word and the dot of its state, and Resume only on the paused one", async ({ page }) => {
     const { rows, links } = await open(page, everyState);
     await expect(links).toHaveText([
-      "WhatsApp+1 415 555 0177This deviceNot supported",
-      "LinkedInalex-morganThis deviceConnected",
-      "LinkedInalex-morgan-consultingThis devicePaused",
-      "WhatsApp+1 415 555 0132This deviceSigned out",
-      "LinkedInsam-leeThis deviceDisconnected",
-      "LinkedInsam-lee-studioThis deviceDeleting",
+      "WhatsApp+1 415 555 0177Not supported",
+      "LinkedInalex-morganConnected",
+      "LinkedInalex-morgan-consultingPaused",
+      "WhatsApp+1 415 555 0132Signed out",
+      "LinkedInsam-leeDisconnected",
+      "LinkedInsam-lee-studioDeleting",
     ]);
     await expect(rows.getByRole("button", { name: /^Resume/ })).toHaveAccessibleName("Resume alex-morgan-consulting");
     expect(await Promise.all((await rows.all()).map(dotColour))).toEqual(["grey", "green", "grey", "red", "grey", "grey"]);
@@ -70,12 +70,12 @@ test.describe("the list", () => {
     await running(page);
     const { rows, links, failure } = view(page);
     await expect(links).toHaveText([
-      "+1 415 555 0177This deviceNot supported",
-      "LinkedInalex-morganThis deviceConnected",
-      "LinkedInalex-morgan-consultingThis devicePaused",
-      "+1 415 555 0132This deviceSigned out",
-      "LinkedInsam-leeThis deviceDisconnected",
-      "LinkedInsam-lee-studioThis deviceDeleting",
+      "+1 415 555 0177Not supported",
+      "LinkedInalex-morganConnected",
+      "LinkedInalex-morgan-consultingPaused",
+      "+1 415 555 0132Signed out",
+      "LinkedInsam-leeDisconnected",
+      "LinkedInsam-lee-studioDeleting",
     ]);
     expect(await Promise.all((await rows.all()).map((row) => row.locator("[data-slot=integration-logo]").count()))).toEqual([0, 1, 1, 0, 1, 1]);
     await expect(failure).toHaveCount(0);
@@ -83,7 +83,7 @@ test.describe("the list", () => {
 
   test("an engine that pauses between the accounts and their sites leaves each name and logo in place", async ({ page }) => {
     const { rows, links } = await open(page, twoPaused.slice(0, 1));
-    await expect(links).toHaveText(["LinkedInalex-morganThis devicePaused"]);
+    await expect(links).toHaveText(["LinkedInalex-morganPaused"]);
     await set(page, { holding: ["account list"] });
     await reread(page);
     await expect.poll(() => heldReplies(page)).toBe(1);
@@ -92,7 +92,7 @@ test.describe("the list", () => {
     await release(page);
     await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThan(refused);
     await settle(page);
-    await expect(links).toHaveText(["LinkedInalex-morganThis devicePaused"]);
+    await expect(links).toHaveText(["LinkedInalex-morganPaused"]);
     await expect(rows.locator("[data-slot=integration-logo]")).toHaveCount(1);
   });
 
@@ -127,16 +127,15 @@ test.describe("the list", () => {
       expect(await page.locator("[data-location]").getByRole("list").evaluate((element: HTMLElement) => element.offsetWidth)).toBe(list);
       const text = row(label).getByText(label, { exact: true });
       const [name, badge, button, menu] = await Promise.all([placed(text), placed(row(label).locator("[data-slot=badge]")), placed(resume(label)), placed(more(label))]);
-      return { text, place: row(label).getByText("This device", { exact: true }), name, badge, button, menu, height: (await placed(rows)).bottom - (await placed(rows)).top };
+      return { text, name, badge, button, menu, height: (await placed(rows)).bottom - (await placed(rows)).top };
     };
 
     test("keeps name, state, button and menu side by side in a list of 632 px, and the label ends in an ellipsis", async ({ page }) => {
-      const { text, place, name, badge, button, menu, height } = await rowAt(page, 680, 632);
+      const { text, name, badge, button, menu, height } = await rowAt(page, 680, 632);
       for (const [before, after] of [[name, badge], [badge, button], [button, menu]] as const) expect(after.left).toBeGreaterThanOrEqual(before.right);
       for (const part of [badge, button, menu]) expect(Math.abs((part.top + part.bottom) / 2 - (button.top + button.bottom) / 2)).toBeLessThanOrEqual(1);
       expect(height).toBeLessThan(70);
       expect(await text.evaluate((element) => [element.scrollWidth > element.clientWidth, getComputedStyle(element).textOverflow])).toEqual([true, "ellipsis"]);
-      await expect(place).toBeHidden();
     });
 
     test("puts the state below the name and the button below the menu in a list of 560 px", async ({ page }) => {
@@ -158,10 +157,10 @@ test.describe("Resume", () => {
       await press(resume("alex-morgan-consulting"));
       await expect.poll(() => heldReplies(page)).toBe(1);
       await settle(page);
-      await expect(link("alex-morgan-consulting")).toHaveText("LinkedInalex-morgan-consultingThis devicePaused");
+      await expect(link("alex-morgan-consulting")).toHaveText("LinkedInalex-morgan-consultingPaused");
       await release(page);
-      await expect(link("alex-morgan-consulting")).toHaveText("LinkedInalex-morgan-consultingThis deviceConnected");
-      await expect(link("alex-morgan")).toHaveText("LinkedInalex-morganThis devicePaused");
+      await expect(link("alex-morgan-consulting")).toHaveText("LinkedInalex-morgan-consultingConnected");
+      await expect(link("alex-morgan")).toHaveText("LinkedInalex-morganPaused");
       const before = await lists(page);
       await reread(page);
       await expect.poll(() => lists(page)).toBeGreaterThan(before);
@@ -173,7 +172,7 @@ test.describe("Resume", () => {
     const { link, resume } = await open(page, twoPaused);
     await set(page, { resume: { state: "signedOut" } });
     await resume("alex-morgan").click();
-    await expect(link("alex-morgan")).toHaveText("LinkedInalex-morganThis deviceSigned out");
+    await expect(link("alex-morgan")).toHaveText("LinkedInalex-morganSigned out");
   });
 
   test("that fails keeps the row paused, names the account and says why until the next good try", async ({ page }) => {

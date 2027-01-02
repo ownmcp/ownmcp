@@ -437,11 +437,11 @@ test.describe("one click", () => {
     await expect.poll(() => heldReplies(page)).toBe(1);
     await page.locator("header").getByRole("link", { name: "Integrations" }).click();
     const rows = page.locator("[data-location='/accounts']").getByRole("listitem");
-    await expect(rows.getByRole("link")).toHaveText(["LinkedInalex-morganThis deviceDeleting", "LinkedInsam-leeThis devicePaused"]);
+    await expect(rows.getByRole("link")).toHaveText(["LinkedInalex-morganDeleting", "LinkedInsam-leePaused"]);
     await expect(rows.first().getByRole("button")).toHaveCount(0);
     await release(page);
     await reread(page);
-    await expect(rows.getByRole("link")).toHaveText(["LinkedInsam-leeThis devicePaused"]);
+    await expect(rows.getByRole("link")).toHaveText(["LinkedInsam-leePaused"]);
   });
 
   test("says after 10 seconds that the browser does not answer, and goes on", async ({ page }) => {
