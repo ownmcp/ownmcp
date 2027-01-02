@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import type { AuthorInput, AuthorTarget } from "@ownmcp.dev/contracts/authoring";
+import type { AuthorInput, AuthorTarget, PageStructure } from "@ownmcp.dev/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp.dev/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp.dev/core/executor";
 import { FixtureSite, type Hold } from "@ownmcp.dev/fixture-site";
@@ -201,6 +201,32 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual({ told: [["delivered", "sent", isWhole], ["delivered", "sent", true]], closed: [isWhole ? "ended" : "lost", "ended"], isDone: true, other: 2, count: 2 });
   });
 
+  test("answers a click on a button that an animation took away with the page as it is now, and the next click works", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk, effects } = yield* at();
+        return yield* desk(({ act, session: own, entries }) =>
+          Effect.gen(function* () {
+            yield* page.evaluate(`void (() => {
+              const button = Object.assign(document.createElement("button"), { id: "leaves", textContent: "Leaves soon" });
+              document.body.prepend(button);
+              document.body.append(Object.assign(document.createElement("style"), { textContent: "@keyframes leave { to { opacity: 0; } } .leaving { animation: leave 50ms forwards; }" }));
+              button.addEventListener("animationend", () => button.remove());
+            })()`);
+            const names = (answer: { readonly structure?: PageStructure }) => answer.structure?.elements.filter(({ role }) => role === "button").map(({ name }) => name) ?? [];
+            const before = names(yield* act({ action: "snapshot" }));
+            yield* page.evaluate(`document.querySelector("#leaves").classList.add("leaving")`);
+            yield* page.until(`document.querySelector("#leaves") === null`);
+            const missed = yield* told(act({ action: "click", after: own, target: { role: "button", name: "Leaves soon" } }));
+            const next = yield* act({ action: "click", after: own, target: { role: "button", name: "Save" } });
+            return { before: before.includes("Leaves soon"), missed: brief(missed), now: names(missed).includes("Leaves soon"), offers: names(missed).includes("Save"), advice: missed.next.kind, next: brief(next), count: yield* effects, closed: closedOf(yield* entries(next.capture.id)) };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ before: true, missed: ["TargetMissing", "not-started"], now: false, offers: true, advice: "correct_input", next: works, count: 1, closed: "ended" });
+  });
+
   test.each(largePageNames)("counts %s as a document that it does not know, and another tab goes on", async (name) => {
     const seen = await run(
       Effect.gen(function* () {
@@ -260,7 +286,7 @@ describe("an author action in Chrome", () => {
         );
       }),
     );
-    expect(seen).toEqual({ refused: ["notSent", "not-started", "complete", "look_first"], count: 1, next: works });
+    expect(seen).toEqual({ refused: ["notSent", "not-started", "complete", "correct_input"], count: 1, next: works });
   });
 
   test("types nothing once a window with a name of 17 MiB opened, and says that it may have acted", async () => {
@@ -340,7 +366,7 @@ describe("an author action in Chrome", () => {
             for (const address of ["/controls#part", "/controls#größe", "/controls#a b", "/download", "/controls", "/controls/limited?status=429&after=60"]) {
               const answer = yield* act({ action: "navigate", after, address: `${site.origin}${address}` });
               after = answer.id;
-              answers.push([answer.outcome, answer.change, answer.next.kind]);
+              answers.push([answer.outcome, answer.change, answer.next.kind, answer.status, answer.wait]);
             }
             return answers;
           }),
@@ -348,12 +374,12 @@ describe("an author action in Chrome", () => {
       }),
     );
     expect(seen).toEqual([
-      ["navigated", "sameDocument", "continue"],
-      ["navigated", "sameDocument", "continue"],
-      ["navigated", "sameDocument", "continue"],
-      ["download", "none", "look_first"],
-      ["navigated", "newDocument", "continue"],
-      ["OutcomeUnknown", undefined, "wait_until"],
+      ["navigated", "sameDocument", "continue", undefined, undefined],
+      ["navigated", "sameDocument", "continue", undefined, undefined],
+      ["navigated", "sameDocument", "continue", undefined, undefined],
+      ["download", "none", "look_first", undefined, undefined],
+      ["navigated", "newDocument", "continue", 200, undefined],
+      ["navigated", "newDocument", "continue", 429, { status: 429, retryAfter: "60" }],
     ]);
   });
 
@@ -529,12 +555,12 @@ describe("an author action in Chrome", () => {
               ),
             );
             const looks = [yield* act({ action: "snapshot" }), yield* act({ action: "wait", upTo: 1000, target: { selector: "#save" } })];
-            return { first: [...brief(first), first.next.kind], write: Result.isFailure(write) ? write.failure._tag : "sent", sent: origin.sent().length, looks: looks.map(brief) };
+            return { first: [...brief(first), first.next.kind, first.wait], write: Result.isFailure(write) ? write.failure._tag : "sent", sent: origin.sent().length, looks: looks.map(brief) };
           }),
         );
       }),
     );
-    expect(seen).toEqual({ first: ["OutcomeUnknown", "unknown", "complete", "wait_until"], write: "Cooldown", sent: 0, looks: [["observed", "sent", "complete"], ["found", "sent", "complete"]] });
+    expect(seen).toEqual({ first: ["delivered", "sent", "complete", "continue", { status: 429, retryAfter: "120" }], write: "Cooldown", sent: 0, looks: [["observed", "sent", "complete"], ["found", "sent", "complete"]] });
   });
 
   test("holds a credential of the page in no snapshot, and says which elements stand beside it", async () => {
@@ -609,7 +635,7 @@ describe("an author action in Chrome", () => {
         );
       }),
     );
-    const refused = (cause: string) => ["notSent", "not-started", "complete", cause, "look_first", ""];
+    const refused = (cause: string) => ["notSent", "not-started", "complete", cause, "correct_input", ""];
     expect(seen).toEqual([[...works, undefined, "continue", "row10"], [...works, undefined, "continue", "low"], refused("TargetCovered"), [...works, undefined, "continue", "dark-label,dark"], [...works, undefined, "continue", "mail-label,mail"], refused("TargetCovered"), [...works, undefined, "continue", "inner"], [...works, undefined, "continue", "inner"], [...works, undefined, "continue", ""], refused("OriginDenied"), refused("OriginDenied")]);
   });
 
@@ -1029,12 +1055,12 @@ describe("an author action in Chrome", () => {
         return yield* desk(({ act, session: own, journal }) =>
           Effect.gen(function* () {
             const first = yield* act(click(own));
-            return { next: first.next.kind, cools: (yield* Effect.result(journal.cooled(session.account, site.origin)))._tag };
+            return { next: first.next.kind, wait: first.wait, cools: (yield* Effect.result(journal.cooled(session.account, site.origin)))._tag };
           }),
         );
       }),
     );
-    expect(seen).toEqual({ next: "wait_until", cools: "Failure" });
+    expect(seen).toEqual({ next: "continue", wait: { status: 429, retryAfter: "600" }, cools: "Failure" });
   });
 });
 

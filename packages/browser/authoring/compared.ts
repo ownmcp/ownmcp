@@ -4,7 +4,7 @@ import type { Event } from "../supervisor.ts";
 import { bodyLimits } from "./body.ts";
 import { HeaderFields, type Headers, keptAnswers, keptHeaders } from "./headers.ts";
 import type { Hop } from "./hops.ts";
-import { credentialNames } from "./names.ts";
+import { credentialNames, issuing } from "./names.ts";
 import { isPlain } from "./plain.ts";
 import { rejoined } from "./rejoined.ts";
 import { makeRoom } from "./room.ts";
@@ -17,6 +17,7 @@ export interface Learnt {
 
 export interface Compared {
   readonly learn: (event: Event) => void;
+  readonly cookie: (name: string, value: string) => void;
   readonly passing: (event: Event) => void;
   readonly posted: (text: string) => Effect.Effect<void>;
   readonly credentials: (hops: ReadonlyArray<Hop>) => Effect.Effect<Learnt | undefined>;
@@ -35,8 +36,6 @@ const Extra = Schema.decodeUnknownOption(Schema.Struct({ headers: HeaderFields }
 const usedFrom = 8;
 
 const issuedFrom = 16;
-
-const issuing = /auth|token|sess|sid|csrf|xsrf|secret|key|jwt|pass|login|credential|signature|ticket|nonce|otp|verif|assertion|(?:^|[_-])(?:pin|code)$/iu;
 
 const setByBrowser = (name: string) =>
   /^(?:sec-(?!websocket-protocol$)|if-)/u.test(name) || ["accept-encoding", "cache-control", "connection", "content-length", "dnt", "host", "origin", "pragma", "priority", "purpose", "range", "referer", "te", "upgrade-insecure-requests", "user-agent"].includes(name);
@@ -86,9 +85,11 @@ export const makeCompared = (): Compared => {
     for (const text of read.length > 1 ? read.slice(1) : read) for (const piece of withoutAddresses(text).split(/[^\w+/~-]+/u)) if (piece !== value && piece.length >= Math.max(from, usedFrom) && !isPlain(piece)) learnt(piece);
   };
 
-  const cookie = (pair: string) => {
+  const cookie = (name: string, value: string) => teach(value, usedFrom, issuing.test(name));
+
+  const inHeader = (pair: string) => {
     const at = pair.indexOf("=");
-    teach(pair.slice(at + 1).trim(), usedFrom, issuing.test(pair.slice(0, Math.max(at, 0))));
+    cookie(pair.slice(0, Math.max(at, 0)), pair.slice(at + 1).trim());
   };
 
   const header = (key: string, value: string, from: number, spaced: boolean) => {
@@ -109,7 +110,7 @@ export const makeCompared = (): Compared => {
     for (const [name, value] of Object.entries(headers)) {
       const key = name.toLowerCase();
       if (keptHeaders.has(key) || setByBrowser(key) || key.startsWith(":")) continue;
-      if (key === "cookie") value.split(";").forEach(cookie);
+      if (key === "cookie") value.split(";").forEach(inHeader);
       else if (key.endsWith("authorization")) authorization(key, value);
       else if (!issuing.test(key) && isAddress(value)) written(value);
       else header(key, value, usedFrom, true);
@@ -165,6 +166,7 @@ export const makeCompared = (): Compared => {
 
   return {
     learn,
+    cookie,
     posted: (text) => named(text, usedFrom),
     passing: (event) => {
       const request = Option.getOrUndefined(Written(event.params))?.request;

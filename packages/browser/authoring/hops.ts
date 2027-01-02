@@ -12,6 +12,13 @@ export interface Place {
   readonly column: number;
 }
 
+export interface Failure {
+  readonly error?: string;
+  readonly blocked?: string;
+  readonly cors?: string;
+  readonly canceled?: true;
+}
+
 export interface Hop {
   readonly reference: number;
   readonly session: string;
@@ -25,15 +32,18 @@ export interface Hop {
   readonly loader: string;
   readonly document: string;
   readonly at: number;
+  readonly began: number | undefined;
   readonly redirect: boolean;
+  readonly redirectedFrom: number | undefined;
   readonly headers: Headers;
   readonly stack: ReadonlyArray<Place>;
   sent: HeldBody;
   status: number | null;
   answered: Headers;
   received: HeldBody;
-  failed: boolean;
-  size: number;
+  failure: Failure | undefined;
+  ended: number | undefined;
+  size: number | undefined;
 }
 
 export interface Hops {
@@ -43,7 +53,6 @@ export interface Hops {
   readonly sockets: () => { readonly sent: number; readonly received: number };
   readonly excluded: () => number;
   readonly stop: () => void;
-  readonly clear: () => void;
 }
 
 interface Stack {
@@ -61,6 +70,7 @@ const Requested = Schema.decodeUnknownOption(
     loaderId: Schema.String,
     request: Schema.Struct({ url: Schema.String, method: Schema.String, headers: HeaderFields, postData: Schema.optionalKey(Schema.String), hasPostData: Schema.optionalKey(Schema.Boolean) }),
     wallTime: Schema.Number,
+    timestamp: Schema.optionalKey(Schema.Number),
     initiator: Schema.optionalKey(Schema.Struct({ stack: Schema.optionalKey(Stack) })),
     redirectResponse: Schema.optionalKey(Schema.Struct({ status: Schema.Number, headers: HeaderFields })),
     type: Schema.optionalKey(Schema.String),
@@ -70,6 +80,23 @@ const Requested = Schema.decodeUnknownOption(
 const Responded = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, response: Schema.Struct({ status: Schema.Number, headers: HeaderFields, mimeType: Schema.optionalKey(Schema.String) }) }));
 const Arrived = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String, dataLength: Schema.Number }));
 const Ended = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String }));
+const Timed = Schema.decodeUnknownOption(Schema.Struct({ timestamp: Schema.Number }));
+const Failed = Schema.decodeUnknownOption(
+  Schema.Struct({
+    requestId: Schema.String,
+    errorText: Schema.optionalKey(Schema.String),
+    canceled: Schema.optionalKey(Schema.Boolean),
+    blockedReason: Schema.optionalKey(Schema.String),
+    corsErrorStatus: Schema.optionalKey(Schema.Struct({ corsError: Schema.String })),
+  }),
+);
+
+const named = (text: string | undefined, shape = /^[A-Za-z][A-Za-z-]{0,63}$/u) => (text !== undefined && shape.test(text) ? text : undefined);
+
+const failureIn = ({ errorText, canceled, blockedReason, corsErrorStatus }: Omit<Option.Option.Value<ReturnType<typeof Failed>>, "requestId">): Failure => {
+  const [error, blocked, cors] = [named(errorText, /^net::[A-Z\d_]{1,64}$/u), named(blockedReason), named(corsErrorStatus?.corsError)];
+  return { ...(error === undefined ? {} : { error }), ...(blocked === undefined ? {} : { blocked }), ...(cors === undefined ? {} : { cors }), ...(canceled === true ? { canceled } : {}) };
+};
 
 const bodiless = new Set([101, 204, 205, 304]);
 
@@ -108,12 +135,14 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
 
   const keyOf = (event: Event, request: string) => `${event.sessionId}/${request}`;
 
-  const settled = (key: string, received: HeldBody, failed = false) => {
+  const settled = (event: Event, key: string, received: HeldBody, failure?: Failure) => {
     const hop = open.get(key);
     if (hop === undefined) return undefined;
     open.delete(key);
     hop.received = received;
-    hop.failed = failed;
+    hop.failure = failure;
+    const now = Option.getOrUndefined(Timed(event.params))?.timestamp;
+    if (now !== undefined && hop.began !== undefined) hop.ended = hop.at + Math.max(0, now - hop.began) * 1000;
     return hop;
   };
 
@@ -124,18 +153,21 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
 
   const requested = (event: Event) => {
     const sent = Option.getOrUndefined(Requested(event.params));
-    if (sent === undefined || !/^https?:/iu.test(sent.request.url)) return;
+    if (sent === undefined) return;
+    const key = keyOf(event, sent.requestId);
+    const occurrence = occurrences.get(key) ?? 0;
+    occurrences.set(key, occurrence + 1);
+    if (!/^https?:/iu.test(sent.request.url)) return;
     const source = scope.sourceOf(event, sent.frameId);
     if (source === undefined) {
       excluded += 1;
       compared.passing(event);
       return;
     }
-    const key = keyOf(event, sent.requestId);
     const before = open.get(key);
     if (before !== undefined && sent.redirectResponse !== undefined) {
       answered(before, sent.redirectResponse.status, sent.redirectResponse.headers);
-      settled(key, { state: declaresBody(sent.redirectResponse.headers) ? "unavailable" : "absent" });
+      settled(event, key, { state: declaresBody(sent.redirectResponse.headers) ? "unavailable" : "absent" });
     }
     const { method, url, headers, postData, hasPostData } = sent.request;
     const stack = placesIn(sent.initiator?.stack);
@@ -146,8 +178,6 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
     }
     const body = postData === undefined ? undefined : heldIn(bodies, postData);
     if (body?.state === "overLimit") compared.passing(event);
-    const occurrence = occurrences.get(key) ?? 0;
-    occurrences.set(key, occurrence + 1);
     const hop: Hop = {
       reference: hops.length + 1,
       session: event.sessionId ?? "",
@@ -161,15 +191,18 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
       loader: sent.loaderId,
       document: scope.document(),
       at: sent.wallTime * 1000,
+      began: sent.timestamp,
       redirect: sent.redirectResponse !== undefined,
+      redirectedFrom: sent.redirectResponse === undefined ? undefined : before?.reference,
       headers,
       stack,
       sent: body ?? { state: hasPostData === true ? "unavailable" : "absent" },
       status: null,
       answered: {},
       received: { state: "incomplete" },
-      failed: false,
-      size: 0,
+      failure: undefined,
+      ended: undefined,
+      size: undefined,
     };
     hops.push(hop);
     open.set(key, hop);
@@ -177,7 +210,8 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
 
   const finished = (event: Event): Hop | undefined => {
     const ended = Option.getOrUndefined(Ended(event.params));
-    const hop = ended === undefined ? undefined : settled(keyOf(event, ended.requestId), { state: "unavailable" });
+    const hop = ended === undefined ? undefined : settled(event, keyOf(event, ended.requestId), { state: "unavailable" });
+    if (hop !== undefined) hop.size ??= 0;
     if (hop === undefined || hop.status === null) return undefined;
     if (hop.method === "HEAD" || bodiless.has(hop.status)) {
       hop.received = { state: "absent" };
@@ -217,14 +251,14 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
       case "Network.dataReceived": {
         const data = Option.getOrUndefined(Arrived(event.params));
         const hop = data === undefined ? undefined : open.get(keyOf(event, data.requestId));
-        if (data !== undefined && hop !== undefined) hop.size += data.dataLength;
+        if (data !== undefined && hop !== undefined) hop.size = (hop.size ?? 0) + data.dataLength;
         return undefined;
       }
       case "Network.loadingFinished":
         return finished(event);
       case "Network.loadingFailed": {
-        const ended = Option.getOrUndefined(Ended(event.params));
-        if (ended !== undefined) settled(keyOf(event, ended.requestId), { state: "incomplete" }, true);
+        const ended = Option.getOrUndefined(Failed(event.params));
+        if (ended !== undefined) settled(event, keyOf(event, ended.requestId), { state: "incomplete" }, failureIn(ended));
         return undefined;
       }
       case "Network.webSocketFrameSent":
@@ -238,7 +272,8 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
     }
   };
 
-  const clear = () => {
+  const stop = () => {
+    stopped = true;
     hops.length = 0;
     open.clear();
     occurrences.clear();
@@ -253,10 +288,6 @@ export const makeHops = (scope: Scope, { bodies, entries }: Rooms, compared: Com
     list: () => hops,
     sockets: () => sockets,
     excluded: () => excluded,
-    stop: () => {
-      stopped = true;
-      clear();
-    },
-    clear,
+    stop,
   };
 };
