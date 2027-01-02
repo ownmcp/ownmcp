@@ -27,6 +27,12 @@ export interface EntityKind {
 }
 
 // @public (undocumented)
+export const pageRoleOf: (page: string) => `page:${string}`;
+
+// @public (undocumented)
+export const partOf: (summary: ToolSummary, pages: ReadonlyArray<string>) => ToolSummary;
+
+// @public (undocumented)
 export const Policy: Schema.Struct<{
     readonly retries: Schema.optionalKey<Schema.Struct<{
         readonly operation: Schema.optionalKey<Schema.Int>;
@@ -43,6 +49,9 @@ export const Policy: Schema.Struct<{
 
 // @public (undocumented)
 export type Policy = typeof Policy.Encoded;
+
+// @public (undocumented)
+export type RoleKey = RoleName | `page:${string}`;
 
 // @public (undocumented)
 export interface RoleSummary {
@@ -67,7 +76,7 @@ export interface RoleSummary {
     // (undocumented)
     readonly origin: string;
     // (undocumented)
-    readonly role: RoleName;
+    readonly role: RoleKey;
     // (undocumented)
     readonly route: string;
     // (undocumented)
@@ -77,7 +86,7 @@ export interface RoleSummary {
 }
 
 // @public (undocumented)
-export const spentClasses: (summary: ToolSummary, performed: ReadonlyMap<RoleName, number>) => Readonly<Record<string, number>>;
+export const spentClasses: (summary: ToolSummary, performed: ReadonlyMap<string, number>) => Readonly<Record<string, number>>;
 
 // @public (undocumented)
 export const summarize: (recipe: CompiledRecipe, policy?: unknown) => Result.Result<ReadonlyArray<ToolSummary>, SummaryFailure>;
@@ -102,7 +111,7 @@ export type SummaryFailure = {
 } | {
     readonly _tag: "CountOverflow";
     readonly tool: string;
-    readonly role: RoleName | undefined;
+    readonly role: RoleKey | undefined;
 };
 
 // @public (undocumented)

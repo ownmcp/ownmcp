@@ -521,7 +521,7 @@ describe("an integration with parts that this engine lacks", () => {
   test("is refused with the name and the place of each part", () => {
     const failure = Result.getOrThrow(Result.flip(compileRecipe(people(), context)));
     if (failure._tag !== "PartMissing") throw new Error(`The integration is refused as ${failure._tag}.`);
-    expect([...new Set(failure.parts.map(({ name }) => name))].toSorted()).toEqual(partNames.filter((name) => name !== "page" && name !== "notFound").toSorted());
+    expect([...new Set(failure.parts.map(({ name }) => name))].toSorted()).toEqual(partNames.filter((name) => !["page", "sections", "furtherClasses", "notFound"].includes(name)).toSorted());
     const places = [
       { name: "press", pointer: "/tools/apply/task" },
       { name: "exclusive_session", pointer: "/operations/send/condition" },

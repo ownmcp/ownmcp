@@ -41,7 +41,9 @@ const member = (urn: string) => ({ request: { method: "GET" as const, url: `${si
 
 const classOf = (result: Result.Result<Json, Parameters<typeof toToolResult>[0]>) => (Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta].class });
 
-const calledOn = async (executor: Executor, calls: ReadonlyArray<{ readonly tool: string; readonly input: Json } | ((before: Json) => { readonly tool: string; readonly input: Json })>) => {
+const readable = grantedFor({ search_people: "read", list_tracked: "read" });
+
+const calledOn = async (executor: Executor, calls: ReadonlyArray<{ readonly tool: string; readonly input: Json } | ((before: Json) => { readonly tool: string; readonly input: Json })>, rights = () => readable) => {
   const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-page-task-"));
   try {
     return await runAt(
@@ -49,7 +51,7 @@ const calledOn = async (executor: Executor, calls: ReadonlyArray<{ readonly tool
         path.join(directory, "dispatch.sqlite"),
         (journal) =>
           Effect.gen(function* () {
-            const authorities = fencedBy(Effect.succeed(grantedFor({ search_people: "read", list_tracked: "read" })));
+            const authorities = fencedBy(Effect.sync(rights));
             const dispatcher = yield* makeDispatcher<never>(journal, settingsOf(compiled.limits, always), compiled.bindings, { ...session, authorities });
             const outcomes: Array<ReturnType<typeof classOf>> = [];
             let before: Json = null;
@@ -74,7 +76,7 @@ const through = async (replayCase: ReplayCase) => {
   return { outcome: outcomes[0], strays: origin.strays(), limits: origin.visits().map(({ limit }) => limit) };
 };
 
-const answering = (seen: PageVisited): Executor => ({ prepare: () => Effect.void, read: () => Effect.die("no request belongs to this call"), write: () => Effect.die("no write belongs to this call"), visit: () => Effect.succeed(seen) });
+const answering = (seen: PageVisited): Executor => ({ prepare: () => Effect.void, read: () => Effect.die("no request belongs to this call"), write: () => Effect.die("no write belongs to this call"), visits: (_call, walk) => walk(() => Effect.succeed(seen)) });
 
 const replying = (reply: Partial<SessionReply>) => answering({ kind: "reply", reply: { status: 200, headers: {}, body: "", ...reply } });
 
@@ -125,7 +127,22 @@ describe("a tool that reads a page", () => {
   });
 
   test("is SessionUnavailable where the browser opens no page", async () => {
-    const { visit: _visit, ...without } = replying({});
+    const { visits: _visits, ...without } = replying({});
     expect((await calledOn(without, [{ tool: "search_people", input: { words: "ai" } }])).outcomes).toEqual([{ error: "SessionUnavailable" }]);
+  });
+
+  test("opens no page for an assistant that lost its right while the page waited for the tab", async () => {
+    let rights: typeof readable = readable;
+    let opened = 0;
+    const waiting: Executor = {
+      ...replying({}),
+      visits: (_call, walk) =>
+        Effect.suspend(() => {
+          rights = { ...readable, tools: [] };
+          return walk(() => Effect.sync(() => ({ kind: "absent", opened: (opened += 1) })));
+        }),
+    };
+    const { outcomes } = await calledOn(waiting, [{ tool: "search_people", input: { words: "ai" } }], () => rights);
+    expect({ outcomes, opened }).toEqual({ outcomes: [{ error: "GrantDenied" }], opened: 0 });
   });
 });

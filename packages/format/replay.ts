@@ -1,4 +1,4 @@
-import { Effect, Ref, Result, Schema } from "effect";
+import { Clock, Effect, Ref, Result, Schema } from "effect";
 import { type Binding, type Call, type Coverage, type ErrorClass, type Exchange, Generation, type PageExchange, type PressExchange, type RecordedReply, type ReplayCase, type WriteState } from "./cases.ts";
 import { endOf, type PressTask, rowsOf, sentInput, targetOf, withOthers, type WriteTask } from "./change.ts";
 import { changes, type CompiledOperation, type CompiledRecipe, type Operand, type Paging, redirectErrorOf, type RoleName, rolesOf, signInMayHaveChanged, statusErrorOf, translateInput } from "./document.ts";
@@ -11,7 +11,8 @@ import { buildRequest, type ConcreteRequest, matches, sameJson, sameUrl, withVal
 import { type Body, compileSelector, evaluate, readBody, select } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
 import { lookupValueOf, operandValueOf, slotValueOf } from "./values.ts";
-import { askedSections, hasNextPage, pageAnswer, type ReadSeen, sectionsAnswer, type Seen, visitAddress } from "./visit.ts";
+import { askedPages, askedSections, hasNextPage, pageOfSubject, pageAnswer, type ReadSeen, sectionsAnswer, type Seen, visitAddress } from "./visit.ts";
+import { type Loss, pagesOfCall, seenIn, type Visited, visitPages } from "./visits.ts";
 
 export type { PageBinding } from "./evidence.ts";
 
@@ -60,7 +61,9 @@ interface Called {
   readonly request: ConcreteRequest;
 }
 
-type Visited = (ReadSeen & { readonly address: string }) | Exclude<Seen, ReadSeen>;
+type PageSeen = (ReadSeen & { readonly address: string }) | Exclude<Visited<Halt>, { readonly read: unknown }>;
+
+const lossOf = (halt: Halt): Loss => (halt._tag !== "Refused" ? undefined : halt.error === "NetworkUnavailable" ? "page" : halt.error === "SessionUnavailable" ? "call" : undefined);
 
 type WriteDecision = { readonly write: "committed"; readonly empty?: true } | { readonly write: "rejected" | "maybe_committed"; readonly error: ErrorTag };
 
@@ -77,7 +80,10 @@ const hasNoBody = (reply: RecordedReply) => !("json" in reply) && (!("text" in r
 const textOf = (reply: RecordedReply) => ("text" in reply ? reply.text : JSON.stringify("json" in reply ? reply.json : null));
 
 const own = <V>(record: { readonly [name: string]: V } | undefined, name: string): V | undefined => (record !== undefined && Object.hasOwn(record, name) ? record[name] : undefined);
-const refused = (error: ErrorTag) => Effect.fail<Halt>({ _tag: "Refused", error });
+const haltOf = (error: ErrorTag): Halt => ({ _tag: "Refused", error });
+const refused = (error: ErrorTag) => Effect.fail(haltOf(error));
+const reasonAt = { NotFound: "not_on_page", Redirected: "page_changed", UpstreamChanged: "page_changed" } as const;
+const isReason = (error: ErrorTag): error is keyof typeof reasonAt => Object.hasOwn(reasonAt, error);
 const unquote = (value: string) => (value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value);
 const selected = (body: Body | undefined, fragment: string): Json | undefined => {
   const selector = compileSelector(fragment);
@@ -385,13 +391,13 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         return page === undefined ? refused("UpstreamChanged") : Effect.succeed(page);
       };
 
-      const seenAt = (id: string, given: JsonObject, ordinal = 1, found?: JsonObject): Effect.Effect<Visited, Halt> =>
+      const seenAt = (id: string, given: JsonObject, ordinal = 1, found?: JsonObject): Effect.Effect<PageSeen, Halt> =>
         Effect.gen(function* () {
           const { declaration, origin } = yield* declaredPage(id);
           const url = visitAddress(declaration, origin, given, ordinal, found);
           if (Result.isFailure(url)) return yield* refused("InputInvalid");
           const exchange = yield* visit({ url: url.success, ...(declaration.paging?.kind === "pager" && ordinal > 1 ? { number: ordinal } : {}) });
-          if ("failed" in exchange) return exchange.failed === "UpstreamChanged" ? { notRead: "page_changed" } : yield* refused(exchange.failed);
+          if ("failed" in exchange) return isReason(exchange.failed) ? { notRead: reasonAt[exchange.failed], failure: haltOf(exchange.failed) } : yield* refused(exchange.failed);
           return "absent" in exchange ? { notRead: "not_on_page" } : { read: exchange.read, ageSeconds: 0, address: url.success };
         });
 
@@ -407,7 +413,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           const slots = lookupSlots(page.declaration);
           if (found !== undefined && slots.some(([, slot]) => lookupValueOf(slot, isObject(found) ? found : undefined) === undefined)) return yield* refused("UpstreamChanged");
           const seen = yield* seenAt(task.page, input, ordinal, isObject(found) ? found : undefined);
-          if (!("read" in seen)) return seen.notRead === "not_on_page" ? { text: "", links: [], ageSeconds: 0 } : yield* refused("UpstreamChanged");
+          if (!("read" in seen)) return seen.failure === undefined ? { text: "", links: [], ageSeconds: 0 } : yield* Effect.fail(seen.failure);
           const issued = issuePosition(task.page, paging, binding, input, { next: hasNextPage(page.declaration, seen.read) ? String(ordinal + 1) : undefined, request: { url: page.origin } });
           if (Result.isFailure(issued)) return yield* refused(issued.failure);
           return pageAnswer(page, task, seen, seen.address, issued.success) ?? (yield* refused("UpstreamChanged"));
@@ -420,12 +426,11 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           const id = "operation" in head ? (isObject(subject) ? own(subject, head.id) : undefined) : subject;
           if (id === undefined) return yield* refused("UpstreamChanged");
           const asked = askedSections(task, input);
-          const seen = new Map<string, Seen>();
-          for (const name of asked) {
-            const page = own(task.sections, name)?.page;
-            if (page !== undefined && !seen.has(page)) seen.set(page, yield* seenAt(page, { ...input, [head.input]: id }));
-          }
-          return sectionsAnswer(recipe.pages, task, subject, asked, seen);
+          const pages = pagesOfCall(askedPages(task, asked));
+          const visits = yield* visitPages(pages.loaded, yield* Clock.currentTimeMillis, lossOf, (page) => seenAt(page, { ...input, [head.input]: id }), pageOfSubject(recipe.pages, task));
+          const seen = seenIn(visits, new Map(), 0);
+          if (Result.isFailure(seen)) return yield* Effect.fail(seen.failure);
+          return sectionsAnswer(recipe.pages, task, subject, asked, new Map<string, Seen>([...pages.left.map((page) => [page, { notRead: "call_limit" }] as const), ...seen.success]));
         });
 
       const writeTask = ({ live, write: id, undo }: WriteTask, roles: Map<RoleName, Json>) =>
