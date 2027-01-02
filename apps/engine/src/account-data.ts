@@ -3,10 +3,11 @@ import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { OwnerSummary } from "@ownmcp.dev/mirror/capture";
 import type { ClassHeld } from "@ownmcp.dev/mirror/erase";
 import type { CaptureOwner } from "@ownmcp.dev/mirror/fence";
-import type { Step } from "@ownmcp.dev/core/account";
-import { Context, Duration, Effect, Latch, Layer } from "effect";
+import type { Account, Step } from "@ownmcp.dev/core/account";
+import { Context, Duration, Effect, Latch, Layer, PubSub, Stream } from "effect";
 import type { ShownFiles } from "./account-erasers.ts";
-import { AccountRegistry } from "./accounts.ts";
+import type { Permitted } from "./account-turns.ts";
+import { type Absent, AccountRegistry } from "./accounts.ts";
 import { Connects } from "./connect.ts";
 import { EventAuthority } from "./events/authority.ts";
 import { DeviceStores, FenceStore } from "./platform.ts";
@@ -16,13 +17,15 @@ import { SavedAccounts } from "./saved-accounts.ts";
 type Answer = ({ readonly _tag: "Done" } & Omit<DataDeletion, "account">) | Extract<Step, { readonly _tag: "Refused" }> | { readonly _tag: "Absent" | "Kept" };
 
 export type AccountData = {
-  readonly erase: (account: string, classes: ReadonlyArray<DataClass>, permitted?: Effect.Effect<void, CatalogError>, choice?: FilesChoice) => Effect.Effect<Answer, CatalogError>;
+  readonly erase: (account: string, classes: ReadonlyArray<DataClass>, permitted?: Permitted, choice?: FilesChoice) => Effect.Effect<Answer, CatalogError>;
+  readonly relabel: (account: string, label: string, permitted?: Permitted) => Effect.Effect<Step | Absent, CatalogError>;
+  readonly relabelled: Stream.Stream<void>;
   readonly filesOf: (account: string) => Effect.Effect<ShownFiles, CatalogError>;
   readonly captureOwners: Effect.Effect<ReadonlyArray<OwnerSummary>, CatalogError>;
   readonly eraseCaptures: (owner: CaptureOwner) => Effect.Effect<ClassHeld["cause"] | undefined, CatalogError>;
 };
 
-export const AccountData = Context.Reference<AccountData>("ownmcp/engine/AccountData", { defaultValue: () => ({ erase: () => Effect.fail({ _tag: "StoreRefused" }), filesOf: () => Effect.fail({ _tag: "StoreRefused" }), captureOwners: Effect.fail({ _tag: "StoreRefused" }), eraseCaptures: () => Effect.fail({ _tag: "StoreRefused" }) }) });
+export const AccountData = Context.Reference<AccountData>("ownmcp/engine/AccountData", { defaultValue: () => ({ erase: () => Effect.fail({ _tag: "StoreRefused" }), relabel: () => Effect.fail({ _tag: "StoreRefused" }), relabelled: Stream.empty, filesOf: () => Effect.fail({ _tag: "StoreRefused" }), captureOwners: Effect.fail({ _tag: "StoreRefused" }), eraseCaptures: () => Effect.fail({ _tag: "StoreRefused" }) }) });
 
 export const HeldRetry = Context.Reference<Duration.Duration>("ownmcp/engine/HeldRetry", { defaultValue: () => Duration.seconds(30) });
 
@@ -36,6 +39,7 @@ export const layerAccountData = Layer.effect(AccountData)(
     const every = yield* HeldRetry;
     const authority = yield* EventAuthority;
     const held = yield* Latch.make(false);
+    const labels = yield* PubSub.sliding<void>(1);
     const pending = fence.use((register) => register.pending);
     const unfinished = Effect.map(Effect.all([fence.use((register) => register.erasures), pending, registry.known]), ([asked, open, rows]) =>
       asked.filter((account) => open.some((row) => row.account === account) || rows.some((row) => row.account === account && isDisconnected(row))),
@@ -53,7 +57,7 @@ export const layerAccountData = Layer.effect(AccountData)(
     yield* Effect.forkScoped(Effect.andThen(Effect.andThen(opening, held.open), Effect.forever(round)));
     const isKept = (account: string) => Effect.map(registry.known, (rows) => rows.some((row) => row.account === account && isConnected(row)));
     const isStaying = (account: string) => Effect.map(stores.filesOf(account), ({ choice }) => choice === "keep");
-    const erased = (account: string, classes: ReadonlyArray<DataClass>, permitted: Effect.Effect<void, CatalogError>, choice: FilesChoice | undefined) =>
+    const erased = (account: string, classes: ReadonlyArray<DataClass>, permitted: Permitted, choice: FilesChoice | undefined) =>
       saved.inSettledTurn(
         account,
         Effect.uninterruptible(
@@ -74,7 +78,31 @@ export const layerAccountData = Layer.effect(AccountData)(
       if (owner._tag === "Site") return Effect.uninterruptible(erasing);
       return saved.inSettledTurn(owner.account, Effect.uninterruptible(Effect.tap(erasing, (cause) => (cause === undefined ? Effect.exit(finishing(owner.account)) : Effect.void))));
     };
+    const labelled = (account: string, kept: Account, label: string) =>
+      Effect.flatMap(fence.use((register) => register.relabelled(account, label)), (written): Effect.Effect<Step, CatalogError> => (written ? Effect.as(PubSub.publish(labels, undefined), { _tag: "Unchanged", account: kept }) : Effect.fail({ _tag: "StoreRefused" })));
+    const relabel = (account: string, label: string, permitted: Permitted = Effect.void) =>
+      saved.inSettledTurn(
+        account,
+        Effect.uninterruptible(
+          Effect.flatMap(Effect.andThen(permitted, registry.known), (rows): Effect.Effect<Step | Absent, CatalogError> => {
+            const kept = rows.find((row) => row.account === account)?.held;
+            if (kept === undefined) return Effect.succeed({ _tag: "Absent" });
+            switch (kept._tag) {
+              case "Deleting":
+                return Effect.succeed({ _tag: "Refused", reason: "deleting" });
+              case "Erased":
+                return Effect.succeed({ _tag: "Refused", reason: "erased" });
+              case "Active":
+              case "Paused":
+              case "Disconnected":
+                return labelled(account, kept, label);
+            }
+          }),
+        ),
+      );
     return {
+      relabel,
+      relabelled: Stream.fromPubSub(labels),
       captureOwners: stores.captureOwners,
       eraseCaptures,
       filesOf: stores.filesOf,

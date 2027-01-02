@@ -77,6 +77,7 @@ const engine = Effect.gen(function* () {
     "account list": () => Effect.succeed({ accounts: [] }),
     "account pause": ({ account }) => Effect.succeed({ account, state: "paused" as const }),
     "account resume": ({ account }) => Effect.succeed({ account, state: "active" as const }),
+    "account label": ({ account, label }) => Effect.succeed({ account, state: "active" as const, label }),
     "account connect": () => Effect.fail({ _tag: "ReceiptUnavailable" as const }),
     "account disconnect": ({ account }) => Effect.succeed({ account, state: "disconnected" as const }),
     "account delete-data": ({ account }) => Effect.succeed({ account, state: "erased" as const, classes: [] }),
