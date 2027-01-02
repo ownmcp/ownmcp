@@ -49,7 +49,7 @@ export const signalText = (system: System, signal: Signal) => (signal.kind === "
 
 export const alias = "ownmcp";
 
-export type Format = { readonly format: "json"; readonly key: readonly ["mcpServers", typeof alias] } | { readonly format: "toml"; readonly key: readonly ["mcp_servers", typeof alias] };
+export type Format = { readonly format: "json" | "jsonc"; readonly key: readonly ["mcpServers", typeof alias] } | { readonly format: "toml"; readonly key: readonly ["mcp_servers", typeof alias] };
 
 export type Launch = { readonly command: string; readonly args: ReadonlyArray<string> };
 
@@ -64,6 +64,8 @@ export type Entries = { readonly stdio: (launch: Launch) => Entry; readonly http
 export type Commands = {
   readonly add: { readonly stdio: (launch: Launch) => ReadonlyArray<string>; readonly http?: (url: string) => ReadonlyArray<string> };
   readonly remove: ReadonlyArray<string>;
+  readonly overwrites?: true;
+  readonly replacesLink?: true;
 };
 
 export type Group = "device" | "phoneAndWeb";
@@ -90,6 +92,8 @@ export type AddressClient = Shown & { readonly setup: "address"; readonly explan
 type Client = LocalClient | AddressClient;
 
 const json = { format: "json", key: ["mcpServers", alias] } as const;
+
+const jsonc = { format: "jsonc", key: ["mcpServers", alias] } as const;
 
 const toml = { format: "toml", key: ["mcp_servers", alias] } as const;
 
@@ -125,7 +129,11 @@ const codexPrograms = ["node_modules/@openai/codex/node_modules/@openai", "node_
   [["x64", "x86_64"], ["arm64", "aarch64"]].map(([arch, target]) => `${folder}/codex-win32-${arch}/vendor/${target}-pc-windows-msvc/bin/codex.exe`),
 );
 
+const antigravitySetup = "https://antigravity.google/download";
+
 const grokInstall = "https://docs.grok.com/build/overview";
+
+const antigravityServers = ["home", ".gemini", "config", "mcp_config.json"] as const;
 
 export const editorRefusal = "OwnMCP does not work with its code editor yet";
 
@@ -238,6 +246,7 @@ export const clients = [
     commands: {
       add: { stdio: ({ command, args }) => ["codex", "mcp", "add", alias, "--", command, ...args], http: (url) => ["codex", "mcp", "add", alias, "--url", url] },
       remove: ["codex", "mcp", "remove", alias],
+      overwrites: true,
     },
     writer: "appServer",
     version: { args: ["--version"], build: /^codex-cli (\S+)$/mu },
@@ -272,6 +281,48 @@ export const clients = [
       darwin: { signals: [...bundles("ChatGPT.app"), ...bundles("Codex.app")], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
       linux: { signals: [{ kind: "loginPath", name: "chatgpt" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
       win32: { signals: [], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
+    },
+  },
+  {
+    id: "antigravity-cli",
+    name: "Antigravity",
+    surface: "Terminal",
+    logo: "logos/antigravity.svg",
+    group: "device",
+    setup: "local",
+    format: jsonc,
+    entries: { stdio: commandAndArgs, http: (url) => ({ serverUrl: url }) },
+    commands: {
+      add: { stdio: ({ command, args }) => ["agy", "mcp", "add", alias, "--", command, ...args], http: (url) => ["agy", "mcp", "add", alias, url] },
+      remove: ["agy", "mcp", "remove", alias],
+      overwrites: true,
+      replacesLink: true,
+    },
+    writer: "commands",
+    version: { args: ["--version"], build: /^(\d+\.\d+\.\d+\S*)$/mu },
+    after: "Start a new Antigravity session. Antigravity asks you before it uses a tool.",
+    back: null,
+    systems: {
+      darwin: { signals: [...executables("agy", antigravitySetup, localBin), { kind: "loginPath", name: "agy" }], destination: { at: antigravityServers } },
+      linux: { signals: [...executables("agy", antigravitySetup, localBin), { kind: "loginPath", name: "agy" }], destination: { at: antigravityServers } },
+      win32: { signals: [{ kind: "executable", at: ["localAppData", "agy", "bin", "agy.exe"] }, { kind: "loginPath", name: "agy.exe" }], destination: { at: antigravityServers } },
+    },
+  },
+  {
+    id: "antigravity-desktop",
+    name: "Antigravity",
+    surface: "Desktop app",
+    logo: "logos/antigravity.svg",
+    group: "device",
+    setup: "local",
+    format: jsonc,
+    entries: { stdio: commandAndArgs, http: (url) => ({ serverUrl: url }) },
+    after: "Quit Antigravity completely, then open it again.",
+    back: null,
+    systems: {
+      darwin: { signals: bundles("Antigravity.app"), destination: { at: antigravityServers } },
+      linux: { signals: [{ kind: "executable", at: ["root", "opt", "Antigravity", "antigravity-app"] }, { kind: "loginPath", name: "antigravity-app" }], destination: { at: antigravityServers } },
+      win32: { signals: [{ kind: "executable", at: ["localAppData", "Programs", "Antigravity", "Antigravity.exe"] }], destination: { at: antigravityServers } },
     },
   },
   {
@@ -477,6 +528,7 @@ export const Step = Schema.Struct({
   kind: Schema.Literals(["add", "remove"]),
   key: Schema.String,
   entry: Schema.optionalKey(Schema.String),
+  place: Schema.optionalKey(Schema.Literals(["whole_file", "start_of_file", "start_of_servers"])),
   commandBefore: Schema.optionalKey(Schema.Array(Schema.String)),
   command: Schema.optionalKey(Schema.Array(Schema.String)),
   after: Schema.String,

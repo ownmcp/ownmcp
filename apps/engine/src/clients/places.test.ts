@@ -26,6 +26,8 @@ describe("the personal destinations of the program definitions", () => {
         "grok-build": "/Users/ada/.cursor/mcp.json",
         "codex-cli": "/Users/ada/.codex/config.toml",
         "codex-desktop": "/Users/ada/.codex/config.toml",
+        "antigravity-cli": "/Users/ada/.gemini/config/mcp_config.json",
+        "antigravity-desktop": "/Users/ada/.gemini/config/mcp_config.json",
         "grok-terminal": "/Users/ada/.grok/config.toml",
       },
       linux: {
@@ -34,6 +36,8 @@ describe("the personal destinations of the program definitions", () => {
         "grok-build": "/home/ada/.cursor/mcp.json",
         "codex-cli": "/home/ada/.codex/config.toml",
         "codex-desktop": "/home/ada/.codex/config.toml",
+        "antigravity-cli": "/home/ada/.gemini/config/mcp_config.json",
+        "antigravity-desktop": "/home/ada/.gemini/config/mcp_config.json",
         "grok-terminal": "/home/ada/.grok/config.toml",
       },
       win32: {
@@ -42,6 +46,8 @@ describe("the personal destinations of the program definitions", () => {
         "grok-build": "C:\\Users\\ada\\.cursor\\mcp.json",
         "codex-cli": "C:\\Users\\ada\\.codex\\config.toml",
         "codex-desktop": "C:\\Users\\ada\\.codex\\config.toml",
+        "antigravity-cli": "C:\\Users\\ada\\.gemini\\config\\mcp_config.json",
+        "antigravity-desktop": "C:\\Users\\ada\\.gemini\\config\\mcp_config.json",
         "grok-terminal": "C:\\Users\\ada\\.grok\\config.toml",
       },
     });
@@ -55,6 +61,8 @@ describe("the personal destinations of the program definitions", () => {
         "grok-build": "/Users/ada/.cursor/mcp.json",
         "codex-cli": "/Users/ada/codex home/config.toml",
         "codex-desktop": "/Users/ada/codex home/config.toml",
+        "antigravity-cli": "/Users/ada/.gemini/config/mcp_config.json",
+        "antigravity-desktop": "/Users/ada/.gemini/config/mcp_config.json",
         "grok-terminal": "/Users/ada/grok home/config.toml",
       },
       linux: {
@@ -63,6 +71,8 @@ describe("the personal destinations of the program definitions", () => {
         "grok-build": "/home/ada/.cursor/mcp.json",
         "codex-cli": "/home/ada/codex home/config.toml",
         "codex-desktop": "/home/ada/codex home/config.toml",
+        "antigravity-cli": "/home/ada/.gemini/config/mcp_config.json",
+        "antigravity-desktop": "/home/ada/.gemini/config/mcp_config.json",
         "grok-terminal": "/home/ada/grok home/config.toml",
       },
       win32: {
@@ -71,6 +81,8 @@ describe("the personal destinations of the program definitions", () => {
         "grok-build": "C:\\Users\\ada\\.cursor\\mcp.json",
         "codex-cli": "D:\\codex home\\config.toml",
         "codex-desktop": "D:\\codex home\\config.toml",
+        "antigravity-cli": "C:\\Users\\ada\\.gemini\\config\\mcp_config.json",
+        "antigravity-desktop": "C:\\Users\\ada\\.gemini\\config\\mcp_config.json",
         "grok-terminal": "D:\\grok home\\config.toml",
       },
     });
@@ -83,6 +95,8 @@ describe("the personal destinations of the program definitions", () => {
       "grok-build": "json mcpServers.ownmcp",
       "codex-cli": "toml mcp_servers.ownmcp",
       "codex-desktop": "toml mcp_servers.ownmcp",
+      "antigravity-cli": "jsonc mcpServers.ownmcp",
+      "antigravity-desktop": "jsonc mcpServers.ownmcp",
       "grok-terminal": "toml mcp_servers.ownmcp",
     });
   });

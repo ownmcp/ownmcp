@@ -1317,12 +1317,12 @@ describe("client connect", () => {
       Effect.gen(function* () {
         yield* client["client connect"]({ client: "claude-desktop" });
         const shown = yield* client["client connect"]({ client: "claude-desktop", profile: "work" });
-        yield* Effect.sync(() => fs.writeFileSync(file, shown.state === "client_managed" && "entry" in shown.step ? shown.step.entry : ""));
+        yield* Effect.sync(() => fs.writeFileSync(file, shown.state === "client_managed" && "entry" in shown.step ? `{ "mcpServers": { ${shown.step.entry} } }` : ""));
         const again = yield* client["client connect"]({ client: "claude-desktop" });
         return { shown: shown.state, again, undone: (yield* client["client undo"]({ client: "claude-desktop" })).state };
       }),
     );
-    expect({ ...seen, left: fs.existsSync(file) }).toEqual({ shown: "client_managed", again: { state: "already_configured", destination: file, profile: "work" }, undone: "removed", left: false });
+    expect({ ...seen, left: fs.existsSync(file) }).toEqual({ shown: "client_managed", again: { state: "already_configured", destination: file, profile: "work" }, undone: "client_managed", left: true });
   });
 
   test("keeps an assistant on a profile that was there before the owner chose it", async () => {

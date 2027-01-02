@@ -25,6 +25,8 @@ Put the name of your assistant in place of claude-code and run this command:
 - claude-code: Claude Code
 - codex-cli: Codex in the terminal
 - codex-desktop: Codex in the ChatGPT desktop app
+- antigravity-cli: Antigravity in the terminal
+- antigravity-desktop: the Antigravity desktop app
 
 When the answer says that the assistant is disconnected, its access has ended. If the answer also names a setup made by hand, that setup may still have access. If the entry for OwnMCP is still in the settings of the assistant, the answer says so. Follow the step it gives to remove the entry. OwnMCP removes only its own entry and leaves the rest of that file as it is.
 

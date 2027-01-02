@@ -27,7 +27,14 @@ export const commandLine = (command: ReadonlyArray<string>) => command.map(quote
 
 const run = (command: ReadonlyArray<string>) => paragraphs("Run this command:", indented(commandLine(command)));
 
-const addition = ({ command, entry = "" }: Step, destination: string) => (command === undefined ? paragraphs(`Add this entry to ${destination} and keep any existing entries. If the file does not exist yet, create it with this content:`, indented(entry)) : run(command));
+const placement = ({ place, key }: Step, destination: string) => {
+  if (place === "whole_file") return `Create ${destination} with this content. If there is an empty file already, use that one:`;
+  if (place === "start_of_file") return `Open ${destination}, add this entry right after the first {, and keep everything else in the file:`;
+  if (place === "start_of_servers") return `Open ${destination}, find ${key.split(".")[0]}, add this entry right after the { that follows it, and keep everything else in the file:`;
+  return `Add this entry to ${destination} and keep any existing entries. If the file does not exist yet, create it with this content:`;
+};
+
+const addition = (step: Step, destination: string) => (step.command === undefined ? paragraphs(placement(step, destination), indented(step.entry ?? "")) : run(step.command));
 
 const replacement = ({ commandBefore, command, key, entry = "" }: Step, destination: string) =>
   commandBefore === undefined || command === undefined

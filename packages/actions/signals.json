@@ -188,5 +188,45 @@
     "client": "grok-terminal",
     "system": "win32",
     "signal": "%USERPROFILE%\\.grok\\bin\\grok.exe"
+  },
+  {
+    "client": "antigravity-cli",
+    "system": "darwin",
+    "signal": "~/.local/bin/agy"
+  },
+  {
+    "client": "antigravity-cli",
+    "system": "linux",
+    "signal": "~/.local/bin/agy"
+  },
+  {
+    "client": "antigravity-cli",
+    "system": "linux",
+    "signal": "agy"
+  },
+  {
+    "client": "antigravity-cli",
+    "system": "win32",
+    "signal": "%LOCALAPPDATA%\\agy\\bin\\agy.exe"
+  },
+  {
+    "client": "antigravity-desktop",
+    "system": "darwin",
+    "signal": "/Applications/Antigravity.app"
+  },
+  {
+    "client": "antigravity-desktop",
+    "system": "linux",
+    "signal": "/opt/Antigravity/antigravity-app"
+  },
+  {
+    "client": "antigravity-desktop",
+    "system": "linux",
+    "signal": "antigravity-app"
+  },
+  {
+    "client": "antigravity-desktop",
+    "system": "win32",
+    "signal": "%LOCALAPPDATA%\\Programs\\Antigravity\\Antigravity.exe"
   }
 ]
