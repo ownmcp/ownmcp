@@ -473,6 +473,7 @@ test.describe("the phone number", () => {
     ["spaces, brackets and hyphens", "+1 (415) 555-0132"],
     ["dashes and slashes", "+1 415/555\u20130132"],
     ["two zeros for the plus", "00 1 415 555 0132"],
+    ["the slash behind a code of eight digits", "+1415 5550/132"],
     ["the zero that only calls at home need", "+1 (0) 415/555.0132"],
     ["the invisible marks of a contact", "\u202a+1\u00a0415\u00a0555\u20110132\u202c"],
   ] as const)
@@ -493,8 +494,16 @@ test.describe("the phone number", () => {
     expect((await calls(page)).starts).toHaveLength(1);
   });
 
+  test("is no text that the window remembers", async ({ page }) => {
+    const { field } = await entering(page);
+    await expect(field).toHaveAttribute("autocomplete", "off");
+  });
+
   for (const [name, written, told] of [
     ["without a number", "", start],
+    ["with the end of a second number", "+1 415 555 0132 / 33", "Check the number and try again."],
+    ["with a second number", "+1 415 555 0132 / 0133", "Check the number and try again."],
+    ["with a second slash", "+49/241/123456", "Check the number and try again."],
     ["without a plus", "0415 555 0132", start],
     ["with letters", "+1 415 CALL", "Check the number and try again."],
     ...["#5", ",5", ";5", "*5"].map((extension) => [`with the extension ${extension}`, `+1 415 555 0132 ${extension}`, "Check the number and try again."] as const),

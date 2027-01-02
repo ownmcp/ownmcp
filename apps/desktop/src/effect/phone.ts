@@ -14,8 +14,9 @@ const international = (typed: string) =>
   typed
     .normalize("NFKC")
     .replaceAll("(0)", "")
-    .replace(/[\s().\/\p{Pd}\p{Cf}]/gu, "")
-    .replace(/^00/, "+");
+    .replace(/[\s().\p{Pd}\p{Cf}]/gu, "")
+    .replace(/^00/, "+")
+    .replace(/^(\+?[0-9]{1,8})\/(?=[^\/]*$)/, "$1");
 
 const begun = (typed: string) => international(typed).replace(/[^0-9+]/gu, "");
 
@@ -101,7 +102,7 @@ export const PhoneWell = <Msg>(
             class: asking === null ? "bg-background" : "bg-background opacity-50",
             onUpdate: ({ value }) => onType(value),
           })
-            .attrs({ type: "tel", name: "tel", autocomplete: "tel", placeholder: connectCopy.numberExample, readonly: asking === null ? undefined : "" })
+            .attrs({ type: "tel", autocomplete: "off", placeholder: connectCopy.numberExample, readonly: asking === null ? undefined : "" })
             .onMount(FocusNewNumber()),
         ),
         field
