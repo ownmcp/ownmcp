@@ -1,6 +1,6 @@
 import { connect } from "node:net";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
-import { type AccountId, csrfCookie, csrfHeader, FixtureSite, layerWith, type SiteOptions, accountHeader } from "./site.ts";
+import { type AccountId, csrfCookie, csrfHeader, FixtureSite, layerWith, type SiteOptions, accountHeader, siteVersion, versionHeader } from "./site.ts";
 
 export const startSite = async (options: SiteOptions = {}) => {
   const scope = await Effect.runPromise(Scope.make());
@@ -26,11 +26,12 @@ export const signIn = async (origin: string, account: AccountId) => {
   const response = await fetch(`${origin}/session`, { method: "POST", body: JSON.stringify({ account }) });
   const pairs = response.headers.getSetCookie().map((header) => header.split(";")[0] ?? "");
   const csrf = csrfOf(response) ?? "";
-  return { response, cookie: pairs.join("; "), csrf, headers: { cookie: pairs.join("; "), [csrfHeader]: csrf, [accountHeader]: account } };
+  const signedIn = (await response.clone().json()) as { readonly account: { readonly id: string } };
+  return { response, cookie: pairs.join("; "), csrf, headers: { cookie: pairs.join("; "), [csrfHeader]: csrf, [accountHeader]: signedIn.account.id, [versionHeader]: siteVersion } };
 };
 
 export const composeToken = async (origin: string, cookie: string, conversation: string, path = "/api/compose") => {
-  const response = await fetch(`${origin}${path}?conversation=${encodeURIComponent(conversation)}`, { headers: { cookie } });
+  const response = await fetch(`${origin}${path}?conversation=${encodeURIComponent(conversation)}`, { headers: { cookie, [versionHeader]: siteVersion } });
   return ((await response.json()) as { readonly token: string }).token;
 };
 
