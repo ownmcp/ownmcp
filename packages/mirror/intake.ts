@@ -1,6 +1,7 @@
 import { mirrorScope } from "@ownmcp.dev/core/mirror-pages";
 import { DateTime, Effect, Redacted, Schema } from "effect";
 import type { SqlClient, SqlError } from "effect/sql";
+import type { Checkpoint } from "./changelog.ts";
 import { messageTime } from "./leaving.ts";
 
 export type Time = DateTime.Utc | null;
@@ -75,6 +76,12 @@ export interface Answered {
   readonly reached: string | null;
   readonly more: string | null;
   readonly isDone: boolean;
+}
+
+export interface HeldMessage {
+  readonly id: string;
+  readonly scope: string;
+  readonly isReadable: boolean;
 }
 
 interface EntityName {
@@ -167,12 +174,21 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
 
   const inScopes = (threads: ReadonlyArray<string>) => sql`${each(threads.map(messageScope))} n CROSS JOIN entity e ON e.scope = n.value AND ${isShown}`;
 
+  const time = sql.literal(messageTime);
+
+  const within = ({ since, until }: { readonly since: Time; readonly until: DateTime.Utc }) => sql`${time} >= ${since === null ? "" : sortable(since)} AND ${time} <= ${sortable(until)}`;
+
   const messagesIn = ({ thread, since = null, until, limit }: { readonly thread: string; readonly since?: Time; readonly until: DateTime.Utc; readonly limit: number }) =>
     Effect.gen(function* () {
       const threads = withGroups([thread], yield* groupsOf("thread", [thread]));
-      const time = sql.literal(messageTime);
-      return yield* sql<SavedEntity>`SELECT ${saved} FROM ${inScopes(threads)} WHERE ${time} >= ${since === null ? "" : sortable(since)} AND ${time} <= ${sortable(until)} LIMIT ${limit}`;
+      return yield* sql<SavedEntity>`SELECT ${saved} FROM ${inScopes(threads)} WHERE ${within({ since, until })} LIMIT ${limit}`;
     });
+
+  const heldIn = (threads: ReadonlyArray<string>, times: { readonly since: DateTime.Utc; readonly until: DateTime.Utc }) =>
+    Effect.map(
+      sql<Omit<HeldMessage, "isReadable"> & { readonly readable: number }>`SELECT e.id, e.scope, e.body ->> '$.contentState' = 'normal' AS readable FROM ${inScopes(threads)} WHERE ${within(times)}`,
+      (rows): ReadonlyArray<HeldMessage> => rows.map(({ readable, ...row }) => ({ ...row, isReadable: readable === 1 })),
+    );
 
   const byAuthors = (people: ReadonlyArray<string>) => sql`${each(people)} n CROSS JOIN entity e ON ${author} = n.value AND ${isShown}`;
 
@@ -280,6 +296,8 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
       },
     );
 
+  const checkpoints = (source: string) => sql<Checkpoint & { readonly scope: string }>`SELECT scope, epoch, token FROM change_checkpoint WHERE source = ${source} ORDER BY scope`;
+
   const markOpen = Effect.map(sql`INSERT INTO intake_open (id) VALUES (1) ON CONFLICT DO NOTHING RETURNING id`, (added) => ({ wasOpen: added.length === 0 }));
 
   const unmarkOpen = Effect.asVoid(sql`DELETE FROM intake_open`);
@@ -300,7 +318,7 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
       ([row]) => (row === undefined ? undefined : Redacted.make(row.locator, { label: "locator" })),
     );
 
-  return { around, joinedBy, messagesIn, unfinishedBounds, recorded, keep, end, asked, answered, question, markOpen, unmarkOpen, saveFiles, locatorOf };
+  return { around, joinedBy, messagesIn, heldIn, checkpoints, unfinishedBounds, recorded, keep, end, asked, answered, question, markOpen, unmarkOpen, saveFiles, locatorOf };
 };
 
 export type IntakeStore = ReturnType<typeof makeIntakeStore>;
