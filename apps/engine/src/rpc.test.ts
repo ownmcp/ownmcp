@@ -83,6 +83,7 @@ const engine = Effect.gen(function* () {
     "account files": ({ account }) => Effect.succeed({ account, folder: "", files: 0, bytes: 0, others: "none" as const, choice: null, deletion: null }),
     "account open-folder": () => Effect.succeed({ result: "opened" as const }),
     "account delete": ({ account }) => Effect.succeed({ account, state: "erased" as const, classes: [], files: null, kept: false }),
+    "capture list": () => Effect.succeed({ recordings: [], cursor: null, unread: [] }),
     "capture delete": () => Effect.succeed({ deletion: null, owners: [] }),
     "integration list": () => Effect.succeed({ integrations: [] }),
     "integration refresh": () => Effect.succeed({ integrations: [] }),

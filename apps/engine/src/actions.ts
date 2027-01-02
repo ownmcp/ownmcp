@@ -6,7 +6,7 @@ import { type CatalogError, isToolResultError, type ToolResultError } from "@own
 import type { AccountChange, Principal as GrantPrincipal, Registration } from "@ownmcp.dev/contracts/grant";
 import type { RouteShown } from "@ownmcp.dev/contracts/tailscale";
 import type { JsonObject, ToolDefinition } from "@ownmcp.dev/core/tool";
-import { accountConnect, accountDelete, accountDeleteData, accountDisconnect, accountFiles, accountList, accountOpenFolder, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptCheck, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, eventRead, feedSnapshot, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp.dev/actions/registry";
+import { accountConnect, accountDelete, accountDeleteData, accountDisconnect, accountFiles, accountList, accountOpenFolder, accountPause, accountResume, captureDelete, captureList, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptCheck, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, eventRead, feedSnapshot, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, type RegistrationsUnread, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp.dev/actions/registry";
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { type ClosedProfile, defaultProfile } from "@ownmcp.dev/contracts/profile";
@@ -16,7 +16,7 @@ import { grantDenied } from "@ownmcp.dev/core/grant";
 import { accountEffective, connectAccount, deleteAccount, deleteAccountData, disconnectAccount, erasedBefore, openAccountFolder, pauseAccount, resumeAccount, showAccountFiles } from "./account-actions.ts";
 import { accountsRead, inventory } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
-import { deleteCaptures } from "./capture-actions.ts";
+import { deleteCaptures, listCaptures } from "./capture-actions.ts";
 import { listAccounts, listIntegrations, showIntegrationActions } from "./catalog-actions.ts";
 import { showSetup } from "./client-setup.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
@@ -470,6 +470,7 @@ const handlers = {
       const { account, files } = request;
       return (yield* erasedBefore(account)) ?? (yield* recorded(deleteAccount(request), deletionEnded, (outcome) => ({ action: "account delete", target: account, files, outcome })));
     }),
+  "capture list": listCaptures,
   "capture delete": (request) =>
     request.account === undefined && request.site === undefined
       ? deleteCaptures(request)
@@ -611,6 +612,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "account files": toolOf(accountFiles, handlers["account files"]),
   "account open-folder": toolOf(accountOpenFolder, handlers["account open-folder"]),
   "account delete": toolOf(accountDelete, handlers["account delete"]),
+  "capture list": toolOf(captureList, handlers["capture list"]),
   "capture delete": toolOf(captureDelete, handlers["capture delete"]),
   "integration list": toolOf(integrationList, handlers["integration list"]),
   "integration refresh": toolOf(integrationRefresh, handlers["integration refresh"]),

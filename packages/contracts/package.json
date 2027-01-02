@@ -24,6 +24,7 @@
     "./need": "./need.ts",
     "./portable-settings": "./portable-settings.ts",
     "./profile": "./profile.ts",
+    "./recording": "./recording.ts",
     "./result": "./result.ts",
     "./schedule": "./schedule.ts",
     "./settings": "./settings.ts",

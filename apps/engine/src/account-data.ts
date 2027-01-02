@@ -2,14 +2,14 @@ import type { DataClass, DataDeletion, FilesChoice } from "@ownmcp.dev/contracts
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { OwnerSummary } from "@ownmcp.dev/mirror/capture";
 import type { ClassHeld } from "@ownmcp.dev/mirror/erase";
-import type { CaptureSelection } from "@ownmcp.dev/mirror/fence";
+import type { CaptureOwner, CaptureSelection } from "@ownmcp.dev/mirror/fence";
 import type { Step } from "@ownmcp.dev/core/account";
 import { Context, Duration, Effect, Latch, Layer } from "effect";
 import type { ShownFiles } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Connects } from "./connect.ts";
 import { EventAuthority } from "./events/authority.ts";
-import { DeviceStores, FenceStore } from "./platform.ts";
+import { DeviceStores, FenceStore, type OwnerRecordings } from "./platform.ts";
 import { isConnected, isDisconnected } from "./publication-rule.ts";
 import { SavedAccounts } from "./saved-accounts.ts";
 
@@ -19,10 +19,11 @@ export type AccountData = {
   readonly erase: (account: string, classes: ReadonlyArray<DataClass>, permitted?: Effect.Effect<void, CatalogError>, choice?: FilesChoice) => Effect.Effect<Answer, CatalogError>;
   readonly filesOf: (account: string) => Effect.Effect<ShownFiles, CatalogError>;
   readonly captureOwners: Effect.Effect<ReadonlyArray<OwnerSummary>, CatalogError>;
+  readonly recordingsIn: (isAsked: (owner: CaptureOwner) => boolean) => Effect.Effect<ReadonlyArray<OwnerRecordings>, CatalogError>;
   readonly eraseCaptures: (owner: CaptureSelection) => Effect.Effect<ClassHeld["cause"] | undefined, CatalogError>;
 };
 
-export const AccountData = Context.Reference<AccountData>("ownmcp/engine/AccountData", { defaultValue: () => ({ erase: () => Effect.fail({ _tag: "StoreRefused" }), filesOf: () => Effect.fail({ _tag: "StoreRefused" }), captureOwners: Effect.fail({ _tag: "StoreRefused" }), eraseCaptures: () => Effect.fail({ _tag: "StoreRefused" }) }) });
+export const AccountData = Context.Reference<AccountData>("ownmcp/engine/AccountData", { defaultValue: () => ({ erase: () => Effect.fail({ _tag: "StoreRefused" }), filesOf: () => Effect.fail({ _tag: "StoreRefused" }), captureOwners: Effect.fail({ _tag: "StoreRefused" }), recordingsIn: () => Effect.fail({ _tag: "StoreRefused" }), eraseCaptures: () => Effect.fail({ _tag: "StoreRefused" }) }) });
 
 export const HeldRetry = Context.Reference<Duration.Duration>("ownmcp/engine/HeldRetry", { defaultValue: () => Duration.seconds(30) });
 
@@ -76,6 +77,7 @@ export const layerAccountData = Layer.effect(AccountData)(
     };
     return {
       captureOwners: stores.captureOwners,
+      recordingsIn: stores.recordingsIn,
       eraseCaptures,
       filesOf: stores.filesOf,
       erase: (account, classes, permitted = Effect.void, choice) =>

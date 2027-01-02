@@ -102,6 +102,7 @@ describe("the audience of each action", () => {
       "account files": ipc,
       "account open-folder": ipc,
       "account delete": ipc,
+      "capture list": owner,
       "capture delete": owner,
       "integration list": desktop,
       "integration refresh": owner,
