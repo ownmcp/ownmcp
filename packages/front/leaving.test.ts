@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { arrival, cameBefore, hinted } from "@ownmcp.dev/core/call-order";
 import { makeCatalog } from "@ownmcp.dev/core/catalog";
 import { Effect, Fiber, Schema } from "effect";
-import { CurrentCall, type Leaving } from "./leaving.ts";
+import { callsOf, CurrentCall, type Leaving } from "./leaving.ts";
 import { type Front, serveConnection } from "./server.ts";
 
 const running: Fiber.Fiber<unknown, unknown>[] = [];
@@ -179,4 +180,19 @@ describe("an answer that a change can still withhold", () => {
     await connection.answered("read");
     expect(taken).toEqual({ ended: 0, bytes: [Buffer.byteLength(connection.text())] });
   });
+});
+
+test("a connection that ends with open calls leaves no answer to wait for", () => {
+  const other = arrival();
+  const calls = callsOf();
+  const asked = calls.ask(new TextDecoder().decode(call(1, "read")));
+  const label = Object.entries((JSON.parse(asked?.line ?? "{}") as { readonly params: { readonly _meta: Record<string, unknown> } }).params._meta).filter(([name]) => name.startsWith("ownmcp/"));
+  const open = calls.callIn(Object.fromEntries(label));
+  if (open === undefined) throw new Error("The call is not open.");
+  hinted(open.arrived, "dropped", "scope");
+  calls.dropped();
+  const later = arrival();
+  const seen = [open.arrived, later.call].map((each) => cameBefore(each, "dropped", "scope"));
+  for (const { answered } of [other, later]) answered();
+  expect(seen).toEqual([true, false]);
 });

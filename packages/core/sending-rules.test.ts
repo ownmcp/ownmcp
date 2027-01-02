@@ -229,6 +229,47 @@ describe.each(sending)("a %s task", (kind, sender) => {
     expect(seen).toEqual({ question: "AttemptOpen", ids: 2, sent: 2 });
   });
 
+  test.each<readonly [string, number, number, "repeatOf" | "intentId"]>([
+    ["two yes at once", 0, 0, "repeatOf"],
+    ["two yes at once, 10 s apart", 10, 0, "repeatOf"],
+    ["a yes while the one before it stands in line", 10, 3, "repeatOf"],
+    ["a new intent and a yes at once", 0, 0, "intentId"],
+    ["a new intent and a yes at once, 10 s apart", 10, 0, "intentId"],
+  ])("says to %s that the copy in question arrived, and sends for the next yes", async (_, apartSeconds, gap, control) => {
+    const seen = await played(sender, apartSeconds === 0 ? [] : spaced, ({ first, journal, sent, loses }) => Effect.gen(function* () {
+      loses();
+      yield* first("change", sender.input("1"));
+      yield* advance(61 * second);
+      const repeatOf = namedIn(yield* first("change", changes("1", "question")));
+      yield* journal.settle(repeatOf, { outcome: "committed", value: null }, "succeeded");
+      yield* first("change", sender.input("before"));
+      const before = sent().length;
+      const yes = { ...sender.input("1"), repeatOf };
+      const one = yield* Effect.forkChild(first("change", control === "repeatOf" ? yes : changes("1", "new")));
+      yield* passes(gap);
+      const two = yield* Effect.forkChild(first("change", yes));
+      const outcomes = [yield* ended(one), yield* ended(two)];
+      const held = sent().length - before;
+      outcomes.push(yield* ended(yield* Effect.forkChild(first("change", yes))));
+      return { outcomes: outcomes.map(tagOf), held, sent: sent().length - before };
+    }));
+    expect(seen).toEqual({ outcomes: ["AttemptHeld", "AttemptHeld", "sent"], held: 0, sent: 1 });
+  });
+
+  test("sends one of two equal changes at once if the clock goes back while the second one stands in line", async () => {
+    const seen = await played(sender, spaced, ({ first, sent, hangs }) => Effect.gen(function* () {
+      const arrive = hangs();
+      const one = yield* Effect.forkChild(first("change", changes("1", "one")));
+      yield* reached(() => sent().length === 1);
+      const two = yield* Effect.forkChild(first("change", changes("1", "two")));
+      yield* passes(1);
+      yield* TestClock.setTime((yield* Clock.currentTimeMillis) - 20 * second);
+      arrive();
+      return { outcomes: [yield* ended(one), yield* ended(two)].map(tagOf), sent: sent().length };
+    }));
+    expect(seen).toEqual({ outcomes: ["sent", "AttemptHeld"], sent: 1 });
+  });
+
   test("asks another assistant as well, and holds the answer of the first one once that copy arrived", async () => {
     const seen = await played(sender, [], ({ first, second: other, sent, loses }) => Effect.gen(function* () {
       loses();

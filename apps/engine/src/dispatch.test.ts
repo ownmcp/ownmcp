@@ -3,6 +3,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant, Level } from "@ownmcp.dev/contracts/grant";
+import { ArrivedCall, arriving } from "@ownmcp.dev/core/call-order";
 import { type Executor, type LeaseCheck, type LeaseFailure, type SessionRequest, SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp.dev/format/document";
 import { Unicode } from "@ownmcp.dev/mirror/unicode";
@@ -137,6 +138,21 @@ describe("the platform dispatch composition", () => {
       }),
     );
     expect(seen).toEqual([{ id: "a" }, { id: "a" }]);
+  });
+
+  test("sends one of two equal changes that came in together, also if the second one reaches the account after the first is done", async () => {
+    const site = fixtureSite();
+    const seen = await run(
+      Effect.gen(function* () {
+        const { call, grant, writtenAs } = yield* composed([enrolled("a")], () => Effect.succeed(site.executor));
+        yield* grant(everyAccount);
+        const [first, second] = [yield* arriving, yield* arriving];
+        const sent = (intentId: string, arrived: typeof first) => Effect.provideService(call(profile, "send_message", message("hi", { account: "a", intentId })), ArrivedCall, arrived);
+        yield* sent("one", first);
+        return { second: yield* sent("two", second), sent: (yield* writtenAs).filter((attempt) => attempt?.state === "committed").length };
+      }),
+    );
+    expect(seen).toMatchObject({ second: { _tag: "AttemptHeld" }, sent: 1 });
   });
 
   test("C4: a call without account uses the one granted account, names the choices of several and is denied without one", async () => {

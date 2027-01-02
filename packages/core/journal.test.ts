@@ -6,6 +6,7 @@ import path from "node:path";
 import { AttemptRecord } from "@ownmcp.dev/contracts/attempt";
 import { Cause, Effect, Exit, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
+import { ArrivedCall, type Call, calling } from "./call-order.ts";
 import type { Cooldown } from "./executor.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { type Admission, type Budget, type Budgets, type Journal, type Settlement, journalMigrations, type ListedAttempt, markRenewed, type RoleReservation, sealedSpan, type Step } from "./journal.ts";
@@ -404,6 +405,30 @@ describe("write identity", () => {
   });
 });
 
+describe("the hint that a copy arrived", () => {
+  test("lets a yes send only if its call came after the hint was answered", async () => {
+    const handed = (journal: Journal, call: Call, controls: { readonly intent?: string; readonly repeatOf?: string }) =>
+      Effect.gen(function* () {
+        const { claim } = yield* journal.admit(budgetOf(), writeOf(controls));
+        const outcome = yield* Effect.result(journal.handoff(claim.id, Effect.void, { rules: { content: { call, key: "content", unique: {}, repeatOf: controls.repeatOf } } }));
+        if (Result.isFailure(outcome)) yield* journal.release(claim.id, "platformRefused");
+        return { id: claim.id, tag: Result.isFailure(outcome) ? outcome.failure._tag : "sent" };
+      });
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const { id: repeatOf } = yield* calling((call) => handed(journal, call, { intent: "one" }));
+          yield* journal.settle(repeatOf, { outcome: "committed", value: null }, "succeeded");
+          const yes = Effect.provideService(calling((call) => handed(journal, call, { repeatOf })), ArrivedCall, undefined);
+          const [hinted, during] = yield* calling((call) => Effect.all([handed(journal, call, { intent: "two" }), yes]));
+          return [hinted, during, yield* yes].map(({ tag }) => tag);
+        }), fresh),
+      );
+      expect(seen).toEqual(["AttemptHeld", "AttemptHeld", "sent"]);
+    });
+  });
+});
+
 describe("the search for open calls", () => {
   test("reads the indexes of open calls alone, at the start and before a read is saved", async () => {
     await scratch(async (file) => {
@@ -547,7 +572,7 @@ describe("the record of a deleted account", () => {
   const messaged = (journal: Journal, account: string, name: string, settlement: Settlement) =>
     Effect.gen(function* () {
       const { claim } = yield* journal.admit(budgetOf(), write(`${name}-${account}`, { account }));
-      const answer = yield* Effect.exit(journal.handoff(claim.id, Effect.void, { rules: { content: { key: mark(name), unique: { own: `unique-${name}` } } } }));
+      const answer = yield* Effect.exit(calling((call) => journal.handoff(claim.id, Effect.void, { rules: { content: { call, key: mark(name), unique: { own: `unique-${name}` } } } })));
       yield* Exit.isSuccess(answer) ? journal.settle(claim.id, settlement, "succeeded") : journal.release(claim.id, "platformRefused");
       return Exit.isSuccess(answer);
     });

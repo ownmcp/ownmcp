@@ -4,6 +4,7 @@ import type { AttemptRequest } from "@ownmcp.dev/contracts/attempt";
 import { type Controls, readControlProperties } from "@ownmcp.dev/contracts/controls";
 import { CatalogError, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { markOf } from "@ownmcp.dev/core/account";
+import { ArrivedCall } from "@ownmcp.dev/core/call-order";
 import { type Dispatched, layerDispatch, type Settings, SettingsUnavailable, type WhileOpen } from "@ownmcp.dev/core/dispatcher";
 import { AccountMarked, AccountPaused, ConnectionReplaced, type Cooldown, ExecutorLease, type LeaseCheck, RecipeWithdrawn, type SessionRequest, type SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, idOf, resourceLevel, type Scope as CallerScope, scopeOf } from "@ownmcp.dev/core/grant";
@@ -115,7 +116,7 @@ const CallConnection = Context.Reference<Connection>("ownmcp/engine/CallConnecti
 
 const CallRecipe = Context.Reference<Offer | undefined>("ownmcp/engine/CallRecipe", { defaultValue: () => undefined });
 
-const ofTheRuntime = [ConnectionLimit, Clock.Clock, Logger.CurrentLoggers, References.MinimumLogLevel, Scheduler.Scheduler] as const;
+const ofTheCall = [ArrivedCall, ConnectionLimit, Clock.Clock, Logger.CurrentLoggers, References.MinimumLogLevel, Scheduler.Scheduler] as const;
 
 const inItsOwnFiber = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.flatMap(Effect.forkDetach(work), Fiber.join);
 
@@ -258,7 +259,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
             Effect.provideService(CallConnection, connection),
             Effect.provideService(Wanted, wanted),
             Effect.provideService(CallRecipe, offer),
-            Effect.updateContext((current: Context.Context<never>) => Context.pick(...ofTheRuntime)(current)),
+            Effect.updateContext((current: Context.Context<never>) => Context.pick(...ofTheCall)(current)),
             Effect.catchTag("SessionClosed", sent),
             Effect.filterOrFail(
               () => !reads || !offer.isWithdrawn(),

@@ -1,5 +1,6 @@
 import type { Input } from "@ownmcp.dev/actions/registry";
 import { type CatalogError, invalidInput } from "@ownmcp.dev/contracts/errors";
+import { calling } from "@ownmcp.dev/core/call-order";
 import type { Dispatched } from "@ownmcp.dev/core/dispatcher";
 import { type Authorities, listed } from "@ownmcp.dev/core/grant";
 import { isJournaled, outputOf, type ToolDefinition } from "@ownmcp.dev/core/tool";
@@ -50,7 +51,7 @@ const fittedOutput = (definition: ToolDefinition, { value, attemptId }: Dispatch
   );
 
 export const runTool = (caller: Caller, { tool, account, input, intentId, repeatOf, fresh }: Input<"tool call">) =>
-  Effect.gen(function* () {
+  calling(() => Effect.gen(function* () {
     const nested = controlNames.find((name) => Object.hasOwn(input, name));
     if (nested !== undefined) return yield* Effect.fail(nestedControl(nested));
     const platform = yield* PlatformDispatcher;
@@ -63,7 +64,7 @@ export const runTool = (caller: Caller, { tool, account, input, intentId, repeat
     yield* fittedOutput(definition.value, dispatched);
     const { value, attemptId, observation } = dispatched;
     return { result: value, ...(attemptId === undefined ? {} : { attemptId }), ...(observation === undefined ? {} : { observation }) };
-  });
+  }));
 
 const shownIn = (current: Authorities) => ("grant" in current ? listed(current.grant, current.accounts, current.tools) : current.tools);
 

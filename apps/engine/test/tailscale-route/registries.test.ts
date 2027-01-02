@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Wanted, writeOnItsOwn } from "@ownmcp.dev/actions/registry";
 import { errorMeta } from "@ownmcp.dev/contracts/errors";
+import { calling, cameBefore, hinted } from "@ownmcp.dev/core/call-order";
 import { maxOpenRequests } from "@ownmcp.dev/front/server";
 import { Deferred, Effect, Exit, Schema } from "effect";
 import { maxOpenListens } from "../../src/tailscale-route/registries.ts";
@@ -194,6 +195,24 @@ test.each(["tools/call", "subscriptions/listen"])("a %s whose bearer stops being
   route.stale.add("A");
   late.finish();
   expect({ status: await late.status(), calls: route.sides.A.calls }).toEqual({ status: 401, calls: [] });
+});
+
+test("a call whose body is still on its way counts as made before the answer another call gets meanwhile", async () => {
+  const seen: Array<boolean> = [];
+  const reads = (tool: string) =>
+    calling((call) => Effect.sync(() => {
+      if (tool === "quick") hinted(call, "body", "scope");
+      else seen.push(cameBefore(call, "body", "scope"));
+      return tool;
+    }));
+  const route = await openRoute({ reads });
+  const waiting = await raw(route, "tools/call", { name: "held", arguments: {} }, { token: tokenOf("A") }, 1);
+  await settled();
+  await rpc(call(route, "quick"));
+  waiting.finish();
+  const status = await waiting.status();
+  await rpc(call(route, "held"));
+  expect({ status, seen }).toEqual({ status: 200, seen: [true, false] });
 });
 
 test("bodies that never end get 408 after their deadline and free every place", async () => {

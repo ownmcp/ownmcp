@@ -7,6 +7,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { controlProperties } from "@ownmcp.dev/contracts/controls";
 import { errorMeta, type ToolResultError, toToolResult } from "@ownmcp.dev/contracts/errors";
 import { Attributed } from "@ownmcp.dev/contracts/result";
+import { calling, cameBefore, hinted } from "@ownmcp.dev/core/call-order";
 import { type Catalog, makeCatalog } from "@ownmcp.dev/core/catalog";
 import { writeControls } from "@ownmcp.dev/core/describe";
 import { type Dispatcher, makeDispatcher, settingsOf, type ToolCall } from "@ownmcp.dev/core/dispatcher";
@@ -411,6 +412,38 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
     open = false;
     await expect(connected.callTool("read", {})).rejects.toMatchObject({ code: -32602 });
     expect({ listed, calls }).toEqual({ listed: ["read", "view", "write"], calls: [] });
+  });
+
+  test("counts a call that waits behind an earlier one as made before the answer of that one", async () => {
+    const catalog = await Effect.runPromise(makeCatalog({ tools: [readTool("first"), readTool("second")] }));
+    const reached = Promise.withResolvers<void>();
+    const passed = Promise.withResolvers<void>();
+    const seen: Array<boolean> = [];
+    const dispatcher: Dispatcher = {
+      dispatch: ({ tool }) =>
+        calling((call) =>
+          Effect.gen(function* () {
+            if (tool === "first") {
+              yield* Effect.promise(() => reached.promise);
+              hinted(call, "queued", "scope");
+            } else seen.push(cameBefore(call, "queued", "scope"));
+            return { value: { tool } };
+          }),
+        ),
+    };
+    running.push(Effect.runFork(calling(() => Effect.never)));
+    let isWaiting = true;
+    const visible = (name: string) =>
+      Effect.as(name === "second" && isWaiting ? Effect.promise(() => (reached.resolve(), passed.promise)) : Effect.void, true);
+    const connected = await peerOf({ identity, catalog, dispatcher, visible });
+    const first = connected.callTool("first", {});
+    const second = connected.callTool("second", {});
+    await first;
+    isWaiting = false;
+    passed.resolve();
+    await second;
+    await connected.callTool("second", {});
+    expect(seen).toEqual([true, false]);
   });
 
   test("lists and calls a tool the host adds at run time and tells the client", async () => {

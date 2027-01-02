@@ -44,9 +44,10 @@ import {
   Unwanted,
 } from "./executor.ts";
 import { type Authorities, authorize, type Effect as Access, Expired, type Fenced, grantDenied, type GrantDenied, isWrite as grantsWrite, type Scope, scopeOf } from "./grant.ts";
+import { type Call, calling } from "./call-order.ts";
 import type { Outgoing } from "./change-task.ts";
 import { identityOf } from "./identity.ts";
-import { type ActionMark, type Apart, type AttemptHeld, type ActionReceipt, type Admission, Admitted, type Budget, type CaptureDisposition, type Claim, type CoolingDown, type HandoffRules, type HistoryResult, type Journal, type Keys, LimitReached, type LimitsGone, type Marker, type NamedAction, NotDispatchable, type Position, type RoleReservation, type Settlement, type SpentClasses, TooSoon, type Unit } from "./journal.ts";
+import { type ActionMark, type Apart, type AttemptHeld, type ActionReceipt, type Admission, Admitted, type Budget, type CaptureDisposition, type Claim, type Content, type CoolingDown, type HandoffRules, type HistoryResult, type Journal, type Keys, LimitReached, type LimitsGone, type Marker, type NamedAction, NotDispatchable, type Position, type RoleReservation, type Settlement, type SpentClasses, TooSoon, type Unit } from "./journal.ts";
 import type { HandOver, NotSent, Presses, PressVisit, Submit } from "./page-press.ts";
 import { admitTask, type Balances } from "./limits.ts";
 import { type Answer, type EntityRef, fenceOf, filled, MirrorAnswers, type MirrorRule, scopeFenceOf } from "./mirror-answers.ts";
@@ -338,6 +339,8 @@ type Sending = {
 };
 
 type Unpaused = NonNullable<SessionRequest["unpaused"]>;
+
+type Asked = Pick<Content, "call" | "repeatOf">;
 
 type Gate = { readonly running: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, SessionExecutor>>; readonly inside: GatedExecutor; readonly sending: Sending; readonly name: HostedExecutor["name"] };
 
@@ -838,7 +841,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         );
       });
 
-    const dispatched = (tool: string, binding: WriteOperation, claim: string, content: Schema.JsonObject, repeatOf: string | undefined, gate: Gate, spent: () => SpentClasses | undefined) =>
+    const dispatched = (tool: string, binding: WriteOperation, claim: string, content: Schema.JsonObject, asked: Asked, gate: Gate, spent: () => SpentClasses | undefined) =>
       Effect.gen(function* () {
         const marker = { set: false };
         const { inside, running, sending, name } = gate;
@@ -873,7 +876,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
             if (handed) return yield* refusedCall;
             handed = true;
             const rules: HandoffRules = {
-              ...(binding.keyed === undefined && binding.repeatable === true ? {} : { content: { key: yield* Effect.provideContext(identityOf({ content: contentOf(outgoing) }), context), unique: outgoing?.unique ?? {}, repeatOf, ...(binding.keyed === undefined ? { mayFollow: true as const } : {}) } }),
+              ...(binding.keyed === undefined && binding.repeatable === true ? {} : { content: { key: yield* Effect.provideContext(identityOf({ content: contentOf(outgoing) }), context), unique: outgoing?.unique ?? {}, ...asked, ...(binding.keyed === undefined ? { mayFollow: true as const } : {}) } }),
               ...(binding.apart === undefined ? {} : { apart: binding.apart }),
             };
             const once = fenced(tool, "write", (notAfter) => whileOpen(Effect.andThen(Effect.andThen(holdOf(tool, binding).over, wanted), handedOff(claim, sentOnce(send, notAfter), { tool, executor: name, rules })))).pipe(Effect.catchTag("Expired", () => expired));
@@ -959,7 +962,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         return yield* Effect.fail(outcomeUnknown);
       });
 
-    const resumed = (tool: string, binding: WriteOperation, claim: Claim, resuming: boolean, content: Schema.JsonObject, repeatOf: string | undefined) =>
+    const resumed = (tool: string, binding: WriteOperation, claim: Claim, resuming: boolean, content: Schema.JsonObject, asked: Asked) =>
       Effect.gen(function* () {
         const unusable = yield* Effect.result(usable(binding));
         if (Result.isFailure(unusable)) return yield* Effect.andThen(Effect.ignore(journal.release(claim.id, "sessionLost", "as_is")), Effect.fail(unusable.failure));
@@ -975,7 +978,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
           if (Result.isFailure(replenished) && replenished.failure._tag === "LimitsGone") return yield* Effect.andThen(Effect.orDie(journal.release(claim.id, historyOf(replenished.failure))), Effect.fail(new Unsent()));
           if (Result.isFailure(replenished)) return yield* Effect.andThen(usable(binding), Effect.fail(toolErrorOf(replenished.failure)));
         }
-        return yield* leased(tool, binding, claim.id, (gate, spent) => dispatched(tool, binding, claim.id, content, repeatOf, gate, spent));
+        return yield* leased(tool, binding, claim.id, (gate, spent) => dispatched(tool, binding, claim.id, content, asked, gate, spent));
       });
 
     const recorded = (claim: Claim | undefined) =>
@@ -994,7 +997,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         return yield* provedUnchanged(found) ? Effect.fail(new Unsent()) : recorded(found);
       });
 
-    const attempted = (tool: string, binding: WriteOperation, input: Json, admittedAs: (claim: string) => void) =>
+    const attempted = (tool: string, binding: WriteOperation, input: Json, call: Call, admittedAs: (claim: string) => void) =>
       Effect.gen(function* () {
         const split = splitControls(input);
         if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
@@ -1029,7 +1032,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         }
         if (_tag === "Duplicate") return yield* Effect.flatMap(Effect.orDie(journal.find(claim.id)), recorded);
         held.set(claim.id, done);
-        return yield* Effect.onExit(resumed(tool, binding, claim, _tag === "Resumed", content, controls.repeatOf), (exit) =>
+        return yield* Effect.onExit(resumed(tool, binding, claim, _tag === "Resumed", content, { call, repeatOf: controls.repeatOf }), (exit) =>
           Effect.andThen(
             Effect.sync(() => held.delete(claim.id)),
             Deferred.succeed(done, Option.filter(Exit.findErrorOption(exit), (error) => error._tag !== "Unsent")),
@@ -1044,17 +1047,16 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
       return Effect.flatMap(allowed, (may) => Effect.fail({ ...error, look: may && look !== undefined ? { tool: look } : {} }));
     };
 
-    const write = (tool: string, binding: WriteOperation, input: Json, admittedAs: (claim: string) => void): Effect.Effect<Dispatched, ToolResultError, Digest.Digest> =>
-      Effect.catch(attempted(tool, binding, input, admittedAs), (failure) => (failure._tag === "Unsent" ? write(tool, binding, input, admittedAs) : withLook(binding, failure)));
+    const write = (tool: string, binding: WriteOperation, input: Json, call: Call, admittedAs: (claim: string) => void): Effect.Effect<Dispatched, ToolResultError, Digest.Digest> =>
+      Effect.catch(attempted(tool, binding, input, call, admittedAs), (failure) => (failure._tag === "Unsent" ? write(tool, binding, input, call, admittedAs) : withLook(binding, failure)));
 
     const named = (error: ToolResultError): ToolResultError => (error._tag === "SignedOut" || error._tag === "AccountCheckpoint" ? { ...error, account: session.account } : error);
 
     const answeredBy = (tool: string, binding: Operation, input: Json) => {
       const effect = isWrite(binding) ? "write" : "read";
-      const running = Effect.suspend(() => {
+      const running = (answering: (admittedAs: (claim: string) => void) => Effect.Effect<Dispatched, ToolResultError, Digest.Digest>) => Effect.suspend(() => {
         let claim: string | undefined;
-        const answering = isWrite(binding) ? write(tool, binding, input, (id) => void (claim = id)) : "pagesRead" in binding ? readPages(tool, binding, input) : read(tool, binding, input);
-        const answer = Effect.catchDefect(answering, (defect) => Effect.tapError(withheld(claim, Effect.die(defect)), () => Effect.logError(Cause.die(defect))));
+        const answer = Effect.catchDefect(answering((id) => void (claim = id)), (defect) => Effect.tapError(withheld(claim, Effect.die(defect)), () => Effect.logError(Cause.die(defect))));
         return Effect.flatMap(Effect.result(answer), (result) =>
           Effect.andThen(
             Effect.catch(verified(tool, effect, isWrite(binding) && Result.isSuccess(result) ? session.afterSend : session.authorities), (refusal) => withheld(claim, Effect.fail(refusal))),
@@ -1062,7 +1064,11 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
           ),
         );
       });
-      return Effect.mapError(Effect.provideContext(Effect.andThen(verified(tool, effect), isWrite(binding) ? running : Effect.andThen(unpaused, running)), context), named);
+      const answered = (call: Call) =>
+        isWrite(binding)
+          ? Effect.andThen(verified(tool, effect), running((admittedAs) => write(tool, binding, input, call, admittedAs)))
+          : Effect.andThen(Effect.andThen(verified(tool, effect), unpaused), running(() => ("pagesRead" in binding ? readPages(tool, binding, input) : read(tool, binding, input))));
+      return Effect.mapError(calling((call) => Effect.provideContext(answered(call), context)), named);
     };
 
     const dispatcherOf = (operationFor: (tool: string, input: Schema.Json) => Effect.Effect<Operation, ToolResultError>): Dispatcher => ({
