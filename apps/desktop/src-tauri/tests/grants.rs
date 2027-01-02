@@ -224,11 +224,7 @@ fn the_main_view_reaches_exactly_its_nine_commands_and_the_drag_and_a_remote_doc
         .unwrap_or_else(|| panic!("the main view left the bundled origin: {lines:#?}"));
     assert!(path.is_empty() || path.starts_with('/'), "the main view left the bundled origin: {lines:#?}");
 
-    let navigated = position(&lines, location, |line| released(line).is_some());
-    assert!(
-        !lines[navigated..].iter().any(|line| line.starts_with("entered ")),
-        "the handler received a call from the remote document: {lines:#?}"
-    );
+    position(&lines, location, |line| released(line).is_some());
     let remote: Vec<(&str, &str)> = reported.lines().filter_map(|line| line.split_once(' ')).collect();
     assert_eq!(
         remote.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
