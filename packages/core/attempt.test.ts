@@ -131,7 +131,7 @@ describe("the attempt read", () => {
   test("says for an intent id of an account with an emptied record up to when a write may be missing, with the later time after a new journal", () => {
     const read = (times: Parameters<typeof journalOf>[1], request: AttemptRequest = { tool: send.name, account: "a1", intentId: "k9" }, level: Level = "readWrite") => outcome(run(readAttempt(reading(current(owner, level)), request, journalOf([], times).journal)));
     const since = (at: number) => ({ state: "absent", journalSince: DateTime.makeUnsafe(at) }) as const;
-    expect([read({ emptiedAt: 5 }), read({ emptiedAt: 5, renewedAt: 9 }), read({ emptiedAt: 9, renewedAt: 5 }), read({ emptiedAt: 5 }, { attemptId: "h9" }), read({ emptiedAt: 5 }, undefined, "read")]).toEqual([since(5), since(9), since(9), { state: "absent" }, "GrantDenied"]);
+    expect([read({ emptiedAt: 5 }), read({ emptiedAt: 5, renewedAt: 9 }), read({ emptiedAt: 9, renewedAt: 5 }), read({ emptiedAt: 5 }, { attemptId: "h9" }), read({ emptiedAt: 5 }, undefined, "read"), read({ emptiedAt: 5 }, { tool: list.name, account: "a1", intentId: "k9" }, "read")]).toEqual([since(5), since(9), since(9), { state: "absent" }, "GrantDenied", "GrantDenied"]);
   });
 
   test("denies after revocation before the lookup and withholds the answer after revocation during delivery", () => {
