@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fakeExtractor, type Options, stage, syntheticRequired } from "../fixtures/synthetic.ts";
+import { fakeExtractor, type Options, releasedAt, stage, syntheticRequired } from "../fixtures/synthetic.ts";
 import { limits } from "../formats.ts";
 import type { Manifest } from "../manifest.ts";
 import { sha256 } from "../tuf/metadata.ts";
@@ -16,7 +16,7 @@ afterEach(async () => {
 
 const [run, commit] = ["4711", "c".repeat(40)];
 const ids = { "darwin-aarch64": `run-${run}.attempt-1.aarch64-apple-darwin`, "windows-x86_64": `run-${run}.attempt-2.x86_64-pc-windows-msvc`, "linux-x86_64": `run-${run}.attempt-1.x86_64-unknown-linux-gnu` };
-const tools = { extractor: fakeExtractor, required: syntheticRequired, expanded: limits.expanded };
+const tools = { extractor: fakeExtractor, required: syntheticRequired, expanded: limits.expanded, now: () => releasedAt };
 
 const built = async (options: Options = {}) => {
   const folder = await mkdtemp(path.join(tmpdir(), "ownmcp-candidate-"));

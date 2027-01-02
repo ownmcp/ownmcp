@@ -15,7 +15,7 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const Folders = Schema.Struct({ directory: Name, assets: Name });
 export type Folders = typeof Folders.Type;
 
-export const workerFaults = ["broken frame", "unknown bridge", "other library", "lock held", "lock unknown", "library", "not connected", "signed out", "session"] as const;
+export const workerFaults = ["broken frame", "unknown bridge", "other library", "lock held", "lock unknown", "library", "not connected", "signed out", "session", "shared name"] as const;
 export type WorkerFault = (typeof workerFaults)[number];
 
 const flow = {
@@ -31,7 +31,9 @@ export type FlowFrame = typeof FlowFrame.Type;
 const Entries = Schema.Array(Schema.Struct({ key: Schema.String, size: Count }));
 export type Entries = typeof Entries.Type;
 
-const serves = { binding: Binding, folders: Folders, site: Schema.optionalKey(SiteAddress), lockMillis: Schema.Int };
+const Near = Schema.optionalKey(Schema.Literal(true));
+
+const serves = { binding: Binding, folders: Folders, site: Schema.optionalKey(SiteAddress), isNear: Near, lockMillis: Schema.Int };
 
 export const Purpose = Schema.TaggedUnion({ Connect: serves, SignIn: { ...serves, attempt: LoginAttemptId }, CheckSites: { assets: Name } });
 export type Purpose = typeof Purpose.Type;
@@ -46,6 +48,7 @@ export type WaitCause = typeof WaitCause.Type;
 const serviceFailure = {
   reason: Schema.Literals(["RateLimited", "Unsupported", "Transport", "PlatformUnavailable", "NoAdapter", "Unauthenticated", "Forbidden", "NotFound", "TooLarge", "InvalidRequest", "InvalidResponse", "Unknown"]),
   retryAfter: Schema.optionalKey(Schema.DurationFromMillis),
+  symptom: Schema.optionalKey(Schema.Literal("local_address")),
 };
 const ServiceFailure = Schema.Struct(serviceFailure);
 export type ServiceFailure = typeof ServiceFailure.Type;
@@ -74,7 +77,7 @@ export const FromEngine = Schema.TaggedUnion({
   Refused: { ask: Count, failure: SessionFailure },
   Answered: { offer: Count, answer: StepAnswer },
   WaitOver: { offer: Count, cause: WaitCause },
-  CheckSite: { site: SiteAddress },
+  CheckSite: { site: SiteAddress, isNear: Near },
   ...flow,
 });
 export type FromEngine = typeof FromEngine.Type;
@@ -86,6 +89,7 @@ export const FromWorker = Schema.TaggedUnion({
   Answer: { call: Count, answer: Schema.Json },
   Refusal: { call: Count, failure: CallFailure },
   Event: { event: EventJson },
+  PeerRefused: {},
   Read: { ask: Count, keys: Schema.Array(Schema.String) },
   List: { ask: Count, prefix: Schema.String },
   Save: { ask: Count, entries: Entries, remove: Schema.Array(Schema.String), bytes: Schema.Uint8Array },

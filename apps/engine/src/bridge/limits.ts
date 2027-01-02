@@ -14,6 +14,8 @@ export const limits = {
   readyMillis: 30_000,
   siteMillis: 30_000,
   lockMillis: 10_000,
+  lookupMillis: 10_000,
+  nextAddressMillis: 250,
   settleMillis: 1_000,
   lastAnswersMillis: 500,
   cleanEndMillis: 5_000,

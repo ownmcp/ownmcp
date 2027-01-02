@@ -12,7 +12,7 @@ import { isAlive, settled } from "../../test/bridge/worker.ts";
 import { scratch } from "../../test/harness.ts";
 import { fileFence } from "../fence-file.ts";
 import { bridges } from "./bridges.ts";
-import { isAdmitted } from "./admitted.ts";
+import { ownBridges } from "./own-bridges.ts";
 import { fetchLibrary } from "./intake.ts";
 import type { BridgeAccount, PoolOptions } from "./pool.ts";
 import type { BridgeCalls, Health } from "./remote.ts";
@@ -112,8 +112,7 @@ describe("the worker of an account", () => {
 
 describe("a bridge that may not run", () => {
   const cases: readonly (readonly [string, Partial<PoolOptions>, (account: BridgeAccount) => BridgeAccount, Health["state"]])[] = [
-    ["outside of the fixed list", { admits: isAdmitted }, (account) => account, "incompatible"],
-    ["that the lock lacks", { admits: () => true }, (account) => ({ ...account, bridge: "other" }), "incompatible"],
+    ["that the lock lacks", {}, (account) => ({ ...account, bridge: "other" }), "incompatible"],
     ["from a folder without the switch", {}, (account) => ({ ...account, development: "/nowhere" }), "incompatible"],
     ["that is withdrawn", { isStopped: () => true }, (account) => account, "disconnected"],
   ];
@@ -127,8 +126,9 @@ describe("a bridge that may not run", () => {
     expect({ first: await failureOf(use("a", read("echo"))), health: await healthOf("a"), pids: pids().length, connected: starts("a") }).toEqual({ first: "SessionUnavailable", health: { state: "incompatible", isDue: false }, pids: 1, connected: 0 });
   }, 30_000);
 
-  test("is in no list of the engine", () => {
-    expect(Object.keys(bridges).filter((id) => !isAdmitted(id))).toEqual([]);
+  test("is in the engine only with its library in the lock of the release", () => {
+    const locked = ownBridges.lock.mappings.map(({ id }) => id);
+    expect(Object.keys(bridges).filter((id) => !locked.includes(id))).toEqual([]);
   });
 
   test("from a folder runs with the switch, also when it names a library", async () => {
@@ -867,11 +867,12 @@ describe("the sign-in of an account that has a worker", () => {
     expect(seen).toEqual({ before: 1, after: 0, answer: "WorkerFailed" });
   }, 60_000);
 
-  test("is refused for a bridge that is not admitted or is stopped, without a process", async () => {
-    const outcomes = await Promise.all([{ admits: () => false }, { isStopped: () => true }].map(async (options) => {
-      const { pool, start, pids } = await signing(options);
-      const signIn = await failureOf(Effect.scoped(start("shows")));
-      const check = await failureOf(Effect.scoped(pool.checkSites({ bridge, assets: scratch("assets") })));
+  test("is refused for a bridge from a folder without the switch and for a stopped one, without a process", async () => {
+    const outcomes = await Promise.all([{ development: "/nowhere" }, { isStopped: () => true }].map(async ({ isStopped = () => false, ...folder }: { readonly isStopped?: () => boolean; readonly development?: string }) => {
+      const { pool, pids, directoryOf, keeperOf } = await signing({ isStopped });
+      const visitor = { bridge, route: RouteId.make("r"), folders: { directory: directoryOf("a"), assets: scratch("assets") }, keeper: keeperOf("a"), ...folder };
+      const signIn = await failureOf(Effect.scoped(pool.signIn("a", LoginAttemptId.make("shows"), visitor)));
+      const check = await failureOf(Effect.scoped(pool.checkSites({ bridge, assets: scratch("assets"), ...folder })));
       return { signIn, check, started: pids().length };
     }));
     const refused = { signIn: "SessionUnavailable", check: "WorkerFailed", started: 0 };

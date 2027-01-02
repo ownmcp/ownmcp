@@ -21,9 +21,13 @@ const namesOf = (rules: readonly string[]) => {
   return { shared, sharedBelow, free };
 };
 
+const familyIn = /^[a-z]+:\/\/\*\.([^:/]+)/u;
+
 let names: ReturnType<typeof namesOf> | undefined;
 
 export const isShared = (name: string) => {
   names ??= namesOf(rulesOf(publicSuffixList));
   return !names.free.has(name) && (names.shared.has(name) || names.sharedBelow.has(parentOf(name)));
 };
+
+export const hasSharedName = (destinations: readonly string[]) => destinations.flatMap((destination) => familyIn.exec(destination)?.[1] ?? []).some(isShared);
