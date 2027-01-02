@@ -593,7 +593,7 @@ describe("the start of a browser that keeps a sign-in", () => {
     await withData(async (data, layout) => {
       const profile = path.join(layout.profile, "Default");
       const seen = await startOn(data, layout, () => ({ open: namesIn(tabsIn(path.join(profile, "Sessions"))) }), keepsSignIn);
-      expect({ ...seen, left: readdirSync(profile) }).toEqual({ outcome: "started", open: ["Tabs_1"], left: ["Preferences"] });
+      expect({ seen, left: readdirSync(profile) }).toEqual({ seen: { outcome: "started", open: ["Tabs_1"] }, left: ["Preferences"] });
     });
   }, 40_000);
 
