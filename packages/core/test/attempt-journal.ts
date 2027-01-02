@@ -17,7 +17,9 @@ export const settledAt = Date.parse("2026-12-10T09:00:00.000Z");
 
 const timeOf = (scope: Scope, record: AttemptRecord) => (scope.settledAt === undefined ? (record.state === "pending" ? null : settledAt) : scope.settledAt);
 
-const keyOf = (scope: Pick<Scope, "principal" | "account" | "intentId">) => JSON.stringify([scopeOf(scope.principal), scope.account, scope.intentId]);
+const keyIn = (scope: string, { account, intentId }: Pick<Scope, "account" | "intentId">) => JSON.stringify([scope, account, intentId]);
+
+const keyOf = (scope: Pick<Scope, "principal" | "account" | "intentId">) => keyIn(scopeOf(scope.principal), scope);
 
 const foundOf = (scope: Scope, record: AttemptRecord) => ({ id: scope.attemptId ?? scope.intentId, tool: scope.unrecorded === true ? null : scope.tool, record, settledAt: timeOf(scope, record) });
 
@@ -35,7 +37,7 @@ export const journalOf = (records: ReadonlyArray<readonly [Scope, AttemptRecord]
       }),
     );
   const journal: Journal = {
-    find: ({ principal, account }, intentId) => looked(() => Option.map(Option.fromNullishOr(held.get(keyOf({ principal, account, intentId }))), ([scope, record]) => foundOf(scope, record))),
+    find: ({ account }, intentId, scope) => looked(() => Option.map(Option.fromNullishOr(held.get(keyIn(scope, { account, intentId }))), ([recorded, record]) => foundOf(recorded, record))),
     resolve: (scope, attemptId) =>
       looked(() =>
         Option.map(

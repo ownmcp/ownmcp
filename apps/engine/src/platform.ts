@@ -372,17 +372,17 @@ const recorded = <A extends { readonly attempt: StoredAttempt }>(row: Option.Opt
 const adapterOf = (device: Device, resume: Effect.Effect<void, StorageFull>): WriteJournal["Service"] => {
   const lookup = lookupIn(device, resume);
   return {
-    find: (authority, intentId) =>
+    find: ({ account }, intentId, scope) =>
       lookup(Option.none(), (journal) =>
         Effect.flatMap(
-          Effect.mapError(journal.attemptByIntent(authority.account, scopeOf(authority.principal), intentId), () => outcomeUnknown),
+          Effect.mapError(journal.attemptByIntent(account, scope, intentId), () => outcomeUnknown),
           recorded,
         ),
       ),
     resolve: (scope, attemptId) => lookup(Option.none(), (journal) => Effect.flatMap(Effect.mapError(journal.attemptInScope(scope, attemptId), () => outcomeUnknown), recorded)),
     list: (authority, limit) => lookup([], (journal) => Effect.mapError(journal.attemptsOf(authority.account, scopeOf(authority.principal), authority.tool, limit), () => outcomeUnknown)),
     renewedAt: lookup<number | undefined>(undefined, (journal) => Effect.mapError(journal.renewedAt, () => outcomeUnknown)),
-    emptiedAt: (authority) => lookup<number | undefined>(undefined, (journal) => Effect.mapError(journal.emptiedAt(authority.account, scopeOf(authority.principal)), () => outcomeUnknown)),
+    emptiedAt: ({ account }, scope) => lookup<number | undefined>(undefined, (journal) => Effect.mapError(journal.emptiedAt(account, scope), () => outcomeUnknown)),
   };
 };
 

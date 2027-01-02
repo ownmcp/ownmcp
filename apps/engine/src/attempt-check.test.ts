@@ -18,8 +18,8 @@ const maybe = expect.objectContaining({ state: "maybe_committed", retry: "check_
 
 const committed = (value: unknown) => expect.objectContaining({ state: "committed", value });
 
-const speaking = async (target: Endpoint, account: string) => {
-  const { outcome, called } = await assistantAt(target);
+const speaking = async (target: Endpoint, account: string, profile?: string) => {
+  const { outcome, called } = await assistantAt(target, profile);
   const attempt = (intentId: string) => ({ tool: writing, account, intentId });
   return {
     target,
@@ -34,10 +34,10 @@ const speaking = async (target: Endpoint, account: string) => {
   };
 };
 
-const installed = async (label: string) => {
+const installed = async (label: string, profiles?: ReadonlyArray<string>) => {
   const root = scratch(`attempt-check-${label}`);
   const [account = ""] = await joinedIn(root, 1);
-  grantedIn(root, { [account]: "readWrite" });
+  grantedIn(root, { [account]: "readWrite" }, [], profiles);
   return { root, account, service: lookupService() };
 };
 
@@ -89,6 +89,54 @@ describe("a check of a write with an unclear end", () => {
     service.script.ends = "accepted";
     const repeated = [await owner.send({ repeatOf }), await owner.send({ repeatOf }), await owner.send({ repeatOf })];
     expect({ sent, repeated, sends: service.sends() }).toEqual({ sent: "OutcomeUnknown", repeated: ["AttemptHeld", expect.objectContaining({ result: { id: "m-2" } }), expect.objectContaining({ result: expect.objectContaining({ outcome: "committed" }) })], sends: 2 });
+  });
+
+  test("shows the person in the app the lost write of the app, by intent and by attempt, checks it, and sends once more by naming it", async () => {
+    const { target, account, service } = await started("app");
+    await grantOver(target, { principal: { entry: "desktop" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ kind: "account", account, integration, level: "readWrite", exceptions: [] }] });
+    const press = (by: { readonly intentId: string } | { readonly repeatOf: string }) => answerOf(actionOver(target, "catalog call", { tool: writing, account, input: { conversation: "c-1", text: "hello" }, ...by }));
+    const shownBy = (request: object, name = "attempt show") => answerOf(actionOver(target, name, request));
+    const named = { tool: writing, account, intentId: "i-1" };
+    service.script.ends = "lost";
+    const sent = await press({ intentId: "i-1" });
+    const shown = await shownBy(named);
+    const attemptId = String(Reflect.get(Object(shown), "attemptId"));
+    const byId = await shownBy({ attemptId });
+    const checked = await shownBy({ attemptId }, "attempt check");
+    service.script.ends = "accepted";
+    const repeated = [await press({ repeatOf: attemptId }), await press({ repeatOf: attemptId })];
+    const unclear = expect.objectContaining({ state: "maybe_committed", principal: { entry: "desktop" }, until: expect.anything() });
+    expect({ sent, shown, byId, checked, repeated, counts: counted(service) }).toEqual({
+      sent: "OutcomeUnknown",
+      shown: unclear,
+      byId: unclear,
+      checked: expect.objectContaining({ state: "committed", principal: { entry: "desktop" } }),
+      repeated: ["AttemptHeld", expect.objectContaining({ result: { id: "m-2" } })],
+      counts: { reads: 1, sends: 2 },
+    });
+  });
+
+  test.each(["in the same engine", "after a restart"])("tells two assistants that a lost message arrived before either sends it once more, %s", async (when) => {
+    const { root, account, service } = await installed("two", ["default", "work"]);
+    const engine = await startedOn(root, lookupEnrolment(service));
+    const [first, second] = [await speaking(engine.target, account), await speaking(engine.target, account, "work")];
+    service.script.ends = "lost";
+    const lost = await first.send("i-1");
+    const asked = await second.send("i-1");
+    const attempt = await first.idOf();
+    service.script.ends = "accepted";
+    await first.check("i-1");
+    if (when === "after a restart") await engine.stop();
+    const { target } = when === "after a restart" ? await startedOn(root, lookupEnrolment(service)) : engine;
+    const both = [await speaking(target, account), await speaking(target, account, "work")];
+    const round = async () => ({ answers: [await both[0]?.repeat(attempt), await both[1]?.repeat(attempt)], sends: service.sends() });
+    expect({ lost, asked, told: await round(), repeated: await round(), again: (await round()).sends }).toEqual({
+      lost: "OutcomeUnknown",
+      asked: "AttemptOpen",
+      told: { answers: ["AttemptHeld", "AttemptHeld"], sends: 1 },
+      repeated: { answers: [{ id: "m-2" }, { id: "m-3" }], sends: 3 },
+      again: 3,
+    });
   });
 
   test("leaves it unclear when the site has no message, after one read and without a send", async () => {

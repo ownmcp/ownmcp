@@ -502,7 +502,7 @@ const handlers = {
       const shown = readingWrites(caller, (fenced) => readAttempt(fenced, request, journal));
       const before = yield* shown;
       if (before.state !== "maybe_committed") return before;
-      yield* (yield* PlatformDispatcher).check(request, caller);
+      yield* (yield* PlatformDispatcher).check(request, before.principal.entry === "desktop" ? desktop : caller);
       return yield* shown;
     }),
   "tool call": (request) => Principal.use((caller) => runTool(caller, request)),

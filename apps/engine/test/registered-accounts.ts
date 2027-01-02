@@ -79,15 +79,15 @@ export const startedOn = async (root: string, enrolment: Enrolment, follow?: Rec
 export const startedAt = (root: string, acquire: Parameters<typeof scriptedLease>[0], retire: AccountLease["Service"]["retire"] = () => Effect.void, missing?: string) =>
   startedOn(root, enrolmentWith({ ...scriptedLease(acquire).lease, retire }, new Map([...fixtureRecipes].filter(([named]) => named !== missing))));
 
-export const grantedIn = (root: string, levels: { readonly [account: string]: Level }, exceptions: ReadonlyArray<string> = []) => {
-  const grant: Grant = {
-    principal: { entry: "stdio", profile: "default" },
+export const grantedIn = (root: string, levels: { readonly [account: string]: Level }, exceptions: ReadonlyArray<string> = [], profiles: ReadonlyArray<string> = ["default"]) => {
+  const grants = profiles.map((profile): Grant => ({
+    principal: { entry: "stdio", profile },
     selection: { kind: "namedAccounts" },
     newTools: "level",
     known: [],
     entries: Object.entries(levels).map(([account, level]) => ({ kind: "account", account, integration, level, exceptions })),
-  };
-  fs.writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }], grants: [grant] }));
+  }));
+  fs.writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: profiles.map((id) => ({ id, desktopControl: true })), grants }));
 };
 
 export const assistantAt = async (target: Parameters<typeof mcpAt>[0], profile = "default") => {
