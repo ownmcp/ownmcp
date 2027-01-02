@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { compiled, engineEntry, executable } from "../../build.ts";
 import { type Package, withoutLibrary } from "../../test/bridge/library.ts";
+import { reachedBy } from "../../test/bridge/reached.ts";
 import { appOf, linesOf, outcomeOf, packagesAbsent, placeAt, placeOf, tried, withVariables, workerProgram } from "../../test/bridge/worker.ts";
 import { isolatedEnvironment, run, scratch } from "../../test/harness.ts";
 import { listVersions } from "../../../../release/public-suffixes.ts";
@@ -46,6 +47,16 @@ describe("the worker of a compiled engine", () => {
 module.exports = () => ["ws", "undici", "stray"].map((name) => tried(() => require(name)));`;
     const { worker, told } = await placeOf([appOf(body), placed], { program: { executable: binaries.worker, args: [workerMode] } }, installation);
     expect({ outcome: await outcomeOf(worker), told: told(), markers: linesOf(markers) }).toEqual({ outcome: "ready", told: ["locked ws", "MODULE_NOT_FOUND", "MODULE_NOT_FOUND"], markers: [] });
+  }, 60_000);
+
+  const refused = { outcome: "ready", tried: ["library: refused, refused, refused, refused", "connect: refused, refused"], requests: 0, isTouched: false };
+  test.each([
+    ["under a declared name", {}, refused],
+    ["as a site that nobody confirmed", { site: "unconfirmed" }, refused],
+    ["as a site that the person confirmed", { site: "confirmed" }, { outcome: "ready", tried: ["library: 200, refused, refused, refused", "connect: 200, opened"], requests: 3, isTouched: true }],
+    ["under a shared name", { named: "https://*.github.io" }, { outcome: "shared name", tried: [], requests: 0, isTouched: false }],
+  ] as const)("reaches a server on this device %s: %p", async (_, asked, reached) => {
+    expect(await reachedBy(binaries.engine, asked)).toEqual(reached);
   }, 60_000);
 
   test("gives a bridge the parts of Bun that no code of the engine names", async () => {
