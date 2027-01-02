@@ -20,20 +20,17 @@ type Ask = (name: "attempt list" | "tool call", input: Schema.JsonObject) => Pro
 
 type Caller = { readonly start: (target: Target, account: string) => Promise<() => Promise<void>>; readonly asks: (target: Target) => Promise<Ask> };
 
-const assistant: Caller = {
+const assistantThat = (leaves: (assistant: Awaited<ReturnType<typeof assistantAt>>) => Promise<unknown>): Caller => ({
   start: async (target, account) => {
-    const { listed, notify, outcome } = await assistantAt(target);
-    void outcome("send_message", { ...message, account, intentId: "i-1" });
-    return async () => {
-      notify("notifications/cancelled", { requestId: 1 });
-      await listed();
-    };
+    const calling = await assistantAt(target);
+    void calling.outcome("send_message", { ...message, account, intentId: "i-1" });
+    return async () => void (await leaves(calling));
   },
   asks: async (target) => {
     const { outcome } = await assistantAt(target);
     return (name, input) => (name === "tool call" ? outcome("send_message", { ...message, account: input["account"] ?? null, intentId: input["intentId"] ?? null }) : outcome("ownmcp_attempt_list", input));
   },
-};
+});
 
 const command: Caller = {
   start: async (target, account) => {
@@ -75,7 +72,8 @@ const messageHeldAt = async (held: "read" | "write", caller: Caller) => {
 
 describe("a message whose caller leaves", () => {
   const callers = [
-    ["an assistant cancels the call", assistant],
+    ["an assistant cancels the call", assistantThat(({ notify, listed }) => (notify("notifications/cancelled", { requestId: 1 }), listed()))],
+    ["an assistant closes the connection", assistantThat(({ close }) => (close(), Bun.sleep(500)))],
     ["a command is stopped", command],
   ] as const;
 

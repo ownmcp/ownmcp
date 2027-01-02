@@ -471,7 +471,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
 
     const profileServed = (session: SessionHandle, profile: string, paired: Paired, onError: (error: Error) => void) =>
       Effect.gen(function* () {
-        const { streams, sent, endInput, forceEnd } = session;
+        const { streams, sent, gone, endInput, forceEnd } = session;
         const carrier = yield* stdioCarrier(authority, stdio(profile), paired, session);
         const held = yield* profiles.find(profile);
         if (Option.isNone(held) || held.value.disconnected === true) authority.over(carrier);
@@ -482,7 +482,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         yield* Effect.addFinalizer(() => Effect.sync(() => void (undone && paired.current()?.mark(sent()))));
         yield* Effect.forkScoped(Effect.andThen(Effect.tap(disconnected, () => Effect.sync(() => (undone = true))), Effect.andThen(endInput, Effect.andThen(Effect.sleep(closeGrace), forceEnd))));
         const { ended } = yield* openConnection(yield* frontOfProfile(profile, paired, carrier, onError), streams);
-        yield* ended;
+        yield* Effect.raceFirst(ended, gone);
       });
 
     const serveMcp = (duplex: Duplex, { profile = defaultProfile, installation: named }: Pick<Routed, "profile" | "installation">, paired: Paired) =>

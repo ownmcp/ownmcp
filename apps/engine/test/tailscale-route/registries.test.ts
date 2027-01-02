@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { Wanted, writeOnItsOwn } from "@ownmcp.dev/actions/registry";
 import { errorMeta } from "@ownmcp.dev/contracts/errors";
 import { maxOpenRequests } from "@ownmcp.dev/front/server";
 import { Deferred, Effect, Exit, Schema } from "effect";
@@ -262,6 +263,22 @@ test("a client that goes away during its call frees its place", async () => {
   const before = route.sides.A.calls.includes("quick");
   first?.socket.destroy();
   expect({ before, status: await waiting.status() }).toEqual({ before: false, status: 200 });
+});
+
+test.each<readonly [string, object]>([
+  ["one answer", {}],
+  ["reports of its progress", { progressToken: 1 }],
+])("a client that goes away during a write with %s no longer wants it", async (_, _meta) => {
+  const answers = gate();
+  const told = Promise.withResolvers<boolean>();
+  const write = writeOnItsOwn(Effect.andThen(answers.wait, Effect.as(Effect.tap(Effect.flatten(Wanted), (isWanted) => Effect.sync(() => told.resolve(isWanted))), "")));
+  const route = await openRoute({ reads: () => write });
+  const client = await raw(route, "tools/call", { name: "held", arguments: {}, _meta }, { token: tokenOf("A") });
+  await route.sides.A.started(1);
+  client.socket.destroy();
+  await settled();
+  answers.open();
+  expect(await told.promise).toBe(false);
 });
 
 describe("a call that tells its client every 15 seconds that it runs", () => {
