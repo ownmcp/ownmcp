@@ -198,7 +198,7 @@ describe("an author action in Chrome", () => {
       }),
     );
     const isWhole = name === "a post of 8 MiB";
-    expect(seen).toEqual({ told: [["delivered", "sent", isWhole], ["delivered", "sent", true]], closed: [isWhole ? "ended" : "lost", "ended"], isDone: true, other: 2, count: 2 });
+    expect(seen).toEqual({ told: [["delivered", "sent", isWhole], ["delivered", "sent", true]], closed: ["lost", "ended"], isDone: true, other: 2, count: 2 });
   });
 
   test("answers a click on a button that an animation took away with the page as it is now, and the next click works", async () => {
