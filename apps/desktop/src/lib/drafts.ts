@@ -9,6 +9,7 @@ export type Submission = {
   readonly account: string;
   readonly input: Schema.JsonObject;
   readonly intentId: string | undefined;
+  readonly attempt?: string;
   readonly state: "first" | "open" | "refused" | "arrived";
   readonly at: number;
 };
@@ -28,6 +29,8 @@ const formOf = (fields: Inputs) => {
 };
 
 const keyOf = ({ tool, account, form }: Change) => JSON.stringify([tool, account, form]);
+
+const attemptIn = ({ attempt }: { readonly attempt?: string }) => (attempt === undefined ? {} : { attempt });
 
 const names = (stored: Stored, change: Change) => stored.account === change.account && stored.digest === digestOf(stored.intentId, change);
 
@@ -55,8 +58,8 @@ export const makeDrafts = () => {
   const persist = () =>
     saveSubmissions([
       ...earlier,
-      ...[...unresolved.values()].flatMap(({ tool, form, account, intentId, state, at }): ReadonlyArray<Stored> =>
-        intentId === undefined || state === "arrived" || known?.listed.has(account) === false ? [] : [{ digest: digestOf(intentId, { tool, form }), account, intentId, state, at }],
+      ...[...unresolved.values()].flatMap(({ tool, form, account, intentId, state, at, ...named }): ReadonlyArray<Stored> =>
+        intentId === undefined || state === "arrived" || known?.listed.has(account) === false ? [] : [{ digest: digestOf(intentId, { tool, form }), account, intentId, ...attemptIn(named), state, at }],
       ),
     ]);
 
@@ -81,7 +84,7 @@ export const makeDrafts = () => {
     const held = unresolved.get(keyOf(change));
     if (held !== undefined) return held;
     const stored = earlier.findLast((stored) => names(stored, change));
-    return stored === undefined ? null : { ...change, input, intentId: stored.intentId, state: stored.state, at: stored.at };
+    return stored === undefined ? null : { ...change, input, intentId: stored.intentId, ...attemptIn(stored), state: stored.state, at: stored.at };
   };
 
   const openAccount = (tool: string, fields: Inputs) => {
@@ -99,6 +102,15 @@ export const makeDrafts = () => {
     persist();
   };
 
+  const naming = (submission: Submission, attempt: string): Submission => {
+    const key = keyOf(submission);
+    if (unresolved.get(key) !== submission) return submission;
+    const next: Submission = { ...submission, attempt, state: "open" };
+    unresolved.set(key, next);
+    persist();
+    return next;
+  };
+
   const arrived = (submission: Submission) => {
     const key = keyOf(submission);
     if (unresolved.get(key) !== submission) return;
@@ -113,7 +125,7 @@ export const makeDrafts = () => {
     persist();
   };
 
-  return { draftOf, keepDraft, confirmAccounts, keepSubmission, heldSubmission, openAccount, failed, arrived, answered };
+  return { draftOf, keepDraft, confirmAccounts, keepSubmission, heldSubmission, openAccount, failed, naming, arrived, answered };
 };
 
-export const { draftOf, keepDraft, confirmAccounts, keepSubmission, heldSubmission, openAccount, failed, arrived, answered } = makeDrafts();
+export const { draftOf, keepDraft, confirmAccounts, keepSubmission, heldSubmission, openAccount, failed, naming, arrived, answered } = makeDrafts();

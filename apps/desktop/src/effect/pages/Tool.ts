@@ -1,16 +1,17 @@
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import { AccountList } from "@ownmcp.dev/contracts/grant";
-import { Receipt } from "@ownmcp.dev/core/tool";
-import { Effect, Result, Schema, Stream } from "effect";
+import { DateTime, Effect, Result, Schedule, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
-import { answered, arrived, changeOf, draftOf, failed, heldSubmission, keepDraft, keepSubmission, newSubmission, openAccount, resubmitted, type Submission } from "$lib/drafts.ts";
-import { engine } from "$lib/shell.ts";
+import { changeOf, draftOf, heldSubmission, keepDraft, openAccount } from "$lib/drafts.ts";
 import { desktop, integrationHref, listAccounts } from "../access/contract.ts";
 import { desktopCopy } from "../access/copy.ts";
-import { CatalogTool, failureText, fieldNames, inputFor, listCatalog, mayHaveArrived, missingText, missingTool, places } from "../catalog.ts";
+import { reaches } from "../accounts.ts";
+import { untilArmed } from "../assistant-dialog.ts";
+import { CatalogTool, failureText, fieldNames, inputFor, listCatalog, missingText, missingTool, places, timeOf } from "../catalog.ts";
 import { PlayIcon } from "../icons.ts";
 import { AppRoute } from "../routes.ts";
+import { type Change, type Ending, Knowledge, lookAgain, repeat, resume, Shown, submit, Told } from "../tool-run.ts";
 import { Button } from "../ui/button.ts";
 import { Icon } from "../ui/icon.ts";
 import { Input } from "../ui/input.ts";
@@ -42,17 +43,25 @@ const chooseAccount = "Choose an account to run this tool.";
 
 const doAgain = "Do this again";
 
+const unclear = "OwnMCP cannot tell whether your change arrived on the site. Check there first";
+
+const minute = 60_000;
+
 const sentences = {
   arrived: "Your change arrived on the site, so nothing more is needed. OwnMCP has no result to show for this run.",
-  unknown: `OwnMCP cannot tell whether your change arrived on the site. Check there first, and select "${doAgain}" only if it is missing.`,
-} as const;
+  sent: failureText({ _tag: "AttemptHeld", attempt: "", reason: "sent" }, places.runTool),
+  unknown: `${unclear}, and select "${doAgain}" only if it is missing.`,
+  pending: `${unclear}.`,
+} satisfies { readonly [K in typeof Knowledge.Type]: string };
+
+const waitsUntil = (until: number) => `${unclear}. If it is missing, you can do this again from ${timeOf(DateTime.makeUnsafe(Math.ceil(until / minute) * minute))}.`;
 
 const Outcome = UiSchema.TaggedEnum({
   Result: { text: Schema.String },
   Failure: { text: Schema.String },
   Denied: { tool: Schema.String, integration: Schema.String, account: Schema.String, label: Schema.String },
   Missing: {},
-  Repeatable: { sentence: Schema.Literals(["arrived", "unknown"]), change: Schema.String },
+  Repeatable: { ...Told.fields, change: Schema.String, armed: Schema.Boolean },
 });
 
 type Outcome = typeof Outcome.Type;
@@ -60,6 +69,8 @@ type Outcome = typeof Outcome.Type;
 const OutcomeRef = Html.ref("Tool.outcome", "div");
 
 const doAgainId = "do-again";
+
+const hasButton = (outcome: Outcome) => outcome._tag === "Repeatable" && outcome.knowledge !== "pending" && outcome.until === null;
 
 type Run = { readonly tool: string; readonly integration: string; readonly account: string; readonly label: string; readonly fields: typeof Inputs.Type };
 
@@ -69,7 +80,11 @@ const failureOf = (error: CatalogError, { tool, integration, account, label, fie
   return Outcome.Failure({ text: failureText(error, places.runTool, fields.map(([key]) => key)) });
 };
 
-const isReceipt = Schema.is(Receipt);
+const outcomeOf = (ending: Ending, run: Run, change: string, armed: boolean): Outcome => {
+  if (ending._tag === "Refused") return failureOf(ending.error, run);
+  if (ending._tag === "Answered") return Outcome.Result({ text: JSON.stringify(ending.result, null, 2) });
+  return Outcome.Repeatable({ ...ending.told, change, armed });
+};
 
 const ToolMessage = UiSchema.TaggedEnum({
   Edited: { index: Schema.Number, value: Schema.String },
@@ -82,6 +97,9 @@ const ToolMessage = UiSchema.TaggedEnum({
   Connected: { accounts: Accounts },
   Unlisted: { failure: Schema.String },
   Ran: { outcome: Outcome, focused: Schema.Boolean },
+  Looked: { told: Told },
+  Due: {},
+  Armed: {},
 });
 
 const inputsOf = (fields: ReadonlyArray<Field>): typeof Inputs.Type => fields.map(({ key, value }) => [key, value] as const);
@@ -96,56 +114,19 @@ class KeepDraft extends Command.Service<KeepDraft>()("ownmcp/KeepDraft", {
 }
 
 class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
-  args: { key: Schema.String, tool: Schema.String, integration: Schema.String, account: Schema.String, label: Schema.String, fields: Inputs, input: Schema.JsonObject, write: Schema.Boolean, unpicked: Schema.Boolean, again: Schema.Boolean },
+  args: { key: Schema.String, tool: Schema.String, integration: Schema.String, account: Schema.String, label: Schema.String, fields: Inputs, input: Schema.JsonObject, write: Schema.Boolean, unpicked: Schema.Boolean, again: Schema.NullOr(Shown) },
   success: ToolMessage,
 }) {
   static readonly layer = this.toLayer(({ key, input, write, unpicked, again, ...run }) => {
     const { tool, integration, account, fields } = run;
-    const repeatable = (sentence: keyof typeof sentences) => Outcome.Repeatable({ sentence, change: changeOf(key, account, fields) });
-    const ran = (outcome: Outcome) => ToolMessage.Ran({ outcome, focused: document.activeElement?.id === doAgainId });
-    const ask = (submission: Submission) => {
-      const { intentId } = submission;
-      const call = Effect.scoped(
-        Effect.flatMap(engine, (client) => {
-          keepSubmission(submission);
-          return client["catalog call"]({ tool, account, input: submission.input, ...(intentId === undefined ? {} : { intentId }) });
-        }),
-      );
-      return Effect.map(
-        inTurnResult(call),
-        Result.match({
-          onFailure: (error): Result.Result<Outcome | null, CatalogError> => {
-            if (error._tag !== "AttemptRejected") return Result.fail(error);
-            answered(submission);
-            return Result.succeed(null);
-          },
-          onSuccess: ({ result, attemptId }) => {
-            if (intentId !== undefined && attemptId === undefined && isReceipt(result)) {
-              arrived(submission);
-              return Result.succeed(repeatable("arrived"));
-            }
-            answered(submission);
-            return Result.succeed(Outcome.Result({ text: JSON.stringify(result, null, 2) }));
-          },
-        }),
-      );
-    };
-    const send = (submission: Submission) =>
-      Effect.gen(function* () {
-        const first = yield* ask(submission);
-        if (Result.isSuccess(first)) return first.success;
-        const failure = failureOf(first.failure, run);
-        const unclear = submission.intentId !== undefined && mayHaveArrived(first.failure);
-        const last = unclear ? yield* ask(submission) : first;
-        if (Result.isSuccess(last)) return last.success ?? failure;
-        failed(submission, unclear);
-        const kept = heldSubmission(key, account, fields, input);
-        return unclear && kept !== null && kept.state !== "refused" ? repeatable("unknown") : failure;
-      });
+    const change: Change = { key, tool, account, fields, input };
+    const ran = (ending: Ending) =>
+      ToolMessage.Ran({ outcome: outcomeOf(ending, run, changeOf(key, account, fields), again === null), focused: document.activeElement?.id === doAgainId });
     return Effect.gen(function* () {
+      if (again !== null) return ran(yield* repeat(change, again));
       const held = heldSubmission(key, account, fields, input);
       const refused = held?.state === "refused";
-      const retry = held === null || again ? Effect.succeed(null) : send(resubmitted(held));
+      const retry = held === null ? Effect.succeed(null) : resume(change, held);
       const known = refused ? null : yield* retry;
       if (known !== null) return ran(known);
       if (unpicked) {
@@ -154,9 +135,7 @@ class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
         if (ownOf(accounts.success, integration).length > 1) return ToolMessage.Connected({ accounts: accounts.success });
       }
       const retried = refused ? yield* retry : null;
-      if (retried !== null) return ran(retried);
-      const sent = yield* send(newSubmission(key, account, fields, input, write || held !== null ? crypto.randomUUID() : undefined));
-      return ran(sent ?? failureOf({ _tag: "AttemptRejected" }, run));
+      return ran(retried ?? (yield* submit(change, write || held !== null)));
     });
   });
 }
@@ -181,6 +160,14 @@ const droppedRepeats = Stream.callback<never>(() => {
     () => Effect.sync(() => window.removeEventListener("keydown", drop, true)),
   );
 });
+
+const followed = (shown: Extract<Outcome, { readonly _tag: "Repeatable" }>, change: Change) => [
+  ...(shown.armed ? [] : [Subscription.make("arm", Stream.fromEffect(Effect.as(Effect.sleep(untilArmed), ToolMessage.Armed())))]),
+  ...(shown.until === null ? [] : [Subscription.make(`until ${shown.until}`, Stream.fromEffect(Effect.as(reaches(shown.until), ToolMessage.Due())))]),
+  ...(shown.knowledge === "pending"
+    ? [Subscription.make(`pending ${shown.change}`, Stream.fromEffect(Effect.andThen(Effect.sleep("5 seconds"), lookAgain(change))).pipe(Stream.repeat(Schedule.forever), Stream.map((told) => ToolMessage.Looked({ told }))))]
+    : []),
+];
 
 type Held = { readonly account: Account; readonly tool: CatalogTool | null; readonly accounts: typeof Accounts.Type; readonly fields: ReadonlyArray<Field> };
 
@@ -242,9 +229,10 @@ export const ToolNoDeps = Html.component({
     };
     const show = (outcome: Outcome, focused: boolean) => {
       const shown = settle({ running: false, outcome });
-      return focused && outcome._tag !== "Repeatable" ? shown.run(HtmlCommand.Focus.make({ ref: OutcomeRef }).pipe(Command.asNoop)) : shown;
+      return focused && !hasButton(outcome) ? shown.run(HtmlCommand.Focus.make({ ref: OutcomeRef }).pipe(Command.asNoop)) : shown;
     };
-    const start = (again: boolean) => {
+    const shown = $.model.outcome?._tag === "Repeatable" ? $.model.outcome : null;
+    const start = (again: typeof Shown.Type | null) => {
       const { tool, running, read } = $.model;
       const account = selectorOf($.model.account);
       if (running || !read || account === null) return $;
@@ -257,9 +245,10 @@ export const ToolNoDeps = Html.component({
       };
       return Result.match(inputFor(tool, run.fields), {
         onFailure: (error) => {
-          const held = again ? null : heldSubmission(key, account, run.fields, {});
+          const held = again === null ? heldSubmission(key, account, run.fields, {}) : null;
           const open = held !== null && held.state !== "refused";
-          return show(open ? Outcome.Repeatable({ sentence: "unknown", change: changeOf(key, account, run.fields) }) : failureOf(error, run), again);
+          const unknown = Outcome.Repeatable({ knowledge: "unknown", attempt: held?.attempt ?? null, until: null, change: changeOf(key, account, run.fields), armed: true });
+          return show(open ? unknown : failureOf(error, run), again !== null);
         },
         onSuccess: (input) =>
           $.evolve({ running: true, unread: null, unlisted: null }).run(
@@ -268,7 +257,7 @@ export const ToolNoDeps = Html.component({
               ...run,
               input,
               write: tool?.effect === "write",
-              unpicked: !again && tool?.effect !== "read" && $.model.account._tag === "Preset",
+              unpicked: again === null && tool?.effect !== "read" && $.model.account._tag === "Preset",
               again,
             }),
           ),
@@ -286,14 +275,18 @@ export const ToolNoDeps = Html.component({
       Failed: ({ failure }) => $.evolve({ unread: failure }),
       ChangedMenu: ({ open }) => $.evolve({ menuOpen: open }),
       PickedAccount: ({ account }) => settle({ account: Account.Chosen({ selector: account }), menuOpen: false }),
-      Submitted: () => start(false),
-      Repeated: () => start(true),
+      Submitted: () => start(null),
+      Repeated: () => (shown === null || !shown.armed ? $ : start({ attempt: shown.attempt, knowledge: shown.knowledge })),
       Connected: ({ accounts }) => settle({ running: false, accounts: ownOf(accounts, $.props.integration), outcome: null }),
       Unlisted: ({ failure }) => $.evolve({ running: false, outcome: null, unlisted: failure }),
       Ran: ({ outcome, focused }) => show(outcome, focused),
+      Looked: ({ told }) => ($.model.running || shown?.knowledge !== "pending" ? $ : $.evolve({ outcome: Outcome.Repeatable({ ...shown, ...told }) })),
+      Due: () => (shown === null ? $ : $.evolve({ outcome: Outcome.Repeatable({ ...shown, until: null }) })),
+      Armed: () => (shown === null ? $ : $.evolve({ outcome: Outcome.Repeatable({ ...shown, armed: true }) })),
     });
   },
-  subscriptions: ({ props }) => [
+  subscriptions: ({ props, model: { outcome, account, fields } }) => [
+    ...(outcome?._tag === "Repeatable" ? followed(outcome, { key: submissionKey(props), tool: props.name, account: selectorOf(account) ?? "", fields: inputsOf(fields), input: {} }) : []),
     Subscription.make("dropped repeats", droppedRepeats),
     Subscription.make(
       `catalog ${props.location}`,
@@ -316,10 +309,12 @@ export const ToolNoDeps = Html.component({
                   `${desktopCopy.denied(tool, label)} `,
                   h.a.class("whitespace-nowrap underline underline-offset-4").attr("href", integrationHref(desktop, { slug: integration, selector: account })).children(desktopCopy.change),
                 ),
-              Repeatable: ({ sentence }) =>
+              Repeatable: (shown) =>
                 h.div.class("flex flex-col items-start gap-3").children(
-                  alert.children(sentences[sentence]),
-                  Button(h, { variant: "outline", props: { disabled: model.running, focusableWhenDisabled: true }, onPress: ToolMessage.Repeated() }).attr("id", doAgainId).children(doAgain),
+                  alert.children(shown.until === null ? sentences[shown.knowledge] : waitsUntil(shown.until)),
+                  hasButton(shown)
+                    ? Button(h, { variant: "outline", props: { disabled: model.running || !shown.armed, focusableWhenDisabled: true }, onPress: ToolMessage.Repeated() }).attr("id", doAgainId).children(doAgain)
+                    : null,
                 ),
             }),
           );

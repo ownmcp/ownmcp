@@ -253,7 +253,7 @@ const longestSleep = 60_000;
 
 const comesBack = Effect.suspend(() => Stream.runHead(Stream.fromEventListener(window, "focus")));
 
-const reaches = (until: number) =>
+export const reaches = (until: number) =>
   Effect.gen(function* () {
     for (let left = until - (yield* Clock.currentTimeMillis); left > 0; left = until - (yield* Clock.currentTimeMillis)) yield* Effect.raceFirst(Effect.sleep(Math.min(left, longestSleep)), comesBack);
   });
