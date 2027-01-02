@@ -16,6 +16,24 @@ test("refuses a confirmation without the one-time code", async () => {
   expect([await confirm({}), await confirm({ "x-otp": "482914" }), await confirm({ "x-otp": "482913" })]).toEqual([403, 403, 200]);
 });
 
+test("answers the posts as late as the test sets it, and at once again after it", async () => {
+  fixture = await startSite();
+  const { site, run } = fixture;
+  const ask = async (path: string) => {
+    const begun = performance.now();
+    const { status } = await fetch(`${site.origin}${path}`);
+    return { status, isLate: performance.now() - begun > 390 };
+  };
+  const both = async () => [await ask("/unsteady/posts"), await ask("/unsteady/posts/more?from=3")];
+  const expected = (isLate: boolean) => [{ status: 200, isLate }, { status: 200, isLate }];
+
+  await run(site.slowDown("400 millis"));
+  expect(await both()).toEqual(expected(true));
+  expect((await ask("/home")).isLate).toBe(false);
+  await run(site.slowDown(0));
+  expect(await both()).toEqual(expected(false));
+});
+
 test("leads a sign-in back only to a page of the site", async () => {
   fixture = await startSite();
   const { origin, secondOrigin } = fixture.site;
