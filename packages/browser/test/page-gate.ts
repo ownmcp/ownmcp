@@ -27,7 +27,7 @@ const leavingBy = (ways: ReadonlyArray<string>, { to, beside, frames }: { readon
     const first = yield* blank(browser);
     const own = new Set([first]);
     const isSite = (address: string) => URL.parse(address)?.origin === site.origin;
-    const gate = yield* gateOf(browser, { isOwn: (target) => own.has(target) || made.has(target), opens: isSite, shows: (address) => frames === "every" || isSite(address) });
+    const gate = yield* gateOf(browser, { isOwn: (target) => Effect.sync(() => own.has(target) || made.has(target)), opens: isSite, shows: (address) => frames === "every" || isSite(address) });
     const target = yield* blank(browser);
     const session = yield* attach(browser, target);
     yield* session.send("Page.enable", {});

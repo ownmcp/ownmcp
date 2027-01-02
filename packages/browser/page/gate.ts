@@ -10,7 +10,7 @@ const isWindowAsked = Schema.is(Schema.Struct({ url: Schema.String }));
 const loadsNothing = /^(?:about|blob|data):/u;
 
 export interface GateRules {
-  readonly isOwn: (target: string) => boolean;
+  readonly isOwn: (target: string) => Effect.Effect<boolean>;
   readonly opens: (address: string) => boolean;
   readonly shows: (address: string) => boolean;
 }
@@ -35,7 +35,7 @@ export const gateOf = (generation: Generation, { isOwn, opens, shows }: GateRule
           if (!opens(url)) asked.add(url);
           return opens(url);
         }
-        if (isOwn(frame)) return true;
+        if (yield* isOwn(frame)) return true;
         if (yield* isFrame(frame)) return loadsNothing.test(url) || shows(url);
         if (strangers.has(frame)) asked.add(url);
         return false;

@@ -147,6 +147,8 @@ type OwnPages = { readonly lock: Semaphore.Semaphore; readonly ids: Set<string>;
 
 const ownPages = Effect.map(Semaphore.make(1), (lock): OwnPages => ({ lock, ids: new Set(), recorded: new Set() }));
 
+const isOwnTab = (own: OwnPages) => (targetId: string) => own.lock.withPermit(Effect.sync(() => own.ids.has(targetId)));
+
 const hiddenTarget = (chrome: Generation, unavailable: SessionUnavailable, own: OwnPages) =>
   Effect.gen(function* () {
     const asked: { waits: boolean; refusal: Refused | undefined } = { waits: true, refusal: undefined };
@@ -284,7 +286,7 @@ const foreignPages = (chrome: Generation, own: OwnPages, end: Effect.Effect<void
           if (event.method !== "Target.targetCreated" || !isPageCreated(event.params)) continue;
           const { targetId, openerId } = event.params.targetInfo;
           if (openerId !== undefined && own.recorded.has(openerId)) continue;
-          if (yield* own.lock.withPermit(Effect.sync(() => own.ids.has(targetId)))) continue;
+          if (yield* isOwnTab(own)(targetId)) continue;
           yield* Effect.ignore(chrome.call("Target.closeTarget", { targetId }));
           return yield* Effect.asVoid(Effect.forkIn(end, beside));
         }
@@ -740,7 +742,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           const unavailable = new SessionUnavailable({ account });
           const chrome = yield* Effect.flatMap(Clock.currentTimeMillis, openChromeOf(account, { pause: noPause, records: true }));
           const { generation: held, own, beside: place } = chrome;
-          const gate = yield* Effect.mapError(gateOf(held, { ...rules, isOwn: (target) => own.ids.has(target) }), () => unavailable);
+          const gate = yield* Effect.mapError(gateOf(held, { ...rules, isOwn: isOwnTab(own) }), () => unavailable);
           const events = yield* held.events;
           const created = Effect.mapError(Effect.tap(place.create, (made) => Effect.sync(() => own.recorded.add(made))), () => unavailable);
           const target = yield* Effect.acquireRelease(inTurn(held, created), (made) =>
