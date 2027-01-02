@@ -409,6 +409,64 @@ describe("a request in a recording", () => {
     ]);
   });
 
+  test.each([
+    "application/json",
+    "application/vnd.api+json; version=1",
+    "application/vnd.github.v3+json",
+    "application/vnd.shop.normalized+json+2.1",
+    "application/vnd.shop.normalized+json+2.1; charset=UTF-8",
+    "Application/Problem+JSON",
+    "application/json+protobuf",
+  ])("is read as JSON with the type %s, without a secret of it", async (type) => {
+    const secrets = { known: slashed, issued: mixed, password: "hunter2 red", asked: "hello wor", message: { text: "only once", viewOnce: true } };
+    const body = JSON.stringify({ title: "Chair", ...secrets });
+    const setup = { typed: ["hello wor"], holds: [slashed] };
+    const { requests } = await recorded(setup, [{ id: "r", method: "POST", headers: { "content-type": type }, sent: body, answered: { "content-type": type }, body }]);
+    const plain = await received(body, setup);
+    expect(plain).toContain(`"title":"Chair"`);
+    expect([textOf(requests[0]?.sent), textOf(requests[0]?.received)]).toEqual([plain, plain]);
+    for (const secret of [slashed, mixed, "hunter2", "hello", "only once"]) expect(JSON.stringify(requests)).not.toContain(secret);
+  });
+
+  test.each(["application/jsonx", "application/json-archive", "application/xjson+zip", "application/zip", "image/png"])("is left out with the type %s", async (type) => {
+    const { requests } = await recorded({}, [{ id: "r", answered: { "content-type": type }, body: "{}" }]);
+    expect(states(requests)).toEqual([["absent", "unsupported"]]);
+  });
+
+  const bytes = { "content-type": "application/octet-stream" };
+
+  test.each([
+    ["the parts of a page", `1:"$Sreact.fragment"\n2:["$","a",null,{"href":"/find?q=hello+wor","token":"${mixed}","children":"Grüße"}]\n3:{"password":"hunter2 red","asked":"hello wor","id":"${slashed}"}\n`],
+    ["JSON", JSON.stringify({ title: "Grüße", session_token: mixed, asked: "hello wor", known: slashed, password: "hunter2 red" })],
+    ["JSON with a protected message", JSON.stringify({ title: "Grüße", message: { text: `${mixed} hunter2 hello wor`, viewOnce: true } })],
+    ["a sentence", `Grüße, Authorization: Bearer ${mixed}\n\thello wor\n${slashed}`],
+  ])("is kept like text when it has no type of its own and can be read: %s", async (_, body) => {
+    const setup = { typed: ["hello wor"], holds: [slashed] };
+    const { requests } = await recorded(setup, [{ id: "r", method: "POST", headers: bytes, sent: body, answered: bytes, body: new TextEncoder().encode(body) }]);
+    const plain = await received(body, setup, "text/plain");
+    expect(plain).toBeDefined();
+    expect([textOf(requests[0]?.sent), textOf(requests[0]?.received)]).toEqual([plain, plain]);
+    for (const secret of [slashed, mixed, "hunter2", "hello"]) expect(JSON.stringify(requests)).not.toContain(secret);
+  });
+
+  test("is left out with its type and its size when its bytes are no text", async () => {
+    const message = Buffer.concat([Buffer.from([0x0a, 0x0b]), Buffer.from("hello wor 1")]);
+    const { requests } = await recorded({}, [
+      { id: "broken", answered: bytes, body: new Uint8Array([0x22, 0xff, 0x22]) },
+      { id: "message", answered: bytes, body: message },
+      { id: "sent", method: "POST", headers: bytes, sent: message.toString(), answered: bytes, body: "ok" },
+      { id: "image", answered: { "content-type": "image/png" }, body: new Uint8Array(7) },
+      { id: "font", type: "Font", answered: bytes, body: "text" },
+    ]);
+    expect(requests.map(({ headers, sent, received: body, size }): unknown => [Reflect.get(Object(headers), "received"), sent.state, body.state, size])).toEqual([
+      [bytes, "absent", "unsupported", 3],
+      [bytes, "absent", "unsupported", 13],
+      [bytes, "unsupported", "complete", undefined],
+      [{ "content-type": "image/png" }, "absent", "unsupported", 7],
+      [bytes, "absent", "unsupported", 4],
+    ]);
+  });
+
   test("is read up to 8,388,608 bytes and keeps 1 MiB that ends with a whole character", async () => {
     const limit = 8 * mebibyte;
     const { requests } = await recorded({ ceiling: 64 * mebibyte }, [

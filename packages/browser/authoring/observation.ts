@@ -2,7 +2,7 @@ import { isList, type Node, NumberText, parsed, textOf } from "@ownmcp.dev/core/
 import { clip, type CustodianUnavailable, type Established, type Marker, redact, type RedactedJson, type RedactedText } from "@ownmcp.dev/core/redact";
 import { Effect } from "effect";
 import type { Evidence } from "./attribution.ts";
-import { bodyLimits, type HeldBody, kindOf, type ObservedBody } from "./body.ts";
+import { bodyLimits, type HeldBody, isBinary, kindOf, type ObservedBody } from "./body.ts";
 import { type Headers, keptAnswers, keptHeaders, typeOf } from "./headers.ts";
 import type { Hop } from "./hops.ts";
 import { isUnmarked, type Marks, withMarks } from "./marks.ts";
@@ -24,6 +24,7 @@ export interface Observation {
   readonly headers: RedactedJson | null;
   readonly sent: ObservedBody;
   readonly received: ObservedBody;
+  readonly size?: number;
 }
 
 const positionsIn = (hop: Hop): number | undefined => {
@@ -58,6 +59,8 @@ const withheld = (state: Exclude<ObservedBody["state"], "complete" | "cut">): Ob
 
 const bareBody = (body: HeldBody): ObservedBody => withheld(body.state === "held" ? "unavailable" : body.state);
 
+const sizeOf = ({ size }: Hop, { state }: ObservedBody) => (state === "unsupported" ? { size } : {});
+
 export const bareOf = (hop: Hop, evidence: Evidence): Observation => ({
   reference: hop.reference,
   evidence,
@@ -67,6 +70,7 @@ export const bareOf = (hop: Hop, evidence: Evidence): Observation => ({
   headers: null,
   sent: bareBody(hop.sent),
   received: bareBody(hop.received),
+  ...sizeOf(hop, hop.received.state === "held" ? { state: "unavailable" } : hop.received),
 });
 
 export interface Observing {
@@ -144,7 +148,7 @@ export const observing = ({ comparison, marker, marks, typed }: Observing) => {
     Effect.gen(function* () {
       if (body.state !== "held") return withheld(body.state);
       const kind = kindOf(type);
-      if (kind === undefined) return withheld("unsupported");
+      if (kind === undefined || (kind === "bytes" && isBinary(body.text))) return withheld("unsupported");
       const read = parsed(body.text);
       const node = kind === "form" && (typeof read !== "object" || read === null || read instanceof NumberText) ? undefined : read;
       const isForm = kind === "form" && !/\s/u.test(body.text.trim());
@@ -173,13 +177,15 @@ export const observing = ({ comparison, marker, marks, typed }: Observing) => {
       const sent = yield* headersOf(hop.headers, (name) => keptHeaders.has(name));
       const { address, argument } = yield* inAddress(hop.address);
       const received = yield* headersOf(hop.answered, (name) => keptAnswers.has(name));
+      const body = yield* bodyOf(hop.received, typeOf(hop.answered), isRemote(hop.address), argument);
       return {
         ...bareOf(hop, evidence),
         ...(positions === undefined ? {} : { positions }),
         address,
         headers: yield* redact({ sent, received }, comparison, [], marker),
         sent: yield* bodyOf(hop.sent, typeOf(hop.headers), isRemote(hop.address)),
-        received: yield* bodyOf(hop.received, typeOf(hop.answered), isRemote(hop.address), argument),
+        received: body,
+        ...sizeOf(hop, body),
       };
     }).pipe(Effect.catchDefect(() => Effect.succeed(bareOf(hop, evidence))));
 };
