@@ -234,6 +234,7 @@ export const AuthorReceipt: Schema.Struct<{
         readonly disposition: Schema.Literals<readonly ["pending", "complete", "lost"]>;
         readonly holds: Schema.optionalKey<Schema.Struct<{
             readonly hops: Schema.Int;
+            readonly unheard: Schema.Int;
             readonly sockets: Schema.Struct<{
                 readonly sent: Schema.Int;
                 readonly received: Schema.Int;
@@ -298,6 +299,7 @@ export type CaptureDisposition = typeof CaptureDisposition.Type;
 // @public (undocumented)
 export const CaptureHoldings: Schema.Struct<{
     readonly hops: Schema.Int;
+    readonly unheard: Schema.Int;
     readonly sockets: Schema.Struct<{
         readonly sent: Schema.Int;
         readonly received: Schema.Int;

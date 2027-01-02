@@ -238,9 +238,9 @@ describe("a changing action", () => {
   });
 
   test.each([
-    ["its own tab", tab.session, false, "lost"],
-    ["another tab", "other", true, "ended"],
-  ])("with a skipped event of %s says whether the page is settled and the recording whole", async (_, sessionId, settled, closed) => {
+    ["its own tab", tab.session, false, ["lost", "lost", false]],
+    ["another tab", "other", true, ["ended", "complete", true]],
+  ] as const)("with a skipped event of %s says whether the page is settled and the recording whole", async (_, sessionId, settled, whole) => {
     const seen = await run(
       at({}, ({ act, session: own, browser, entries }) =>
         Effect.gen(function* () {
@@ -256,12 +256,32 @@ describe("a changing action", () => {
           const since = yield* Clock.currentTimeMillis;
           const waited = yield* act({ action: "wait", upTo: 20_000 });
           const isWhole = (yield* Clock.currentTimeMillis) - since >= 20_000;
-          const receipts = yield* Effect.forEach([clicked, looked, waited], (receipt) => Effect.map(entries(receipt.capture.id), (kept) => [receipt.outcome, receipt.settled, closedOf(kept)]));
+          const receipts = yield* Effect.forEach([clicked, looked, waited], (receipt) => Effect.map(entries(receipt.capture.id), (kept) => [receipt.outcome, receipt.settled, closedOf(kept), receipt.capture.disposition, receipt.capture.holds?.unheard === 0]));
           return { receipts, isWhole };
         }),
       ),
     );
-    expect(seen).toEqual({ receipts: [["delivered", settled, closed], ["observed", settled, closed], [settled ? "observed" : "elapsed", settled, closed]], isWhole: !settled });
+    expect(seen).toEqual({ receipts: [["delivered", settled, ...whole], ["observed", settled, ...whole], [settled ? "observed" : "elapsed", settled, ...whole]], isWhole: !settled });
+  });
+
+  test.each([
+    ["answers nothing at the end", () => Effect.never, ["delivered", "sent", "lost"], 1],
+    ["answers nothing and ends", (page) => Effect.andThen(page.publish([{ method: "Target.detachedFromTarget", params: { sessionId: "w" }, sessionId: tab.session }]), Effect.never), ["delivered", "sent", "complete"], 0],
+    ["refuses the last question and stays", () => Effect.fail(new Refused({ method: "Runtime.evaluate", detail: "Cannot find default execution context" })), ["delivered", "sent", "lost"], 1],
+    ["is gone for Chrome at the end", () => Effect.fail(new Refused({ method: "Runtime.evaluate", detail: "Session with given id not found." })), ["delivered", "sent", "lost"], 1],
+    ["loses its connection to Chrome at the end", () => Effect.fail(new PipeEnded({ detail: "end of input" })), ["delivered", "sent", "lost"], 1],
+  ] satisfies ReadonlyArray<readonly [string, (page: Scene["browser"]) => Effect.Effect<void, BrowserFailure>, ReadonlyArray<string>, number]>)("says whether its recording missed a worker that %s, and how much it missed", async (_, last, receipt, unheard) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.during.before = (method, _index, _params, sessionId) => (method === "Runtime.evaluate" && sessionId === "w" ? last(browser) : Effect.void);
+          browser.during.onSend = browser.publish([joining("w", "worker", "w", tab.session, true)]);
+          const clicked = yield* act(changing.click(own));
+          return { receipt: brief(clicked), unheard: clicked.capture.holds?.unheard };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ receipt, unheard });
   });
 
   test.each(["Page.windowOpen", "Page.frameNavigated"] as const)("counts a skipped %s as a new document that nobody knows, and records nothing of it", async (method) => {
@@ -858,12 +878,12 @@ describe("the recordings that a stop left open", () => {
     expect(seen).toEqual({ ended: null, before: ["source", "click"], waiting: "pending", isSame: true, reconciled: [{ disposition: "lost" }], after: ["source", "click", unknown], kept: "lost", again: [] });
   });
 
-  const unnoted = async () => {
+  const unnoted = async (also: ReadonlyArray<Event> = []) => {
     const [root, keys] = [place(), makeKeys()];
     const kept = await run(
       at({ root, keys, intercept: (text) => (text.startsWith("UPDATE author_action SET disposition") ? { when: "before", error: refusing(10, "disk I/O error") } : undefined) }, ({ act, session: own, browser }) =>
         Effect.gen(function* () {
-          browser.during.onSend = browser.publish(exchange({ id: "asked", url: `${fixture}/api` }));
+          browser.during.onSend = browser.publish([...exchange({ id: "asked", url: `${fixture}/api` }), ...also]);
           return { own, receipt: yield* act(changing.press(own)) };
         }),
       ),
@@ -878,6 +898,19 @@ describe("the recordings that a stop left open", () => {
     expect(seen).toEqual([[{ ...counted, disposition: "complete" }], "complete"]);
     const entries = await restarted(desk, own, (post) => post.entries(receipt.capture.id));
     expect(kindsOf(entries)).toEqual(["source", "press", "request", "request", "observed", { dispatch: "sent", outcome: "delivered" }]);
+  });
+
+  test("read lost when they missed something, also when only their note is missing", async () => {
+    const { own, receipt, desk, counted } = await unnoted([{ method: "Network.responseReceived", sessionId: tab.session, skipped: true }]);
+    const seen = await restarted(desk, own, (post) => Effect.all([post.reconciled, dispositionOf(post, own, receipt.id)]));
+    expect(seen).toEqual([[{ ...counted, disposition: "lost" }], "lost"]);
+  });
+
+  test("read lost when they had no room left to say whether they missed something", async () => {
+    const { own, receipt, desk } = await unnoted();
+    const unsaid = ({ journal, stored }: Post) => reconcile(journal, { ...stored, settled: (...asked) => Effect.map(stored.settled(...asked), () => ({ ended: true })) });
+    const seen = await restarted(desk, own, (post) => Effect.all([unsaid(post), dispositionOf(post, own, receipt.id)]));
+    expect(seen).toEqual([[{ id: receipt.capture.id, disposition: "lost" }], "lost"]);
   });
 
   test("stay pending while their store does not open, and are asked again at the next start", async () => {
@@ -990,7 +1023,7 @@ describe("the binding of an action", () => {
     expect(seen).toEqual({ answers: Array.from({ length: 4 }, () => [cause, "not-started"]), sent: 0, free: "Free", looked: [cause, "not-started"] });
   });
 
-  test.each(losses)("sends nothing on %s between the marker and the send, says %s, and the journal knows that nothing was sent", async (_, cause, change) => {
+  test.each(losses)("sends nothing on %s between the marker and the send, says %s, and the journal knows that nothing was sent", async (loss, cause, change) => {
     const seen = await run(
       Effect.forEach(Object.values(changing).flatMap((input) => [{ input, isVisible: true }, { input, isVisible: false }]), ({ input, isVisible }) => {
         let changes = () => {};
@@ -1015,8 +1048,9 @@ describe("the binding of an action", () => {
         );
       }),
     );
+    const closed = loss === "another document of the same origin" ? "lost" : "complete";
     expect(seen).toEqual(
-      Array.from({ length: 8 }, () => ({ first: ["notSent", "not-started", "complete", cause], sent: 0, prepared: [], attempt: { state: "rejected", retry: "as_is" }, again: ["notSent", "not-started", "complete"], next: ["delivered", "sent", "complete"] })),
+      Array.from({ length: 8 }, () => ({ first: ["notSent", "not-started", closed, cause], sent: 0, prepared: [], attempt: { state: "rejected", retry: "as_is" }, again: ["notSent", "not-started", closed], next: ["delivered", "sent", "complete"] })),
     );
   });
 
@@ -1176,7 +1210,7 @@ describe("the binding of an action", () => {
         }),
       ),
     );
-    expect(seen).toEqual({ first: ["OutcomeUnknown", "unknown", "complete"], sent: ["DOM.focus"] });
+    expect(seen).toEqual({ first: ["OutcomeUnknown", "unknown", "lost"], sent: ["DOM.focus"] });
   });
 
   test("keeps a navigation to another origin and one without an origin away from the browser", async () => {
@@ -1263,7 +1297,7 @@ describe("the binding of an action", () => {
   });
 });
 
-const joining = (sessionId: string, type: string, targetId = sessionId, within: string = tab.session): Event => ({ method: "Target.attachedToTarget", params: { sessionId, targetInfo: { type, targetId, url: "" } }, sessionId: within });
+const joining = (sessionId: string, type: string, targetId = sessionId, within: string = tab.session, waitingForDebugger = false): Event => ({ method: "Target.attachedToTarget", params: { sessionId, waitingForDebugger, targetInfo: { type, targetId, url: "" } }, sessionId: within });
 
 const answeredWith = (status: number, headers: object, url = `${fixture}/api`): Event => event("Network.responseReceived", { requestId: "r", response: { status, headers, url } });
 
@@ -1819,7 +1853,7 @@ describe("a tab between two calls", () => {
         }),
       ),
     );
-    expect(seen).toEqual({ typed: ["OutcomeUnknown", "unknown", "complete"], sent: ["DOM.focus"] });
+    expect(seen).toEqual({ typed: ["OutcomeUnknown", "unknown", "lost"], sent: ["DOM.focus"] });
   });
 
   test("a look during which a page event was skipped leaves the page unknown, and the next one knows it", async () => {
@@ -1963,7 +1997,7 @@ describe("the text of a page", () => {
           const pairs = [];
           let after = own;
           for (const place of [`/typing/path/${opaque}`, `/next?invite=${opaque}`, "/plain?page=2"]) {
-            browser.during.onSend = browser.publish(exchange({ id: place, url: `${fixture}${place}`, type: "Document" }));
+            browser.during.onSend = browser.publish(exchange({ id: place, url: `${fixture}${place}`, type: "Document", loader: "l2" }));
             const moved = yield* act({ action: "navigate", after, address: `${fixture}${place}` });
             after = moved.id;
             const kept = yield* entries(moved.capture.id);

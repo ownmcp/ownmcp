@@ -1,5 +1,6 @@
 import type { Marker, Range } from "@ownmcp.dev/core/redact";
 import { createHmac, randomBytes, randomInt } from "node:crypto";
+import { isScattered, isTangled } from "./letters.ts";
 import { isWord } from "./plain.ts";
 import { releasedIn } from "./released.ts";
 import { decodings } from "./typed.ts";
@@ -59,6 +60,8 @@ const nameFloor = 16;
 
 const nameDigits = 3;
 
+const randomNameFloor = 20;
+
 const nested = "%(?:25)*";
 
 const later = `${nested}[89abAB][\\da-fA-F]`;
@@ -79,22 +82,32 @@ const ordinary = /^(?:(?:[a-z]+|[a-z]*[A-Z][a-z]*)\d{1,3}|\d{8}T\d{4,6}Z?|v\d+|\
 
 const isMixed = (run: string) => /\d/u.test(run) && /[A-Za-z]/u.test(run);
 
-const isOpaque = (run: string) => (isMixed(run) ? !ordinary.test(run) : /[a-z]/u.test(run) && /[A-Z]/u.test(run) && !isWord(run));
+const isOpaque = (run: string) => isScattered(run.replace(/\d+/gu, "")) || (isMixed(run) ? !ordinary.test(run) : /[a-z]/u.test(run) && /[A-Z]/u.test(run) && !isWord(run));
+
+const readable = /^(?:[A-Z]?[a-z]+|[A-Z]{1,4}|\d+)$/u;
 
 interface Run {
   readonly text: string;
   readonly at: number;
 }
 
-const tokenIn = (word: string, from: number): ReadonlyArray<Run> => {
+const opaqueIn = (word: string, from: number): ReadonlyArray<Run> => {
   const segments = [...word.matchAll(/[A-Za-z\d]+/gu)];
   const opaque = segments.filter(({ 0: run }) => isOpaque(run));
-  if (!opaque.some(({ 0: run }) => isMixed(run))) return [];
-  const taken = opaque.length > 1 ? segments.filter(({ 0: run }) => isOpaque(run) || isMixed(run)) : opaque;
-  const [first, last] = [taken[0], taken.at(-1)];
-  if (first === undefined || last === undefined) return [];
-  const text = word.slice(first.index, last.index + last[0].length);
-  return text.length < floor ? [] : [{ text, at: from + first.index }];
+  if (!opaque.some(({ 0: run }) => isMixed(run) || isScattered(run))) return [];
+  const spanOf = (taken: typeof segments) => {
+    const [first, last] = [taken[0], taken.at(-1)];
+    return first === undefined || last === undefined ? { text: "", at: from } : { text: word.slice(first.index, last.index + last[0].length), at: from + first.index };
+  };
+  const isBroken = isTangled(spanOf(segments.filter(({ 0: run }) => !readable.test(run))).text);
+  const hidden = spanOf(segments.filter(({ 0: run }) => isOpaque(run) || (isBroken ? !readable.test(run) : opaque.length > 1 && isMixed(run))));
+  return hidden.text.length < floor ? [] : [hidden];
+};
+
+const tokenIn = (word: string, from: number): ReadonlyArray<Run> => {
+  const opaque = opaqueIn(word, from);
+  const { 0: whole, index = 0 } = /[A-Za-z\d](?:.*[A-Za-z\d])?/su.exec(word) ?? { 0: "" };
+  return opaque.length === 0 && isTangled(whole) ? [{ text: whole, at: from + index }] : opaque;
 };
 
 const runsIn = (word: string): ReadonlyArray<Run> => {
@@ -119,12 +132,14 @@ const isName = (text: string, start: number, end: number) => {
 
 const isLongName = (run: string) => run.length >= nameFloor && (run.match(/\d/gu)?.length ?? 0) >= nameDigits;
 
+const isRandomName = (run: string, word: string) => word.length >= randomNameFloor && (run.split(/[_-]+/u).some((part) => isScattered(part.replace(/\d+/gu, ""))) || isTangled(run) || isTangled(word));
+
 const candidatesIn = (text: string) =>
   [...text.matchAll(words)].flatMap(({ 1: word, index }) => {
     if (word === undefined || word.length < floor) return [];
     return runsIn(word)
       .map(({ text: run, at }) => ({ run, start: index + at, end: index + at + run.length }))
-      .filter(({ run, start, end }) => isLongName(run) || !isName(text, start, end));
+      .filter(({ run, start, end }) => isLongName(run) || isRandomName(run, word) || !isName(text, start, end));
   });
 
 const base64 = /(?<![\w+/=.:%-])(?!\/)[A-Za-z\d+/]{8,}={0,2}(?![\w+/=-])/gu;

@@ -14,7 +14,7 @@ import type { Runner, Tab } from "../authoring/runner.ts";
 import type { Generation } from "../supervisor.ts";
 import { type Desk, makeKeys, noRoom, type Post, refusing, seated, secret, told } from "./author.ts";
 import { after as heardAfter, data, opened, printSamplesAtTheEnd, run, started, waitFor } from "./chrome.ts";
-import { echo, largeNames, largePageNames, largePages, larges } from "./large.ts";
+import { echo, largeNames, largePageNames, largePages, larges, largeText } from "./large.ts";
 
 printSamplesAtTheEnd();
 
@@ -222,6 +222,28 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual({ told: [["delivered", "newDocument", false], ["delivered", "none", true]], closed: "lost" });
   });
 
+  test.each([
+    ["a shared worker with a name of 17 MiB ends the connection of each tab", (page: Page) => page.evaluate(`document.querySelector("#save").addEventListener("click", () => void new SharedWorker(URL.createObjectURL(new Blob([""])), { name: ${largeText} }))`), () => {}],
+    ["Chrome is killed", () => Effect.void, (pid: number) => process.kill(pid, "SIGKILL")],
+  ])("says that the recording is lost when a click has reached the site and %s", async (_, prepares, ends) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, browser, desk, effects, site } = yield* at("/controls", fresh);
+        yield* prepares(page);
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const clicking = yield* Effect.forkChild(act(click(own)));
+            yield* waitFor("the click at the site", site.count("saved"), ({ effects: count }) => count === 1);
+            ends(browser.pid);
+            const { capture } = yield* Fiber.join(clicking);
+            return { capture: [capture.disposition, capture.holds?.unheard === 0], count: yield* effects };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ capture: ["lost", false], count: 1 });
+  });
+
   test("clicks nothing after a window with a name of 17 MiB opened between two calls, until a look", async () => {
     const seen = await run(
       Effect.gen(function* () {
@@ -256,7 +278,7 @@ describe("an author action in Chrome", () => {
         );
       }),
     );
-    expect(seen).toEqual({ typed: ["OutcomeUnknown", "unknown", "complete"], value: "", hasFocus: true, other: 2 });
+    expect(seen).toEqual({ typed: ["OutcomeUnknown", "unknown", "lost"], value: "", hasFocus: true, other: 2 });
   });
 
   test("reaches a tab behind another one, and the page is hidden again before the recording ends", async () => {
@@ -290,20 +312,21 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual({ before: "hidden", told: [works, works, works, works], left: [true, true, true, true], counts: [2, 1], value: "ab" });
   });
 
-  test("records a form that a click submits, and names the new page", async () => {
+  test("names the new page when a click submits a form, and says that the recording missed the end of the old one", async () => {
     const seen = await run(
       Effect.gen(function* () {
         const { site, desk, effects } = yield* at();
         return yield* desk(({ act, session: own, entries }) =>
           Effect.gen(function* () {
             const sent = yield* act(click(own, "#submit"));
-            return { sent, paths: pathsIn(yield* entries(sent.capture.id), site.origin), count: yield* effects };
+            return { sent, stored: JSON.stringify(yield* entries(sent.capture.id)), sentTo: `${site.origin}/controls/sent`, count: yield* effects };
           }),
         );
       }),
     );
-    expect([brief(seen.sent), seen.sent.change, seen.count]).toEqual([works, "newDocument", 1]);
-    expect(seen.paths).toEqual(expect.arrayContaining(["/controls/sent"]));
+    expect([brief(seen.sent), seen.sent.change, seen.count]).toEqual([["delivered", "sent", "lost"], "newDocument", 1]);
+    expect(seen.sent.capture.holds).toMatchObject({ unheard: 1 });
+    expect(seen.stored).not.toContain(seen.sentTo);
   });
 
   test("names a move inside the document, a download, an address that fails and one that answers with a wait", async () => {
