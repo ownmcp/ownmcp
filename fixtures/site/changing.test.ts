@@ -149,6 +149,18 @@ test.each(["before", "after"] as const)("a change that is held %s its effect goe
   expect([during, (await answer).status, (await delivered()).length]).toEqual([side === "after" ? 1 : 0, 201, 1]);
 });
 
+test("the strict site names the own account of a conversation and of its messages by the id of the session too", async () => {
+  await fixture.close();
+  fixture = await startSite({ strict: true });
+  const { transportOrigin } = fixture.site;
+  const strictly = await signIn(transportOrigin, "a");
+  const ask = async (path: string, init: RequestInit = {}) => (await fetch(`${transportOrigin}${path}`, { headers: strictly.headers, ...init })).json() as Promise<unknown>;
+  const { account } = (await ask("/session")) as { readonly account: { readonly id: string } };
+  await ask("/changing/threads/thread-1/messages", { method: "POST", body: JSON.stringify({ text: "Hello", originToken: "one" }) });
+  expect(await ask("/changing/threads/thread-1")).toMatchObject({ participants: [{ id: account.id }, { id: "member-1" }] });
+  expect(await ask("/changing/threads/thread-1/messages")).toMatchObject({ items: [{ from: account.id, text: "Hello" }] });
+});
+
 test("a change that finds the session of another person goes out in the name of that person", async () => {
   await plan({ call: "send", answers: "done", as: "b" });
   await write("messages", hello("one"));

@@ -222,10 +222,10 @@ export const makeChanging = (state: State) => {
       const thread = threads.get(id);
       if (thread === undefined) return undefined;
       const { isGroup, title, others, isWithoutOwn } = thread;
-      const own = isWithoutOwn === true ? [] : [{ id: account, firstName: accounts[account], lastName: "" }];
+      const own = isWithoutOwn === true ? [] : [{ id: state.idOf(account), firstName: accounts[account], lastName: "" }];
       return seen(json({ id, ...(isGroup === undefined ? {} : { isGroup }), title, participants: [...own, ...others.flatMap(participant)] }));
     },
-    messages: (_, { id }) => (threads.has(id) ? seen(json({ items: messages.filter(({ thread }) => thread === id).map(({ id: own, account, text }) => ({ id: own, from: account, text })) })) : undefined),
+    messages: (_, { id }) => (threads.has(id) ? seen(json({ items: messages.filter(({ thread }) => thread === id).map(({ id: own, account, text }) => ({ id: own, from: state.idOf(account), text })) })) : undefined),
     invitations: () => {
       const items = invitations.flatMap(({ id: invitationId, from, sharedSecret }) => {
         const person = personWith(from);
