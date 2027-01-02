@@ -344,7 +344,7 @@ Var SetupLock
   FileOpen $R9 "$PLUGINSDIR\end-programs.ps1" w
   FileWrite $R9 `param($$folder)$\r$\n`
   FileWrite $R9 `$$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value$\r$\n`
-  FileWrite $R9 `$$ours = '^' + [regex]::Escape($$folder + '\') + 'ownmcp(-\w+)?\.exe(\.\d+\.old)?$$'$\r$\n`
+  FileWrite $R9 `$$ours = '^' + [regex]::Escape($$folder + '\') + 'ownmcp(-[\w-]+)?\.exe(\.\d+\.old)?$$'$\r$\n`
   FileWrite $R9 `$$installed = Get-CimInstance Win32_Process -Filter "Name LIKE 'ownmcp%'" | Where-Object { $$_.ExecutablePath -match $$ours -and (Invoke-CimMethod -InputObject $$_ -MethodName GetOwnerSid).Sid -eq $$user }$\r$\n`
   FileWrite $R9 `foreach ($$found in @($$installed)) {$\r$\n`
   FileWrite $R9 `  try {$\r$\n`
