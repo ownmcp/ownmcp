@@ -10,7 +10,7 @@ import { makeCompared } from "./compared.ts";
 import { type Asking, makeCookies } from "./cookies.ts";
 import { declaresBody, typeOf } from "./headers.ts";
 import { heldIn, type Hop, makeHops } from "./hops.ts";
-import { markerOf, type Marks } from "./marks.ts";
+import { makeMarks, markerOf, type Marks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { bareOf, batchesIn, type CookieObservation, type Observation, observing } from "./observation.ts";
 import { makePosted } from "./posted.ts";
@@ -93,6 +93,10 @@ const lastFrames = Duration.seconds(5);
 
 const lookAtCookies = Duration.millis(250);
 
+const moreLooks = 2;
+
+const allTries = Duration.seconds(3);
+
 const lookAgain = Duration.millis(20);
 
 const escapedSize = 6;
@@ -103,12 +107,13 @@ const own = "recording";
 
 export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E>, BrowserFailure | Schema.SchemaError, Lifetime.Scope> =>
   Effect.gen(function* () {
-    const { generation, target, navigates, typed, types = false, required, custodians, marks, sink, automatic = automaticOperation, ceiling = frameBudget } = options;
+    const { generation, target, navigates, typed, types = false, required, custodians, sink, automatic = automaticOperation, ceiling = frameBudget } = options;
     const { sessionId: session } = yield* Effect.flatMap(generation.call("Target.attachToTarget", { targetId: target, flatten: true }), Attached);
     yield* Effect.addFinalizer(() => Effect.ignore(generation.call("Target.detachFromTarget", { sessionId: session })));
     const events = yield* generation.events;
     yield* generation.call("Page.enable", {}, session);
-    const { frame, childFrames = [] } = (yield* Effect.flatMap(generation.call("Page.getFrameTree", {}, session), Tree)).frameTree;
+    const { frameTree: before } = yield* Effect.flatMap(generation.call("Page.getFrameTree", {}, session), Tree);
+    const { frame, childFrames = [] } = before;
     yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
 
     const [bodies, entries, compared] = [makeRoom(bodyLimits.held), makeRoom(bodyLimits.entries), makeCompared()];
@@ -118,11 +123,13 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const hops = makeHops(scope, { bodies, entries }, compared);
     const cookies = makeCookies(entries, session, compared.cookie);
     const readsCookies = (event: Event) => Effect.map(Clock.currentTimeMillis, (now) => (scope.hears(event) ? cookies.see(event, now) : undefined));
-    cookies.visits(frame.url ?? "");
-    const looksAtCookies = Effect.gen(function* () {
-      const answer = yield* Effect.timeoutOption(Effect.option(generation.call("Storage.getCookies")), lastAnswer);
-      cookies.look(Option.getOrUndefined(Option.flatten(answer)), yield* Clock.currentTimeMillis);
-    });
+    for (const [, origin = ""] of framesIn(before)) cookies.visits(origin);
+    const listed = Effect.timeoutOrElse(generation.call("Storage.getCookies"), { duration: lastAnswer, orElse: () => Effect.fail(new NoAnswer({ method: "Storage.getCookies" })) });
+    const looksAtCookies = (times: number) =>
+      Effect.gen(function* () {
+        const answer = yield* Effect.timeoutOption(Effect.option(Effect.retry(listed, { times })), allTries);
+        cookies.look(Option.getOrUndefined(Option.flatten(answer)), yield* Clock.currentTimeMillis);
+      });
     const forgets = Effect.sync(() => {
       hops.stop();
       cookies.stop();
@@ -154,7 +161,10 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     const opens = (of: string) => Effect.andThen(generation.call("Page.enable", {}, of), prerenders(of));
     const documentOf = (of: string): Effect.Effect<Document | undefined, BrowserFailure | Schema.SchemaError> =>
       proofs.hasDocument(of) ? Effect.map(Effect.flatMap(generation.call("Page.getFrameTree", {}, of), Tree), ({ frameTree }) => {
-          for (const [id, origin] of framesIn(frameTree)) frames.set(id, origin);
+          for (const [id, origin] of framesIn(frameTree)) {
+            frames.set(id, origin);
+            if (of === session) cookies.visits(origin ?? "");
+          }
           return { loader: frameTree.frame.loaderId, url: frameTree.frame.url ?? "" };
         }) : Effect.succeed(undefined);
     const [frames, reported] = [new Map<string, string | undefined>([[frame.id, undefined]]), new Map<string, string>()];
@@ -328,9 +338,9 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
     }
     proofs.begin();
     yield* watched(session);
-    yield* looksAtCookies;
+    yield* looksAtCookies(moreLooks);
 
-    const looking = yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(lookAtCookies), looksAtCookies)));
+    const looking = yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(lookAtCookies), looksAtCookies(0))));
     const loop = yield* Effect.forkScoped(Effect.forever(Effect.flatMap(PubSub.take(events), seen)));
     yield* Effect.forkScoped(
       Effect.andThen(
@@ -351,18 +361,19 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       yield* meanwhile(lastEvents, soFar(lastBodies));
       yield* leaves;
       yield* Fiber.interrupt(looking);
-      yield* looksAtCookies;
+      yield* looksAtCookies(moreLooks);
       const isCaughtUp = yield* Effect.match(generation.call("Browser.getVersion", undefined, undefined, lastFrames), { onFailure: ({ _tag }) => _tag !== "NoAnswer", onSuccess: () => true });
       yield* lastEvents;
       yield* soFar(lastAnswer);
-      return missing + posted.missing() + tabs.unheard() + skipped + (isCaughtUp ? 0 : 1);
+      return missing + posted.missing() + tabs.unheard() + skipped + (isCaughtUp ? 0 : 1) + (cookies.isRead() ? 0 : 1);
     });
 
-    const established = Effect.gen(function* () {
+    const established = (isLost: boolean) => Effect.gen(function* () {
       const learnt = yield* compared.credentials(hops.list());
-      if (learnt === undefined || !cookies.isRead()) return undefined;
+      if (learnt === undefined) return undefined;
       const comparison = yield* establish([own, ...required], [memoryCustodian(own, learnt.credentials), ...(yield* custodians)]);
       if (comparison._tag === "Unavailable") return undefined;
+      const marks = isLost ? makeMarks() : options.marks;
       const marker = markerOf(marks, learnt.isNamed);
       const masked = yield* Effect.orElseSucceed(Effect.forEach(typed, (text) => redact(text, comparison, credentialNames, marker)), () => undefined);
       return masked === undefined ? undefined : observing({ comparison, marker, marks, typed: typedText([typed, masked], types ? typed.length : undefined), cookies });
@@ -376,23 +387,25 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         const list = [...hops.list()];
         const positions = batchesIn(list);
         const { evidence, proposed } = attribute(list, positions, { ...action, frame: frame.id, loader: frame.loaderId }, automatic);
-        const observe = missed > 0 ? undefined : yield* established;
+        const isLost = missed > 0;
+        if (isLost) cookies.misses();
+        const observe = yield* established(isLost);
         const placeOf = ({ session, request, occurrence }: Asking) => JSON.stringify([session, request, occurrence]);
         const references = new Map(list.map((hop) => [placeOf(hop), hop.reference]));
-        const changes = observe === undefined ? [] : yield* Effect.forEach(cookies.list(), ({ asking, ...seen }) => observe.cookie(seen, asking === undefined ? undefined : references.get(placeOf(asking))));
+        const changes = observe === undefined ? [] : yield* Effect.forEach(cookies.list(), ({ asking, ...seen }) => observe.cookie(seen, asking === undefined ? undefined : references.get(placeOf(asking)), isLost));
         const changed = Map.groupBy(changes, ({ request }) => request);
         const keeps = (reference: number | undefined) => Effect.forEach(changed.get(reference) ?? [], sink.cookie, { discard: true });
         const candidates: Array<Candidate> = [];
         for (const hop of list) {
           const label = evidence.get(hop.reference) ?? "unlinked";
           const bare = Effect.sync(() => bareOf(hop, label));
-          const observation = yield* observe === undefined || isBefore(hop) ? bare : Effect.catchTag(observe.request(hop, label, positions.get(hop.reference)), "CustodianUnavailable", () => bare);
+          const observation = yield* observe === undefined || (isBefore(hop) && !isLost) ? bare : Effect.catchTag(isLost ? observe.outlined(hop, label) : observe.request(hop, label, positions.get(hop.reference)), "CustodianUnavailable", () => bare);
           yield* sink.request(observation);
           yield* keeps(hop.reference);
-          candidates.push(candidateOf(observation));
+          candidates.push(candidateOf(isLost ? bareOf(hop, label) : observation));
         }
         yield* keeps(undefined);
-        const observed: Observed = { sockets: { ...hops.sockets() }, excluded: hops.excluded() + cookies.dropped(), closed: missed > 0 ? "lost" : "ended", cookies: observe !== undefined && cookies.isCompared() ? "compared" : "unread" };
+        const observed: Observed = { sockets: { ...hops.sockets() }, excluded: hops.excluded() + cookies.dropped(), closed: isLost ? "lost" : "ended", cookies: observe !== undefined && cookies.isCompared() ? "compared" : "unread" };
         yield* sink.observed(observed);
         return { ...observed, hops: list.length, unheard: missed, candidates, ...(proposed === undefined ? {} : { proposed }) };
       }).pipe(Effect.ensuring(forgets));

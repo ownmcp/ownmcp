@@ -2,13 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { CustodianUnavailable } from "@ownmcp.dev/core/redact";
 import { Deferred, Duration, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { NoAnswer, PipeEnded, Refused } from "../errors.ts";
+import { type BrowserFailure, NoAnswer, PipeEnded, Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
 import { alone, exchange, type Exchange, type Feed, gone, makeFeed, mixed, navigated, opened, recorded, recordedOn, recordingOn, requested, shared, site, slashed, stored, type StoredCookie, tab, type Taken, windowOpened, withCookies, written } from "../test/feed.ts";
+import { makeCookies } from "./cookies.ts";
 import { makeMarks, type Observation, type ObservedBody, record, type Recorder } from "./recorder.ts";
 import { framesIn, unreported } from "./reported.ts";
+import { makeRoom } from "./room.ts";
 
 const mebibyte = 1024 * 1024;
+
+const outlined = `{"a":"[value:short]"}`;
 
 const textOf = (body: ObservedBody | undefined): string | undefined => (body !== undefined && "text" in body ? body.text : undefined);
 
@@ -32,7 +36,7 @@ describe("a recording that missed an event", () => {
     ["another tab", "other", "ended"],
   ] as const)("of %s says so, and holds text only when it missed nothing", async (_, session, closed) => {
     const { requests, receipt, observed } = await recorded({}, [worker("w"), { id: "before", body: "{}" }, skipped(session), { id: "after", body: "{}" }]);
-    const text = closed === "ended" ? "complete" : "unavailable";
+    const text = closed === "ended" ? "complete" : "outline";
     expect([receipt.closed, observed?.closed, requests.map(({ received: { state } }) => state)]).toEqual([closed, closed, [text, text]]);
   });
 
@@ -96,7 +100,7 @@ describe("a recording that missed an event", () => {
     expect([receipt.closed, receipt.unheard]).toEqual(["ended", 0]);
   });
 
-  test("holds no text when it misses the event while it ends", async () => {
+  test("holds names alone when it misses the event while it ends", async () => {
     const { requests, receipt } = await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
@@ -109,7 +113,7 @@ describe("a recording that missed an event", () => {
         );
       }),
     );
-    expect([receipt.closed, requests.map(({ received: { state } }) => state)]).toEqual(["lost", ["unavailable"]]);
+    expect([receipt.closed, requests.map(({ received: { state } }) => state)]).toEqual(["lost", ["outline"]]);
   });
 });
 
@@ -134,15 +138,16 @@ describe("the scope of a recording", () => {
     expect(requests).toEqual([]);
   });
 
-  test("ends with the document of a click and goes on into the one successor of a navigation, and holds nothing of a document that it left", async () => {
+  test("ends with the document of a click and goes on into the one successor of a navigation, and holds no value of a document that it left", async () => {
     const steps = [{ id: "asked", url: `${site}/asked`, body: "{}" }, worker("w"), { id: "worked", url: `${site}/worked`, session: "w", frame: undefined, body: "{}" }, { id: "open", url: `${site}/next`, loader: "l2", until: "answered" }, navigated("l2"), { id: "after", url: `${site}/after`, loader: "l2", body: "{}" }, { id: "late", url: `${site}/late`, session: "w", frame: undefined, body: "{}" }] as const;
+    const left = (part: number) => `${site}/[path:${part}]`;
     const clicked = await recorded({ navigates: false }, steps);
     const moved = await recorded({ navigates: true }, steps);
     const again = await recorded({ navigates: true }, [...steps, navigated("l3"), { id: "later", url: `${site}/later`, loader: "l3" }]);
     expect([clicked, moved, again].map(({ requests, receipt }) => [requests.map(({ address, received: { state } }) => [address, state]), receipt.closed, receipt.unheard])).toEqual<ReadonlyArray<unknown>>([
-      [[[null, "unavailable"], [null, "unavailable"], [null, "incomplete"]], "lost", 1],
+      [[[left(1), "outline"], [left(2), "outline"], [left(3), "incomplete"]], "lost", 1],
       [[[null, "unavailable"], [null, "unavailable"], [`${site}/next`, "incomplete"], [`${site}/after`, "complete"]], "ended", 0],
-      [[[null, "unavailable"], [null, "unavailable"], [null, "incomplete"], [null, "unavailable"]], "lost", 1],
+      [[[left(1), "outline"], [left(2), "outline"], [left(3), "incomplete"], [left(4), "outline"]], "lost", 1],
     ]);
   });
 
@@ -181,7 +186,7 @@ describe("the scope of a recording", () => {
         return yield* recordedOn(feed, { navigates }, () => feed.publish([...events, ...exchange({ id: "r", loader: navigates ? "l2" : tab.loader })]));
       }),
     );
-    expect([receipt.unheard, receipt.closed, requests.map(({ received: body }) => textOf(body))]).toEqual([unheard, unheard === 0 ? "ended" : "lost", [unheard === 0 ? `{"a":1}` : undefined]]);
+    expect([receipt.unheard, receipt.closed, requests.map(({ received: body }) => textOf(body))]).toEqual([unheard, unheard === 0 ? "ended" : "lost", [unheard === 0 ? `{"a":1}` : outlined]]);
   });
 
   const inTab = "session of two";
@@ -341,7 +346,7 @@ describe("the scope of a recording", () => {
     expect(receipt.unheard).toBe(unheard);
   });
 
-  test.each([detached, { method: "Inspector.targetCrashed", params: {}, sessionId: tab.session }])("ends when the tab goes, says so and holds nothing: %p", async (ending) => {
+  test.each([detached, { method: "Inspector.targetCrashed", params: {}, sessionId: tab.session }])("ends when the tab goes, says so and holds names alone: %p", async (ending) => {
     const { requests, receipt } = await recorded({}, [
       { id: "done", body: `{"a":1}` },
       { id: "open", until: "sent" },
@@ -349,7 +354,7 @@ describe("the scope of a recording", () => {
       { id: "late" },
     ]);
     expect([receipt.closed, receipt.unheard]).toEqual(["lost", 1]);
-    expect(requests.map(({ address, received: { state } }) => [address, state])).toEqual([[null, "unavailable"], [null, "incomplete"]]);
+    expect<unknown>(requests.map(({ address, received: { state } }) => [address, state])).toEqual([[`${site}/[path:1]`, "outline"], [`${site}/[path:1]`, "incomplete"]]);
   });
 
   test("ends when Chrome goes", async () => {
@@ -814,9 +819,9 @@ describe("a cookie in a recording", () => {
     expect(receipt.excluded).toBe(2);
   });
 
-  test("is left out when the recording missed an event", async () => {
+  test("keeps no value when the recording missed an event", async () => {
     const { cookies, receipt } = await recorded({}, [{ id: "a" }, withCookies("a", { sets: [over] }), skipped(tab.session)]);
-    expect([receipt.closed, cookies]).toEqual(["lost", []]);
+    expect([receipt.closed, cookies.map(({ name, change, value }): unknown => [name, change, value])]).toEqual(["lost", [["li_at", "deleted", undefined]]]);
   });
 
   test("counts as excluded when the room is full, and the next reply keeps its request", async () => {
@@ -828,6 +833,206 @@ describe("a cookie in a recording", () => {
       withCookies("r", { sets: [over] }),
     ]);
     expect([receipt.excluded, cookies.map(({ request, name }): unknown => [request, String(name)])]).toEqual([1, [[9, "li_at"]]]);
+  });
+});
+
+describe("a request in a recording that missed something", () => {
+  const word = written("harbor", "seven");
+  const lost = async (exchanges: ReadonlyArray<Exchange | Event>, setup: Parameters<typeof recorded>[0] = {}) => await recorded(setup, [...exchanges, skipped(tab.session)]);
+  const numbered = (text: unknown) => String(text).replace(/\[value:[a-z]+:\d+\]/gu, "[#]");
+
+  test("names each cookie as a whole recording does", async () => {
+    const names = [written("SSESS0a1b2c3d4e5f60", "718293a4b5c6d7e8f9"), ".AspNetCore.Session", "li_at"];
+    const jar = [withCookies("a", { sets: [...names, word].map((name) => `${name}=1`) }), withCookies("a", { sends: [...names, word].map((name) => [name, "1"] as const) })];
+    const exchanges = [{ id: "a", body: JSON.stringify({ word }) }, ...jar];
+    const { requests, cookies } = await lost(exchanges);
+    expect(cookies.map(({ name }) => String(name))).toEqual([...names, word]);
+    expect(requests[0]?.cookies?.map(String)).toEqual([...names, word]);
+    expect((await recorded({}, exchanges)).cookies.map(({ name }) => String(name))).toEqual([...names, word]);
+  });
+
+  test("has its host, its status, and the names of its fields and headers, and a mark for each value", async () => {
+    const { requests, receipt } = await lost([
+      {
+        id: "a",
+        url: `${site}:8443/members/${word}?page=2&filter=${word}#${word}`,
+        method: "POST",
+        status: 403,
+        headers: { "x-shop-note": word, "content-type": "application/x-www-form-urlencoded" },
+        sent: `first=${word}&second=`,
+        answered: { "content-type": "application/json", "x-shop-place": word },
+        body: JSON.stringify({ items: [{ title: word, count: 1_234_567_890, isNew: true, gone: null, empty: "" }, []] }),
+      },
+    ]);
+    const [request] = requests;
+    expect([receipt.closed, request?.status, request?.method, numbered(request?.address)]).toEqual(["lost", 403, "POST", `${site}:8443/[path:1]/[path:2]?page=[value:short]&filter=[#]#[#]`]);
+    expect(JSON.parse(numbered(JSON.stringify(request?.headers)))).toEqual({ sent: { "x-shop-note": "[#]", "content-type": "[#]" }, received: { "content-type": "[#]", "x-shop-place": "[#]" } });
+    expect([request?.sent.state, numbered(textOf(request?.sent))]).toEqual(["outline", "first=[#]&second="]);
+    expect([request?.received.state, numbered(textOf(request?.received))]).toEqual(["outline", '{"items":[{"title":"[#]","count":"[#]","isNew":"[value:short]","gone":null,"empty":""},[]]}']);
+  });
+
+  test("keeps the time and the error of a request without any reply", async () => {
+    const { requests, receipt } = await lost([
+      { id: "a", at: 5_000, url: `${site}/${word}`, until: "sent" },
+      { method: "Network.loadingFailed", params: { requestId: "a", errorText: "net::ERR_INTERNET_DISCONNECTED" }, sessionId: tab.session },
+    ]);
+    const [request] = requests;
+    expect([receipt.closed, request?.at, request?.failed, request?.status, numbered(request?.address)]).toEqual(["lost", 5_000, { error: "net::ERR_INTERNET_DISCONNECTED" }, null, `${site}/[path:1]`]);
+  });
+
+  test("tells the parts of its paths apart, short ones too, and tells nothing else about them", async () => {
+    const paths = ["/api/cart", "/api/user", `/${word}/cart/`, `/${encodeURIComponent(`${word} ü`)}`, `/${word}%20%c3%bc`, "//"];
+    const { requests, cookies } = await lost([...paths.map((path, at) => ({ id: String(at), url: `${site}${path}?a=${word}` })), withCookies("0", { sets: [`sid=${word}; Path=/${word}/cart`] })]);
+    expect(requests.map(({ address }) => String(address).replace(/\?.*/u, "").replace(site, ""))).toEqual(["/[path:3]/[path:2]", "/[path:3]/[path:4]", "/[path:1]/[path:2]/", "/[path:5]", "/[path:5]", "//"]);
+    expect([cookies.map(({ path }) => String(path)), JSON.stringify(requests).includes(word)]).toEqual([["/[path:1]/[path:2]"], false]);
+  });
+
+  test("keeps two fields apart when their names have the same mark", async () => {
+    const tokens = ["1", "2"].map((sub) => [JSON.stringify({ alg: "none" }), JSON.stringify({ sub }), "signature"].map((part) => Buffer.from(part).toString("base64url")).join("."));
+    const { requests } = await lost([{ id: "a", body: JSON.stringify(Object.fromEntries(tokens.map((token) => [token, 1]))) }]);
+    expect(Object.keys(JSON.parse(textOf(requests[0]?.received) ?? ""))).toEqual(["[redacted:shape]", "[redacted:shape]:1"]);
+  });
+
+  test("has one mark for a text that is sent as a form, and a mark for each value of a form", async () => {
+    const form = { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" } };
+    const { requests } = await lost([{ id: "a", ...form, sent: "Dear shop, one & two = three" }, { id: "b", ...form, sent: "one=first&two=second" }]);
+    expect(requests.map(({ sent }) => textOf(sent)?.replace(/\[value:[a-z]+(?::\d+)?\]/gu, "[#]"))).toEqual(["[#]", "one=[#]&two=[#]"]);
+  });
+
+  test("has a mark for the name of a cookie from 65 letters on, and a whole recording has the name", async () => {
+    const [long, next] = ["app.".padEnd(65, "plain."), "app.".padEnd(64, "plain.")];
+    const jar = [[long, "1"], [next, "1"]] as const;
+    const exchanges = [{ id: "a" }, withCookies("a", { sends: jar }), withCookies("a", { sets: jar.map(([name]) => `${name}=1`) })];
+    const shown = ({ requests, cookies }: Taken) => [requests[0]?.cookies?.map(String), cookies.map(({ name }) => String(name))];
+    expect(shown(await lost(exchanges))).toEqual([[expect.stringMatching(/^\[value:[a-z]+:\d+\]$/u), next], [expect.stringMatching(/^\[value:[a-z]+:\d+\]$/u), next]]);
+    expect(shown(await recorded({}, exchanges))).toEqual([[long, next], [long, next]]);
+  });
+
+  test("has the same mark for the same value in each place, and no number for a short one", async () => {
+    const spaced = `${word} ü@shop.example`;
+    const { requests } = await lost([
+      { id: "a", url: `${site}/${word}?a=${word}&b=${slashed.replace("/", "-")}`, headers: { "x-shop-note": word }, body: JSON.stringify({ c: word, d: "4938" }) },
+      { id: "b", url: `${site}/${encodeURIComponent(spaced)}?a=${encodeURIComponent(spaced)}#${encodeURIComponent(spaced)}`, body: JSON.stringify([spaced]) },
+    ]);
+    for (const request of requests) {
+      const marks = JSON.stringify(request).match(/\[value:[a-z]+:\d+\]/gu) ?? [];
+      expect(marks.filter((mark) => mark === marks[0])).toHaveLength(3);
+    }
+    expect(JSON.stringify(requests)).toContain('\\"d\\":\\"[value:short]\\"');
+  });
+
+  test("takes no number of the recordings that follow, and its marks are its own", async () => {
+    const marks = makeMarks("s", 3);
+    const body = (...values: ReadonlyArray<string>) => JSON.stringify(values.map((value) => `${value} ${mixed}`));
+    await lost([{ id: "a", body: body("one", "two", "three", "four") }], { marks });
+    const { requests } = await recorded({ marks }, [{ id: "a", body: JSON.stringify([mixed, mixed]) }]);
+    expect(textOf(requests[0]?.received)).toBe('["[value:s:1]","[value:s:1]"]');
+    const again = await lost([{ id: "a", body: JSON.stringify([mixed]) }], { marks });
+    expect(textOf(again.requests[0]?.received)).toMatch(/^\["\[value:(?!s:)[a-z]+:\d\]"\]$/u);
+  });
+
+  const shapes: ReadonlyArray<readonly [place: string, exchange: Omit<Exchange, "id">]> = [
+    ["a segment of the path", { url: `${site}/a/${word}/b` }],
+    ["an encoded segment", { url: `${site}/a/${encodeURIComponent(`${word} ü`)}` }],
+    ["the query", { url: `${site}/?q=${word}` }],
+    ["a query that is no field", { url: `${site}/?${word}` }],
+    ["a query that ends in padding", { url: `${site}/?${word}==` }],
+    ["a query that ends in one sign of padding", { url: `${site}/?${word}=` }],
+    ["a text that is sent as a form", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, sent: `Dear ${word}, one & two = three` }],
+    ["a form that is no field", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, sent: word }],
+    ["the user of the address", { url: `https://${word}:${word}@shop.example/` }],
+    ["a header", { headers: { authorization: word } }],
+    ["a header that is readable otherwise", { headers: { accept: word } }],
+    ["a header of the reply", { answered: { location: `/${word}`, "content-type": "text/html" } }],
+    ["a JSON string", { body: JSON.stringify([word]) }],
+    ["JSON in JSON", { body: JSON.stringify({ inner: JSON.stringify({ deep: word }) }) }],
+    ["a page", { answered: { "content-type": "text/html" }, body: `<p>${word}</p>` }],
+    ["plain text", { answered: { "content-type": "text/plain" }, body: word }],
+    ["an event stream", { answered: { "content-type": "text/event-stream" }, body: `event: ${word}\ndata: {"a":"${word}"}\n\n` }],
+    ["lines of JSON", { answered: { "content-type": "application/x-ndjson" }, body: `{"a":"${word}"}\n{"b":"${word}"}` }],
+    ["JSON that is broken", { body: `{"a":"${word}"` }],
+    ["a form", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, sent: `a=${word}&b=${word}` }],
+    ["the type of the reply", { answered: { "content-type": `application/json; charset=${word}` }, body: "{}" }],
+  ];
+
+  test.each(shapes)("holds no text that nobody knows as a secret in %s", async (_, one) => {
+    const taken = await lost([{ id: "a", body: "", ...one }, withCookies("a", { sets: [`li_at=${word}; Path=/${word}`] })]);
+    expect(taken.requests).toHaveLength(1);
+    for (const secret of [word, word.toUpperCase()]) expect(JSON.stringify(taken)).not.toContain(secret);
+  });
+
+  test("has a mark for a random text that stands between the fields, with and without padding, and the name of an empty field", async () => {
+    const short = written("kQ7mP2v", "L9rT");
+    const { requests } = await lost([short, `${short}=`, `${short}==`].map((one, at) => ({ id: `${at}`, url: `${site}/?page=1&${one}&empty=` })));
+    expect(requests.map(({ address }) => [String(address).includes(short), String(address).endsWith("&empty=")])).toEqual([[false, true], [false, true], [false, true]]);
+  });
+
+  const named = async (names: ReadonlyArray<string>, beside: ReadonlyArray<Exchange | Event> = [], setup: Parameters<typeof recorded>[0] = {}) => {
+    const { requests } = await lost([{ id: "a", body: JSON.stringify(Object.fromEntries(names.map((name) => [name, null]))) }, ...beside], setup);
+    return Object.keys(JSON.parse(textOf(requests[0]?.received) ?? "null"));
+  };
+  const holder = written("harbor-", "4938170026");
+
+  test.each<readonly [secret: string, name: string, beside: ReadonlyArray<Exchange | Event>, setup: Parameters<typeof recorded>[0]]>([
+    ["a secret of an account", holder, [], { holds: [holder] }],
+    ["the value of a cookie", holder, [withCookies("a", { sets: [`who=${holder}; Path=/`] })], {}],
+    ["a token of another reply", holder, [{ id: "b", body: JSON.stringify({ access_token: holder }) }], {}],
+    ["a typed text", holder, [], { typed: [holder] }],
+    ["a random text", mixed, [], {}],
+  ])("has a mark in place of %s in a name, alone and as a part of it", async (_, secret, beside, setup) => {
+    const [alone, part, plain] = await named([secret, `user.${secret}`, "plain"], beside, setup);
+    expect([alone, part].join()).not.toContain(secret);
+    expect([alone?.startsWith("["), part?.startsWith("user.["), plain]).toEqual([true, true, "plain"]);
+  });
+
+  test("has a known secret, a typed text and a random text out of the names of fields and headers, too", async () => {
+    const { requests } = await lost([{ id: "a", url: `${site}/?${word}=1&${mixed}=1&known_name=1`, headers: { [mixed]: "1", [word]: "1" } }], { typed: [word], holds: ["known_name"] });
+    for (const secret of [mixed, word, "known_name"]) expect(JSON.stringify(requests)).not.toContain(secret);
+  });
+
+  test("has a mark in place of a name with more than 64 characters", async () => {
+    expect(await named(["plain ".repeat(11), "plain"])).toEqual([expect.stringMatching(/^\[value:[a-z]+:\d\]$/u), "plain"]);
+  });
+
+  test("keeps each other name: of a structure, of an ordinary field whose name is a value elsewhere, of a person", async () => {
+    const names = ["@type", "$type", "*elements", "first name", "items[]", "a.b", "address1", "x-y", "title", "likes", "ghopper", "user_48213", "ids[4915112345678]", "ada@shop.example", "urn:li:fsd_profile:ada"];
+    const beside = [{ id: "b", url: `${site}/?sort=title`, body: JSON.stringify({ field: "likes", owner: "ghopper" }) }];
+    expect(await named(names, beside)).toEqual(names);
+    const person = { first: "Ada", last: "Example" };
+    const people = { ada: person, bob: person, eve: person };
+    const { requests } = await lost([{ id: "a", body: JSON.stringify({ people }) }]);
+    expect(Object.keys(JSON.parse(textOf(requests[0]?.received) ?? "{}").people)).toEqual(["ada", "bob", "eve"]);
+  });
+
+  test("keeps two fields apart whose names have the same mark", async () => {
+    expect(await named(["493817", "493818"], [], { typed: ["493817", "493818"] })).toHaveLength(2);
+  });
+
+  test("has the cookies of its replies, with the request, and no guess about a change without one", async () => {
+    const taken = await lost([{ id: "a" }, withCookies("a", { sends: [["li_at", mixed]] }), withCookies("a", { sets: ["li_at=; Path=/; Max-Age=0"] })]);
+    expect(taken.cookies.map(({ request, by, change, name }): unknown => [request, by, change, String(name)])).toEqual([[1, "reply", "deleted", "li_at"]]);
+    expect([taken.requests[0]?.cookies?.map(String), taken.observed?.cookies]).toEqual([["li_at"], "unread"]);
+  });
+
+  test("names no request for a cookie when it is open which one of a chain it belongs to", async () => {
+    const taken = await lost([{ id: "a", until: "sent" }, { id: "a", redirects: { status: 302, headers: {} } }, withCookies("a", { sets: ["li_at=; Path=/; Max-Age=0"] })]);
+    expect(taken.cookies.map(({ request, change }): unknown => [request, change])).toEqual([[undefined, "deleted"]]);
+  });
+
+  test.each([[true, lost], [false, async (exchanges: ReadonlyArray<Exchange | Event>) => await recorded({}, exchanges)]] as const)("names no request for a cookie of a chain whose first request went out before, and the recording is lost: %p", async (isLost, taking) => {
+    const went = { method: "Network.requestWillBeSent", params: { requestId: "a", frameId: tab.frame, loaderId: tab.loader, documentURL: site, type: "Fetch", timestamp: 1, wallTime: 1, request: { url: `${site}/next`, method: "GET", headers: {} }, redirectResponse: { status: 302, headers: {} }, redirectHasExtraInfo: true }, sessionId: tab.session };
+    const taken = await taking([withCookies("a", { sets: ["li_at=1; Path=/"] }), went, withCookies("a", { sends: [["li_at", "1"]] })]);
+    expect([taken.receipt.closed === "lost", taken.cookies.map(({ request, change, name }): unknown => [request, change, String(name)]), taken.requests.map(({ cookies = "unnamed" }) => cookies)]).toEqual([isLost, [[undefined, "set", "li_at"]], ["unnamed"]]);
+  });
+
+  test("is bare when a place for known secrets does not answer", async () => {
+    const taken = await lost([{ id: "a", body: JSON.stringify({ name: word }) }], { custodians: Effect.succeed([]) });
+    expect([taken.requests.map(({ address, received: { state } }): unknown => [address, state]), taken.cookies]).toEqual([[[null, "unavailable"]], []]);
+  });
+
+  test("keeps its full masked text when it failed and nothing was missed", async () => {
+    const { requests, receipt } = await recorded({}, [{ id: "a", url: `${site}/orders`, until: "failed" }, { id: "b", url: `${site}/login`, status: 401, body: JSON.stringify({ reason: "signed out" }) }]);
+    expect([receipt.closed, requests.map(({ address, received: body }): unknown => [String(address), textOf(body)])]).toEqual(["ended", [[`${site}/orders`, undefined], [`${site}/login`, '{"reason":"signed out"}']]]);
   });
 });
 
@@ -993,8 +1198,8 @@ describe("the end of a session in a recording", () => {
     expect(taken.cookies.map(({ name }) => String(name))).toEqual(["api", "wide", "host"]);
   });
 
-  test("reads unread, without a guess and without a text that could hold an unknown cookie, when Chrome did not list its cookies", async () => {
-    const taken = await Effect.runPromise(
+  const listing = async (answers: (feed: Feed) => Effect.Effect<object, BrowserFailure>) =>
+    await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
         feed.stored.push(session);
@@ -1002,13 +1207,27 @@ describe("the end of a session in a recording", () => {
         return yield* recordedOn(feed, {}, () =>
           Effect.gen(function* () {
             feed.stored.splice(0, 1, stored("sid", plain));
-            feed.replies.set("Storage.getCookies undefined", Effect.fail(new Refused({ method: "Storage.getCookies", detail: "" })));
+            feed.replies.set("Storage.getCookies undefined", answers(feed));
             yield* feed.publish(exchange({ id: "a", url: `${site}/people/${plain}`, body: JSON.stringify({ name: plain }) }));
           }),
         );
       }),
     );
-    expect([taken.receipt.closed, taken.observed?.cookies, taken.cookies, taken.requests.length]).toEqual(["ended", "unread", [], 1]);
+  const unlisted = Effect.fail(new Refused({ method: "Storage.getCookies", detail: "" }));
+
+  test("keeps names alone, without a guess and without a text that could hold an unknown cookie, when Chrome did not list its cookies", async () => {
+    const taken = await listing(() => unlisted);
+    expect([taken.receipt.closed, taken.receipt.unheard, taken.observed?.cookies, taken.cookies]).toEqual(["lost", 1, "unread", []]);
+    expect(Object.keys(JSON.parse(textOf(taken.requests[0]?.received) ?? "{}"))).toEqual(["name"]);
+    expect(JSON.stringify(taken)).not.toContain(plain);
+  });
+
+  test("keeps its text when Chrome lists its cookies on a later try", async () => {
+    const taken = await listing((feed) => {
+      let tries = 0;
+      return Effect.suspend((): Effect.Effect<object, BrowserFailure> => ((tries += 1) % 3 === 0 ? Effect.succeed({ cookies: feed.stored }) : unlisted));
+    });
+    expect([taken.receipt.closed, taken.observed?.cookies, taken.requests[0]?.received.state]).toEqual(["ended", "compared", "complete"]);
     expect(JSON.stringify(taken)).not.toContain(plain);
   });
 
@@ -1028,6 +1247,153 @@ describe("the end of a session in a recording", () => {
     );
     expect(told(taken)).toEqual([[1, "reply", "deleted", "li_at", false], [undefined, "unheard", "deleted", "li_at", true]]);
     expect(Number(taken.cookies[0]?.at) - Number(taken.cookies[1]?.at)).toBeGreaterThan(1_500);
+  });
+
+  test.each([["/a/folder/of/many/letters/in", "compared"], ["/in", "compared"], [`/${"letters/".repeat(200)}in`, "unread"]] as const)("is unread when the folders of its requests need more room than there is", async (path, kept) => {
+    const cookies = makeCookies(makeRoom(1_000), tab.session, () => undefined);
+    cookies.look({ cookies: [] }, 0);
+    for (const event of exchange({ id: "a", url: `${site}${path}` })) cookies.see(event, 100);
+    cookies.look({ cookies: [] }, 250);
+    expect(cookies.isCompared()).toBe(kept === "compared");
+  });
+
+  const placed = ({ cookies }: Taken) => cookies.map(({ by, change, name, path }): unknown => [by, change, String(name), String(path)]);
+
+  test.each(["", "; Path=", "; Path=out", "; Path"])("is the script's when a reply deletes the cookie of its own folder alone, as a reply with %p does", async (path) => {
+    const out = [{ id: "a", url: `${site}/api/session/out` }, withCookies("a", { sets: [`li_at=; Max-Age=0${path}`] })];
+    const own = ["reply", "deleted", "li_at", "/api/session"];
+    expect(placed(await ending([session], [session], out))).toEqual([own]);
+    expect(placed(await ending([session], [], out))).toEqual([own, ["unheard", "deleted", "li_at", "/"]]);
+    expect(placed(await ending([{ ...session, path: "/api/session" }], [], out))).toEqual([own]);
+  });
+
+  test.each(["/out", "/", ""])("is the reply's when a reply from %p names no path", async (address) => {
+    expect(placed(await ending([session], [], [{ id: "a", url: `${site}${address}` }, withCookies("a", { sets: ["li_at=; Max-Age=0"] })]))).toEqual([["reply", "deleted", "li_at", "/"]]);
+  });
+
+  test("names the cookie that a script sets for the whole website beside the one of a reply's folder", async () => {
+    const taken = await ending([], [stored("li_at", mixed, { path: "/api/session" }), session], [{ id: "a", url: `${site}/api/session/in` }, withCookies("a", { sets: [`li_at=${mixed}`] })]);
+    expect(placed(taken)).toEqual([["reply", "set", "li_at", "/api/session"], ["unheard", "set", "li_at", "/"]]);
+  });
+
+  const inTurns = (steps: ReadonlyArray<(feed: Feed) => Effect.Effect<unknown>>, before: ReadonlyArray<StoredCookie> = [session]) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.stored.push(...before);
+        return yield* recordedOn(feed, {}, () => Effect.forEach(steps, (step) => Effect.andThen(step(feed), TestClock.adjust("250 millis"))));
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+  const holds = (...cookies: ReadonlyArray<StoredCookie>) => (feed: Feed) => Effect.sync(() => void feed.stored.splice(0, feed.stored.length, ...cookies));
+  const waits = () => Effect.void;
+
+  test("is the script's when a reply deleted the cookie a moment earlier and a script set it again", async () => {
+    const signsOut = (feed: Feed) => Effect.andThen(holds()(feed), feed.publish([...exchange({ id: "a" }), withCookies("a", { sets: [over] })]));
+    const taken = await inTurns([signsOut, holds(session), holds()]);
+    expect(told(taken)).toEqual([[1, "reply", "deleted", "li_at", false], [undefined, "unheard", "set", "li_at", true], [undefined, "unheard", "deleted", "li_at", true]]);
+  });
+
+  test("is the reply's when a script deleted the cookie a moment earlier and set it again", async () => {
+    const signsOut = (feed: Feed) => Effect.andThen(holds()(feed), feed.publish([...exchange({ id: "a" }), withCookies("a", { sets: [over] })]));
+    const taken = await inTurns([holds(), holds(session), signsOut]);
+    expect(told(taken).slice(1)).toEqual([[undefined, "unheard", "deleted", "li_at", true], [undefined, "unheard", "set", "li_at", true]]);
+    expect(taken.cookies.slice(1).map(({ at }) => at)).toEqual([250, 500]);
+  });
+
+  test("has no change beside the replies that renew a cookie, also when they are heard together", async () => {
+    const until = (expires: number) => stored("li_at", mixed, { expires });
+    const renews = (feed: Feed) => feed.publish(["a", "b"].flatMap((id) => [...exchange({ id }), withCookies(id, { sets: [`li_at=${mixed}; Path=/; Max-Age=3600`] })]));
+    const taken = await inTurns([holds(until(3_600)), holds(until(3_601)), renews], [until(1_800)]);
+    expect(told(taken)).toEqual([[1, "reply", "set", "li_at", false], [2, "reply", "set", "li_at", false]]);
+  });
+
+  test.each([[3, "compared"], [4, "unread"]] as const)("is complete only when Chrome listed its cookies every second: %i lists in a row failed", async (failing, kept) => {
+    const fails = (feed: Feed) => Effect.sync(() => void feed.replies.set("Storage.getCookies undefined", unlisted));
+    const answers = (feed: Feed) => Effect.sync(() => void feed.replies.delete("Storage.getCookies undefined"));
+    const taken = await inTurns([holds(), fails, ...Array.from({ length: failing - 1 }, () => waits), answers, holds(stored("late", "1"))]);
+    expect([taken.receipt.closed, taken.observed?.cookies, told(taken)]).toEqual(["ended", kept, [[undefined, "unheard", "deleted", "li_at", true], [undefined, "unheard", "set", "late", false]]]);
+  });
+
+  const clearing = { method: "Network.responseReceivedExtraInfo", params: { requestId: "b", headers: { "Clear-Site-Data": '"cookies"' } }, sessionId: tab.session };
+  const script = [undefined, "unheard", "deleted", "li_at", true];
+
+  test.each([
+    ["deletes the cookie, asked before the list showed the change", 200, withCookies("b", { sets: [over] }), [[1, "reply", "deleted", "li_at", false]]],
+    ["deletes the cookie, asked afterwards", 260, withCookies("b", { sets: [over] }), [[1, "reply", "deleted", "li_at", false], script]],
+    ["clears the website, asked before the list showed the change", 200, clearing, [[1, "reply", "deleted", "li_at", true]]],
+    ["clears the website, asked afterwards", 260, clearing, [script]],
+  ])("is the script's when no reply could be the cause: a reply %s", async (_, at, reply, kept) => {
+    expect(told(await inTurns([holds(), waits, (feed) => feed.publish([...exchange({ id: "b", at }), reply])]))).toEqual(kept);
+  });
+
+  test("is the script's when a reply sets the same value and was asked afterwards", async () => {
+    const sets = withCookies("b", { sets: [`li_at=${mixed}; Path=/`] });
+    const taken = async (at: number) => told(await inTurns([holds(session), waits, (feed) => feed.publish([...exchange({ id: "b", at }), sets])], []));
+    expect(await taken(200)).toEqual([[1, "reply", "set", "li_at", false]]);
+    expect(await taken(260)).toEqual([[1, "reply", "set", "li_at", false], [undefined, "unheard", "set", "li_at", true]]);
+  });
+
+  test("is the script's when the redirect that deletes the cookie was asked afterwards, though its chain began before", async () => {
+    const chain = [...exchange({ id: "b", at: 200, until: "sent" }), withCookies("b", { sets: [] }), ...exchange({ id: "b", at: 260, redirects: { status: 302, headers: {} } }), withCookies("b", { sets: [over] })];
+    expect(told(await inTurns([holds(), waits, (feed) => feed.publish(chain)]))).toEqual([[2, "reply", "deleted", "li_at", false], script]);
+  });
+
+  test("keeps nobody waiting for more than 3 s when Chrome lists no cookies, at the start and at the end", async () => {
+    const turns = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.replies.set("Storage.getCookies undefined", Effect.never);
+        const seen: Array<string> = [];
+        const recording = yield* Effect.forkChild(Effect.andThen(recordedOn(feed, {}, () => Effect.sync(() => void seen.push("started"))), Effect.sync(() => void seen.push("ended"))));
+        for (const time of ["2900 millis", "150 millis", "2800 millis", "400 millis"] as const) {
+          yield* TestClock.adjust(time);
+          seen.push(time);
+        }
+        yield* Fiber.interrupt(recording);
+        return seen;
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect(turns).toEqual(["2900 millis", "started", "150 millis", "2800 millis", "ended", "400 millis"]);
+  });
+
+  test("is the reply that cleared the website, also for a cookie of another host there", async () => {
+    const before = [session, stored("api", "1", { domain: "api.shop.example" }), stored("wide", "1", { domain: ".shop.example" })];
+    const taken = await ending(before, [], [{ id: "a", url: "https://api.shop.example/items" }, { id: "b", url: "https://www.shop.example/cleared" }, clearing]);
+    expect(told(taken)).toEqual([[2, "reply", "deleted", "li_at", true], [2, "reply", "deleted", "api", false], [2, "reply", "deleted", "wide", false]]);
+  });
+
+  test.each([[site, "shop.example", "https://www.elsewhere.example"], ["http://10.0.0.1", "10.0.0.1", "http://192.168.0.1"], ["http://localhost", "localhost", "http://shop.localhost"]])("is no reply of another website: on %s", async (page, domain, other) => {
+    const taken = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        feed.replies.set(`Page.getFrameTree ${tab.session}`, Effect.succeed({ frameTree: { frame: { id: tab.frame, loaderId: "first", url: page } } }));
+        feed.stored.push(stored("sid", "1", { domain }));
+        return yield* recordedOn(feed, {}, () => Effect.andThen(holds()(feed), feed.publish([...exchange({ id: "b", url: `${other}/cleared` }), clearing])));
+      }),
+    );
+    expect(told(taken)).toEqual([[undefined, "unheard", "deleted", "sid", false]]);
+  });
+
+  test.each([
+    ["was there before, also when it is gone at the end", true, false],
+    ["joined before the recorder heard the page", false, true],
+  ])("is there for a frame that %s, and not for the one of another website", async (_, isThere, isLeft) => {
+    const taken = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        const childFrames = [{ frame: { id: "near", url: "about:blank" }, childFrames: [{ frame: { id: "sign in", url: "https://accounts.shop.example/" } }] }];
+        let looks = 0;
+        const tree = () => ({ frameTree: { frame: { id: tab.frame, loaderId: "first", url: site }, childFrames: ((looks += 1) === 1 ? isThere : isLeft) ? childFrames : [] } });
+        const far = worker("f", "iframe");
+        const joins = `Target.setAutoAttach ${tab.session}`;
+        feed.replies.set(joins, Effect.andThen(Effect.sync(() => void feed.replies.delete(joins)), Effect.as(feed.publish([{ ...far, params: { ...far.params, waitingForDebugger: false } }]), {})));
+        feed.replies.set(`Page.getFrameTree ${tab.session}`, Effect.sync(tree));
+        feed.replies.set("Page.getFrameTree f", Effect.succeed({ frameTree: { frame: { id: "target of f", loaderId: "first of f", url: "https://www.elsewhere.example/" } } }));
+        feed.stored.push(stored("insid", "1", { domain: "accounts.shop.example" }), stored("ad", "1", { domain: "www.elsewhere.example" }));
+        return yield* recordedOn(feed, {}, () => holds()(feed));
+      }),
+    );
+    expect(told(taken)).toEqual([[undefined, "unheard", "deleted", "insid", false]]);
   });
 });
 
@@ -1092,6 +1458,12 @@ describe("a header of a request in a recording", () => {
     ["the same value in two cookies", [["JSESSIONID", "ajax:4938170026"], ["copy", "ajax:4938170026"]], "ajax:4938170026"],
   ] as const)("names no cookie for %s", async (_, sends, value) => {
     expect(await shown({ "csrf-token": value }, sends)).toEqual({ "csrf-token": "[redacted:header]" });
+  });
+
+  test("names a cookie only for the value that a tool sends, the first of its name", async () => {
+    const sends = [["sid", "ajax:7710442938"], ["sid", "ajax:4938170026"]] as const;
+    expect(await shown({ "csrf-token": "ajax:7710442938" }, sends)).toEqual({ "csrf-token": "[cookie:sid:raw]" });
+    expect(await shown({ "csrf-token": "ajax:4938170026" }, sends)).toEqual({ "csrf-token": "[redacted:header]" });
   });
 
   test("has neither value of a cookie that changes during the action", async () => {
@@ -1190,7 +1562,7 @@ describe("a credential in a recording", () => {
         return yield* recordedOn(feed, {}, () => feed.publish([worker("f", "iframe"), ...exchange({ id: "issue" }), ...exchange({ id: "use", session, method: "POST", sent: "omitted" })]));
       }),
     );
-    expect([receipt.unheard, textOf(requests[0]?.received)?.replace(":s:1", "")]).toEqual([unheard, unheard === 0 ? `{"t":"[redacted:known]"}` : undefined]);
+    expect([receipt.unheard, textOf(requests[0]?.received)?.replace(/:[a-z]+:\d(?=\])/u, "")]).toEqual([unheard, unheard === 0 ? `{"t":"[redacted:known]"}` : `{"t":"[value]"}`]);
     expect(JSON.stringify(requests)).not.toContain(mixed);
   });
 
@@ -1393,7 +1765,7 @@ describe("a credential in a recording", () => {
         return [taken, feed.calls.filter(({ method }) => method === "Target.attachToTarget").map(({ params }) => Reflect.get(params ?? {}, "targetId")), feed.calls.filter(({ method }) => method === "Target.detachFromTarget").map(({ params }) => Reflect.get(params ?? {}, "sessionId"))] as const;
       }),
     );
-    expect(requests.map(({ received: body }) => textOf(body)?.replace(/:s:\d/u, ""))).toEqual(tabs.map(() => `{"t":"[redacted:known]"}`));
+    expect(requests.map(({ received: body }) => textOf(body)?.replace(/:[a-z]+:\d(?=\])/u, ""))).toEqual(tabs.map(() => `{"t":"[redacted:known]"}`));
     expect(followed.toSorted()).toEqual([tab.target, ...tabs].toSorted());
     expect(left.toSorted()).toEqual([tab.session, "watcher", ...tabs.map((id) => `session of ${id}`)].toSorted());
     expect(receipt.unheard).toBe(0);
@@ -1444,7 +1816,7 @@ describe("a credential in a recording", () => {
     ["the page crashes and answers no more", 1, [{ method: "Inspector.targetCrashed", params: {}, sessionId: tab.session }], [["Runtime.evaluate s", nothing]]],
   ];
 
-  test.each(silences)("may be in a tab, a frame or a worker, and one that is not heard keeps the recording bare: %s", async (_, unheard, events, replies, earlier = []) => {
+  test.each(silences)("may be in a tab, a frame or a worker, and one that is not heard leaves names alone in the recording: %s", async (_, unheard, events, replies, earlier = []) => {
     const { requests, receipt } = await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
@@ -1457,13 +1829,13 @@ describe("a credential in a recording", () => {
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     );
     expect([receipt.unheard, receipt.closed]).toEqual([unheard, unheard === 0 ? "ended" : "lost"]);
-    expect(requests.map(({ received: body }) => textOf(body))).toEqual([unheard === 0 ? `{"a":1}` : undefined]);
+    expect(requests.map(({ received: body }) => textOf(body))).toEqual([unheard === 0 ? `{"a":1}` : outlined]);
   });
 
   test.each([
     ["answers the last question", Effect.succeed({}), 0],
     ["never answers the last question", nothing, 1],
-  ])("is left out when a worker refuses to join others at the end and %s", async (_, last, unheard) => {
+  ])("leaves names alone when a worker refuses to join others at the end and %s", async (_, last, unheard) => {
     const { requests, receipt } = await Effect.runPromise(
       Effect.gen(function* () {
         const feed = yield* makeFeed();
@@ -1475,7 +1847,7 @@ describe("a credential in a recording", () => {
         return yield* Fiber.join(recording);
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     );
-    expect([receipt.unheard, receipt.closed, requests.map(({ received: body }) => textOf(body))]).toEqual([unheard, unheard === 0 ? "ended" : "lost", [unheard === 0 ? `{"a":1}` : undefined]]);
+    expect([receipt.unheard, receipt.closed, requests.map(({ received: body }) => textOf(body))]).toEqual([unheard, unheard === 0 ? "ended" : "lost", [unheard === 0 ? `{"a":1}` : outlined]]);
   });
 
   test("may be in a shared worker, which is masked and never stands in the recording", async () => {
@@ -1504,12 +1876,12 @@ describe("a credential in a recording", () => {
     expect(took).toBe(true);
   });
 
-  const lateNews: ReadonlyArray<readonly [string, Event, string, ReadonlyArray<Event>, number, string | undefined, number?]> = [
-    ["with a tab", opened("late"), "Browser.getVersion undefined", [], 1, undefined],
-    ["with a shared worker", shared("one"), "Browser.getVersion undefined", [], 1, undefined],
-    ["with a worker that has a worker", worker("w"), "Target.setAutoAttach w", [worker("v", "worker", "w")], 1, undefined],
+  const lateNews: ReadonlyArray<readonly [string, Event, string, ReadonlyArray<Event>, number, string, number?]> = [
+    ["with a tab", opened("late"), "Browser.getVersion undefined", [], 1, `{"t":"[value]"}`],
+    ["with a shared worker", shared("one"), "Browser.getVersion undefined", [], 1, `{"t":"[value]"}`],
+    ["with a worker that has a worker", worker("w"), "Target.setAutoAttach w", [worker("v", "worker", "w")], 1, `{"t":"[value]"}`],
     ["with a worker, and the page gets a frame after its answer", worker("w"), "Target.setAutoAttach w", [worker("f", "iframe")], 0, `{"t":"[value]"}`],
-    ["with a worker, and with a frame that ran before", worker("w"), "Target.setAutoAttach w", [{ ...worker("f", "iframe"), params: { sessionId: "f", targetInfo: { type: "iframe", targetId: "f" } } }], 1, undefined],
+    ["with a worker, and with a frame that ran before", worker("w"), "Target.setAutoAttach w", [{ ...worker("f", "iframe"), params: { sessionId: "f", targetInfo: { type: "iframe", targetId: "f" } } }], 1, `{"t":"[value]"}`],
   ];
 
   test.each(lateNews)("is masked or left out when Chrome reports something new during the last answer of the page, %s", async (_, first, call, meanwhile, unheard, text, wait = 0) => {
@@ -1522,7 +1894,8 @@ describe("a credential in a recording", () => {
         return yield* recordedOn(feed, {}, () => feed.publish(exchange({ id: "issue" })));
       }),
     );
-    expect([receipt.unheard, textOf(requests[0]?.received)?.replace(":s:1", "")]).toEqual([unheard, text]);
+    expect([receipt.unheard, textOf(requests[0]?.received)?.replace(/:[a-z]+:\d(?=\])/u, "")]).toEqual([unheard, text]);
+    expect(JSON.stringify(requests)).not.toContain(issued);
   });
 
   test("is looked for in each frame and worker, however deep", async () => {
