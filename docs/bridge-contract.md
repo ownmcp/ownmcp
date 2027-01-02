@@ -227,7 +227,11 @@ The engine decides what `fetch` and `webSocket` of the `Host` may reach. These r
 - `fetch` takes only `https`, and `webSocket` takes only `wss`, which `allowsRequest` gets with the method `GET`. The one exception is a `site` with `http` in the home network or on this device, see the duties below.
 - An address with a name or a password in it is refused.
 
-`fetch` rejects a refused address with `RequestRefused`, and `webSocket` throws it. The error has the origin alone, because the rest of an address can have a secret. After a redirect it does not prove that nothing was sent: a write then ends with `Unknown`.
+`fetch` and `webSocket` reject a refused address with `RequestRefused`. The error has the origin alone, because the rest of an address can have a secret. After a redirect it does not prove that nothing was sent: a write then ends with `Unknown`.
+
+Both reject with `NotConnected` if no connection came about: the name is unknown, the lookup got no answer, or no address opened. Its `code` says which, such as `ENOTFOUND`. Nothing was sent then, so a write that follows no redirect may end with `Rejected` and `Transport`. If a name has one address alone and that one refuses the connection, `fetch` fails in another way, and the write ends with `Unknown`.
+
+`webSocket` answers with a promise, because the engine looks the name up first. A bridge adds its listeners right after the `await`, else it can miss the first message. If its `signal` ends before that, the promise rejects and no socket opens. Later the `signal` changes nothing, and the bridge closes the socket itself.
 
 What the engine has to do, because the package cannot:
 

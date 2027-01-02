@@ -1,4 +1,4 @@
-import { type Network, RequestRefused, type WebSocketOptions } from "@ownmcp.dev/bridge-sdk";
+import { type Network, NotConnected, RequestRefused, type WebSocketOptions } from "@ownmcp.dev/bridge-sdk";
 import { allowsRequest, type Capabilities, type SiteAddress } from "@ownmcp.dev/bridge-sdk/capabilities";
 
 const redirectsFollowed = 20;
@@ -12,7 +12,22 @@ const redirects: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
 const describesTheBody = ["content-type", "content-encoding", "content-language", "content-location"];
 
-export type Reach = (address: URL) => string;
+export type Reach = (address: URL, signal: AbortSignal | null) => Promise<{ readonly href: string }>;
+
+const codeOf = (cause: unknown) => (cause instanceof Error && "code" in cause && typeof cause.code === "string" ? cause.code : cause instanceof Error ? cause.name : "unknown");
+
+const within = async <A>(work: Promise<A>, signal: AbortSignal | null): Promise<A> => {
+  if (signal === null) return work;
+  const ended = Promise.withResolvers<never>();
+  const end = () => ended.reject(signal.reason);
+  if (signal.aborted) end();
+  signal.addEventListener("abort", end, { once: true });
+  try {
+    return await Promise.race([work, ended.promise]);
+  } finally {
+    signal.removeEventListener("abort", end);
+  }
+};
 
 type Sent = { readonly method: string; readonly address: string; readonly body: Exclude<RequestInit["body"], undefined> };
 
@@ -25,10 +40,19 @@ const headersOf = (given: ConstructorParameters<typeof Headers>[0], host: string
 
 const nextOf = ({ method, body }: Sent, status: number, address: string): Sent => ((status === 303 && method !== "HEAD") || (method === "POST" && status < 303) ? { method: "GET", body: null, address } : { method, body, address });
 
-export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: SiteAddress | undefined, reach: Reach = ({ href }) => href): Network => {
+export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: SiteAddress | undefined, reach: Reach = ({ href }) => Promise.resolve({ href })): Network => {
   const allowed = (method: string, address: string, protocols: ReadonlySet<string>) => {
     if (!protocols.has(URL.parse(address)?.protocol ?? "") || !allowsRequest(requests, { method, address, ...(site === undefined ? {} : { site }) })) throw new RequestRefused({ origin: URL.parse(address)?.origin ?? "null" });
     return new URL(address);
+  };
+
+  const reached = async (url: URL, signal: AbortSignal | null) => {
+    try {
+      return await within(reach(url, signal), signal);
+    } catch (cause) {
+      signal?.throwIfAborted();
+      throw cause instanceof RequestRefused ? cause : new NotConnected({ origin: url.origin, code: codeOf(cause) });
+    }
   };
 
   return {
@@ -40,7 +64,8 @@ export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: Si
       let next: Sent = { method: (method ?? request?.method ?? "GET").toUpperCase(), address: request?.url ?? String(input), body: body ?? request?.body ?? null };
       for (let followed = 0; ; followed += 1) {
         const url = allowed(next.method, next.address, forFetch);
-        const response = await fetch(reach(url), { method: next.method, headers: headersOf(given, url.host), redirect: "manual", signal: limit, ...(next.body === null ? {} : { body: next.body }) });
+        const { href } = await reached(url, limit);
+        const response = await fetch(href, { method: next.method, headers: headersOf(given, url.host), redirect: "manual", signal: limit, ...(next.body === null ? {} : { body: next.body }) });
         if (!redirects.has(response.status) || mode === "manual") return response;
         if (mode === "error") {
           await response.body?.cancel();
@@ -56,9 +81,11 @@ export const networkOf = ({ requests }: Pick<Capabilities, "requests">, site: Si
         next = following;
       }
     },
-    webSocket: (address, { protocols, headers }: WebSocketOptions = {}) => {
+    webSocket: async (address, { protocols, headers, signal = null }: WebSocketOptions = {}) => {
       const url = allowed("GET", address, forSockets);
-      return new WebSocket(reach(url), { headers: Object.fromEntries(headersOf(headers, url.host)), ...(protocols === undefined ? {} : { protocols: [...protocols] }) });
+      const { href } = await reached(url, signal);
+      signal?.throwIfAborted();
+      return new WebSocket(href, { headers: Object.fromEntries(headersOf(headers, url.host)), ...(protocols === undefined ? {} : { protocols: [...protocols] }) });
     },
   };
 };

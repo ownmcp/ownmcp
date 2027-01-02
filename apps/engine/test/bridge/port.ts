@@ -21,7 +21,7 @@ const networkTo = ({ reach }: Pick<Service, "reach">): Network => ({
     headers.set("host", url.host);
     return fetch(new Request(reach(url), { method: request.method, headers, signal: request.signal, ...(request.body === null ? {} : { body: request.body }) }));
   },
-  webSocket: (address, { headers = {} } = {}) => {
+  webSocket: async (address, { headers = {} } = {}) => {
     const url = new URL(address);
     return new WebSocket(reach(url), { headers: { ...headers, host: url.host } });
   },

@@ -37,4 +37,4 @@ const reported: WorkerBridge = ({ root, folders, wasm }) =>
 
 const implementations = { chat: () => Effect.succeed(chatBridge), probe: () => Effect.succeed(probeBridge(mark ?? "")), signing: () => Effect.succeed(signingBridge(mark ?? "")) } satisfies Record<string, WorkerBridge>;
 
-await runWorker({ [bridge]: chosen === undefined ? reported : implementations[chosen] }, ({ protocol, pathname, search, href }) => (service === undefined ? href : `${protocol === "wss:" ? "ws" : "http"}://${service}${pathname}${search}`));
+await runWorker({ [bridge]: chosen === undefined ? reported : implementations[chosen] }, ({ protocol, pathname, search, href }) => Promise.resolve({ href: service === undefined ? href : `${protocol === "wss:" ? "ws" : "http"}://${service}${pathname}${search}` }));
