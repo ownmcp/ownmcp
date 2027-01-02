@@ -3,15 +3,16 @@ import type { BridgeEvent, Change, Checkpoint } from "@ownmcp.dev/bridge-sdk/con
 import type { HistoryAnswer, HistoryRequest } from "@ownmcp.dev/bridge-sdk/history";
 import type { Alias, Coverage } from "@ownmcp.dev/bridge-sdk/identity";
 import type { Message } from "@ownmcp.dev/bridge-sdk/message";
+import type { Posted, PostRequest, WriteOutcome, WriteRequestId } from "@ownmcp.dev/bridge-sdk/post";
 import { scopeFenceOf } from "@ownmcp.dev/core/mirror-answers";
 import { type Batch, checkpoint as savedCheckpoint, type SourceGap } from "@ownmcp.dev/mirror/changelog";
 import { largeDeletion } from "@ownmcp.dev/mirror/generation";
-import { type Answered, makeIntakeStore, messageScope, type Named, type Note } from "@ownmcp.dev/mirror/intake";
+import { type Answered, type EndedPost, makeIntakeStore, messageScope, type Named, type Note } from "@ownmcp.dev/mirror/intake";
 import type { Mirror } from "@ownmcp.dev/mirror/mirror";
 import { failureOf } from "@ownmcp.dev/mirror/storage-limit";
-import { Clock, DateTime, Effect, Schema, Semaphore } from "effect";
+import { Clock, DateTime, Duration, Effect, Schema, Semaphore } from "effect";
 import type { SqlClient } from "effect/sql";
-import { type Account, addressOf, applyBounds, boundIn, lacksProof, mayShow, type Question, savedOf, takeAlias, takeChanges, takeGap, takeLoss, type Taken, withoutPlaces } from "./intake-rows.ts";
+import { type Account, addressOf, applyBounds, boundIn, isForeign, lacksProof, mayShow, messageOfPost, postContentOf, postSource, type Question, savedOf, takeAlias, takeChanges, takeGap, takeLoss, takeLostPosts, type Taken, takePost, withoutPlaces } from "./intake-rows.ts";
 
 export type BridgeNews = Exclude<BridgeEvent, { readonly _tag: "Health" }>;
 
@@ -26,6 +27,10 @@ export interface Intake {
   readonly answers: (request: HistoryRequest, answer: HistoryAnswer | undefined, isCurrent: () => boolean) => Effect.Effect<HistoryAnswer | undefined, IntakeRefused>;
   readonly shows: (message: Message) => Effect.Effect<Message | undefined, IntakeRefused>;
   readonly neverConnected: Effect.Effect<void>;
+  readonly posts: (request: PostRequest, isCurrent: () => boolean) => Effect.Effect<void, IntakeRefused>;
+  readonly found: (request: WriteRequestId, posted: Posted, isCurrent: () => boolean) => Effect.Effect<void, IntakeRefused>;
+  readonly settles: (outcome: WriteOutcome) => Effect.Effect<void, IntakeRefused>;
+  readonly lapses: Effect.Effect<void, IntakeRefused>;
 }
 
 export interface IntakeOptions {
@@ -64,6 +69,8 @@ const source = "bridge";
 const mostChanges = 125;
 
 const mostCareful = 2;
+
+const openFor = Duration.toMillis("7 days");
 
 const refused = (reason: IntakeRefused["reason"]) => new IntakeRefused({ reason });
 
@@ -144,14 +151,29 @@ const makeParts = ({ mirror, sql, partSize = mostChanges, betweenParts = Effect.
 
   const committed = (batch: Omit<Batch, "source">) => Effect.flatMap(mirror.commit({ source, ...batch }), (outcome) => (outcome._tag === "Stale" ? Effect.fail(refused("batch")) : Effect.void));
 
-  const write = (part: Part, { saved, changes, lists, gaps, notes, ended, leaving }: Taken) =>
+  const save = (part: Part, { saved, changes, lists, gaps, notes, ended, leaving, posts }: Taken) =>
     Effect.gen(function* () {
       part.questions = saved.questions;
       if (leaving <= largeDeletion) part.careful += leaving;
       yield* store.keep(notes);
       yield* Effect.forEach(ended, store.end, { discard: true });
       if (changes.length > 0 || gaps.length > 0) yield* committed({ changes, gaps });
+      if (posts.length > 0) yield* mirror.commit({ source: postSource, changes: posts });
       yield* Effect.forEach(settledLists(lists), (list) => store.saveFiles(list, list.files ?? []), { discard: true });
+    });
+
+  const savedAround = (part: Part, named: Named) => Effect.map(store.around(named), (around) => savedOf({ ...around, questions: part.questions }));
+
+  const loses = (part: Part, threads: ReadonlyArray<string>, at: number) => (threads.length === 0 ? Effect.void : Effect.flatMap(savedAround(part, { threads }), (saved) => save(part, takeLostPosts(saved, new Set(threads), at))));
+
+  const losesEnded = (part: Part, ended: ReadonlyArray<EndedPost>, at: number) => loses(part, ended.filter(({ isGapKnown }) => !isGapKnown).map(({ thread }) => thread), at);
+
+  const write = (part: Part, taken: Taken) =>
+    Effect.gen(function* () {
+      const { emptied, joined, at } = taken;
+      yield* save(part, taken);
+      if (emptied.length > 0) yield* losesEnded(part, yield* store.closePostsIn(emptied), at);
+      if (joined.length > 0) yield* losesEnded(part, yield* store.closePostsJoined(joined), at);
     });
 
   const isCut = (part: Part, leaving: number) => leaving <= largeDeletion && part.careful + leaving > mostCareful;
@@ -183,13 +205,13 @@ const makeParts = ({ mirror, sql, partSize = mostChanges, betweenParts = Effect.
     }
   });
 
-  return { store, asked, partSize, betweenParts, inPart, committed, write, isCut, upTo, begun, applied, finishes, finishesBounds };
+  return { store, asked, partSize, betweenParts, inPart, committed, savedAround, loses, losesEnded, write, isCut, upTo, begun, applied, finishes, finishesBounds };
 };
 
 export const finishesDeletions = (options: PartsOptions): Effect.Effect<void, unknown> => makeParts(options).finishesBounds.pipe(Effect.catchDefect(Effect.fail), Effect.tapError(failedInStore));
 
 export const makeIntake = ({ account, mirror, sql, journal, ...options }: IntakeOptions): Intake => {
-  const { store, asked, partSize, betweenParts, inPart, committed, write, isCut, upTo, begun, applied, finishes, finishesBounds } = makeParts({ mirror, sql, ...options });
+  const { store, asked, partSize, betweenParts, inPart, committed, savedAround, loses, losesEnded, write, isCut, upTo, begun, applied, finishes, finishesBounds } = makeParts({ mirror, sql, ...options });
   const oneAtATime = Semaphore.makeUnsafe(1).withPermit;
   let lostAt = 0;
 
@@ -200,8 +222,6 @@ export const makeIntake = ({ account, mirror, sql, journal, ...options }: Intake
     );
 
   const kindsWith = (delivery: Delivery) => account.capabilities.deliveries.filter((rule) => rule.delivery === delivery).flatMap(({ changeKinds }) => changeKinds);
-
-  const savedAround = (part: Part, named: Named) => Effect.map(store.around(named), (around) => savedOf({ ...around, questions: part.questions }));
 
   const empties = (part: Part, change: Change, bound: Emptied, most: number, arrival: Saving) =>
     Effect.gen(function* () {
@@ -361,6 +381,42 @@ export const makeIntake = ({ account, mirror, sql, journal, ...options }: Intake
       asked.delete(request);
     });
 
+  const opens = ({ id: request, thread, content }: PostRequest, isCurrent: () => boolean) =>
+    Effect.gen(function* () {
+      const askedAt = yield* Clock.currentTimeMillis;
+      yield* inPart(isCurrent, () => store.openPost({ request, thread: thread.id, content: postContentOf(content), askedAt }));
+    });
+
+  const linked = (request: WriteRequestId, posted: Posted, isCurrent: () => boolean) =>
+    Effect.gen(function* () {
+      const at = yield* Clock.currentTimeMillis;
+      yield* inPart(isCurrent, (part) =>
+        Effect.gen(function* () {
+          const content = yield* store.postContent(request, at - openFor);
+          if (content === undefined) return;
+          if (isForeign(posted.thread, account)) return yield* write(part, takeLoss(account, savedOf({ questions: part.questions }), ["MessageCreated"], at));
+          const message = messageOfPost(posted, content);
+          yield* write(part, takePost(yield* savedAround(part, namedByMessage(message)), message, at));
+          yield* store.closePost(request);
+        }),
+      );
+    });
+
+  const settled = ({ _tag, request }: WriteOutcome) => {
+    if (_tag === "Unknown") return Effect.void;
+    return inPart(always, () => (_tag === "Rejected" ? store.closePost(request) : store.postSent(request)));
+  };
+
+  const lapsed = Effect.gen(function* () {
+    const at = yield* Clock.currentTimeMillis;
+    yield* inPart(always, (part) => Effect.flatMap(store.closePostsUntil(at - openFor), (ended) => losesEnded(part, ended, at)));
+  });
+
+  const missesLinks = Effect.gen(function* () {
+    const at = yield* Clock.currentTimeMillis;
+    yield* inPart(always, (part) => Effect.flatMap(store.postsWithoutLink, (threads) => loses(part, threads, at)));
+  });
+
   const taken = (news: BridgeNews, isCurrent: () => boolean): Effect.Effect<void, unknown> => {
     switch (news._tag) {
       case "Batch":
@@ -372,6 +428,7 @@ export const makeIntake = ({ account, mirror, sql, journal, ...options }: Intake
       case "AliasFound":
         return aliased(news.alias, isCurrent);
       case "PostLinked":
+        return linked(news.request, news.posted, isCurrent);
       case "PostUpdated":
         return Effect.void;
     }
@@ -395,6 +452,8 @@ export const makeIntake = ({ account, mirror, sql, journal, ...options }: Intake
   const begins = Effect.gen(function* () {
     asked.clear();
     yield* finishesBounds;
+    yield* lapsed;
+    yield* missesLinks;
     yield* marksOpen;
     return (yield* store.checkpoints(source)).map(({ scope, epoch, token }): Checkpoint => ({ scope, epoch, after: null, value: token }));
   });
@@ -431,5 +490,9 @@ export const makeIntake = ({ account, mirror, sql, journal, ...options }: Intake
     },
     shows: (message) => answered(Effect.map(visible([message]), ([shown]) => shown)),
     neverConnected: Effect.ignore(answered(store.unmarkOpen)),
+    posts: (request, isCurrent) => answered(opens(request, isCurrent)),
+    found: (request, posted, isCurrent) => oneAtATime(answered(linked(request, posted, isCurrent))),
+    settles: (outcome) => answered(settled(outcome)),
+    lapses: oneAtATime(answered(lapsed)),
   };
 };

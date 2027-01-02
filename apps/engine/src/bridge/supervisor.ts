@@ -92,7 +92,7 @@ const isSent = (frame: Sent | Heard): frame is Sent => !heardTags.has(frame._tag
 
 const noIntake = Effect.fail(new IntakeRefused({ reason: "replaced" }));
 
-const nothingTaken: Intake = { begins: noIntake, takes: () => noIntake, asks: () => noIntake, answers: () => noIntake, shows: () => noIntake, neverConnected: Effect.void };
+const nothingTaken: Intake = { begins: noIntake, takes: () => noIntake, asks: () => noIntake, answers: () => noIntake, shows: () => noIntake, neverConnected: Effect.void, posts: () => noIntake, found: () => noIntake, settles: () => noIntake, lapses: noIntake };
 
 const unreadEnds: ReadonlySet<WorkerEnd> = new Set<WorkerEnd>(["broken frame", "session"]);
 

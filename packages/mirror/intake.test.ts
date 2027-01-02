@@ -93,7 +93,7 @@ describe("a store from before the chat bridges", () => {
         }),
       );
       expect(outcome.earlier).toHaveLength(4);
-      expect(outcome.later).toEqual({ rows: outcome.earlier, counts: ["intake_alias 0", "intake_file 0", "intake_history 0", "intake_left 0", "intake_marker 0", "intake_open 0", "intake_trace 0"] });
+      expect(outcome.later).toEqual({ rows: outcome.earlier, counts: ["intake_alias 0", "intake_file 0", "intake_history 0", "intake_left 0", "intake_marker 0", "intake_open 0", "intake_post 0", "intake_trace 0"] });
     });
   });
 });

@@ -8,5 +8,9 @@ export const intakeWith = (takes: (news: BridgeNews) => Effect.Effect<void> = ()
   answers: (_, answer) => Effect.succeed(answer),
   shows: Effect.succeed,
   neverConnected: Effect.void,
+  posts: () => Effect.void,
+  found: () => Effect.void,
+  settles: () => Effect.void,
+  lapses: Effect.void,
   ...changed,
 });

@@ -36,6 +36,20 @@ export interface SavedEntity {
   readonly id: string;
   readonly number: number;
   readonly body: string | null;
+  readonly source?: string | null;
+  readonly savedAt?: number;
+}
+
+export interface OpenPost {
+  readonly request: string;
+  readonly thread: string;
+  readonly content: string;
+  readonly askedAt: number;
+}
+
+export interface EndedPost {
+  readonly thread: string;
+  readonly isGapKnown: boolean;
 }
 
 export type Recorded = "committed" | "left";
@@ -128,6 +142,8 @@ const groupsIn = (aliases: ReadonlyArray<SavedAlias>) => {
   return (id: string) => groups.get(id) ?? id;
 };
 
+const endedPosts = (rows: ReadonlyArray<{ readonly thread: string; readonly sent: number }>) => rows.map(({ thread, sent }): EndedPost => ({ thread, isGapKnown: sent === 2 }));
+
 const traceKinds = "('deleted', 'missed', 'reaction')";
 
 export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
@@ -141,7 +157,7 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
       (rows) => [...new Map(rows.map((alias) => [alias.id, alias])).values()],
     );
 
-  const saved = sql.literal("e.kind, e.id, coalesce(e.source_revision, 0) AS number, CASE WHEN e.removed_at IS NULL THEN e.body END AS body");
+  const saved = sql.literal("e.kind, e.id, coalesce(e.source_revision, 0) AS number, e.source, e.revision AS savedAt, CASE WHEN e.removed_at IS NULL THEN e.body END AS body");
 
   const author = sql.literal("e.attribution ->> '$.author.id'");
 
@@ -318,7 +334,32 @@ export const makeIntakeStore = (sql: SqlClient.SqlClient) => {
       ([row]) => (row === undefined ? undefined : Redacted.make(row.locator, { label: "locator" })),
     );
 
-  return { around, joinedBy, messagesIn, heldIn, checkpoints, unfinishedBounds, recorded, keep, end, asked, answered, question, markOpen, unmarkOpen, saveFiles, locatorOf };
+  const openPost = ({ request, thread, content, askedAt }: OpenPost) => Effect.asVoid(sql`INSERT INTO intake_post (request, thread, content, asked_at) VALUES (${request}, ${thread}, ${content}, ${askedAt})`);
+
+  const postContent = (request: string, after: number) => Effect.map(sql<{ readonly content: string }>`SELECT content FROM intake_post WHERE request = ${request} AND asked_at > ${after}`, ([row]) => row?.content);
+
+  const closePost = (request: string) => Effect.asVoid(sql`DELETE FROM intake_post WHERE request = ${request}`);
+
+  const postSent = (request: string) => Effect.asVoid(sql`UPDATE intake_post SET sent = 1 WHERE request = ${request} AND sent = 0`);
+
+  const closePostsUntil = (until: number) => Effect.map(sql<{ readonly thread: string; readonly sent: number }>`DELETE FROM intake_post WHERE asked_at <= ${until} RETURNING thread, sent`, endedPosts);
+
+  const closePostsIn = (threads: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const closed = yield* sql<{ readonly thread: string; readonly sent: number }>`DELETE FROM intake_post WHERE thread IN ${listed(threads)} RETURNING thread, sent`;
+      yield* sql`UPDATE intake_post SET emptied = (SELECT json_group_array(value) FROM (SELECT value FROM json_each(emptied) UNION SELECT value FROM ${each(threads)}))`;
+      return endedPosts(closed);
+    });
+
+  const closePostsJoined = (threads: ReadonlyArray<string>) =>
+    Effect.map(
+      sql<{ readonly thread: string; readonly sent: number }>`DELETE FROM intake_post WHERE thread IN ${listed(threads)} AND EXISTS (SELECT 1 FROM json_each(emptied) WHERE value IN ${listed(threads)}) RETURNING thread, sent`,
+      endedPosts,
+    );
+
+  const postsWithoutLink = Effect.map(sql<{ readonly thread: string }>`UPDATE intake_post SET sent = 2 WHERE sent = 1 RETURNING thread`, (rows) => rows.map(({ thread }) => thread));
+
+  return { openPost, postContent, closePost, postSent, closePostsUntil, closePostsIn, closePostsJoined, postsWithoutLink, around, joinedBy, messagesIn, heldIn, checkpoints, unfinishedBounds, recorded, keep, end, asked, answered, question, markOpen, unmarkOpen, saveFiles, locatorOf };
 };
 
 export type IntakeStore = ReturnType<typeof makeIntakeStore>;

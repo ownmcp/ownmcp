@@ -2,7 +2,8 @@ import { type Capabilities, type ChangeKind, rowEntities } from "@ownmcp.dev/bri
 import { type BatchSource, type BridgeEvent, type Change, ThreadInfo } from "@ownmcp.dev/bridge-sdk/connect";
 import { type Alias, MessageId, Person, PersonId, type ThreadAddress, ThreadId } from "@ownmcp.dev/bridge-sdk/identity";
 import type { BridgeAttachment } from "@ownmcp.dev/bridge-sdk/media";
-import { Message } from "@ownmcp.dev/bridge-sdk/message";
+import { Mention, Message, ReplyTo, validMentions } from "@ownmcp.dev/bridge-sdk/message";
+import type { PostContent, Posted } from "@ownmcp.dev/bridge-sdk/post";
 import type { Attribution } from "@ownmcp.dev/contracts/result";
 import { mirrorScope } from "@ownmcp.dev/core/mirror-pages";
 import type { Change as EntityChange, SourceGap } from "@ownmcp.dev/mirror/changelog";
@@ -18,7 +19,7 @@ const Reaction = Schema.Struct({ userId: Schema.NullOr(PersonId), emoji: Schema.
 
 type Reaction = typeof Reaction.Type;
 
-const added = { reactions: Schema.Array(Reaction), editedAt: SavedTime, filesAt: SavedTime };
+const added = { reactions: Schema.Array(Reaction), editedAt: SavedTime, filesAt: SavedTime, kept: Schema.optionalKey(Schema.Array(Schema.Literals(["text", "files"]))) };
 
 const attachments = Schema.Array(ChatMessage.Attachment);
 
@@ -39,6 +40,12 @@ const ThreadBody = Schema.Struct({ ...ThreadInfo.fields, updatedAt: SavedTime })
 const PersonBody = Schema.Struct({ ...Person.fields, updatedAt: SavedTime });
 
 const RowBody = Schema.Struct({ entity: Schema.String, key: Schema.String, row: Schema.Json, attachments: Schema.optionalKey(attachments), updatedAt: SavedTime });
+
+const SavedPost = Schema.fromJsonString(Schema.Struct({ text: Schema.String, mentions: Schema.Array(Mention), replyTo: Schema.optionalKey(ReplyTo), attachments }));
+
+const encodePost = Schema.encodeSync(SavedPost);
+
+const decodePost = Schema.decodeUnknownSync(SavedPost);
 
 const encodeMessage = Schema.encodeSync(Schema.fromJsonString(MessageBody));
 
@@ -70,6 +77,8 @@ export interface Place {
 export interface MessageRow extends Place {
   readonly number: number;
   readonly body: MessageBody | null;
+  readonly isPost: boolean;
+  readonly savedAt: number;
 }
 
 type Present<Body extends MessageBody = MessageBody> = MessageRow & { readonly body: Body };
@@ -111,6 +120,10 @@ export interface Taken {
   readonly notes: ReadonlyArray<Note>;
   readonly ended: ReadonlyArray<EndedClaim>;
   readonly leaving: number;
+  readonly at: number;
+  readonly posts: ReadonlyArray<EntityChange>;
+  readonly emptied: ReadonlyArray<string>;
+  readonly joined: ReadonlyArray<string>;
 }
 
 export interface Arrival {
@@ -134,6 +147,9 @@ interface Draft extends Saved {
   readonly notes: Array<Note>;
   readonly ended: Array<EndedClaim>;
   leaving: number;
+  readonly posts: Map<string, EntityChange>;
+  readonly emptied: Set<string>;
+  readonly joined: Set<string>;
 }
 
 interface Thing {
@@ -145,6 +161,8 @@ interface Thing {
 }
 
 const revisionEpoch = "bridge";
+
+export const postSource = "post";
 
 const nobody: Attribution = { author: null };
 
@@ -178,9 +196,9 @@ const stringsIn = (value: Schema.Json): ReadonlyArray<string> => {
   return typeof value === "object" && value !== null ? Object.values(value).flatMap(stringsIn) : [];
 };
 
-const decodedMessage = ({ id: entity, number, body }: SavedEntity): MessageRow => {
+const decodedMessage = ({ id: entity, number, body, source, savedAt = 0 }: SavedEntity): MessageRow => {
   const [id, thread] = decodeMessageEntity(entity);
-  return { id, thread, number, body: body === null ? null : decodeMessage(body) };
+  return { id, thread, number, body: body === null ? null : decodeMessage(body), isPost: source === postSource, savedAt };
 };
 
 const decodedThing = ({ kind, id, number, body }: SavedEntity): ThingRow => ({ kind, id, number, shown: body === null ? null : { body, updatedAt: decodeUpdated(body).updatedAt } });
@@ -227,9 +245,12 @@ const drafted = (saved: Saved, at: number): Draft => ({
   notes: [],
   ended: [],
   leaving: 0,
+  posts: new Map(),
+  emptied: new Set(),
+  joined: new Set(),
 });
 
-const takenOf = ({ changes, lists, gaps, notes, ended, leaving, at: _, ...saved }: Draft): Taken => ({ saved, changes, lists, gaps, notes, ended, leaving });
+const takenOf = ({ changes, lists, gaps, notes, ended, leaving, at, posts, emptied, joined, ...saved }: Draft): Taken => ({ saved, changes, lists, gaps, notes, ended, leaving, at, posts: [...posts.values()], emptied: [...emptied], joined: [...joined] });
 
 const groupOf = (saved: Saved, kind: Alias["kind"], id: string) => saved.aliases.get(keyOf(kind, id))?.group ?? id;
 
@@ -244,6 +265,19 @@ const isPerson = (saved: Saved, one: string | null, other: string | null) => one
 const isOther = (saved: Saved, one: string | null, other: string | null) => one !== null && other !== null && !isPerson(saved, one, other);
 
 const isWriter = (saved: Saved, row: Present, author: string) => isPerson(saved, authorOf(row.body), author) || (authorOf(row.body) === null && !isReadable(row));
+
+type Version = Pick<Present, "isPost"> & { readonly body: Message | MessageBody };
+
+const saysIsSelf = ({ body }: Version) => (body.contentState === "normal" ? body.author.isSelf : null);
+
+const isSameWriter = (saved: Saved, one: Version, other: Version) => {
+  if (one.isPost || other.isPost) {
+    const sides = [one, other].map((version) => version.isPost || saysIsSelf(version));
+    if (sides.includes(false)) return false;
+    if (sides.every((isSelf) => isSelf === true)) return true;
+  }
+  return !isOther(saved, authorOf(one.body), authorOf(other.body));
+};
 
 const isInSeveralChats = (saved: Saved, threads: ReadonlyArray<string>) => {
   const [first] = threads;
@@ -269,6 +303,11 @@ const messagesAt = (saved: Saved, place: Place) => [...saved.messages.values()].
 const thingsAt = (saved: Saved, kind: string, id: string) => {
   const isId = kind === "thread" || kind === "person" ? sameAs(saved, kind, id) : (other: string) => other === id;
   return [...saved.things.values()].filter((row) => row.kind === kind && isId(row.id));
+};
+
+const everyIdOf = (saved: Saved, thread: string) => {
+  const isThread = sameAs(saved, "thread", thread);
+  return [...new Set([thread, ...[...saved.aliases.values()].filter(({ kind, id }) => kind === "thread" && isThread(id)).map(({ id }) => id)])];
 };
 
 const boundOf = (saved: Saved, thread: string) => {
@@ -320,8 +359,7 @@ const isChangedSince = (saved: Saved, { changed }: Question, place: Place) => ch
 
 const endClaims = (draft: Draft, thread: string | null, at: Time = null) => {
   const isThread = thread === null ? () => true : sameAs(draft, "thread", thread);
-  const others = [...draft.aliases.values()].filter(({ kind, id }) => kind === "thread" && isThread(id)).map(({ id }) => id);
-  draft.ended.push({ threads: thread === null ? null : [...new Set([thread, ...others])], at });
+  draft.ended.push({ threads: thread === null ? null : everyIdOf(draft, thread), at });
   if (at !== null) return;
   for (const [request, question] of draft.questions) if (isThread(question.thread)) draft.questions.set(request, { ...question, isInDoubt: true });
 };
@@ -347,16 +385,20 @@ const loseThing = (draft: Draft, kind: string) => recordGap(draft, mirrorScope(k
 
 const revisionOf = (number: number) => ({ epoch: revisionEpoch, number });
 
-const writeMessage = (draft: Draft, { id, thread }: Place, body: MessageBody | null) => {
+const writeMessage = (draft: Draft, { id, thread }: Place, body: MessageBody | null, isPost = false) => {
   const entity = messageEntity(id, thread);
   const before = draft.messages.get(entity);
   const number = (before?.number ?? 0) + 1;
-  draft.messages.set(entity, { id, thread, number, body });
+  const arrivedAt = Math.max(draft.at, before?.savedAt ?? 0);
+  draft.messages.set(entity, { id, thread, number, body, isPost, savedAt: arrivedAt });
   if (before !== undefined && isReadable(before) && (body?.contentState !== "normal" || body.text !== before.body.text)) draft.leaving += 1;
   const files = body?.contentState === "normal" ? body.attachments : [];
   if (body === null || files.length > 0 || (before !== undefined && isReadable(before) && before.body.attachments.length > 0)) draft.lists.push({ kind: "message", id: entity, files: body === null ? null : files });
-  const shared = { kind: "message", id: entity, scope: messageScope(thread), arrivedAt: draft.at, revision: revisionOf(number) };
-  draft.changes.push(body === null ? { ...shared, removed: true } : { ...shared, removed: false, body: encodeMessage(body), attribution: attributionOf(body), text: body.contentState === "normal" ? body.text : "" });
+  const shared = { kind: "message", id: entity, scope: messageScope(thread), arrivedAt, revision: revisionOf(number) };
+  const change: EntityChange = body === null ? { ...shared, removed: true } : { ...shared, removed: false, body: encodeMessage(body), attribution: attributionOf(body), text: body.contentState === "normal" ? body.text : "" };
+  draft.changes.push(change);
+  if (isPost) draft.posts.set(entity, { ...change, revision: { epoch: postSource, number } });
+  else draft.posts.delete(entity);
 };
 
 const writeThing = (draft: Draft, kind: string, id: string, shown: { readonly body: string; readonly text: string; readonly files?: ReadonlyArray<BridgeAttachment> | undefined } | null) => {
@@ -408,21 +450,59 @@ const emptyText = (draft: Draft, rows: ReadonlyArray<Present>, emptied: Emptied)
   }
 };
 
-const created = (draft: Draft, message: Message, request: string | undefined) => {
+const replacePost = (draft: Draft, rows: ReadonlyArray<Present>, message: Message, question: Question | undefined) => {
+  const isNewest = question !== undefined && !question.isInDoubt && !isChangedSince(draft, question, { id: message.id, thread: message.thread.id });
+  const emptied = [message, ...rows.map(({ body }) => body)].map(emptiedAs).find((state) => state !== undefined);
+  if (emptied !== undefined) endClaims(draft, message.thread.id, message.timestamp);
+  const readable = rows.find(isReadable)?.body;
+  for (const row of rows) {
+    const { body } = row;
+    const before = body.contentState === "normal" ? body : readable;
+    const { editedAt, filesAt } = before ?? body;
+    const shared = { id: body.id, thread: body.thread, timestamp: message.timestamp, editedAt, filesAt };
+    const author = authorOf(message) ?? authorOf(body);
+    if (emptied !== undefined) {
+      writeMessage(draft, row, null);
+      writeMessage(draft, row, { ...shared, ...(author === null ? {} : { authorId: author }), ...emptied, reactions: [] });
+      continue;
+    }
+    if (message.contentState !== "normal") continue;
+    const stays = (part: "text" | "files") => before !== undefined && !isNewest && before.kept?.includes(part) === true;
+    if (before !== body && stays("files")) loseIn(draft, row.thread, ["message"]);
+    writeMessage(draft, row, {
+      ...message,
+      ...shared,
+      author: { ...message.author, id: author },
+      reactions: readable?.reactions ?? [],
+      ...(before !== undefined && stays("text") ? { text: before.text, mentions: before.mentions } : {}),
+      ...(before !== undefined && stays("files") ? { attachments: before.attachments } : {}),
+    });
+  }
+};
+
+const created = (draft: Draft, message: Message, request: string | undefined, isPost: boolean) => {
   const place = { id: message.id, thread: message.thread.id };
   const author = authorOf(message);
-  if (isDeleted(draft, place, message.timestamp, author)) return;
+  const version = { body: message, isPost };
+  const all = messagesAt(draft, place);
+  const present = all.filter(isPresent);
+  const rows = present.filter((row) => isSameWriter(draft, row, version));
+  if (isDeleted(draft, place, message.timestamp, author)) {
+    for (const row of rows) if (row.isPost) writeMessage(draft, row, null);
+    return;
+  }
   const leaveOut = () => loseIn(draft, place.thread, ["message"]);
   if (isUnclear(draft, place, author)) return leaveOut();
-  const present = messagesAt(draft, place).filter(isPresent);
-  const rows = present.filter((row) => !isOther(draft, authorOf(row.body), author));
+  if (isPost && all.length > 0 && present.length === 0) return;
   if (rows.length === 0 && present.some(({ id, thread }) => id === place.id && thread === place.thread)) return leaveOut();
   const saved = rows.find(isReadable) ?? rows[0];
+  if (isPost && message.contentState === "normal" && saved !== undefined && isReadable(saved)) return;
+  if (!isPost && message.contentState !== "withheld" && rows.some((row) => row.isPost)) return replacePost(draft, rows, message, request === undefined ? undefined : draft.questions.get(request));
   if (message.contentState !== "normal" && !(message.contentState === "withheld" && saved !== undefined && isReadable(saved))) endClaims(draft, place.thread, message.timestamp);
   const question = request === undefined ? undefined : draft.questions.get(request);
   if (saved === undefined) {
     const times = message.contentState === "normal" ? settleMissed(draft, place, author, question) : { editedAt: null, filesAt: null };
-    return writeMessage(draft, place, { ...message, reactions: [], ...times });
+    return writeMessage(draft, place, { ...message, reactions: [], ...times }, isPost);
   }
   if (emptiedAs(saved.body) !== undefined) return;
   if (message.contentState !== "normal") {
@@ -444,7 +524,7 @@ const created = (draft: Draft, message: Message, request: string | undefined) =>
   if (!isReadable(saved)) {
     if (isNamedOnce) return leaveOut();
     const times = settleMissed(draft, place, author, question);
-    for (const row of rows) writeMessage(draft, row, { ...filled(row), ...times });
+    for (const row of rows) writeMessage(draft, row, { ...filled(row), ...times }, isPost);
     return;
   }
   if (isNamedOnce && rows.some((row) => !isReadable(row) || row.body.text !== text || !Equal.equals(withoutLocators(row.body.attachments), withoutLocators(files)))) return leaveOut();
@@ -472,7 +552,8 @@ const edited = (draft: Draft, { thread: { id: thread }, messageId: id, authorId,
   const textPart = isOlder(time, editedAt) ? undefined : { text, mentions, editedAt: later(editedAt, time) };
   const filesPart = files === undefined || isOlder(time, filesAt) ? undefined : { attachments: files, filesAt: later(filesAt, time) };
   if (textPart === undefined && filesPart === undefined) return;
-  for (const row of reached) writeMessage(draft, row, { ...row.body, ...textPart, ...filesPart });
+  const brought = [...(textPart === undefined ? [] : ["text" as const]), ...(filesPart === undefined ? [] : ["files" as const])];
+  for (const row of reached) writeMessage(draft, row, { ...row.body, ...textPart, ...filesPart, ...(row.isPost ? { kept: [...new Set([...(row.body.kept ?? []), ...brought])] } : {}) }, row.isPost);
   for (const [request, question] of draft.questions) draft.questions.set(request, { ...question, changed: [...question.changed, place] });
 };
 
@@ -486,7 +567,7 @@ const reacted = (draft: Draft, change: Named<"ReactionAdded" | "ReactionRemoved"
   const inOrder = ({ userId: one, emoji: sign }: Reaction) => keyOf(one ?? "", sign);
   for (const row of rows.filter(isReadable)) {
     const reactions = [...row.body.reactions.filter((one) => !isOwn(one)), ...own].toSorted((left, right) => (inOrder(left) < inOrder(right) ? -1 : 1));
-    writeMessage(draft, row, { ...row.body, reactions });
+    writeMessage(draft, row, { ...row.body, reactions }, row.isPost);
   }
 };
 
@@ -550,7 +631,10 @@ const emptiedChat = (draft: Draft, change: Named<"ThreadCleared" | "ThreadDelete
   const thread = change.thread.id;
   const time = change.timestamp ?? null;
   const bound = boundIn(change);
-  if (change._tag === "ThreadCleared" && change.keepsStarred === true) return loseIn(draft, thread, ["message"]);
+  const keepsSome = change._tag === "ThreadCleared" && change.keepsStarred === true;
+  const isNews = change.occurrence === undefined ? keepsSome || bound === null || isOlderBound(boundOf(draft, thread), bound) : !draft.occurrences.has(change.occurrence);
+  if (isNews) for (const id of everyIdOf(draft, thread)) draft.emptied.add(id);
+  if (keepsSome) return loseIn(draft, thread, ["message"]);
   if (bound === null) return loseIn(draft, thread, change._tag === "ThreadDeleted" ? ["message", "thread"] : ["message"]);
   saveMarker(draft, "thread", thread, { through: later(draft.markers.get(keyOf("thread", thread))?.through ?? null, bound) });
   if (change._tag === "ThreadDeleted") removed(draft, "thread", thread, time);
@@ -574,6 +658,14 @@ const rowOf = ({ entity, key, row, attachments: files }: Named<"RowObserved">, u
   bodyOf: () => encodeRow({ entity, key, row, ...(files === undefined ? {} : { attachments: files }), updatedAt }),
 });
 
+const arrived = (draft: Draft, message: Message, request: string | undefined, isPost = false) => {
+  const place = { id: message.id, thread: message.thread.id };
+  const before = new Map(messagesAt(draft, place).map((row) => [messageEntity(row.id, row.thread), row.body]));
+  created(draft, message, request, isPost);
+  const changed = messagesAt(draft, place).filter(isPresent).filter((row) => !hasContent(before.get(messageEntity(row.id, row.thread)), row.body));
+  if (changed.some((row) => isChangedUnderOtherId(draft, row))) loseIn(draft, place.thread, ["message"]);
+};
+
 const messageNamedBy = (change: Change) => {
   switch (change._tag) {
     case "MessageEdited":
@@ -590,15 +682,8 @@ const applyChange = (draft: Draft, change: Change, { source, request }: Arrival)
   if (named !== undefined && besideIn(draft, named.place, named.author).rows.length > 0) loseIn(draft, named.place.thread, ["message"]);
   const time = change.timestamp ?? null;
   switch (change._tag) {
-    case "MessageCreated": {
-      const { id, thread } = change.message;
-      const place = { id, thread: thread.id };
-      const before = new Map(messagesAt(draft, place).map((row) => [messageEntity(row.id, row.thread), row.body]));
-      created(draft, change.message, request);
-      const changed = messagesAt(draft, place).filter(isPresent).filter((row) => !hasContent(before.get(messageEntity(row.id, row.thread)), row.body));
-      if (changed.some((row) => isChangedUnderOtherId(draft, row))) loseIn(draft, thread.id, ["message"]);
-      return;
-    }
+    case "MessageCreated":
+      return arrived(draft, change.message, request);
     case "MessageEdited":
       return edited(draft, change);
     case "MessageDeleted":
@@ -636,7 +721,7 @@ const kindsOf = (kind: ChangeKind, { capabilities }: Account): ReadonlyArray<str
   }
 };
 
-const isForeign = (address: ThreadAddress | undefined, { platform, id }: Account) => address !== undefined && (address.platform !== platform || address.account !== id);
+export const isForeign = (address: ThreadAddress | undefined, { platform, id }: Account) => address !== undefined && (address.platform !== platform || address.account !== id);
 
 export const addressOf = (change: Change) => {
   if ("message" in change) return change.message.thread;
@@ -701,19 +786,68 @@ export const takeLoss = (account: Account, saved: Saved, changeKinds: ReadonlyAr
   return takenOf(draft);
 };
 
+export const postContentOf = ({ text, mentions = [], replyTo, files = [] }: PostContent) => {
+  const words = text.toWellFormed();
+  return encodePost({ text: words, mentions: validMentions(words, mentions), ...(replyTo === undefined ? {} : { replyTo }), attachments: files.map(({ name, contentType, size }, index) => ({ id: `own-${index + 1}`, name, contentType, size })) });
+};
+
+export const messageOfPost = ({ id, thread, timestamp, authorId, contentState, expiresAt }: Posted, content: string): Message => {
+  const shared = { id, thread, timestamp };
+  if (contentState === "expiring") return { ...shared, contentState, ...(authorId === null ? {} : { authorId }), ...(expiresAt === undefined ? {} : { expiresAt }) };
+  return { ...shared, contentState, author: { id: authorId, isSelf: true }, ...decodePost(content) };
+};
+
+export const takePost = (saved: Saved, message: Message, at: number): Taken => {
+  const draft = drafted(saved, at);
+  arrived(draft, message, undefined, true);
+  return takenOf(draft);
+};
+
+export const takeLostPosts = (saved: Saved, threads: Iterable<string>, at: number): Taken => {
+  const draft = drafted(saved, at);
+  for (const thread of threads) loseIn(draft, thread, ["message"]);
+  return takenOf(draft);
+};
+
 export const takeGap = (account: Account, saved: Saved, { thread, changeKinds, range }: Extract<BridgeEvent, { readonly _tag: "SyncGap" }>, at: number): Taken => {
   const draft = drafted(saved, at);
   loseIn(draft, thread === undefined || isForeign(thread, account) ? null : thread.id, kindsOfAll(changeKinds, account), range);
   return takenOf(draft);
 };
 
-const settleRows = (draft: Draft, rows: ReadonlyArray<Present>) => {
-  const [first] = rows;
-  if (first === undefined) return;
-  if (rows.some((row) => isDeleted(draft, row, row.body.timestamp, authorOf(row.body)))) {
-    for (const row of rows) writeMessage(draft, row, null);
+const mergePost = (draft: Draft, { body: post }: Present, row: Present) => {
+  const { body } = row;
+  const emptied = emptiedAs(post);
+  if (emptied !== undefined) return isReadable(row) ? emptyText(draft, [row], emptied) : undefined;
+  if (post.contentState !== "normal" || body.contentState !== "normal") return;
+  const { kept = [] } = post;
+  const isEditedTwice = kept.length > 0 && (body.editedAt !== null || body.filesAt !== null);
+  if (isEditedTwice || kept.includes("files") || !Equal.equals(body.reactions, post.reactions)) loseIn(draft, row.thread, ["message"]);
+  const textPart = kept.includes("text") && !isOlder(post.editedAt, body.editedAt) ? { text: post.text, mentions: post.mentions, editedAt: later(post.editedAt, body.editedAt) } : undefined;
+  const filesPart = kept.includes("files") && !isOlder(post.filesAt, body.filesAt) ? { attachments: post.attachments, filesAt: later(post.filesAt, body.filesAt) } : undefined;
+  if (textPart !== undefined || filesPart !== undefined) writeMessage(draft, row, { ...body, ...textPart, ...filesPart });
+};
+
+const settlePosts = (draft: Draft, rows: ReadonlyArray<Present>): ReadonlyArray<Present> => {
+  const posts = rows.filter((row) => row.isPost);
+  const versions = rows.filter((row) => !row.isPost && row.body.contentState !== "withheld");
+  if (posts.length === 0 || versions.length === 0) return rows;
+  const now = () => rows.flatMap((row) => draft.messages.get(messageEntity(row.id, row.thread)) ?? []).filter(isPresent);
+  for (const post of posts) {
+    writeMessage(draft, post, null);
+    for (const row of now()) if (versions.some(({ id, thread }) => id === row.id && thread === row.thread)) mergePost(draft, post, row);
+  }
+  return now();
+};
+
+const settleRows = (draft: Draft, all: ReadonlyArray<Present>) => {
+  if (all.some((row) => isDeleted(draft, row, row.body.timestamp, authorOf(row.body)))) {
+    for (const row of all) writeMessage(draft, row, null);
     return;
   }
+  const rows = settlePosts(draft, all);
+  const [first] = rows;
+  if (first === undefined) return;
   if (rows.some((row) => isChangedUnderOtherId(draft, row))) loseIn(draft, first.thread, ["message"]);
   const emptied = rows.map(({ body }) => emptiedAs(body)).find((state) => state !== undefined);
   if (emptied !== undefined) return emptyText(draft, rows.filter(({ body }) => emptiedAs(body) === undefined), emptied);
@@ -721,7 +855,7 @@ const settleRows = (draft: Draft, rows: ReadonlyArray<Present>) => {
   const [one] = readable;
   if (one === undefined) return;
   const { editedAt, filesAt } = settleMissed(draft, first, authorOf(one.body), undefined);
-  if (editedAt !== null || filesAt !== null) for (const row of readable) writeMessage(draft, row, { ...row.body, editedAt: later(row.body.editedAt, editedAt), filesAt: later(row.body.filesAt, filesAt) });
+  if (editedAt !== null || filesAt !== null) for (const row of readable) writeMessage(draft, row, { ...row.body, editedAt: later(row.body.editedAt, editedAt), filesAt: later(row.body.filesAt, filesAt) }, row.isPost);
   if (readable.some((row) => !Equal.equals(contentOf(row.body), contentOf(one.body)))) loseIn(draft, first.thread, ["message"]);
 };
 
@@ -732,8 +866,8 @@ const settleMessages = (draft: Draft, isConcerned: (row: Present) => boolean) =>
     let left = messagesAt(draft, { id, thread }).filter(isPresent);
     for (const row of left) done.add(messageEntity(row.id, row.thread));
     while (left[0] !== undefined) {
-      const author = authorOf(left[0].body);
-      const own = left.filter((row) => !isOther(draft, author, authorOf(row.body)));
+      const first = left[0];
+      const own = left.filter((row) => row === first || isSameWriter(draft, first, row));
       left = left.filter((row) => !own.includes(row));
       settleRows(draft, own);
     }
@@ -782,6 +916,7 @@ export const takeAlias = (saved: Saved, alias: Alias, at: number): Taken => {
   if (kind === "person") settleMessages(draft, ({ body }) => isJoined(authorOf(body) ?? ""));
   if (kind === "thread") {
     const bound = boundOf(draft, from);
+    for (const id of everyIdOf(draft, from)) draft.joined.add(id);
     for (const id of [from, to]) if (isOlderBound(draft.markers.get(keyOf("thread", id))?.through ?? null, bound)) saveMarker(draft, "thread", id, { through: bound });
     removeUpTo(draft, from, bound);
     settleMessages(draft, ({ thread }) => isJoined(thread));
