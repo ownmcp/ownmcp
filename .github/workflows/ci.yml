@@ -472,16 +472,16 @@ jobs:
         name: Test the interface
         if: env.TAKES_THE_SUITES != 'true'
         run: bun run test apps/desktop
-      - &test-the-sidebar-in-webkit-and
-        name: Test the sidebar in WebKit and Chromium
+      - &test-the-sidebar-in-webkit
+        name: Test the sidebar in WebKit
         id: browser
         if: runner.os == 'Linux'
         timeout-minutes: 45
         working-directory: apps/desktop
         run: |
           bun ../../scripts/apt-get.ts install --no-install-recommends libasound2t64 libavif16 libevent-2.1-7t64 libgraphene-1.0-0 libgstreamer-plugins-bad1.0-0 libgtk-4-1 libmanette-0.2-0 libx264-165 fonts-wqy-microhei
-          bun ../../scripts/time-limit.ts 120 bunx playwright install webkit chromium
-          bun run e2e --workers=4
+          bun ../../scripts/time-limit.ts 120 bunx playwright install webkit
+          bun run e2e --workers=4 --project='webkit*'
           test -f dist/index.html
           if grep -rlE '__OWNMCP_GATE__|fixture inbox' dist; then exit 1; fi
       - &check-the-format
@@ -741,6 +741,22 @@ jobs:
       - *test-the-browser-runner-against-the
       - *test-the-recorder-against-the-fixture
       - *test-the-sign-in-window-against-a
+      - name: Test the sidebar in Chromium
+        id: browser
+        timeout-minutes: 25
+        working-directory: apps/desktop
+        run: |
+          bun ../../scripts/apt-get.ts install --no-install-recommends fonts-wqy-microhei
+          bun ../../scripts/time-limit.ts 120 bunx playwright install chromium
+          bun run e2e --workers=4 --project='chromium*'
+      - name: Upload the trace of a red browser test
+        if: failure() && steps.browser.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-traces-chromium
+          path: apps/desktop/target/playwright
+          if-no-files-found: warn
+          retention-days: 7
       - *record
 
   desktop_linux:
@@ -773,7 +789,7 @@ jobs:
       - *build-or-verify-the-icu-library
       - *build-the-interface
       - *test-the-interface
-      - *test-the-sidebar-in-webkit-and
+      - *test-the-sidebar-in-webkit
       - name: Upload the trace of a red browser test
         if: failure() && steps.browser.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
