@@ -14,6 +14,8 @@ const looksBeforePress = 3;
 
 const endsTried = 5;
 
+const arrivedWithin = Duration.seconds(1);
+
 const longestPath = 5_000;
 
 const turnedWithin = Duration.millis(200);
@@ -32,10 +34,17 @@ interface PageNode {
   readonly element?: PageNode;
   readonly control?: PageNode | null;
   readonly matches?: (selector: string) => boolean;
-  readonly defaultView?: { readonly frameElement: PageNode | null } | null;
+  readonly defaultView?: PageWindow | null;
+  readonly ownerDocument?: PageNode | null;
   readonly contentWindow?: object | null;
   readonly contentDocument?: PageRoot | null;
   readonly childNodes?: Iterable<PageText | PageElement>;
+}
+
+interface PageWindow {
+  readonly frameElement: PageNode | null;
+  readonly addEventListener: typeof addEventListener;
+  readonly removeEventListener: typeof addEventListener;
 }
 
 interface PageText {
@@ -113,7 +122,7 @@ declare const innerWidth: number;
 declare const innerHeight: number;
 declare const scrollX: number;
 declare const scrollY: number;
-declare const globalThis: { readonly seenByAuthor?: ReadonlyMap<number, Kept> };
+declare const globalThis: Pick<PageWindow, "addEventListener" | "removeEventListener"> & { readonly seenByAuthor?: ReadonlyMap<number, Kept> };
 declare const performance: { readonly now: () => number };
 declare const addEventListener: (type: string, hear: (event: Pressing) => void, options: { readonly capture: true }) => void;
 declare const removeEventListener: typeof addEventListener;
@@ -332,7 +341,8 @@ function scrollerInPage(this: Held, direction: ScrollDirection, turns: boolean) 
 
 function guardInPage(this: Held, x: number, y: number) {
   const { kept, landed } = this;
-  if (kept === undefined || landed === undefined) return false;
+  const home = landed === undefined ? null : (this.bare(landed).ownerDocument?.defaultView ?? null);
+  if (kept === undefined || landed === undefined || home === null) return false;
   const until = performance.now() + 30_000;
   let verdict: Verdict = "none";
   const hosts = (node: PageNode): ReadonlyArray<PageNode> => {
@@ -347,10 +357,10 @@ function guardInPage(this: Held, x: number, y: number) {
       return false;
     }
   };
-  const hear = (event: Pressing) => {
+  const hear = (isElsewhere: (event: Pressing) => boolean) => (event: Pressing) => {
     if (!event.isTrusted || verdict === "clicked" || performance.now() > until) return;
     const isFirst = verdict === "none";
-    if (isFirst && (Math.abs(event.clientX - x) > 1 || Math.abs(event.clientY - y) > 1)) return;
+    if (isFirst && isElsewhere(event)) return;
     if ((isFirst || verdict === "begun") && holds(event, isFirst)) {
       verdict = event.type === "click" ? "clicked" : "begun";
       return;
@@ -360,11 +370,13 @@ function guardInPage(this: Held, x: number, y: number) {
     event.stopImmediatePropagation();
   };
   const types = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"];
-  for (const type of types) addEventListener(type, hear, { capture: true });
+  const elsewhere = ({ clientX, clientY }: Pressing) => Math.abs(clientX - x) > 1 || Math.abs(clientY - y) > 1;
+  const heard = [{ view: globalThis as Pick<PageWindow, "addEventListener" | "removeEventListener">, hears: hear(elsewhere) }, ...(home === globalThis ? [] : [{ view: home, hears: hear(() => false) }])];
+  for (const { view, hears } of heard) for (const type of types) view.addEventListener(type, hears, { capture: true });
   this.guard = {
     verdict: () => verdict,
     leaves: () => {
-      for (const type of types) removeEventListener(type, hear, { capture: true });
+      for (const { view, hears } of heard) for (const type of types) view.removeEventListener(type, hears, { capture: true });
     },
   };
   return true;
@@ -372,6 +384,10 @@ function guardInPage(this: Held, x: number, y: number) {
 
 function judgeInPage(this: Held): Verdict {
   this.guard?.leaves();
+  return this.guard?.verdict() ?? "none";
+}
+
+function arrivedInPage(this: Held): Verdict {
   return this.guard?.verdict() ?? "none";
 }
 
@@ -556,12 +572,12 @@ const travels = <E>({ pointer, halted }: Handoff, steps: Path["steps"], moves: (
 
 const nears = (handoff: Handoff, steps: Path["steps"]) => travels(handoff, steps, (method, params) => handoff.preparing(handoff.bound.call(method, params)));
 
-const presses = ({ acting }: Handoff, { end, hold }: { readonly end: Place; readonly hold: number }) =>
+const presses = ({ acting }: Handoff, { end, hold }: { readonly end: Place; readonly hold: number }, held: Effect.Effect<void>) =>
   Effect.gen(function* () {
     const pressed = { ...end, button: "left", clickCount: 1 };
     const releases = acting("Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...pressed });
     yield* acting("Input.dispatchMouseEvent", { type: "mousePressed", buttons: 1, ...pressed });
-    yield* Effect.onInterrupt(Effect.sleep(hold), () => Effect.ignore(releases));
+    yield* Effect.onInterrupt(Effect.all([Effect.sleep(hold), held], { concurrency: 2, discard: true }), () => Effect.ignore(releases));
     yield* releases;
   });
 
@@ -571,11 +587,15 @@ const guarded = (handoff: Handoff, way: { readonly end: Place; readonly hold: nu
   Effect.gen(function* () {
     const { world, check, withdrawn } = handoff;
     const judged = Effect.orElseSucceed(world.ask(judgeInPage, Verdicts), () => "none" as const);
+    let arrived: typeof Verdicts.Type = "none";
+    const arrives = Effect.map(Effect.orElseSucceed(world.ask(arrivedInPage, Verdicts, [], arrivedWithin), () => "none" as const), (verdict) => void (arrived = verdict));
     if (!(yield* world.ask(guardInPage, Schema.Boolean, [{ value: way.end.x }, { value: way.end.y }]))) return yield* Effect.fail(missing);
-    yield* Effect.onError(Effect.andThen(check, presses(handoff, way)), () => judged);
-    const verdict = yield* judged;
+    yield* Effect.onError(Effect.andThen(check, presses(handoff, way, arrives)), () => judged);
+    const last = yield* judged;
+    const verdict = last === "none" ? arrived : last;
     if (verdict === "stopped") yield* withdrawn;
     if (verdict === "stopped" || verdict === "cut") return yield* Effect.fail(missing);
+    if (verdict === "none") return yield* Effect.fail<AuthorCause>({ _tag: "OutcomeUnknown" });
     return delivered;
   });
 

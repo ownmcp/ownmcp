@@ -907,6 +907,25 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual([[...works, undefined, "continue", "row10"], [...works, undefined, "continue", "low"], refused("TargetCovered"), [...works, undefined, "continue", "dark-label,dark"], [...works, undefined, "continue", "mail-label,mail"], refused("TargetCovered"), [...works, undefined, "continue", "inner"], [...works, undefined, "continue", "inner"], [...works, undefined, "continue", ""], refused("OriginDenied"), refused("OriginDenied")]);
   });
 
+  test.each([
+    ["arrives in a frame of the same origin", "", ["delivered", "sent"], 1],
+    ["is stopped in a frame of the same origin once the page around it changed", `inner.contentWindow.addEventListener("pointermove", () => void (who.textContent = "Bob Ito"), { once: true })`, ["notSent", "not-started"], 0],
+    ["is unknown where the page takes every event first", `for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) inner.contentWindow.addEventListener(type, (event) => event.stopImmediatePropagation(), { capture: true })`, ["OutcomeUnknown", "unknown"], 0],
+  ] as const)("says that a press %s", async (_, change, answer, hits) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        yield* page.evaluate(`document.body.innerHTML = '<h2 id="who">Alice Ng</h2><div style="height:40px"></div><iframe id="inner" style="margin-left:30px;border:5px solid;padding:9px;transform:scale(.8);width:300px;height:100px" srcdoc="<form name=defaultView hidden></form><button style=position:fixed;inset:0>Send</button>"></iframe>'; window.hits = 0; ${framesOf("document")}`);
+        yield* page.evaluate(`inner.contentDocument.addEventListener("click", () => hits += 1); ${change}; 1`);
+        return yield* desk(({ act, session: own }) => Effect.gen(function* () {
+          const receipt = yield* told(act(click(own, "#inner")));
+          return { answer: brief(receipt).slice(0, 2), hits: yield* page.evaluate("hits") };
+        }));
+      }),
+    );
+    expect(seen).toEqual({ answer: [...answer], hits });
+  });
+
   test("reads and hits a page the same when its form fields and forms take the names of the properties it reads", async () => {
     const names = ["activeElement", "assignedNodes", "assignedSlot", "attributes", "body", "childNodes", "contentDocument", "contentWindow", "control", "data", "defaultView", "documentElement", "getAttribute", "getClientRects", "head", "host", "isContentEditable", "label", "localName", "matches", "nodeType", "parentNode", "querySelectorAll", "scrollIntoView", "shadowRoot", "shadowRoot", "title", "visibilityState", "checkVisibility", "closest", "element", "getBoundingClientRect", "getRootNode", "parentElement"];
     const seen = await run(

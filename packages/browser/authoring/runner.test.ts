@@ -60,7 +60,7 @@ const makePage = Effect.gen(function* () {
     () => Effect.sync(() => void (listeners -= 1)),
   );
   const feed = yield* makeFeed(ended);
-  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object>, state: "complete", hovers: false, scrolled: 0, isAtEnd: false, place: { role: "button", name: "Save" } as Readonly<Record<string, string>> | null, verdict: "clicked" };
+  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, password: false, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object>, state: "complete", hovers: false, scrolled: 0, isAtEnd: false, place: { role: "button", name: "Save" } as Readonly<Record<string, string>> | null, verdict: "clicked", arrived: "begun" };
   const during: { before: (method: string, index: number, params: object | undefined, sessionId: string | undefined) => Effect.Effect<void, BrowserFailure>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
   const calls: Array<string> = [];
   const seen = { view: { width: 1000, height: 800 }, left: 0, top: 0 };
@@ -83,6 +83,8 @@ const makePage = Effect.gen(function* () {
         return answered(true);
       case "judgeInPage":
         return answered(page.verdict);
+      case "arrivedInPage":
+        return answered(page.arrived);
       case "fieldInPage":
         return answered({ role: "textbox", isEditable: page.editable, isPassword: page.password });
       case "areaInPage":
@@ -354,7 +356,7 @@ describe("a changing action", () => {
     expect([seen.length > 3, seen[0]?.at]).toEqual([true, "Network.enable"]);
     for (const { at: during, before, commands, index, dispatch, outcome, cause } of seen) {
       const after = commands.slice(index + 1).filter((method) => acting.has(method)).length;
-      expect([during, after, dispatch === "not-started"]).toEqual([during, before === 1 && acting.has(during) ? releases[name] : 0, before === 0]);
+      expect([during, after, dispatch === "not-started"]).toEqual([during, before === 1 && (acting.has(during) || during === "arrivedInPage") ? releases[name] : 0, before === 0]);
       if (before === 0) expect([during, outcome, cause]).toEqual([during, "notSent", "SessionChanged"]);
     }
   });
@@ -1217,14 +1219,17 @@ describe("the binding of an action", () => {
   };
 
   test.each([
-    ["stopped before the page", "stopped", ["notSent", "not-started", "complete", "TargetMissing"]],
-    ["cut after its first event", "cut", ["OutcomeUnknown", "unknown", "complete"]],
-    ["lost with its page", "none", ["delivered", "sent", "complete"]],
-  ])("says what the page got of a press that was %s", async (_, verdict, answer) => {
+    ["heard by nobody", "none", "none", ["OutcomeUnknown", "unknown", "complete"]],
+    ["stopped before the page", "stopped", "stopped", ["notSent", "not-started", "complete", "TargetMissing"]],
+    ["cut after its first event", "cut", "begun", ["OutcomeUnknown", "unknown", "complete"]],
+    ["stopped before the page, which then went away", "none", "stopped", ["notSent", "not-started", "complete", "TargetMissing"]],
+    ["cut before the page went away", "none", "cut", ["OutcomeUnknown", "unknown", "complete"]],
+    ["lost with its page after it arrived", "none", "begun", ["delivered", "sent", "complete"]],
+  ])("says what the page got of a press that was %s", async (_, verdict, arrived, answer) => {
     const seen = await run(
       at({}, ({ act, session: own, browser }) =>
         Effect.gen(function* () {
-          browser.page.verdict = verdict;
+          [browser.page.verdict, browser.page.arrived] = [verdict, arrived];
           return brief(yield* act(changing.click(own)));
         }),
       ),
