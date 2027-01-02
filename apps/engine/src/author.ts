@@ -138,6 +138,7 @@ interface Held {
   asks: boolean;
   isSealed: boolean;
   ofAccounts: ReadonlyArray<string>;
+  shut: ReadonlyArray<string>;
 }
 
 export const toolOf = (action: ChangingAction) => `author_${action}`;
@@ -172,10 +173,12 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
   Effect.gen(function* () {
     const recordings = yield* makeRecordings<Held, E>(rows);
 
+    const shutIn = (held: Held, seat: Seat) => Effect.map(seat.tab.refused, (addresses) => void (held.shut = [...held.shut, ...addresses]));
+
     const closes = (held: Held, seat: Seat) =>
       Effect.suspend(() => {
         if (held.seat === seat) held.seat = undefined;
-        return Scope.close(seat.scope, Exit.void);
+        return Effect.ensuring(shutIn(held, seat), Scope.close(seat.scope, Exit.void));
       });
 
     const runnerFor = (held: Held, id: string, tab: RecordingTab, origin: string) => {
@@ -282,10 +285,12 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
             held.asks = true;
             yield* closes(held, seat);
           }
-          const [page, refusedByGate] = [yield* pageOf(held.seat), seat === undefined ? [] : yield* seat.tab.refused];
+          const page = yield* pageOf(held.seat);
+          if (held.seat !== undefined) yield* shutIn(held, held.seat);
           if (page !== undefined && page.origin !== undefined) held.address = page.address;
           const { text } = yield* makeRedacted({ ...learned, marks: held.marks, taught: held.taught });
-          const shut = [...new Set([...refusedByGate, ...(input.action === "navigate" && !held.opens(input.address) ? [input.address] : [])])];
+          const shut = [...new Set([...held.shut, ...(input.action === "navigate" && !held.opens(input.address) ? [input.address] : [])])];
+          held.shut = [];
           held.line += 1;
           const told: Told = { at, line: held.line, ...(page === undefined ? {} : { address: yield* text(page.address) }), ...(shut.length === 0 ? {} : { closed: yield* Effect.forEach(shut, text) }) };
           const shown = { ...told, ...(standing === undefined || standing === "otherAccount" ? {} : { standing }) };
@@ -335,7 +340,7 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
           const rights = yield* author.rightsIn({ account, isSite: signedIn === undefined });
           const lease = yield* signedIn === undefined ? leases.siteRecording(site) : leases.recording(signedIn);
           const opens = signedIn === undefined ? opensOnWebsite({ start: address, named: registered, ofAccounts: () => held.ofAccounts, isSealed: () => held.isSealed }) : opensInAccount({ origins, named: registered });
-          const held: Held = { author, rights, account, isSite: signedIn === undefined, scope, lease, marks: makeMarks(), taught: makeTaught(), named: registered, opens, start: address, address, line: 0, seat: undefined, raises: undefined, asks: false, isSealed: yield* lease.holdsSignIn, ofAccounts: yield* originsOfAccounts };
+          const held: Held = { author, rights, account, isSite: signedIn === undefined, scope, lease, marks: makeMarks(), taught: makeTaught(), named: registered, opens, start: address, address, line: 0, seat: undefined, raises: undefined, asks: false, isSealed: yield* lease.holdsSignIn, ofAccounts: yield* originsOfAccounts, shut: [] };
           return held;
         });
         return yield* recordings.start({ account, isSite: signedIn === undefined, profile: signedIn ?? siteFolder(site), scope: author.scope, website, tasks }, make);
