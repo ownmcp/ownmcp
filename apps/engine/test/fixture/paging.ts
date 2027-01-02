@@ -16,10 +16,10 @@ const messagesOf = (conversation: string) => (method: string, url: URL) => metho
 
 const secondPage = (url: URL) => url.searchParams.has("after");
 
-const withGeneration = (continuation: string, generation: number) => {
+const generationsLater = (continuation: string, by: number) => {
   const start = continuation.lastIndexOf(":") + 1;
-  const state: unknown = JSON.parse(decodeURIComponent(continuation.slice(start)));
-  return `${continuation.slice(0, start)}${encodeURIComponent(JSON.stringify({ ...Object(state), generation }))}`;
+  const state = Object(JSON.parse(decodeURIComponent(continuation.slice(start))));
+  return `${continuation.slice(0, start)}${encodeURIComponent(JSON.stringify({ ...state, generation: Number(state.generation) + by }))}`;
 };
 
 describe("paged lists of a signed-in account through its Chrome", () => {
@@ -118,7 +118,7 @@ describe("paged lists of a signed-in account through its Chrome", () => {
         const { value, requests, proved } = await sent(() => call("list_messages", { conversation: "c-1", continuation: held }));
         return { answer: value.error ?? idsOf(value), requests, proved };
       };
-      return { stale: await read(withGeneration(continuation, 1)), damaged: await read(continuation.slice(0, -4)), control: await read(withGeneration(continuation, 0)) };
+      return { stale: await read(generationsLater(continuation, 1)), damaged: await read(continuation.slice(0, -4)), control: await read(generationsLater(continuation, 0)) };
     });
     expect(seen).toEqual({ stale: { answer: "CursorExpired", requests: {}, proved: false }, damaged: { answer: "InputInvalid", requests: {}, proved: false }, control: { answer: ["c-1-m3"], requests: { messages: 1 }, proved: true } });
   }, 120_000);

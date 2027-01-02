@@ -2,6 +2,7 @@ import { actionCommands } from "@ownmcp.dev/actions/cli";
 import { InstallationId, ProfileId } from "@ownmcp.dev/contracts/profile";
 import { actions, nouns } from "@ownmcp.dev/actions/registry";
 import { reasonOf, traceOf } from "@ownmcp.dev/core/log";
+import type { View } from "@ownmcp.dev/core/tool";
 import path from "node:path";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { layerInstalled as carrierInstalled } from "@ownmcp.dev/mirror/carrier";
@@ -70,6 +71,7 @@ import { escapingConsole } from "./terminal.ts";
 import type { Toolbox } from "./tools.ts";
 import { Transport } from "./transport.ts";
 import { version } from "./version.ts";
+import { recipeOfView } from "./views.ts";
 
 const engineLog = Logger.make<unknown, string>((options) =>
   Logger.formatSimple.log({
@@ -137,6 +139,7 @@ const registered = (data: string, recipes?: RecipeSource): Enrolment =>
 const withPlatformTools = (toolbox: ProductToolbox) =>
   Effect.gen(function* () {
     const held = yield* toolbox;
+    const recipes = yield* Recipes;
     const added = new Map<string, Provider>();
     const reported = new Map<string, string>();
     const addNew = Effect.gen(function* () {
@@ -160,8 +163,14 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
       yield* held.change({ added: yield* Effect.forEach(fresh, ({ definition }) => platformToolOf(definition)), removed });
     });
     yield* addNew;
-    yield* Effect.forkScoped(Stream.runForEach(Stream.merge((yield* AccountSource).changes, (yield* Recipes).changes), () => addNew));
-    return held;
+    yield* Effect.forkScoped(Stream.runForEach(Stream.merge((yield* AccountSource).changes, recipes.changes), () => addNew));
+    return {
+      ...held,
+      isWithdrawn: (view: View) => {
+        const recipe = recipeOfView(view);
+        return recipe !== undefined && recipes.isWithdrawn(recipe);
+      },
+    };
   });
 
 export const platformOf = (place: MirrorPlace, installation: OwnInstallation, enrolment: Enrolment, follow: RecipeFollower = followRegistry, origin = companionOrigin) =>
