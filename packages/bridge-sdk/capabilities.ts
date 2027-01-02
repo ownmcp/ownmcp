@@ -78,6 +78,7 @@ export const Limits = Schema.Struct({
   filesPerMessage: Count,
   uploadBytes: Count,
   minWriteInterval: Schema.DurationFromMillis,
+  fileWithoutText: Schema.optionalKey(Schema.Literal(true)),
 }).annotate({ identifier: "Limits" });
 
 export type Limits = typeof Limits.Type;

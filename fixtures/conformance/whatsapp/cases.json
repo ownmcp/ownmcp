@@ -268,7 +268,16 @@
       "changeKinds": ["ThreadCleared"],
       "steps": [
         { "service": { "_tag": "ChatEmptied", "chat": "12025550102@s.whatsapp.net", "at": "2026-12-01T12:00:00.000Z", "upTo": "2026-12-01T10:00:00.000Z", "keepsStarred": true } },
-        { "change": { "_tag": "ThreadCleared", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T12:00:00.000Z", "lastMessageAt": "2026-12-01T10:00:00.000Z", "keepsStarred": true }, "source": "live" },
+        { "change": { "_tag": "ThreadCleared", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T12:00:00.000Z", "lastMessageAt": "2026-12-01T10:00:00.000Z", "keepsStarred": true }, "source": "live" }
+      ]
+    },
+    {
+      "id": "chat-emptied-without-a-last-message",
+      "rule": "`ThreadCleared` says that the person emptied a chat, and `ThreadDeleted` that they deleted it.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["ThreadCleared"],
+      "steps": [
         { "service": { "_tag": "ChatEmptied", "chat": "12025550103@s.whatsapp.net", "at": "2026-12-01T12:05:00.000Z" } },
         { "change": { "_tag": "ThreadCleared", "thread": "12025550103@s.whatsapp.net", "timestamp": "2026-12-01T12:05:00.000Z" }, "source": "live" }
       ]
@@ -312,7 +321,16 @@
         },
         { "change": { "_tag": "MessageCreated", "message": { "id": "3A0000000000000072", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:01:00.000Z", "contentState": "expiring", "expiresAt": "2026-12-08T10:01:00.000Z" } }, "source": "live" },
         { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000073", "at": "2026-12-01T10:02:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "hides": "once" } } },
-        { "change": { "_tag": "MessageCreated", "message": { "id": "3A0000000000000073", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:02:00.000Z", "contentState": "view_once" } }, "source": "live" },
+        { "change": { "_tag": "MessageCreated", "message": { "id": "3A0000000000000073", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:02:00.000Z", "contentState": "view_once" } }, "source": "live" }
+      ]
+    },
+    {
+      "id": "message-without-its-key",
+      "rule": "Every message has its `thread`, in every state.",
+      "self": "12025550101@s.whatsapp.net",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
         { "service": { "_tag": "MessageSent", "message": { "chat": "12025550102@s.whatsapp.net", "id": "3A0000000000000074", "at": "2026-12-01T10:03:00.000Z", "from": "12025550102@s.whatsapp.net", "mine": false, "hides": "key" } } },
         { "change": { "_tag": "MessageCreated", "message": { "id": "3A0000000000000074", "thread": "12025550102@s.whatsapp.net", "timestamp": "2026-12-01T10:03:00.000Z", "contentState": "withheld" } }, "source": "live" }
       ]

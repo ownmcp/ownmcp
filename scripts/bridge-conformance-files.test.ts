@@ -6,7 +6,7 @@ import { digestOf, engineWith, firstOf } from "../apps/engine/test/bridge/harnes
 import { chatBridge } from "../fixtures/chat/bridge.ts";
 import defaultCandidate from "../fixtures/chat/candidate.ts";
 import { digestHeader, sizeHeader } from "../fixtures/chat/service.ts";
-import type { BridgeCase, Candidate, Stage } from "../fixtures/chat/case.ts";
+import type { BridgeCase, Candidate, SentFile, Stage } from "../fixtures/chat/case.ts";
 import type { Change, Connection } from "../packages/bridge-sdk/connect.ts";
 import { MessageId } from "../packages/bridge-sdk/identity.ts";
 import { type Bridge, ChatError, type Host } from "../packages/bridge-sdk/index.ts";
@@ -554,7 +554,7 @@ describe.concurrent("the report about files", () => {
   const { capabilities } = chatBridge;
   const { descriptor } = capabilities;
   const downloads = fileProbes.filter(({ needs }) => needs === "download").map(({ name }) => name);
-  const uploads = fileProbes.filter(({ needs }) => needs === "post").map(({ name }) => name);
+  const uploads = fileProbes.filter(({ needs, applies }) => needs === "post" && applies === undefined).map(({ name }) => name);
 
   test("names what a bridge for whole files leaves out, and passes it", async () => {
     const unversioned = "the bridge gives no version of a file, and OwnMCP then never asks it to go on";
@@ -588,9 +588,68 @@ describe.concurrent("the report about files", () => {
 
   test("is a part of the whole run and of its count of failures", async () => {
     const suites = readSuites(casesFolder).filter(({ platform }) => platform === "E-mail");
-    const { lines, failures } = await Effect.runPromise(conformance({ ...claiming, platforms: ["E-mail"] }, readContract(readFileSync(contractFile, "utf8")), suites, { now: Date.parse("2026-12-30T00:00:00Z"), longest: briefly }));
+    const { lines, failures } = await Effect.runPromise(conformance(claiming, readContract(readFileSync(contractFile, "utf8")), suites, { only: ["E-mail"], now: Date.parse("2026-12-30T00:00:00Z"), longest: briefly }));
     expect(lines.filter((line) => line.startsWith("FAIL"))).toEqual(failing("download-with-an-unknown-version", "a file from byte 100 on, with a version that the bridge never gave: from is 100 with the version undefined, and resume has a version that nobody gave").lines);
     expect(failures).toBe(1);
+  });
+});
+
+describe.concurrent("a service that takes a text or a file", () => {
+  const { capabilities } = chatBridge;
+  const { limits } = capabilities.descriptor;
+  if (limits === undefined) throw new Error("the invented bridge has limits");
+  const name = "text-beside-a-file";
+  const saying = ({ bridge }: Candidate) => candidateWith({ connect: bridge.connect, capabilities: { ...capabilities, descriptor: { ...capabilities.descriptor, limits: { ...limits, fileWithoutText: true } } } });
+  const hasBoth = ({ content: { text, files = [] } }: PostRequest) => files.length > 0 && text !== "";
+  const invalid = ({ id }: PostRequest): WriteOutcome => ({ _tag: "Rejected", request: id, reason: new ChatError.InvalidRequest({}) });
+  const choosy = moving(({ post }) => ({ post: (request) => (hasBoth(request) ? Effect.succeed(invalid(request)) : post(request)) }));
+  const everyProbe = (candidate: Candidate) => Effect.runPromise(Semaphore.withPermit(places, probeReport(candidate, "linked", { longest: briefly })));
+
+  test("passes every probe if the file of the bridge says so, and fails otherwise", async () => {
+    const [said, unsaid] = await Promise.all([everyProbe(saying(choosy)), everyProbe(choosy)]);
+    expect(said).toEqual(right);
+    const failed = [...new Set(unsaid.lines.filter((line) => line.startsWith("FAIL")).map((line) => /probe ([^:]+):/u.exec(line)?.[1]))];
+    expect(failed.toSorted()).toEqual([...fileProbes.filter(({ needs, applies }) => needs === "post" && applies === undefined).map((probe) => probe.name), "end-during-an-upload", "calls-after-the-end"].toSorted());
+  });
+
+  test("gets no part of a post with both", async () => {
+    const late = moving(({ post }) => ({ post: (request) => (hasBoth(request) ? Effect.as(Effect.orDie(readOnce(request)), invalid(request)) : post(request)) }));
+    const vague = moving(({ post }) => ({ post: (request) => (hasBoth(request) ? Effect.succeed(rejected(request)) : post(request)) }));
+    const when = "a text beside a file";
+    expect(await reportOf(saying(late), name)).toEqual(failing(name, `${when}: the bridge read the file 1 times, and only 0 is right`));
+    expect(await reportOf(saying(vague), name)).toEqual(failing(name, `${when}: the reason is {"_tag":"Transport","retry":"retry"}, and only InvalidRequest is right`));
+    const { lines, failures } = await reportOf(saying(defaultCandidate), name);
+    expect(failures).toBe(3);
+    expect(lines[0]).toEndWith(", and only Rejected is right");
+    expect(lines[1]).toEndWith(`${when}: the service has 1 messages, and only 0 is right`);
+  });
+});
+
+describe.concurrent("a service that keeps no type of a file", () => {
+  const untyped = (change: Partial<SentFile> = {}): Candidate => ({
+    ...defaultCandidate,
+    stage: (start) =>
+      Effect.map(defaultCandidate.stage(start), (stage) => ({
+        ...stage,
+        lastWrite: () => {
+          const write = stage.lastWrite();
+          return write?.files === undefined ? write : { ...write, files: write.files.map((file) => ({ ...file, contentType: "application/octet-stream", ...change })) };
+        },
+      })),
+  });
+  const typed = ["upload-in-three-chunks", "upload-of-two-files", "upload-whose-second-reading-stops", "upload-after-another-one", "upload-during-another-one"];
+  const failedIn = ({ lines }: { readonly lines: ReadonlyArray<string> }) => [...new Set(lines.filter((line) => line.startsWith("FAIL")).map((line) => /probe ([^:]+):/u.exec(line)?.[1]))].toSorted();
+
+  test("passes if the candidate names it, and the report says what the check leaves out", async () => {
+    const [named, unnamed] = await Promise.all([reportOf({ ...untyped(), without: ["file types"] }), reportOf(untyped())]);
+    const why = "the candidate is without file types, so the check compares the name, the size and the SHA-256 of a sent file and leaves out its type";
+    expect(named).toEqual({ lines: ["upload-in-three-chunks", "upload-of-two-files"].map((probe) => `not declared: Every platform, route linked, probe ${probe}: ${why}`), failures: 0 });
+    expect(failedIn(unnamed)).toEqual(typed.toSorted());
+  });
+
+  test("fails if a file has another name, size or digest", async () => {
+    const wrong = await Promise.all([{ name: "file" }, { size: 1 }, { sha256: "0".repeat(64) }].map((change) => reportOf({ ...untyped(change), without: ["file types"] })));
+    expect(wrong.map(failedIn)).toEqual([typed.toSorted(), typed.toSorted(), typed.toSorted()]);
   });
 });
 
