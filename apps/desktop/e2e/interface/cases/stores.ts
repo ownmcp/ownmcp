@@ -183,7 +183,7 @@ test("data of a newer version asks for an update and nothing else, and the accou
   await page.goto("/accounts");
   const { notice } = view(page);
   await expect(notice).toContainText("Your data is from a newer version of OwnMCP. Update OwnMCP, then open it again.");
-  await expect(notice.getByRole("button")).toHaveText(["Try again"]);
+  await expect(notice.getByRole("button")).toHaveText(["Open page"]);
   await expect(page.locator("[data-location]").getByRole("alert")).toHaveCount(1);
   await engine.stop();
   engine.putBack("account_list");
