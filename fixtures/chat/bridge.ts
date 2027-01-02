@@ -65,6 +65,8 @@ const readFrame = Schema.decodeUnknownOption(Frame);
 
 const isNotConnected = Schema.is(NotConnected);
 
+const isRefused = Schema.is(RequestRefused);
+
 const opened = (host: Host, hello: (typeof Hello.Type)["hello"], origin = socketOrigin) =>
   Effect.gen(function* () {
     const frames = yield* Queue.unbounded<Frame, Cause.Done>();
@@ -493,7 +495,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
         const address = yield* read("download", Schema.String, `/file?id=${encodeURIComponent(attachment.id)}`);
         const own = yield* Effect.acquireRelease(Effect.sync(() => new AbortController()), (held) => Effect.sync(() => held.abort()));
         const signal = AbortSignal.any([own.signal, ending.signal]);
-        const asked = (headers: Readonly<Record<string, string>>) => unlessOver(Effect.tryPromise({ try: () => host.fetch(address, { signal, headers }), catch: (error) => (error instanceof RequestRefused ? failure("download", new ChatError.Forbidden({})) : away("download")) }));
+        const asked = (headers: Readonly<Record<string, string>>) => unlessOver(Effect.tryPromise({ try: () => host.fetch(address, { signal, headers }), catch: (error) => (isRefused(error) ? failure("download", new ChatError.Forbidden({})) : away("download")) }));
         const first = yield* asked(resume === undefined ? {} : { range: `bytes=${resume.from}-`, "if-range": resume.version });
         const response = first.status === 416 ? yield* asked({}) : first;
         const { body, headers, ok, status } = response;
