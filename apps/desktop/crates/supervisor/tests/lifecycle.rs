@@ -225,6 +225,45 @@ fn a_started_engine_reports_its_endpoint() {
     supervisor.shutdown();
 }
 
+fn text_within(file: &Path) -> String {
+    let deadline = Instant::now() + WITHIN;
+    loop {
+        if let Some(text) = std::fs::read_to_string(file).ok().filter(|text| !text.is_empty()) {
+            return text;
+        }
+        assert!(Instant::now() < deadline, "no text in {} within {WITHIN:?}", file.display());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn each_start_hands_the_engine_a_new_key_in_its_first_line_and_nowhere_else() {
+    let state = scratch("key");
+    let log = state.0.join("engine.log");
+    let supervisor = supervise_logged("normal", &state.0, &[], UNPARKED, Arc::new(|_: &Status| {}), Some(log.clone()));
+    let handed = |status: &Status| {
+        let pid = status.engine.expect("an engine pid");
+        let key = status.key.as_ref().expect("a key").reveal().to_owned();
+        assert_eq!(text_within(&state.0.join(format!("first-{pid}"))), format!("key {key}"));
+        let mut beside = vec![format!("{status:?}"), text_within(&log)];
+        if cfg!(target_os = "linux") {
+            assert!(std::fs::File::open(format!("/proc/{pid}/fd/0")).is_err());
+            beside.extend(
+                ["environ", "cmdline"].map(|name| String::from_utf8_lossy(&std::fs::read(format!("/proc/{pid}/{name}")).expect("the process")).into_owned()),
+            );
+        }
+        assert_eq!((key.len(), beside.iter().filter(|text| text.contains(&key)).count()), (64, 0));
+        key
+    };
+    let first = handed(&running(&supervisor));
+    supervisor.restart();
+    let second = supervisor
+        .wait_until(WITHIN, |status| status.spawns == 2 && status.phase == Phase::Running)
+        .expect("the engine starts again");
+    assert_ne!(first, handed(&second));
+    supervisor.shutdown();
+}
+
 #[test]
 fn the_engine_starts_without_the_bun_variables_the_icu_folder_and_the_bus_address_of_the_linux_shell() {
     if std::env::var_os("OWNMCP_FIXTURE_MARK").is_none() {

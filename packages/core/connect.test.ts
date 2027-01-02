@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { type Attempt, type AttemptEvent, next } from "./connect.ts";
 
-type Named = { readonly person: string; readonly other: string; readonly window: string };
+type Named = { readonly person: string; readonly other: string; readonly window: string; readonly offer: string };
 
 const attempts: { readonly [name: string]: Attempt<Named> } = {
   preparing: { _tag: "Preparing" },
@@ -16,9 +16,13 @@ const attempts: { readonly [name: string]: Attempt<Named> } = {
   "checking after the person": { _tag: "Checking", closedBy: "person" },
   "checking after Chrome": { _tag: "Checking", closedBy: "chrome" },
   "checking after the engine": { _tag: "Checking", closedBy: "engine" },
+  "at a step": { _tag: "Stepping", offer: "o-1", taken: false },
+  "after a step": { _tag: "Stepping", offer: "o-1", taken: true },
   publishing: { _tag: "Publishing", person: "ann" },
   connected: { _tag: "Ended", result: { _tag: "Connected", account: "a" } },
   cancelled: { _tag: "Ended", result: { _tag: "Cancelled", by: "caller" } },
+  expired: { _tag: "Ended", result: { _tag: "Expired", source: "provider" } },
+  refused: { _tag: "Ended", result: { _tag: "Refused" } },
   failed: { _tag: "Ended", result: { _tag: "Failed", error: { _tag: "StoreLocked" } } },
 };
 
@@ -38,14 +42,37 @@ const events: { readonly [name: string]: AttemptEvent<Named> } = {
   "site asks to wait": { _tag: "Paused", cooldown: { until: 1_000, untilOrigin: "provider" } },
   "site asks to wait longer": { _tag: "Paused", cooldown: { until: 2_000, untilOrigin: "core" } },
   "Chrome ended": { _tag: "WindowClosed", by: "chrome" },
+  offered: { _tag: "Offered", offer: "o-2" },
+  taken: { _tag: "Taken" },
+  proven: { _tag: "Proven", person: "ann" },
+  "the code is over": { _tag: "Expired", source: "provider" },
+  "the time is over": { _tag: "Expired", source: "engine" },
+  denied: { _tag: "Denied" },
+  "denied without a key": { _tag: "Denied", reason: "noKey" },
   published: { _tag: "Published", account: "a" },
   superseded: { _tag: "Superseded" },
   cancel: { _tag: "Cancel", by: "caller" },
   "engine stops": { _tag: "Cancel", by: "engine" },
+  "cancel on the page": { _tag: "Cancel", by: "site" },
   "store refuses": { _tag: "Refused", error: { _tag: "StoreRefused" } },
 };
 
 const besides = ({ refusal, cooldown }: Pick<Extract<Attempt<Named>, { readonly _tag: "Waiting" }>, "refusal" | "cooldown">) => `${refusal === undefined ? "" : ` with ${refusal._tag}`}${cooldown === undefined ? "" : ` until ${cooldown.until}`}`;
+
+const shownEnd = (result: Extract<Attempt<Named>, { readonly _tag: "Ended" }>["result"]) => {
+  switch (result._tag) {
+    case "Connected":
+      return `Connected ${result.account}`;
+    case "Cancelled":
+      return `Cancelled by ${result.by}`;
+    case "Expired":
+      return `Expired by ${result.source}`;
+    case "Refused":
+      return `Refused${result.reason === undefined ? "" : ` with ${result.reason}`}`;
+    case "Failed":
+      return `Failed ${result.error._tag}`;
+  }
+};
 
 const shown = (attempt: Attempt<Named>) => {
   switch (attempt._tag) {
@@ -55,10 +82,12 @@ const shown = (attempt: Attempt<Named>) => {
       return `Waiting for ${attempt.window}, ${attempt.finish}${besides(attempt)}`;
     case "Checking":
       return `Checking after ${attempt.closedBy}${besides(attempt)}`;
+    case "Stepping":
+      return `${attempt.taken ? "Took" : "Asks"} ${attempt.offer}`;
     case "Publishing":
       return `Publishing ${attempt.person}`;
     case "Ended":
-      return attempt.result._tag === "Connected" ? `Connected ${attempt.result.account}` : attempt.result._tag === "Cancelled" ? `Cancelled by ${attempt.result.by}` : `Failed ${attempt.result.error._tag}`;
+      return shownEnd(attempt.result);
     default:
       return attempt._tag;
   }
@@ -68,11 +97,12 @@ test("each event moves an attempt as the table says, and every other event leave
   const moves = Object.fromEntries(
     Object.entries(attempts).map(([name, attempt]) => [name, Object.fromEntries(Object.entries(events).flatMap(([event, sent]) => (next(attempt, sent) === attempt ? [] : [[event, shown(next(attempt, sent))]])))]),
   );
-  const open = { cancel: "Cancelled by caller", "engine stops": "Cancelled by engine", "store refuses": "Failed StoreRefused" };
+  const open = { cancel: "Cancelled by caller", "engine stops": "Cancelled by engine", "cancel on the page": "Cancelled by site", "store refuses": "Failed StoreRefused" };
+  const steps = { offered: "Asks o-2", proven: "Publishing ann", "the code is over": "Expired by provider", "the time is over": "Expired by engine", denied: "Refused", "denied without a key": "Refused with noKey" };
   const closes = (refusal: string) => ({ "closed by the person": `Checking after person${refusal}`, "closed by the engine": `Checking after engine${refusal}`, "Chrome ended": `Checking after chrome${refusal}` });
   const pauses = (refusal = "") => ({ "site asks to wait": `Waiting for w-1, close_window${refusal} until 1000`, "site asks to wait longer": `Waiting for w-1, close_window${refusal} until 2000` });
   expect(moves).toEqual({
-    preparing: { "prepared to look": "Looking", "prepared for the window": "Opening", ...open },
+    preparing: { "prepared to look": "Looking", "prepared for the window": "Opening", ...steps, ...open },
     looking: { "expected person": "Publishing ann", "other person": "Clearing bob before window", nobody: "Opening", checkpoint: "Opening", ...open },
     "clearing before the window": { cleared: "Opening", ...open },
     "clearing before the end": { cleared: "Failed AccountIdentityMismatch", ...open },
@@ -84,9 +114,13 @@ test("each event moves an attempt as the table says, and every other event leave
     "checking after the person": { "expected person": "Publishing ann", "other person": "Clearing bob before end", nobody: "Cancelled by window", checkpoint: "Failed AccountCheckpoint", ...open },
     "checking after Chrome": { "expected person": "Publishing ann", "other person": "Clearing bob before end", nobody: "Failed SessionUnavailable", checkpoint: "Failed AccountCheckpoint", ...open },
     "checking after the engine": { "expected person": "Publishing ann", "other person": "Clearing bob before end", nobody: "Failed SessionUnavailable", checkpoint: "Failed AccountCheckpoint", ...open },
+    "at a step": { taken: "Took o-1", ...steps, ...open },
+    "after a step": { ...steps, ...open },
     publishing: { published: "Connected a", superseded: "Cancelled by engine", "store refuses": "Failed StoreRefused" },
     connected: {},
     cancelled: {},
+    expired: {},
+    refused: {},
     failed: {},
   });
 });
@@ -125,7 +159,7 @@ test("no sequence of events breaks a law of an attempt", () => {
       if (attempt._tag === "Publishing" && event._tag === "Cancel" && after !== attempt) broken.add("a publication took a cancel");
       if (after._tag === "Publishing" && attempt._tag !== "Publishing") {
         publications += 1;
-        if (event._tag !== "Found" || event.finding._tag !== "Expected") broken.add(`a publication followed ${event._tag}`);
+        if (event._tag !== "Proven" && (event._tag !== "Found" || event.finding._tag !== "Expected")) broken.add(`a publication followed ${event._tag}`);
       }
       if (publications > 1) broken.add("an attempt published twice");
       if (after._tag === "Opening" && !prepared) broken.add("a window opened before the preparation had ended");
@@ -133,5 +167,5 @@ test("no sequence of events breaks a law of an attempt", () => {
       attempt = after;
     }
   }
-  expect({ broken: [...broken], visited: [...visited].toSorted() }).toEqual({ broken: [], visited: ["Checking", "Clearing", "Ended", "Looking", "Opening", "Preparing", "Publishing", "Waiting"] });
+  expect({ broken: [...broken], visited: [...visited].toSorted() }).toEqual({ broken: [], visited: ["Checking", "Clearing", "Ended", "Looking", "Opening", "Preparing", "Publishing", "Stepping", "Waiting"] });
 });

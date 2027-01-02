@@ -41,6 +41,24 @@ export const LoginAttempt: Schema.Struct<{
                 readonly destination: Schema.String;
                 readonly action: Schema.String;
                 readonly outcome: Schema.String;
+                readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                }>, Schema.Struct<{
+                    readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                    readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                }>]>>>;
             }>;
             fields: Schema.NonEmptyArray<Schema.Struct<{
                 readonly name: Schema.NonEmptyString;
@@ -55,6 +73,24 @@ export const LoginAttempt: Schema.Struct<{
                 readonly destination: Schema.String;
                 readonly action: Schema.String;
                 readonly outcome: Schema.String;
+                readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                }>, Schema.Struct<{
+                    readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                    readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                }>]>>>;
             }>;
             fields: Schema.NonEmptyArray<Schema.Struct<{
                 readonly name: Schema.NonEmptyString;
@@ -69,6 +105,24 @@ export const LoginAttempt: Schema.Struct<{
                 readonly destination: Schema.String;
                 readonly action: Schema.String;
                 readonly outcome: Schema.String;
+                readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                }>, Schema.Struct<{
+                    readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                    readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                }>]>>>;
             }>;
             readonly address: Schema.String;
             readonly scheme: Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>;
@@ -79,6 +133,24 @@ export const LoginAttempt: Schema.Struct<{
                 readonly destination: Schema.String;
                 readonly action: Schema.String;
                 readonly outcome: Schema.String;
+                readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                }>, Schema.Struct<{
+                    readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                    readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                }>]>>>;
             }>;
             readonly address: Schema.String;
         }>;
@@ -88,6 +160,24 @@ export const LoginAttempt: Schema.Struct<{
                 readonly destination: Schema.String;
                 readonly action: Schema.String;
                 readonly outcome: Schema.String;
+                readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                }>, Schema.Struct<{
+                    readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                    readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                        readonly text: Schema.NonEmptyString;
+                    }>, Schema.Struct<{
+                        readonly name: Schema.NonEmptyString;
+                    }>]>>;
+                }>]>>>;
             }>;
             readonly code: Schema.Union<readonly [Schema.Struct<{
                 readonly qr: Schema.NonEmptyString;
@@ -126,6 +216,24 @@ export const LoginStep: Schema.TaggedUnion<{
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
+            readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>, Schema.Struct<{
+                readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+                readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>]>>>;
         }>;
         fields: Schema.NonEmptyArray<Schema.Struct<{
             readonly name: Schema.NonEmptyString;
@@ -140,6 +248,24 @@ export const LoginStep: Schema.TaggedUnion<{
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
+            readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>, Schema.Struct<{
+                readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+                readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>]>>>;
         }>;
         fields: Schema.NonEmptyArray<Schema.Struct<{
             readonly name: Schema.NonEmptyString;
@@ -154,6 +280,24 @@ export const LoginStep: Schema.TaggedUnion<{
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
+            readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>, Schema.Struct<{
+                readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+                readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>]>>>;
         }>;
         readonly address: Schema.String;
         readonly scheme: Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>;
@@ -164,6 +308,24 @@ export const LoginStep: Schema.TaggedUnion<{
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
+            readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>, Schema.Struct<{
+                readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+                readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>]>>>;
         }>;
         readonly address: Schema.String;
     }>;
@@ -173,6 +335,24 @@ export const LoginStep: Schema.TaggedUnion<{
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
+            readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>, Schema.Struct<{
+                readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+                readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>]>>>;
         }>;
         readonly code: Schema.Union<readonly [Schema.Struct<{
             readonly qr: Schema.NonEmptyString;
@@ -217,6 +397,24 @@ export const OfferedStep: Schema.TaggedUnion<{
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
+            readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>, Schema.Struct<{
+                readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+                readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>]>>>;
         }>;
         fields: Schema.NonEmptyArray<Schema.Struct<{
             readonly name: Schema.NonEmptyString;
@@ -231,6 +429,24 @@ export const OfferedStep: Schema.TaggedUnion<{
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
+            readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>, Schema.Struct<{
+                readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+                readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>]>>>;
         }>;
         fields: Schema.NonEmptyArray<Schema.Struct<{
             readonly name: Schema.NonEmptyString;
@@ -245,6 +461,24 @@ export const OfferedStep: Schema.TaggedUnion<{
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
+            readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>, Schema.Struct<{
+                readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+                readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>]>>>;
         }>;
         readonly address: Schema.String;
         readonly scheme: Schema.Union<readonly [Schema.Literal<"site">, Schema.String]>;
@@ -255,6 +489,24 @@ export const OfferedStep: Schema.TaggedUnion<{
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
+            readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>, Schema.Struct<{
+                readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+                readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>]>>>;
         }>;
         readonly address: Schema.String;
     }>;
@@ -264,6 +516,24 @@ export const OfferedStep: Schema.TaggedUnion<{
             readonly destination: Schema.String;
             readonly action: Schema.String;
             readonly outcome: Schema.String;
+            readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>, Schema.Struct<{
+                readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+                readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+                    readonly text: Schema.NonEmptyString;
+                }>, Schema.Struct<{
+                    readonly name: Schema.NonEmptyString;
+                }>]>>;
+            }>]>>>;
         }>;
         readonly code: Schema.Union<readonly [Schema.Struct<{
             readonly qr: Schema.NonEmptyString;
@@ -278,6 +548,39 @@ export const OfferedStep: Schema.TaggedUnion<{
 
 // @public (undocumented)
 export type OfferedStep = typeof OfferedStep.Type;
+
+// @public (undocumented)
+export const PlaceStep: Schema.Union<readonly [Schema.Struct<{
+    readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+        readonly text: Schema.NonEmptyString;
+    }>, Schema.Struct<{
+        readonly name: Schema.NonEmptyString;
+    }>]>>;
+}>, Schema.Struct<{
+    readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+        readonly text: Schema.NonEmptyString;
+    }>, Schema.Struct<{
+        readonly name: Schema.NonEmptyString;
+    }>]>>;
+    readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+        readonly text: Schema.NonEmptyString;
+    }>, Schema.Struct<{
+        readonly name: Schema.NonEmptyString;
+    }>]>>;
+}>]>;
+
+// @public (undocumented)
+export type PlaceStep = typeof PlaceStep.Type;
+
+// @public (undocumented)
+export const PlaceWord: Schema.Union<readonly [Schema.Struct<{
+    readonly text: Schema.NonEmptyString;
+}>, Schema.Struct<{
+    readonly name: Schema.NonEmptyString;
+}>]>;
+
+// @public (undocumented)
+export type PlaceWord = typeof PlaceWord.Type;
 
 // @public (undocumented)
 export const ShownCode: Schema.Union<readonly [Schema.Struct<{
@@ -312,6 +615,24 @@ export const StepPlace: Schema.Struct<{
     readonly destination: Schema.String;
     readonly action: Schema.String;
     readonly outcome: Schema.String;
+    readonly steps: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+        readonly any: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+            readonly text: Schema.NonEmptyString;
+        }>, Schema.Struct<{
+            readonly name: Schema.NonEmptyString;
+        }>]>>;
+    }>, Schema.Struct<{
+        readonly android: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+            readonly text: Schema.NonEmptyString;
+        }>, Schema.Struct<{
+            readonly name: Schema.NonEmptyString;
+        }>]>>;
+        readonly iphone: Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+            readonly text: Schema.NonEmptyString;
+        }>, Schema.Struct<{
+            readonly name: Schema.NonEmptyString;
+        }>]>>;
+    }>]>>>;
 }>;
 
 // @public (undocumented)
