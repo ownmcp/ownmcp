@@ -23,6 +23,7 @@ export type Version = { readonly product: string; readonly revision: string; rea
 export type Event = { readonly method: string; readonly params?: unknown; readonly sessionId?: string; readonly skipped?: never } | SkippedEvent;
 
 export type Generation = {
+  readonly connection: WeakKey;
   readonly pid: number;
   readonly directory: string;
   readonly crashDumps: string;
@@ -330,6 +331,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       Effect.mapError((failure) => (failure._tag === "NoAnswer" ? failure : new SetupFailed({ setup: "the first answer of Chrome", detail: failure._tag === "SchemaError" ? failure.message : failure._tag }))),
     );
     return {
+      connection: {},
       pid: launched.pid,
       directory,
       crashDumps,

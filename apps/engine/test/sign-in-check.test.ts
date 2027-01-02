@@ -69,6 +69,7 @@ const chromeThat = ({ standsStill: [from, until] = [0, 0], refusesTabs = false, 
       }
     };
     const generation: Generation = {
+      connection: {},
       pid: 1,
       directory: "double",
       crashDumps: "double",

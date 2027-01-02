@@ -22,13 +22,15 @@ export type Guard = {
   readonly gone: Effect.Effect<void>;
 };
 
-const guards = new WeakMap<Generation, Semaphore.Semaphore>();
+const guards = new WeakMap<WeakKey, Semaphore.Semaphore>();
 
-const guardOf = (generation: Generation) => {
-  const held = guards.get(generation) ?? Semaphore.makeUnsafe(1);
-  guards.set(generation, held);
+const guardOf = ({ connection }: Generation) => {
+  const held = guards.get(connection) ?? Semaphore.makeUnsafe(1);
+  guards.set(connection, held);
   return held;
 };
+
+export const inTurn = <A, E, R>(generation: Generation, create: Effect.Effect<A, E, R>) => guardOf(generation).withPermit(create);
 
 export const guardedTab = <E>(generation: Generation, origin: string, create: Effect.Effect<string, E>): Effect.Effect<Guard & { readonly targetId: string }, BrowserFailure | E, Scope.Scope> =>
   Effect.gen(function* () {

@@ -194,6 +194,7 @@ describe("the watch over the commands to Chrome", () => {
             "Page.createIsolatedWorld": () => ({ executionContextId: 3 }),
           };
           const chrome: Generation = {
+            connection: {},
             pid: 1,
             directory: "",
             crashDumps: "",

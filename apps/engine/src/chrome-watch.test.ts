@@ -28,6 +28,7 @@ const watched = async <A>(
       Effect.gen(function* () {
         const events = yield* PubSub.unbounded<never>();
         const chrome: Generation = {
+          connection: {},
           pid: 1,
           directory: "generation",
           crashDumps: "crash-dumps",

@@ -15,6 +15,7 @@ export type PageDouble = {
 export const isPageOf = (request: SessionRequest, { method, url, body }: PageRequest) => request.method === method && request.url === url && request.body === body;
 
 export const pageDouble = ({ origin, events, evaluated, loaderId = () => "l", observed = () => undefined }: PageDouble): Generation => ({
+  connection: {},
   pid: 1,
   directory: "double",
   crashDumps: "double",

@@ -22,11 +22,11 @@ interface Pause {
   scope: Scope.Closeable | undefined;
 }
 
-const pauses = new WeakMap<Generation, Pause>();
+const pauses = new WeakMap<WeakKey, Pause>();
 
-const pauseOf = (generation: Generation) => {
-  const held = pauses.get(generation) ?? { lock: Semaphore.makeUnsafe(1), judges: new Set<Judge>(), scope: undefined };
-  pauses.set(generation, held);
+const pauseOf = ({ connection }: Generation) => {
+  const held = pauses.get(connection) ?? { lock: Semaphore.makeUnsafe(1), judges: new Set<Judge>(), scope: undefined };
+  pauses.set(connection, held);
   return held;
 };
 

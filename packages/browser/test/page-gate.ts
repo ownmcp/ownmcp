@@ -33,7 +33,7 @@ const leavingBy = (ways: ReadonlyArray<string>, { to, beside, frames }: { readon
     yield* session.send("Page.enable", {});
     yield* prepared(browser)(session.id);
     yield* gate.guards({ target, session: session.id });
-    const reading = yield* Effect.forkScoped(Effect.scoped(Effect.exit(Effect.flatMap(readerAt(browser, site.origin), (reader) => reader.visit(visitTo(`${site.origin}/reading/people/tamsin-vale`, beside === "after a page was read" ? undefined : quietWhile(30_000)))))));
+    const reading = yield* Effect.forkScoped(Effect.scoped(Effect.exit(Effect.flatMap(readerAt({ ...browser }, site.origin), (reader) => reader.visit(visitTo(`${site.origin}/reading/people/tamsin-vale`, beside === "after a page was read" ? undefined : quietWhile(30_000)))))));
     if (beside === "after a page was read") expect(labelled(yield* Fiber.join(reading))).toBe("read");
     else yield* waitFor("the page of the read", Effect.map(site.arrivals, (all) => all.some(({ path }) => path.includes("/reading/people/"))), (arrived) => arrived);
     const tabs = yield* openTabs(browser);
@@ -46,7 +46,7 @@ const leavingBy = (ways: ReadonlyArray<string>, { to, beside, frames }: { readon
       const [x, y] = (yield* Effect.flatMap(browser.call("Runtime.evaluate", { expression: spot, awaitPromise: true, returnByValue: true }, session.id), Schema.decodeUnknownEffect(Spot))).result.value;
       for (const type of ["mousePressed", "mouseReleased"] as const) yield* session.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
       yield* Effect.sleep(Duration.millis(800));
-      const arrived = (yield* site.arrivals).filter(({ path }) => path === "/reading/arrived" || path === "/reading/file").map(({ destination }) => destination);
+      const arrived = (yield* site.arrivals).filter(({ path }) => path === "/reading/arrived" || path === "/reading/file").map(({ destination }) => String(destination));
       const named = (yield* gate.refused).map((address) => new URL(address).pathname);
       seen[way] = { arrived, named, tabs: (yield* openTabs(browser)) - tabs };
     }
