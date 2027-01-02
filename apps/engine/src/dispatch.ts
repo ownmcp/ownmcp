@@ -68,9 +68,11 @@ export type RecordingTab = {
   readonly gone: Effect.Effect<void>;
 };
 
+export type PageLoads = (origin: string) => Effect.Effect<void>;
+
 export type RecordingLease = {
   readonly holdsSignIn: Effect.Effect<boolean>;
-  readonly reports: Effect.Effect<ReadonlyMap<string, SignInReport>, LeaseFailure>;
+  readonly reports: (loads: PageLoads) => Effect.Effect<ReadonlyMap<string, SignInReport>, LeaseFailure>;
   readonly tab: (rules: TabRules) => Effect.Effect<RecordingTab, LeaseFailure, Scope.Scope>;
   readonly show: (address: string) => Effect.Effect<Pick<SignInWindow, "ended" | "raise">, WindowFailure, Scope.Scope>;
 };

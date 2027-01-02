@@ -18,7 +18,7 @@ const website = "https://shop.example/";
 
 const empty: RecordingLease = {
   tab: () => Effect.never,
-  reports: Effect.succeed(new Map()),
+  reports: () => Effect.succeed(new Map()),
   show: () => Effect.never,
   holdsSignIn: Effect.succeed(false),
 };

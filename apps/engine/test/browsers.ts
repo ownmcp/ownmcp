@@ -2590,7 +2590,7 @@ describe("the tab of a recording", () => {
         const a = enrolled("a");
         const { opened, running, starts } = yield* recordedOn(site, [{ ...a, bindings: a.bindings.filter(({ origin }) => origin === site.origin) }]);
         const { reports, goes, evaluated, end } = yield* opened("a");
-        const found = (yield* reports).get(site.origin);
+        const found = (yield* reports(() => Effect.void)).get(site.origin);
         yield* goes("/next");
         const seen = { found, title: yield* evaluated("document.title"), starts: starts(), during: running("a") };
         yield* end;

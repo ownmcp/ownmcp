@@ -26,6 +26,7 @@ interface RecordingStoreShape {
   readonly openIn: (owner: RecordingOwner, recording: string, opening: Opening) => Effect.Effect<OpenRecording, { readonly cause: CaptureCause }, Scope.Scope>;
   readonly mask: (owner: RecordingOwner, recording: string, masking: Masking) => Effect.Effect<void, { readonly cause: CaptureCause }>;
   readonly step: (owner: RecordingOwner, recording: string, told: { readonly step: RedactedText; readonly answer: RedactedText }) => Effect.Effect<void>;
+  readonly asked: (owner: RecordingOwner, recording: string, told: { readonly at: number; readonly origin: RedactedText }) => Effect.Effect<void>;
 }
 
 export class RecordingStore extends Context.Service<RecordingStore, RecordingStoreShape>()("ownmcp/engine/RecordingStore") {}
@@ -51,7 +52,7 @@ export type Recognized = "own" | "other" | "unknown";
 
 export interface AuthorParts<E> {
   readonly rows: RecordingRows<E>;
-  readonly store: Pick<RecordingStoreShape, "openIn" | "mask" | "step">;
+  readonly store: Pick<RecordingStoreShape, "openIn" | "mask" | "step" | "asked">;
   readonly lease: Pick<AccountLease["Service"], "recording" | "siteRecording">;
   readonly accounts: Effect.Effect<ReadonlyArray<AccountSite>>;
   readonly websiteAccount: (origin: string) => Effect.Effect<string, E>;
@@ -67,6 +68,7 @@ export interface Told {
   readonly line: number;
   readonly address?: string;
   readonly closed?: ReadonlyArray<string>;
+  readonly asked?: ReadonlyArray<string>;
 }
 
 interface AccountReach {
@@ -139,6 +141,7 @@ interface Held {
   isSealed: boolean;
   ofAccounts: ReadonlyArray<string>;
   shut: ReadonlyArray<string>;
+  asked: ReadonlyArray<string>;
 }
 
 export const toolOf = (action: ChangingAction) => `author_${action}`;
@@ -231,10 +234,23 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
 
     const pageOf = (seat: Seat | undefined) => (seat === undefined ? Effect.undefined : Effect.orElseSucceed(seat.tab.page, () => undefined));
 
-    const isOwnPerson = (held: Held) =>
+    const runIn = (seat: Seat, input: AuthorInput) =>
+      Effect.catch(seat.runner(input), (failure) =>
+        failure.cause._tag === "SessionUnavailable" ? Effect.flatMap(pageOf(seat), (page) => Effect.fail(page === undefined ? { ...failure, next: navigateNext } : failure)) : Effect.fail(failure),
+      );
+
+    const asksAt = (held: Held, id: string) => (origin: string) =>
+      Effect.gen(function* () {
+        held.line += 1;
+        held.asked = [...held.asked, origin];
+        const { text } = yield* makeRedacted({ ...learned, marks: held.marks, taught: held.taught });
+        yield* store.asked({ account: held.account, scope: held.author.scope }, id, { at: yield* Clock.currentTimeMillis, origin: yield* text(origin) });
+      });
+
+    const isOwnPerson = (held: Held, id: string) =>
       Effect.gen(function* () {
         if (!held.asks || held.isSite) return true;
-        const reports = yield* Effect.mapError(held.lease.reports, leaseRefused);
+        const reports = yield* Effect.mapError(held.lease.reports(asksAt(held, id)), leaseRefused);
         if ((yield* recognized(held.account, reports)) === "other") return false;
         held.asks = false;
         return true;
@@ -245,15 +261,15 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
         const origin = publicOrigin(input.address, held.named);
         if (origin === undefined || !held.opens(input.address)) return yield* Effect.fail(closedAddress);
         const former = held.seat;
-        if (!held.asks && former !== undefined && former.origin === origin && (yield* pageOf(former))?.origin === origin) return yield* former.runner(input);
+        if (!held.asks && former !== undefined && former.origin === origin && (yield* pageOf(former))?.origin === origin) return yield* runIn(former, input);
         const seat = yield* Effect.mapError(seated(held, id, origin), leaseRefused);
         const settles = Effect.flatMap(pageOf(seat), (page) => {
           if (page === undefined || page.isEmpty) return closes(held, seat);
           held.seat = seat;
           return former === undefined ? Effect.void : closes(held, former);
         });
-        const asked = Effect.flatMap(isOwnPerson(held), (isOwn) => (isOwn ? Effect.void : Effect.fail(otherPerson)));
-        return yield* Effect.ensuring(Effect.andThen(asked, seat.runner(input)), settles);
+        const asked = Effect.flatMap(isOwnPerson(held, id), (isOwn) => (isOwn ? Effect.void : Effect.fail(otherPerson)));
+        return yield* Effect.ensuring(Effect.andThen(asked, runIn(seat, input)), settles);
       });
 
     const whenFree = ({ author, account }: Held) =>
@@ -269,7 +285,7 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
         const page = yield* pageOf(seat);
         if (seat === undefined || page?.origin === undefined) return yield* Effect.fail(noTab);
         if (page.origin !== seat.origin) yield* movedTo(held, id, seat, page.origin);
-        return yield* seat.runner(input);
+        return yield* runIn(seat, input);
       });
 
     const act = (scope: string, id: string, input: AuthorInput): Effect.Effect<AuthorReceipt & Told, (AuthorFailure & Told) | RecordingRefusal> =>
@@ -291,8 +307,10 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
           const { text } = yield* makeRedacted({ ...learned, marks: held.marks, taught: held.taught });
           const shut = [...new Set([...held.shut, ...(input.action === "navigate" && !held.opens(input.address) ? [input.address] : [])])];
           held.shut = [];
+          const asked = yield* Effect.forEach(held.asked, text);
+          held.asked = [];
           held.line += 1;
-          const told: Told = { at, line: held.line, ...(page === undefined ? {} : { address: yield* text(page.address) }), ...(shut.length === 0 ? {} : { closed: yield* Effect.forEach(shut, text) }) };
+          const told: Told = { at, line: held.line, ...(page === undefined ? {} : { address: yield* text(page.address) }), ...(shut.length === 0 ? {} : { closed: yield* Effect.forEach(shut, text) }), ...(asked.length === 0 ? {} : { asked }) };
           const shown = { ...told, ...(standing === undefined || standing === "otherAccount" ? {} : { standing }) };
           const judged = standing === "otherAccount" ? Effect.fail(otherPerson) : exit;
           const answered = yield* Effect.exit(
@@ -340,7 +358,7 @@ export const makeAuthor = <E>({ rows, store, lease: leases, accounts, websiteAcc
           const rights = yield* author.rightsIn({ account, isSite: signedIn === undefined });
           const lease = yield* signedIn === undefined ? leases.siteRecording(site) : leases.recording(signedIn);
           const opens = signedIn === undefined ? opensOnWebsite({ start: address, named: registered, ofAccounts: () => held.ofAccounts, isSealed: () => held.isSealed }) : opensInAccount({ origins, named: registered });
-          const held: Held = { author, rights, account, isSite: signedIn === undefined, scope, lease, marks: makeMarks(), taught: makeTaught(), named: registered, opens, start: address, address, line: 0, seat: undefined, raises: undefined, asks: false, isSealed: yield* lease.holdsSignIn, ofAccounts: yield* originsOfAccounts, shut: [] };
+          const held: Held = { author, rights, account, isSite: signedIn === undefined, scope, lease, marks: makeMarks(), taught: makeTaught(), named: registered, opens, start: address, address, line: 0, seat: undefined, raises: undefined, asks: false, isSealed: yield* lease.holdsSignIn, ofAccounts: yield* originsOfAccounts, shut: [], asked: [] };
           return held;
         });
         return yield* recordings.start({ account, isSite: signedIn === undefined, profile: signedIn ?? siteFolder(site), scope: author.scope, website, tasks }, make);

@@ -18,6 +18,7 @@ export const recordedEnds = () => {
     openIn: () => Effect.fail({ cause: "unreadable" }),
     mask: () => Effect.void,
     step: () => Effect.void,
+    asked: () => Effect.void,
   };
   return { ends, store };
 };

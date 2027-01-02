@@ -20,7 +20,7 @@ import { type Author, type AuthorParts, makeAuthor, type Recognized, toolOf } fr
 import { AccountLease } from "../../src/dispatch.ts";
 import type { Instrument } from "../../src/lease.ts";
 import type { Ended } from "../../src/recordings.ts";
-import { chromeEnrolment, enrolled, fixtureRecipes, sourceWith } from "../platform-engine.ts";
+import { chromeEnrolment, enrolled, fixtureRecipe, fixtureRecipes, sourceWith } from "../platform-engine.ts";
 import { capturesAt, closesWindow, inPageOf, signedInAs, temporary } from "./recording.ts";
 
 const roots: Array<string> = [];
@@ -51,6 +51,7 @@ const rightsOf = (assistant: Profile, held: string) => {
 interface More {
   readonly signedOut?: boolean;
   readonly origins?: (site: FixtureSite["Service"]) => ReadonlyArray<string>;
+  readonly onceAsked?: (chrome: Generation | undefined) => Effect.Effect<unknown>;
 }
 
 const recording = (more: More = {}) =>
@@ -78,6 +79,7 @@ interface Given {
   readonly root: string;
   readonly started: ReadonlyArray<Generation>;
   readonly begin: (place: { readonly account?: string; readonly address: string; readonly assistant?: Profile }) => Effect.Effect<Started, unknown>;
+  readonly steps: ReadonlyArray<string>;
   readonly captured: Effect.Effect<ReadonlyArray<string>, unknown>;
   readonly journalReopened: Effect.Effect<unknown, unknown>;
 }
@@ -94,18 +96,19 @@ const inEngine = <A, E>(use: (given: Given) => Effect.Effect<A, E>, more: More =
               const captures = yield* capturesAt(root);
               const owner = { _tag: "Account", account } as const;
               const opened: Array<string> = [];
+              const steps: Array<string> = [];
               const parts: AuthorParts<unknown> = {
                 rows: {
                   begin: ({ account, scope }) => journal.openSession({ account, scope }),
                   end: (owner, id) => journal.endSession(owner, id),
                 },
-                store: { openIn: (held, _, opening) => Effect.tap(captures.open(held.account === account ? owner : { _tag: "Site", site: new URL(held.account.slice("website:".length)).hostname }, opening), ({ id }) => Effect.sync(() => opened.push(id))), mask: () => Effect.void, step: () => Effect.void },
+                store: { openIn: (held, _, opening) => Effect.tap(captures.open(held.account === account ? owner : { _tag: "Site", site: new URL(held.account.slice("website:".length)).hostname }, opening), ({ id }) => Effect.sync(() => opened.push(id))), mask: () => Effect.void, step: (_, __, { step, answer }) => Effect.sync(() => void steps.push(`${step}: ${answer}`)), asked: (_, __, { origin }) => Effect.sync(() => void steps.push(`asked at ${origin}`)) },
                 lease,
                 accounts: Effect.sync(() => (more.origins === undefined ? [] : [{ account, origins: new Set(more.origins(site)) }])),
                 websiteAccount: (origin) => Effect.succeed(siteAccount(origin)),
                 named: Effect.succeed(new Set([site.origin, site.secondOrigin])),
                 recognized: (_, reports) =>
-                  Effect.sync((): Recognized => {
+                  Effect.map(more.onceAsked?.(started.at(-1)) ?? Effect.void, (): Recognized => {
                     const report = reports.get(site.origin);
                     return report?._tag !== "Subject" ? "unknown" : report.subject === account ? "own" : "other";
                   }),
@@ -133,6 +136,7 @@ const inEngine = <A, E>(use: (given: Given) => Effect.Effect<A, E>, more: More =
                 root,
                 started,
                 begin,
+                steps,
                 journalReopened: journal.recover,
                 captured: Effect.map(Effect.forEach(opened, (capture) => captures.read(owner, capture)), (kept) => kept.flatMap((entries) => (entries ?? []).map(({ detail }) => JSON.stringify(detail)))),
               });
@@ -233,7 +237,7 @@ describe("a recording of an account", () => {
   for (const person of ["a", "b"] as const)
     test(`lets the person sign in at its address while the account is marked as signed out, and ${person === account ? "goes on" : "refuses another person"}: ${person}`, async () => {
       const seen = await authored(
-        ({ site, started, id, act, show, end }) =>
+        ({ site, started, steps, id, act, show, end }) =>
           Effect.gen(function* () {
             const loads = Effect.map(site.count("page"), ({ requests }) => requests);
             const begun = yield* loads;
@@ -241,6 +245,7 @@ describe("a recording of an account", () => {
             const before = yield* loads;
             yield* show;
             const during = yield* act({ action: "snapshot" });
+            const early = yield* act({ action: "navigate", after: idOf(first), address: `${site.origin}/next` });
             yield* signsIn(started.at(-1), person);
             const signedIn = yield* loads;
             const next = yield* act({ action: "navigate", after: idOf(first), address: `${site.origin}/next` });
@@ -248,7 +253,7 @@ describe("a recording of an account", () => {
             const last = yield* act({ action: "navigate", after: person === account ? idOf(next) : idOf(first), address: `${site.origin}/home` });
             const pages = [before - begun, asked - signedIn, (yield* loads) - asked];
             yield* end;
-            return { answers: [first, during, next, last].map(seenIn), pages };
+            return { answers: [first, during, early, next, last].map(seenIn), asked: [first, early, next, last].map(({ asked }) => (Array.isArray(asked) ? asked.length : 0)), pages, steps: steps.map((step) => [...fixtureRecipe.origins.keys()].reduce((told, origin, at) => told.replaceAll(origin, at === 0 ? "first" : "second"), step)) };
           }),
         { signedOut: true },
       );
@@ -256,13 +261,62 @@ describe("a recording of an account", () => {
         answers: [
           { outcome: "navigated", standing: "signedOut", at: "/home", line: 1 },
           { cause: "SessionUnavailable", next: "navigate", line: 2 },
+          { cause: "SessionUnavailable", next: "ask_the_user", line: 3 },
           ...(person === account
-            ? [{ outcome: "navigated", standing: "signedIn", at: "/next", line: 3 }, { outcome: "navigated", standing: "signedIn", at: "/home", line: 4 }]
-            : [3, 4].map((line) => ({ cause: "SessionChanged", next: "sign_in_again", line }))),
+            ? [{ outcome: "navigated", standing: "signedIn", at: "/next", line: 6 }, { outcome: "navigated", standing: "signedIn", at: "/home", line: 7 }]
+            : [6, 7].map((line) => ({ cause: "SessionChanged", next: "sign_in_again", line }))),
         ],
+        asked: [0, 0, 2, 0],
         pages: person === account ? [1, 2, 1] : [1, 1, 0],
+        steps: [
+          "navigate first/home: navigated",
+          "snapshot: SessionUnavailable",
+          "navigate first/next: SessionUnavailable",
+          "asked at first",
+          "asked at second",
+          ...["navigate first/next", "navigate first/home"].map((step) => `${step}: ${person === account ? "navigated" : "SessionChanged"}`),
+        ],
       });
     }, 120_000);
+});
+
+const killed = (chrome: Generation | undefined) => Effect.andThen(Effect.sync(() => process.kill(chrome?.pid ?? 0, "SIGKILL")), Effect.exit(chrome?.ended ?? Effect.void));
+
+describe("a Chrome that ends around the sign-in window of a recording", () => {
+  test("leaves the recording going when it was the window", async () => {
+    const seen = await authored(
+      ({ site, started, id, act, show, end }) =>
+        Effect.gen(function* () {
+          const first = yield* act({ action: "navigate", after: id, address: `${site.origin}/home` });
+          yield* show;
+          yield* killed(started.at(-1));
+          const next = yield* act({ action: "navigate", after: idOf(first), address: `${site.origin}/next` });
+          yield* end;
+          return seenIn(next);
+        }),
+      { signedOut: true },
+    );
+    expect(seen).toEqual({ outcome: "navigated", standing: "signedOut", at: "/next", line: 4 });
+  }, 120_000);
+
+  test("fails the page that waited for the question who is signed in, and the next one opens in a new Chrome", async () => {
+    let kills = 1;
+    const seen = await authored(
+      ({ site, started, id, act, show, end }) =>
+        Effect.gen(function* () {
+          const first = yield* act({ action: "navigate", after: id, address: `${site.origin}/home` });
+          yield* show;
+          yield* signsIn(started.at(-1), account);
+          const before = started.length;
+          const gone = yield* act({ action: "navigate", after: idOf(first), address: `${site.origin}/next` });
+          const again = yield* act({ action: "navigate", after: idOf(first), address: `${site.origin}/next` });
+          yield* end;
+          return { answers: [gone, again].map(seenIn), starts: started.length - before };
+        }),
+      { signedOut: true, onceAsked: (chrome) => Effect.suspend(() => (kills-- > 0 ? killed(chrome) : Effect.void)) },
+    );
+    expect(seen).toEqual({ answers: [{ cause: "SessionUnavailable", next: "navigate", line: 4 }, { outcome: "navigated", standing: "signedIn", at: "/next", line: 5 }], starts: 2 });
+  }, 120_000);
 });
 
 const signsIn = (window: Generation | undefined, person: string) => Effect.andThen(inPageOf(window, signedInAs(person)), closesWindow(window));
