@@ -256,7 +256,7 @@ export const catalog = {
     next: () => ({ kind: "ask_before_new_attempt" }),
   },
   Redirected: { code: "redirected", summary: "The site redirected the request.", next: repairIntegration },
-  GrantDenied: { code: "grant_denied", summary: "OwnMCP refused this call: the account or tool does not exist on this device, or the user has not allowed it for you. In the OwnMCP app, the Accounts page adds an account, and the page of this assistant under Assistants allows it.", next: askTheUser },
+  GrantDenied: { code: "grant_denied", summary: "OwnMCP refused this call: the account or tool does not exist on this device, or the user has not allowed it for you. In the OwnMCP app, the Integrations page adds an account, and the page of this assistant under Assistants allows it.", next: askTheUser },
   RecipeRemoved: { code: "recipe_removed", summary: "The recipe of this integration was removed.", next: repairIntegration },
   IntegrationUnavailable: {
     code: "integration_unavailable",

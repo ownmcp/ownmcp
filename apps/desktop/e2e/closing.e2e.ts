@@ -8,7 +8,7 @@ const words = (page: Page) => page.getByText("Closing OwnMCP", { exact: true });
 
 test.describe("the page while the app closes", () => {
   for (const [path, heading] of [
-    ["/accounts", "Accounts"],
+    ["/accounts", "Integrations"],
     ["/settings", "Settings"],
     ["/assistants", "Assistants"],
     ["/activity", "Activity"],

@@ -53,7 +53,7 @@ export const integrationCopy = {
   getting: "Getting the list of sites. This can take a moment.",
   emptyTitle: "There are no sites to connect right now",
   emptyText: "New sites appear here by themselves.",
-  settings: "Integrations",
+  settings: "Integration updates",
   check: "Check now",
   update: "Update",
   copy: "Copy link",

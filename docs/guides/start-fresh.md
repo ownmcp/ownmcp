@@ -77,7 +77,7 @@ In place of steps 2 to 5, you can run this line in a terminal:
 
 ## 4. Set up OwnMCP again
 
-1. Under Accounts, choose "Add account" and sign in. Do this for each account.
+1. Under Integrations, choose "Add integration" and sign in. Do this for each account.
 2. Set your limits and active times again.
 3. Under Assistants, choose "Connect assistant" and connect each assistant again. If you cannot connect one there, use part 3 of local.txt next to this guide.
 4. Restart the assistant.

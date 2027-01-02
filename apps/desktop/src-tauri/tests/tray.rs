@@ -1108,7 +1108,7 @@ fn an_account_that_signs_out_shows_it_in_the_open_window_before_the_next_minute(
     });
     std::thread::sleep(READS_OF_THE_START);
     std::fs::write(root.join("signs-out"), "").unwrap_or_else(|error| panic!("the test cannot sign the account out: {error}"));
-    until(FOCUS, "signed-out account with the count beside Accounts", || {
+    until(FOCUS, "signed-out account with the count beside Integrations", || {
         (desk.accounts() == r#"{"states":["Signed out"],"count":"1"}"#).then_some(())
     });
 }
