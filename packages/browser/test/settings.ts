@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { Duration, Effect, Exit, Option, Schema } from "effect";
 import { legacyLayout } from "../profile.ts";
@@ -58,11 +59,11 @@ const signedIn = (browser: Generation, origin: string, user: string) =>
     yield* waitFor("the page behind the sign-in", page.evaluate("location.pathname"), (at) => at === "/inside");
   });
 
-const allowedToSave = (browser: Generation) =>
+const allowed = (browser: Generation, name: string) =>
   Effect.gen(function* () {
     const page = yield* pageAt(browser, "chrome://settings/");
     yield* waitFor("the settings of Chrome", page.evaluate("typeof chrome.settingsPrivate"), (kind) => kind === "object", Duration.seconds(10));
-    expect(yield* page.evaluate(`chrome.settingsPrivate.setPref("credentials_enable_service", true)`)).toBe(true);
+    expect(yield* page.evaluate(`chrome.settingsPrivate.setPref(${JSON.stringify(name)}, true)`)).toBe(true);
   });
 
 const savedPasswords = (directory: string) => {
@@ -85,7 +86,7 @@ test("Chrome offers to save no password after a sign-in, until somebody allows i
           yield* signedIn(browser, site.url.origin, "ada");
           yield* Effect.sleep(Duration.seconds(2));
           const before = yield* offers(browser);
-          yield* allowedToSave(browser);
+          yield* allowed(browser, "credentials_enable_service");
           yield* signedIn(browser, site.url.origin, "ben");
           return { before, after: yield* waitFor("the offer of Chrome", offers(browser), (count) => count > 0, Duration.seconds(10)) };
         }),
@@ -94,6 +95,38 @@ test("Chrome offers to save no password after a sign-in, until somebody allows i
     }),
   );
   expect(seen).toEqual({ before: 0, after: 1, saved: [] });
+}, 90_000);
+
+const german = `<html lang="de"><p>${"Die Katze sitzt am Fenster und sieht den Regen an. Am Abend bringt der Nachbar frisches Brot. ".repeat(12)}`;
+
+const Decisions = Schema.Struct({ histograms: Schema.Array(Schema.Struct({ buckets: Schema.Array(Schema.Struct({ low: Schema.Number })) })) });
+
+const decisions = (browser: Generation) =>
+  Effect.map(Effect.flatMap(browser.call("Browser.getHistograms", { query: "Translate.PageLoad.TriggerDecision" }), Schema.decodeUnknownEffect(Decisions)), ({ histograms }) => histograms.flatMap(({ buckets }) => buckets.map(({ low }) => low)));
+
+const isOnline = Object.values(networkInterfaces()).some((addresses) => addresses?.some(({ internal }) => !internal) === true);
+
+test.skipIf(!isOnline)("Chrome never offers to translate a page, until somebody allows it in the settings of Chrome", async () => {
+  const neverOffered = 7;
+  const offered = 13;
+  const seen = await run(
+    Effect.gen(function* () {
+      const site = yield* Effect.acquireRelease(Effect.sync(() => Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => html(german) })), (serving) => Effect.promise(() => serving.stop(true)));
+      const browser = yield* started(yield* data);
+      const visit = Effect.gen(function* () {
+        const page = yield* pageAt(browser, site.url.href);
+        yield* waitFor("the language of the page", browser.call("Browser.getHistograms", { query: "Translate.LanguageDeterminedDuration" }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Histograms))), ({ histograms }) => histograms.length > 0, Duration.seconds(10));
+        yield* Effect.sleep(Duration.seconds(1));
+        yield* page.send("Page.navigate", { url: "about:blank" });
+      });
+      yield* visit;
+      const before = yield* waitFor("the first decision of Chrome", decisions(browser), (found) => found.length > 0, Duration.seconds(10));
+      yield* allowed(browser, "translate.enabled");
+      yield* visit;
+      return { before, after: yield* waitFor("the second decision of Chrome", decisions(browser), (found) => found.length > before.length, Duration.seconds(10)) };
+    }),
+  );
+  expect(seen).toEqual({ before: [neverOffered], after: [neverOffered, offered] });
 }, 90_000);
 
 const Cookies = Schema.Struct({ cookies: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })) });

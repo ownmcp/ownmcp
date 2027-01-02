@@ -6,7 +6,7 @@ import type { Layout } from "./profile.ts";
 
 type Settings = Readonly<Record<string, unknown>>;
 
-export const ownSettings = { credentials_enable_service: false } as const satisfies Settings;
+export const ownSettings = { credentials_enable_service: false, translate: { enabled: false } } as const satisfies Settings;
 
 const isSettings = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
 
