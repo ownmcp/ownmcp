@@ -24,6 +24,7 @@ export const standInRegistry = (folder: string, line = 1) => {
   const needs: Array<AccountNeeds> = [];
   const busy: Array<boolean> = [];
   const arrivals: Array<AssistantArrival> = [];
+  let isOn = true;
   let state: RegistryState = { line, running: false, failure: "offline" };
   const bytesOf = (recipes: ReadonlyArray<PublishedEntry>, withdrawn: ReadonlyArray<PublishedWithdrawal>, more: object = {}) => new TextEncoder().encode(JSON.stringify({ format: 1, recipes, withdrawn, ...more }));
   const names = (bytes: Uint8Array, sha256 = createHash("sha256").update(bytes).digest("hex")) => {
@@ -33,10 +34,10 @@ export const standInRegistry = (folder: string, line = 1) => {
   };
   const shell: ShellControl = {
     present: true,
-    autostart: refused,
+    autostart: Effect.succeed(false),
     setAutostart: () => refused,
-    updates: refused,
-    setUpdates: () => refused,
+    updates: Effect.sync(() => isOn),
+    setUpdates: (enabled) => Effect.sync(() => (isOn = enabled)),
     registry: Effect.sync(() => state),
     refreshRegistry: Effect.sync(() => {
       asked += 1;
