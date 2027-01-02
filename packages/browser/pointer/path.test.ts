@@ -1,0 +1,107 @@
+import { describe, expect, test } from "bun:test";
+import { type Asked, type Path, pathTo } from "./path.ts";
+
+const view = { width: 1_280, height: 800 };
+const target = { left: 700, top: 420, width: 120, height: 32 };
+const asked: Asked = { from: { x: 90, y: 110 }, target, view, within: 10_000, habits: 1, seed: 1, used: [] };
+const seeds = Array.from({ length: 60 }, (_, seed) => seed);
+const pathsOf = (change: Partial<Asked> = {}) => seeds.map((seed) => pathTo({ ...asked, habits: seed % 9, seed, ...change }));
+const endOf = ({ steps }: Path) => steps.at(-1) ?? steps[0];
+const took = (path: Path) => endOf(path).at + path.rest + path.hold;
+const middle = (values: readonly number[]) => values.toSorted((one, other) => one - other)[Math.floor(values.length / 2)] ?? 0;
+const isInside = ({ x, y }: { readonly x: number; readonly y: number }, { left, top, width, height }: Asked["target"]) => x >= left && x < left + width && y >= top && y < top + height;
+
+const edges: ReadonlyArray<readonly [name: string, change: Omit<Partial<Asked>, "from"> & { readonly from?: Asked["from"] | undefined }]> = [
+  ["a wide target", {}],
+  ["one pixel", { target: { left: 640, top: 300, width: 1, height: 1 } }],
+  ["a target that is partly outside the view", { target: { left: 1_250, top: 780, width: 200, height: 90 } }],
+  ["a target in a corner", { target: { left: 0, top: 0, width: 12, height: 12 } }],
+  ["a target right beside the pointer", { from: { x: 690, y: 430 } }],
+  ["no last place", { from: undefined }],
+];
+
+describe("pathTo", () => {
+  test.each(edges)("ends inside %s and keeps every step in the view, in whole pixels and in the order of time", (_, change) => {
+    const box = change.target ?? target;
+    const { from, ...rest } = { ...asked, ...change };
+    for (const path of seeds.map((seed) => pathTo({ ...rest, ...(from === undefined ? {} : { from }), habits: seed % 9, seed }))) {
+      expect(isInside(endOf(path), box)).toBe(true);
+      expect(path.steps.every((step) => Number.isInteger(step.x) && Number.isInteger(step.y) && isInside(step, { left: 0, top: 0, ...view }))).toBe(true);
+      expect(path.steps.every(({ at }, index) => at >= 0 && at > (path.steps[index - 1]?.at ?? -1))).toBe(true);
+    }
+  });
+
+  test.each([0, 20, 250, 900, 2_500])("takes at most the %i ms it may take, with the pause and the press", (within) => {
+    for (const path of pathsOf({ within })) {
+      expect(took(path)).toBeLessThanOrEqual(within);
+      expect(isInside(endOf(path), target)).toBe(true);
+    }
+  });
+
+  test("takes at most 4.75 s and holds the button for at most 150 ms when nobody limits it", () => {
+    for (const path of pathsOf({ within: 60_000 })) {
+      expect(took(path)).toBeLessThanOrEqual(4_750);
+      expect(path.hold).toBeLessThanOrEqual(150);
+    }
+  });
+
+  test("answers with one step for a pointer that is on the target, a part narrower than a pixel and no time", () => {
+    const changes: ReadonlyArray<Partial<Asked>> = [{ from: { x: 720, y: 430 } }, { from: { x: 700, y: 300 }, target: { left: 700.2, top: 300.3, width: 0.4, height: 0.4 } }, { within: 0 }];
+    expect(changes.map((change) => new Set(pathsOf(change).map(({ steps }) => steps.length)))).toEqual(changes.map(() => new Set([1])));
+  });
+
+  test("needs less time for a short way than for a long one", () => {
+    const timeOf = (x: number) => middle(pathsOf({ from: { x, y: 430 } }).map((path) => endOf(path).at));
+    expect(timeOf(680)).toBeLessThan(timeOf(20) * 0.7);
+  });
+
+  test("gives the same path for the same question and another one for each press", () => {
+    expect(pathTo(asked)).toEqual(pathTo(asked));
+    expect(new Set(pathsOf({ habits: 1 }).map((path) => JSON.stringify(path))).size).toBe(seeds.length);
+  });
+
+  const pressed = (count: number, change: Partial<Asked> = {}) => {
+    const used: number[] = [];
+    return Array.from({ length: count }, (_, seed) => {
+      const { movement } = pathTo({ ...asked, ...change, seed, used });
+      if (movement !== undefined) used.push(movement);
+      return movement;
+    });
+  };
+
+  test("takes each movement once while another one fits", () => {
+    expect(new Set(pressed(300)).size).toBe(300);
+  });
+
+  test("takes the movement used longest ago once none is left", () => {
+    const next = (used: readonly number[]) => pathTo({ ...asked, within: 330, used }).movement ?? -1;
+    const used: number[] = [];
+    while (!used.includes(next(used))) used.push(next(used));
+    expect(used.length).toBeGreaterThan(20);
+    expect(next(used)).toBe(used[0] ?? -1);
+    expect(next([...used.slice(1), ...used.slice(0, 1)])).toBe(used[1] ?? -1);
+  });
+
+  test("names no movement for a single step", () => {
+    expect(pathTo({ ...asked, within: 0 }).movement).toBeUndefined();
+  });
+
+  test("keeps the uneven times of a person and bends its way", () => {
+    for (const { steps } of pathsOf().filter((path) => path.steps.length > 12)) {
+      const gaps = new Set(steps.slice(1).map(({ at }, index) => at - (steps[index]?.at ?? 0)));
+      expect(gaps.size).toBeGreaterThan(2);
+    }
+    const away = pathsOf().map((path) => {
+      const [end, from] = [endOf(path), { x: 90, y: 110 }];
+      const span = Math.hypot(end.x - from.x, end.y - from.y);
+      return Math.max(...path.steps.map(({ x, y }) => Math.abs((x - from.x) * (end.y - from.y) - (y - from.y) * (end.x - from.x)) / span));
+    });
+    expect(middle(away)).toBeGreaterThan(8);
+  });
+
+  test("has habits that differ between installations", () => {
+    const timesOf = (habits: number) => middle(Array.from({ length: 150 }, (_, seed) => endOf(pathTo({ ...asked, habits, seed })).at));
+    const times = Array.from({ length: 12 }, (_, habits) => timesOf(habits));
+    expect(Math.max(...times)).toBeGreaterThan(Math.min(...times) * 1.25);
+  });
+});

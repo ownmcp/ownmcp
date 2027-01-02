@@ -4,5 +4,5 @@
   "fence": ["0001_fence", "0002_rotation", "0003_accounts", "0004_proofs", "0005_captures", "0006_files"],
   "mirror": ["0001_mirror", "0002_search", "0003_entity_expiry", "0004_fence_epoch", "0005_coverage_entity", "0006_coverage_kind", "0007_answer_digest", "0008_change_log", "0009_change_times"],
   "registrations": ["1_issuer", "2_renewal", "3_grant_generation"],
-  "settings": ["1_schedule", "2_limits", "3_renewal"]
+  "settings": ["1_schedule", "2_limits", "3_renewal", "4_pointer"]
 }

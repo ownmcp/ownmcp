@@ -128,7 +128,7 @@ export const line: Line = {
       ...none,
       imports: { ...workspace("bridge-sdk", "contracts", "core", "protocol"), ...effect("", "process") },
       builtins: ["bun:ffi", "node:child_process", "node:fs", "node:os", "node:path"],
-      fileBuiltins: { "node:crypto": ["packages/browser/authoring/marks.ts"] },
+      fileBuiltins: { "node:crypto": ["packages/browser/authoring/marks.ts"], "node:zlib": ["packages/browser/pointer/path.ts"] },
     },
     "packages/contracts": { ...none, imports: effect("") },
     "packages/core": {

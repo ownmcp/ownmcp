@@ -9,6 +9,7 @@ import { journalMigrations, markRenewed, renewalTable } from "@ownmcp.dev/core/j
 import type { PublishedTool } from "@ownmcp.dev/core/catalog";
 import { limitMigrations } from "@ownmcp.dev/core/limit-store";
 import { classOf } from "@ownmcp.dev/core/log";
+import { pointerMigrations } from "@ownmcp.dev/core/pointer-store";
 import { scheduleMigrations } from "@ownmcp.dev/core/schedule-store";
 import { type Front, openConnection, refuseConnection, useInterval } from "@ownmcp.dev/front/server";
 import { type Captures, makeCaptures } from "@ownmcp.dev/mirror/capture";
@@ -73,7 +74,7 @@ export type JournalServices = Carrier | Credentials | Reactivity.Reactivity;
 
 export type MirrorServices = JournalServices | Unicode;
 
-export const settingsMigrations = { ...scheduleMigrations, ...limitMigrations, "3_renewal": renewalTable };
+export const settingsMigrations = { ...scheduleMigrations, ...limitMigrations, "3_renewal": renewalTable, ...pointerMigrations };
 
 type StoreKind = { readonly ref: CredentialRef; readonly identity: string; readonly migrations: Migrations };
 
