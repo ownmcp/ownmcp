@@ -7,11 +7,23 @@ printSamplesAtTheEnd();
 
 const keys = { Tab: 9, Enter: 13 } as const;
 
+const recordsMouse = `window.mouseEvents = []; for (const type of ["mousedown", "mouseup", "click"]) addEventListener(type, ({ target, clientX, clientY, timeStamp }) => window.mouseEvents.push([type, target.id || target.nodeName, clientX, clientY, Math.round(timeStamp)]), true);`;
+
+const pageState = `({ address: location.href, now: Math.round(performance.now()), isOnline: navigator.onLine, notice: document.querySelector("#notice")?.textContent, mouse: window.mouseEvents.slice(-12), answers: performance.getEntriesByType("resource").filter(({ name }) => !name.includes("/api/parts/")).slice(-12).map(({ name, responseStatus, startTime, responseEnd }) => [name, responseStatus, Math.round(startTime), Math.round(responseEnd)]) })`;
+
 const at = (path: string, isSignedIn = true) =>
   Effect.gen(function* () {
     const site = yield* FixtureSite;
     const browser = yield* started(yield* data);
-    const page = yield* opened(browser, site.origin);
+    const tab = yield* opened(browser, site.origin);
+    const printState = Effect.gen(function* () {
+      const state = yield* Effect.match(tab.evaluate(pageState), { onFailure: ({ _tag }): unknown => _tag, onSuccess: (value) => value });
+      const requests = (yield* site.requests).filter(({ path }) => !path.startsWith("/api/parts/")).slice(-12);
+      yield* Effect.sync(() => console.log(`the page after a wait in vain: ${JSON.stringify({ state, requests })}`));
+    });
+    const page = { ...tab, until: (expression: string) => Effect.tapError(tab.until(expression), () => printState) };
+    yield* browser.call("Page.enable", undefined, page.sessionId);
+    yield* browser.call("Page.addScriptToEvaluateOnNewDocument", { source: recordsMouse }, page.sessionId);
     yield* browser.call("Emulation.setFocusEmulationEnabled", { enabled: true }, page.sessionId);
     if (isSignedIn) yield* signIn(page, "a");
     const press = (key: keyof typeof keys) =>
