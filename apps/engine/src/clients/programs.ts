@@ -5,6 +5,7 @@ import { Effect, Option, Schema } from "effect";
 import { system } from "../system.ts";
 import { version } from "../version.ts";
 import { entryIn, fingerprintOf } from "./document.ts";
+import type { Reach } from "./reach.ts";
 
 export type Change = { readonly file: string; readonly launch: Launch | undefined; readonly expected: string | undefined; readonly until: number };
 
@@ -22,6 +23,8 @@ const signedOut = ["-c", "features.plugins=false", "-c", "cli_auth_credentials_s
 
 const ownTestWait = 15_000;
 
+const endWait = 2000;
+
 const stopped = async (child: Started) => {
   if (system !== "win32") {
     try {
@@ -32,7 +35,7 @@ const stopped = async (child: Started) => {
   } else if (child.exitCode === null) {
     await Bun.spawn([path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "taskkill.exe"), "/T", "/F", "/PID", String(child.pid)], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true }).exited;
   }
-  await child.exited;
+  await Promise.race([child.exited, Bun.sleep(endWait)]);
 };
 
 const during = async <A>(program: string, args: ReadonlyArray<string>, env: Environment, wait: number, use: (child: Started) => Promise<A>): Promise<A | undefined> => {
@@ -91,13 +94,13 @@ const realOf = (file: string) => {
   return path.join(fs.existsSync(folder) ? fs.realpathSync.native(folder) : folder, path.basename(file));
 };
 
-const throughAppServer = (client: LocalClient, { file, launch, expected }: Change) => async (child: Started) => {
+const throughAppServer = (client: LocalClient, { file, launch, expected }: Change, reach: Reach) => async (child: Started) => {
   const { tell, ask } = conversation(child);
   await ask("initialize", { clientInfo: { name: "ownmcp", version }, capabilities: { experimentalApi: true } });
   await tell({ method: "initialized" });
   const layers = Option.getOrUndefined(layersOf(await ask("config/read", { includeLayers: true })))?.layers;
   const user = layers?.find(({ name }) => name.type === "user" && (name.profile ?? null) === null);
-  if (user?.name.file === undefined || realOf(user.name.file) !== realOf(file)) return;
+  if (user?.name.file === undefined || !(await Effect.runPromise(reach.answers(user.name.file))) || realOf(user.name.file) !== realOf(file)) return;
   const entry = entryIn(client.format, user.config);
   if ((entry === undefined ? undefined : fingerprintOf(entry)) !== expected) return;
   const value = launch === undefined ? { value: null, mergeStrategy: "replace" } : { value: client.entries.stdio(launch), mergeStrategy: "upsert" };
@@ -109,13 +112,13 @@ const throughAppServer = (client: LocalClient, { file, launch, expected }: Chang
 const isScript = (program: string) => /\.(?:cmd|bat)$/iu.test(program);
 
 export const writerIn =
-  (copies: (client: LocalClient) => ReadonlyArray<string>, env: Environment): Write =>
+  (copies: (client: LocalClient) => Effect.Effect<ReadonlyArray<string>>, env: Environment, reach: Reach): Write =>
   (client, change) =>
-    Effect.promise(async () => {
-      const program = copies(client).find((copy) => !isScript(copy));
+    Effect.flatMap(copies(client), (found) => Effect.promise(async () => {
+      const program = found.find((copy) => !isScript(copy));
       const wait = change.until - Date.now();
       if (program === undefined || wait <= 0) return;
-      if (client.writer === "appServer") return during(program, [...signedOut, "app-server"], env, wait, throughAppServer(client, change));
+      if (client.writer === "appServer") return during(program, [...signedOut, "app-server"], env, wait, throughAppServer(client, change, reach));
       const { commands } = client;
       if (commands === undefined) return;
       const [, ...args] = change.launch === undefined ? commands.remove : commands.add.stdio(change.launch);
@@ -123,7 +126,7 @@ export const writerIn =
         await child.stdin.end();
         await child.exited;
       });
-    }).pipe(Effect.catchDefect(() => Effect.void));
+    })).pipe(Effect.catchDefect(() => Effect.void));
 
 const isDiscovery = Schema.is(Schema.Struct({ supportedVersions: Schema.Array(Schema.String) }));
 
