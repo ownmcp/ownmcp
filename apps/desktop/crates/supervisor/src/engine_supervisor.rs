@@ -1,4 +1,5 @@
 use crate::decisions::{Beat, Crashes, Heartbeat};
+use crate::key::Key;
 use crate::log;
 use crate::record::{RECORD_BYTES, records};
 use crate::tree::Tree;
@@ -34,6 +35,7 @@ pub struct Status {
     pub phase: Phase,
     pub engine: Option<u32>,
     pub endpoint: Option<String>,
+    pub key: Option<Key>,
     pub retiring: Option<u32>,
     pub spawns: u32,
     pub crashes: u32,
@@ -330,6 +332,7 @@ impl Worker {
                 phase: Phase::Starting,
                 engine: None,
                 endpoint: None,
+                key: None,
                 retiring: None,
                 spawns: 0,
                 crashes: 0,
@@ -359,7 +362,7 @@ impl Worker {
             command.env_remove(variable);
         }
         let stderr = self.engine.log.as_deref().map_or_else(Stdio::null, log::appended);
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(stderr);
+        command.stdout(Stdio::piped()).stderr(stderr);
         command
     }
 
@@ -379,11 +382,13 @@ impl Worker {
             })?;
         }
         let input = tree.stdin().map(writer).transpose()?;
+        let key = Key::random().filter(|key| input.as_ref().is_some_and(|input| input.try_send(format!("key {}", key.reveal())).is_ok()));
         let pid = tree.id();
         self.shared.update(|status| {
             status.phase = Phase::Starting;
             status.engine = Some(pid);
             status.endpoint = None;
+            status.key = key;
             status.spawns += 1;
         });
         Ok(Running {

@@ -126,7 +126,7 @@ describe("the sign-in of the setup guide", () => {
     });
     const listed = await cliChild(env, ["account", "list"]);
     expect({ rest, started: started.exitCode, end: states.at(-1), listed }).toEqual({
-      rest: [],
+      rest: [expect.stringMatching(/^op read .+ --secret-stdin$/u)],
       started: 6,
       end: { state: "connected", attempt, account: expect.any(String) },
       listed: { exitCode: 0, output: { accounts: [expect.objectContaining({ integration, state: "active" })] } },

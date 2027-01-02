@@ -3,7 +3,7 @@ import type { ConnectPhase } from "@ownmcp.dev/contracts/connect";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
 import { DateTime } from "effect";
 import { firstTurn } from "$lib/turn.ts";
-import { answered, asked, begun, cancelling, cooled, dismissed, followed, hidden, type Known, noted, nothingKnown, pausesUntil, read, refused, rested, shownSignIn, signInFor, startedBetween, type Target, unstarted } from "./connecting.ts";
+import { answered, asked, begun, cancelling, cooled, dismissed, followed, hidden, type Known, noted, nothingKnown, pausesUntil, read, refused, rested, shownSignIn, signInFor, signInOf, startedBetween, type Target, unstarted } from "./connecting.ts";
 
 const first = "0190f3a0-0000-7000-8000-000000000001";
 
@@ -59,6 +59,11 @@ describe("the sign-ins that the app knows", () => {
     const cancelled = answer(running, { state: "cancelled", attempt: first, by: "window" });
     expect(seen(answer(cancelled, { state: "connected", attempt: first, account: "ann" }))).toEqual([["ann", first, "Closed"]]);
     expect(cancelled.accounts?.map(({ state }) => state)).toEqual(["signedOut"]);
+  });
+
+  test.each([["site", "window"], ["window", "window"], ["engine", "engine"]] as const)("a sign-in that the %s cancelled is closed by the %s", (by, closed) => {
+    const running = listed(nothingKnown, { ann: "signedOut" }, runs(first, "step", "ann"));
+    expect(signInOf(answer(running, { state: "cancelled", attempt: first, by }), ann)?.step).toEqual({ _tag: "Closed", by: closed });
   });
 
   test("a start that joins a sign-in of the site keeps one row, which belongs to the wanted account", () => {

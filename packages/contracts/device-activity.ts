@@ -74,7 +74,7 @@ export const AccountConnectAttempt = Schema.Struct({
   ...attemptFields,
   action: Schema.Literal("account connect"),
   target: Schema.Union([Schema.Struct({ integration: Schema.String }), Schema.Struct({ account: Schema.String }), Schema.Struct({ attempt: Schema.String })]),
-  outcome: ended(Schema.Struct({ ...returned, state: Schema.Literals(["opening", "waiting", "checking", "connected", "cancelled"]) })),
+  outcome: ended(Schema.Struct({ ...returned, state: Schema.Literals(["opening", "waiting", "step", "checking", "connected", "cancelled", "expired", "refused"]) })),
 });
 
 const deletionOutcome = ended(Schema.Struct({ ...returned, state: DataDeletion.fields.state, held: Schema.Array(Schema.String) }));
