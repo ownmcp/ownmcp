@@ -4,7 +4,7 @@ import { buildMarker } from "../targets.ts";
 import { RecipeVersion } from "../../packages/format/registry.ts";
 import { limits } from "../formats.ts";
 import { verify } from "../verify.ts";
-import { authorized, buildIds, darwinTree, directory, elfMachine, fakeExtractor, file, link, linuxTree, machoCpu, mappingCommit, minisignKey, peMachine, type Staging, stage, syntheticRequired, teamId, type Tree } from "./synthetic.ts";
+import { authorized, buildIds, darwinTree, directory, elfMachine, fakeExtractor, file, link, linuxTree, listOf, machoCpu, mappingCommit, minisignKey, peMachine, releasedAt, type Staging, stage, syntheticRequired, teamId, type Tree } from "./synthetic.ts";
 
 type Expected = readonly (string | RegExp)[] | { readonly contains: string };
 export type Case = {
@@ -406,6 +406,26 @@ export const cases: readonly Case[] = [
     name: "a Windows engine with another build ID fails",
     staging: () => stage({ markers: { "windows-x86_64": buildMarker("windows-x86_64", "windows-x86_64.1002") } }),
     expected: () => [`${setup}: ownmcp-new/ownmcp-engine.exe embeds ${buildMarker("windows-x86_64", "windows-x86_64.1002")}, and the manifest requires ${buildMarker("windows-x86_64", buildIds["windows-x86_64"])}.`],
+  },
+  {
+    name: "an engine with a Public Suffix List of 30 days passes",
+    staging: () => stage({ lists: { "linux-x86_64": listOf("2026-12-01") } }),
+    expected: () => [],
+  },
+  {
+    name: "an engine with a Public Suffix List of 31 days fails",
+    staging: () => stage({ lists: { "linux-x86_64": listOf("2026-11-30") } }),
+    expected: () => [`${deb}: The Public Suffix List is 31 days old. Run bun release/public-suffixes.ts and merge the change.`],
+  },
+  {
+    name: "a Windows engine without a Public Suffix List fails",
+    staging: () => stage({ lists: { "windows-x86_64": "no list" } }),
+    expected: () => [`${setup}: ownmcp-new/ownmcp-engine.exe has no Public Suffix List.`],
+  },
+  {
+    name: "an app engine with two Public Suffix Lists fails in both macOS containers",
+    staging: () => stage({ lists: { "darwin-aarch64": `${listOf("2026-12-22")}\n${listOf("2026-12-23")}` } }),
+    expected: () => [dmg, app].map((file) => `${file}: Contents/MacOS/ownmcp-engine has several Public Suffix Lists: ${listOf("2026-12-22")}, ${listOf("2026-12-23")}.`),
   },
   {
     name: "an app engine without a build identity fails in both macOS containers",
@@ -897,7 +917,7 @@ export const run = async (entry: Case, directory: string) => {
   for (const [name, bytes] of staging.files) await Bun.write(path.join(files, name), bytes);
   if (staging.feed !== undefined) await Bun.write(path.join(files, "stable.json"), JSON.stringify(staging.feed));
   await Bun.write(path.join(directory, "manifest.json"), entry.manifest?.(staging) ?? JSON.stringify(staging.manifest));
-  return { staging, problems: await verify(files, path.join(directory, "manifest.json"), { extractor: fakeExtractor, required: syntheticRequired, expanded: entry.expanded ?? limits.expanded }) };
+  return { staging, problems: await verify(files, path.join(directory, "manifest.json"), { extractor: fakeExtractor, required: syntheticRequired, expanded: entry.expanded ?? limits.expanded, now: () => releasedAt }) };
 };
 
 export const matches = (problems: readonly string[], expected: Expected) =>

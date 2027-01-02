@@ -8,10 +8,12 @@ on:
       - apps/desktop/CHANGELOG.md
       - .github/workflows/release-pr.yml
       - scripts/release/version.ts
+      - release/public-suffixes.ts
   pull_request:
     paths:
       - .github/workflows/release-pr.yml
       - scripts/release/version.ts
+      - release/public-suffixes.ts
 
 permissions:
   contents: read
@@ -31,7 +33,9 @@ jobs:
       changelog: apps/desktop/CHANGELOG.md
       fragment-directory: changelog.d/desktop
       first-version: 0.1.0
-      prepare: node scripts/release/version.ts
+      prepare: |
+        node scripts/release/version.ts
+        node release/public-suffixes.ts || echo "::warning::The Public Suffix List stays as it is."
       release-files: |
         apps/desktop/src-tauri/tauri.conf.json
         apps/desktop/package.json
@@ -41,4 +45,5 @@ jobs:
         apps/desktop/Cargo.lock
         apps/engine/launcher/Cargo.lock
         bun.lock
+        apps/engine/src/bridge/public-suffix-list.ts
       dry-run: ${{ github.event_name == 'pull_request' }}

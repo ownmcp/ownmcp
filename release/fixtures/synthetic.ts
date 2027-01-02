@@ -221,7 +221,11 @@ export const teamId = "ABCDE12345";
 export const commit = "55df3ef3961bd40e1a473969edfecc89264cfb75";
 export const buildIds: Readonly<Record<Target, string>> = { "darwin-aarch64": "darwin-aarch64.1001", "windows-x86_64": "windows-x86_64.1001", "linux-x86_64": "linux-x86_64.1001" };
 
-const engine = (marker: string) => `engine "${marker}"`;
+export const releasedAt = Date.parse("2026-12-31T08:00:00Z");
+
+export const listOf = (day: string) => `// VERSION: ${day}_08-00-00_UTC`;
+
+const engine = (marker: string, list = listOf("2026-12-23")) => `engine "${marker}" ${list}\n`;
 const synthetic = (name: string) => block(`synthetic ${name}`, 64);
 
 export type Payloads = {
@@ -233,6 +237,7 @@ export type Payloads = {
   readonly signing?: Signing;
   readonly markers?: Partial<Record<Target, string>>;
   readonly buildIds?: Partial<Record<Target, string>>;
+  readonly lists?: Partial<Record<Target, string>>;
   readonly lock?: Uint8Array;
   readonly debEngineMachine?: number;
   readonly debShellMachine?: number;
@@ -271,7 +276,7 @@ export const darwinTree = (options: Payloads = {}): Tree => {
     ["Contents/MacOS/ownmcp-desktop", file(macho(cpu, "shell", signing), 0o755)],
     ["Contents/MacOS/ownmcp", file(macho(options.launcherCpu ?? cpu, "command", options.launcherSigning ?? signing), 0o755)],
     ["Contents/MacOS/ownmcp-stdio", file(macho(cpu, "stdio", signing), 0o755)],
-    ["Contents/MacOS/ownmcp-engine", file(macho(cpu, engine(markerOf(options, "darwin-aarch64")), signing, options.machoCommandsSize), 0o755)],
+    ["Contents/MacOS/ownmcp-engine", file(macho(cpu, engine(markerOf(options, "darwin-aarch64"), options.lists?.["darwin-aarch64"]), signing, options.machoCommandsSize), 0o755)],
     ["Contents/Frameworks/ownmcp-sqlcipher.node", file(macho(cpu, "darwin sqlcipher addon", signing))],
     ["Contents/Frameworks/libownmcp-icu.dylib", file(macho(cpu, "darwin icu library", options.frameworkSigning ?? signing))],
     ["Contents/Resources/icudt79l.dat", file(synthetic("darwin icu data"))],
@@ -291,7 +296,7 @@ export const windowsTree = (options: Payloads = {}): Tree =>
     ["ownmcp-new/ownmcp-desktop.exe", file(pe(options.nsisShellMachine ?? peMachine.x86_64, "shell"))],
     ["ownmcp-new/ownmcp.exe", file(pe(options.nsisLauncherMachine ?? peMachine.x86_64, "command"))],
     ["ownmcp-new/ownmcp-stdio.exe", file(pe(peMachine.x86_64, "stdio"))],
-    ["ownmcp-new/ownmcp-engine.exe", file(pe(options.nsisEngineMachine ?? peMachine.x86_64, engine(markerOf(options, "windows-x86_64"))))],
+    ["ownmcp-new/ownmcp-engine.exe", file(pe(options.nsisEngineMachine ?? peMachine.x86_64, engine(markerOf(options, "windows-x86_64"), options.lists?.["windows-x86_64"])))],
     ["ownmcp-new/ownmcp-sqlcipher.node", file(synthetic("windows sqlcipher addon"))],
     ["ownmcp-new/ownmcp-icu.dll", file(synthetic("windows icu library"))],
     ["ownmcp-new/icudt79l.dat", file(synthetic("windows icu data"))],
@@ -310,7 +315,7 @@ export const linuxTree = (options: Payloads = {}): Tree =>
     ["usr/bin/ownmcp-desktop", file(elf(options.debShellMachine ?? elfMachine.x86_64, "shell"), 0o755)],
     ["usr/bin/ownmcp", file(elf(options.debLauncherMachine ?? elfMachine.x86_64, "command"), 0o755)],
     ["usr/bin/ownmcp-stdio", file(elf(elfMachine.x86_64, "stdio"), 0o755)],
-    ["usr/bin/ownmcp-engine", file(elf(options.debEngineMachine ?? elfMachine.x86_64, engine(markerOf(options, "linux-x86_64"))), 0o755)],
+    ["usr/bin/ownmcp-engine", file(elf(options.debEngineMachine ?? elfMachine.x86_64, engine(markerOf(options, "linux-x86_64"), options.lists?.["linux-x86_64"])), 0o755)],
     ["usr/lib/ownmcp/ownmcp-sqlcipher.node", file(synthetic("linux sqlcipher addon"), 0o755)],
     ["usr/lib/ownmcp/libownmcp-icu.so", file(synthetic("linux icu library"), 0o755)],
     ["usr/lib/ownmcp/icudt79l.dat", file(synthetic("linux icu data"))],
