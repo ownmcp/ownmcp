@@ -44,6 +44,7 @@ import {
 } from "./state.ts";
 import { openStream } from "./stream.ts";
 import { lacksVersion, mixedId, siteVersion, strictType, versionHeader } from "./strict.ts";
+import { movingButton } from "./unsteady.ts";
 
 export type { FeedEvent, Gap, LiveConnection, LiveRoute, NewEvent, Place } from "./feed.ts";
 export { botTokens, gatewayEvent } from "./gateway.ts";
@@ -344,7 +345,7 @@ const stalled = (state: State, request: HttpServerRequest.HttpServerRequest) =>
   Effect.gen(function* () {
     const { searchParams } = located(request);
     const [contentType, begins, ends] = stalledParts[Option.getOrElse(decodeStalled(searchParams.get("as")), () => "text" as const)];
-    const ended = Effect.as(state.stalls(yield* pathParam("name")), ends);
+    const ended = Effect.as(state.stalls(yield* pathParam("name"), searchParams.has("once")), ends);
     if (!searchParams.has("begun")) return HttpServerResponse.text(begins + (yield* ended), { contentType, headers: uncached });
     return HttpServerResponse.stream(Stream.encodeText(Stream.concat(Stream.make(begins), Stream.fromEffect(ended))), { contentType, headers: uncached });
   });
@@ -647,6 +648,7 @@ const routes = (state: State, csrf: CsrfOptions, strict: boolean, applying: Appl
     HttpRouter.route("GET", "/sandboxed", counted(state, "page", () => Effect.succeed(sandboxedPage))),
     HttpRouter.route("GET", "/strict", counted(state, "page", () => Effect.succeed(strictPage))),
     HttpRouter.route("*", "/stalled/:name", counted(state, "stalled", (request) => stalled(state, request))),
+    HttpRouter.route("GET", "/unsteady/button", counted(state, "page", () => Effect.succeed(document("Moving button", movingButton)))),
     HttpRouter.route("GET", "/obeying", counted(state, "page", () => Effect.succeed(obeyingPage))),
     HttpRouter.route("GET", "/open/seen", (request) => seen(state, request.cookies)),
     HttpRouter.route(

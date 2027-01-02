@@ -272,7 +272,14 @@ export const makeStateWith = (idOf: IdOf) => Effect.sync(() => {
         return hold;
       }),
     stall: (name: string) => Effect.sync((): Hold => ({ reached: Deferred.await(stalled(name).reached), release: Effect.asVoid(Deferred.succeed(stalled(name).release, undefined)) })),
-    stalls: (name: string) => Effect.suspend(() => Effect.andThen(Deferred.succeed(stalled(name).reached, undefined), Deferred.await(stalled(name).release))),
+    stalls: (name: string, isOnce = false) =>
+      Effect.suspend(() => {
+        const held = stalled(name);
+        const passed = Effect.sync(() => {
+          if (isOnce && stalls.get(name) === held) stalls.delete(name);
+        });
+        return Deferred.succeed(held.reached, undefined).pipe(Effect.andThen(Deferred.await(held.release)), Effect.andThen(passed));
+      }),
     reply: (operation: WriteOperation, replies: readonly Reply[]) =>
       Effect.sync(() => {
         scripted.set(operation, [...(scripted.get(operation) ?? []), ...replies]);
