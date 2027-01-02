@@ -488,12 +488,12 @@ test("a capture gives back its requests, its actions and the state of each body"
 });
 
 test("a capture gives back a cookie, a redirect and a failure with the time each one had", async () => {
-  const change = { by: "browser", change: "refused", request: 2, name: redacted("li_at"), value: redacted("[value:s:1]"), domain: redacted("shop.example"), path: redacted("/"), expires: 9_000, reasons: ["SecureOnly"] } as const;
-  const gone = { by: "reply", change: "deleted", name: redacted("li_at"), reasons: [] } as const;
+  const change = { by: "browser", change: "refused", request: 2, name: redacted("li_at"), value: redacted("[value:s:1]"), domain: redacted("shop.example"), path: redacted("/"), expires: 9_000, httpOnly: false, reasons: ["SecureOnly"] } as const;
+  const gone = { by: "unheard", change: "deleted", name: redacted("li_at"), httpOnly: true, reasons: [] } as const;
   const seen = await within(({ captures }) =>
     Effect.gen(function* () {
       const recording = yield* captures.open(account);
-      yield* recording.request(request({ at: 1_000, until: 1_250, kind: "Fetch", size: 12, reference: 2, redirectedFrom: 1, failed: { error: "net::ERR_FAILED", canceled: true } }));
+      yield* recording.request(request({ at: 1_000, until: 1_250, kind: "Fetch", size: 12, reference: 2, cookies: [redacted("li_at")], redirectedFrom: 1, failed: { error: "net::ERR_FAILED", canceled: true } }));
       yield* recording.cookie({ at: 2_000, ...change });
       yield* recording.cookie({ at: 3_000, ...gone });
       yield* recording.end;
@@ -501,7 +501,7 @@ test("a capture gives back a cookie, a redirect and a failure with the time each
     }),
   );
   expect(seen).toMatchObject([
-    { at: 1_000, kind: "request", detail: { until: 1_250, kind: "Fetch", size: 12, reference: 2, redirectedFrom: 1, failed: { error: "net::ERR_FAILED", canceled: true } } },
+    { at: 1_000, kind: "request", detail: { until: 1_250, kind: "Fetch", size: 12, reference: 2, cookies: ["li_at"], redirectedFrom: 1, failed: { error: "net::ERR_FAILED", canceled: true } } },
     { at: 2_000, kind: "cookie", detail: change },
     { at: 3_000, kind: "cookie", detail: gone },
   ]);
@@ -514,14 +514,14 @@ test("a capture gives back what a recording observed, and each state of a body",
       const recording = yield* captures.open(account);
       yield* recording.request(request({ reference: 7, evidence: "batch", positions: 2, sent: { state: "cut", text: redacted("half") }, address: null, headers: null }));
       yield* Effect.forEach(withheld, (state) => recording.request(request({ received: { state } })));
-      yield* recording.observed({ sockets: { sent: 3, received: 1 }, excluded: 2, closed: "lost" });
+      yield* recording.observed({ sockets: { sent: 3, received: 1 }, excluded: 2, closed: "lost", cookies: "unread" });
       yield* recording.end;
       return (yield* captures.read(account, recording.id)) ?? [];
     }),
   );
   expect(seen[0]).toMatchObject({ detail: { reference: 7, evidence: "batch", positions: 2, address: null, headers: null }, sent: { state: "cut", text: "half" } });
   expect(seen.slice(1, -1).map(({ received }) => received)).toEqual(withheld.map((state) => ({ state })));
-  expect(seen.at(-1)).toMatchObject({ kind: "observed", detail: { sockets: { sent: 3, received: 1 }, excluded: 2, closed: "lost" } });
+  expect(seen.at(-1)).toMatchObject({ kind: "observed", detail: { sockets: { sent: 3, received: 1 }, excluded: 2, closed: "lost", cookies: "unread" } });
 });
 
 test("a recording names its browser first and how its action ended last, and a detail of neither kind that it does not know is refused", async () => {
