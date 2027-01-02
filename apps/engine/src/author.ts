@@ -6,13 +6,16 @@ import type { AuthorChain } from "@ownmcp.dev/core/dispatcher";
 import type { Cooldown, LeaseFailure } from "@ownmcp.dev/core/executor";
 import type { Custodian, RedactedText } from "@ownmcp.dev/core/redact";
 import { publicOrigin } from "@ownmcp.dev/format/document";
-import { Clock, Effect, Exit, Schema, Scope } from "effect";
+import { Clock, DateTime, Effect, Exit, Schema, Scope } from "effect";
 import type { SqlError } from "effect/sql";
-import type { RecordingLease, RecordingTab, WindowFailure } from "./dispatch.ts";
+import type { AccountLease, RecordingLease, RecordingTab, WindowFailure } from "./dispatch.ts";
 import { type Ended, makeRecordings, type RecordingOwner, type RecordingRows } from "./recordings.ts";
 import type { Reports } from "./sign-in-finding.ts";
+import { siteFolder } from "./site-profiles.ts";
 
 export class AddressClosed extends Schema.TaggedError<AddressClosed>()("AddressClosed", { address: Schema.String }) {}
+
+export class AccountNeeded extends Schema.TaggedError<AccountNeeded>()("AccountNeeded", { accounts: Schema.Array(Schema.String) }) {}
 
 export interface RecordingStore {
   readonly openIn: (owner: RecordingOwner, recording: string, opening: Opening) => Effect.Effect<OpenRecording, { readonly cause: CaptureCause }, Scope.Scope>;
@@ -23,6 +26,13 @@ export interface Author {
   readonly scope: string;
   readonly chain: AuthorChain;
   readonly allows: (action: AuthorInput["action"]) => Effect.Effect<boolean>;
+  readonly sees: (account: string) => Effect.Effect<boolean>;
+  readonly waits: (account: string) => Effect.Effect<Cooldown | undefined>;
+}
+
+export interface AccountSite {
+  readonly account: string;
+  readonly origins: ReadonlySet<string>;
 }
 
 export type Recognized = "own" | "other" | "unknown";
@@ -30,8 +40,8 @@ export type Recognized = "own" | "other" | "unknown";
 export interface AuthorParts<E> {
   readonly rows: RecordingRows<E>;
   readonly store: RecordingStore;
-  readonly leaseOf: (account: string) => Effect.Effect<RecordingLease, LeaseFailure, Scope.Scope>;
-  readonly originsOf: (account: string) => Effect.Effect<ReadonlySet<string>>;
+  readonly lease: Pick<AccountLease["Service"], "recording" | "siteRecording">;
+  readonly accounts: Effect.Effect<ReadonlyArray<AccountSite>>;
   readonly named: Effect.Effect<ReadonlySet<string>>;
   readonly recognized: (account: string, reports: Reports) => Effect.Effect<Recognized>;
   readonly required: ReadonlyArray<string>;
@@ -48,21 +58,39 @@ export interface Told {
   readonly closed?: ReadonlyArray<string>;
 }
 
-interface Reach {
-  readonly start: string;
+interface AccountReach {
   readonly origins: ReadonlySet<string>;
   readonly named: ReadonlySet<string>;
 }
 
-const hostOf = (address: string) => new URL(address).hostname.replace(/\.$/u, "");
+interface WebsiteReach {
+  readonly start: string;
+  readonly named: ReadonlySet<string>;
+  readonly ofAccounts: () => Iterable<string>;
+  readonly isSealed: () => boolean;
+}
 
-export const opensWithin = ({ start, origins, named }: Reach) => {
-  const own = hostOf(start).replace(/^www\./u, "");
+const withoutWww = (origin: string) => origin.replace(/^https:\/\/www\./u, "https://");
+
+const isWithin = (origin: string, website: string) => {
+  const [inner, outer] = [withoutWww(origin), withoutWww(website)];
+  return inner === outer || (outer.startsWith("https://") && inner.startsWith("https://") && inner.endsWith(`.${outer.slice("https://".length)}`));
+};
+
+export const opensInAccount = ({ origins, named }: AccountReach) => {
+  const own = new Set([...origins].map(withoutWww));
+  return (address: string) => {
+    const origin = publicOrigin(address, named);
+    return origin !== undefined && own.has(withoutWww(origin));
+  };
+};
+
+export const opensOnWebsite = ({ start, named, ofAccounts, isSealed }: WebsiteReach) => {
   const begun = publicOrigin(start, named);
   return (address: string) => {
     const origin = publicOrigin(address, named);
-    if (origin === undefined) return false;
-    return origin === begun || origins.has(origin) || (new URL(origin).protocol === "https:" && (hostOf(address) === own || hostOf(address).endsWith(`.${own}`)));
+    if (origin === undefined || [...ofAccounts()].some((other) => isWithin(origin, other))) return false;
+    return !isSealed() || (begun !== undefined && isWithin(origin, begun));
   };
 };
 
@@ -77,6 +105,8 @@ interface Seat {
 interface Held {
   readonly author: Author;
   readonly account: string;
+  readonly isSite: boolean;
+  readonly start: string;
   readonly scope: Scope.Scope;
   readonly lease: RecordingLease;
   readonly marks: Marks;
@@ -87,7 +117,11 @@ interface Held {
   seat: Seat | undefined;
   raises: Effect.Effect<void> | undefined;
   asks: boolean;
+  isSealed: boolean;
+  ofAccounts: ReadonlyArray<string>;
 }
+
+export const siteAccount = (origin: string) => `site:${origin}`;
 
 export const toolOf = (action: ChangingAction) => `author_${action}`;
 
@@ -115,7 +149,7 @@ const named = (input: AuthorInput): string => {
   }
 };
 
-export const makeAuthor = <E>({ rows, store, leaseOf, originsOf, named: namedOrigins, recognized, required, custodiansOf, offered, isOpen, cools }: AuthorParts<E>) =>
+export const makeAuthor = <E>({ rows, store, lease: leases, accounts, named: namedOrigins, recognized, required, custodiansOf, offered, isOpen, cools }: AuthorParts<E>) =>
   Effect.gen(function* () {
     const recordings = yield* makeRecordings<Held, E>(rows);
 
@@ -176,7 +210,7 @@ export const makeAuthor = <E>({ rows, store, leaseOf, originsOf, named: namedOri
 
     const isOwnPerson = (held: Held) =>
       Effect.gen(function* () {
-        if (!held.asks) return true;
+        if (!held.asks || held.isSite) return true;
         const reports = yield* Effect.mapError(held.lease.reports, leaseRefused);
         if ((yield* recognized(held.account, reports)) === "other") return false;
         held.asks = false;
@@ -187,16 +221,23 @@ export const makeAuthor = <E>({ rows, store, leaseOf, originsOf, named: namedOri
       Effect.gen(function* () {
         const origin = publicOrigin(input.address, held.named);
         if (origin === undefined || !held.opens(input.address)) return yield* Effect.fail(closedAddress);
-        if (!(yield* isOwnPerson(held))) return yield* Effect.fail(otherPerson);
         const former = held.seat;
-        if (former !== undefined && former.origin === origin && (yield* pageOf(former))?.origin === origin) return yield* former.runner(input);
+        if (!held.asks && former !== undefined && former.origin === origin && (yield* pageOf(former))?.origin === origin) return yield* former.runner(input);
         const seat = yield* Effect.mapError(seated(held, id, origin), leaseRefused);
         const settles = Effect.flatMap(pageOf(seat), (page) => {
           if (page === undefined || page.isEmpty) return closes(held, seat);
           held.seat = seat;
           return former === undefined ? Effect.void : closes(held, former);
         });
-        return yield* Effect.ensuring(seat.runner(input), settles);
+        const asked = Effect.flatMap(isOwnPerson(held), (isOwn) => (isOwn ? Effect.void : Effect.fail(otherPerson)));
+        return yield* Effect.ensuring(Effect.andThen(asked, seat.runner(input)), settles);
+      });
+
+    const whenFree = ({ author, account }: Held) =>
+      Effect.flatMap(author.waits(account), (cooldown) => {
+        if (cooldown === undefined) return Effect.void;
+        const until = DateTime.makeUnsafe(cooldown.until);
+        return Effect.fail(refused({ _tag: "CoolingDown", until, untilOrigin: cooldown.untilOrigin }, { kind: "wait_until", until }));
       });
 
     const beside = (held: Held, id: string, input: Exclude<AuthorInput, { readonly action: "navigate" }>) =>
@@ -212,7 +253,9 @@ export const makeAuthor = <E>({ rows, store, leaseOf, originsOf, named: namedOri
       recordings.within(scope, id, (held, notes) =>
         Effect.gen(function* () {
           const at = yield* Clock.currentTimeMillis;
-          const exit = yield* Effect.exit(input.action === "navigate" ? navigated(held, id, input) : beside(held, id, input));
+          if (held.isSite) held.ofAccounts = yield* originsOfAccounts;
+          const runs = input.action === "navigate" ? navigated(held, id, input) : beside(held, id, input);
+          const exit = yield* Effect.exit(Effect.andThen(input.action === "click" || input.action === "press" ? whenFree(held) : Effect.void, runs));
           const { seat } = held;
           const standing = seat === undefined ? undefined : yield* seat.tab.standing;
           if (seat !== undefined && standing === "otherAccount") {
@@ -244,18 +287,36 @@ export const makeAuthor = <E>({ rows, store, leaseOf, originsOf, named: namedOri
         }),
       );
 
-    const start = ({ author, account, address, tasks }: { readonly author: Author; readonly account: string; readonly address: string; readonly tasks: ReadonlyArray<string> }) =>
+    const originsOfAccounts = Effect.map(accounts, (all) => all.flatMap(({ origins }) => [...origins]));
+
+    const startsIn = (author: Author, signedIn: string | undefined, address: string, registered: ReadonlySet<string>) =>
+      Effect.gen(function* () {
+        const website = publicOrigin(address, registered);
+        const all = yield* accounts;
+        if (website === undefined) return yield* new AddressClosed({ address });
+        if (signedIn === undefined) {
+          const there = all.filter(({ origins }) => [...origins].some((origin) => isWithin(website, origin))).map(({ account }) => account);
+          if (there.length > 0) return yield* new AccountNeeded({ accounts: yield* Effect.filter(there, author.sees) });
+          return { website, origins: new Set<string>() };
+        }
+        const origins = all.find(({ account }) => account === signedIn)?.origins ?? new Set<string>();
+        return opensInAccount({ origins, named: registered })(address) ? { website, origins } : yield* new AddressClosed({ address });
+      });
+
+    const start = ({ author, account: signedIn, address, tasks }: { readonly author: Author; readonly account?: string; readonly address: string; readonly tasks: ReadonlyArray<string> }) =>
       Effect.gen(function* () {
         const registered = yield* namedOrigins;
-        const website = publicOrigin(address, registered);
-        if (website === undefined) return yield* new AddressClosed({ address });
+        const { website, origins } = yield* startsIn(author, signedIn, address, registered);
+        const site = { scope: author.scope, origin: website };
+        const account = signedIn ?? siteAccount(website);
         const make = Effect.gen(function* () {
           const scope = yield* Effect.scope;
-          const lease = yield* leaseOf(account);
-          const held: Held = { author, account, scope, lease, marks: makeMarks(), named: registered, opens: opensWithin({ start: address, origins: yield* originsOf(account), named: registered }), address, line: 0, seat: undefined, raises: undefined, asks: false };
+          const lease = yield* signedIn === undefined ? leases.siteRecording(site) : leases.recording(signedIn);
+          const opens = signedIn === undefined ? opensOnWebsite({ start: address, named: registered, ofAccounts: () => held.ofAccounts, isSealed: () => held.isSealed }) : opensInAccount({ origins, named: registered });
+          const held: Held = { author, account, isSite: signedIn === undefined, scope, lease, marks: makeMarks(), named: registered, opens, start: address, address, line: 0, seat: undefined, raises: undefined, asks: false, isSealed: yield* lease.holdsSignIn, ofAccounts: yield* originsOfAccounts };
           return held;
         });
-        return yield* recordings.start({ account, scope: author.scope, website, tasks }, make);
+        return yield* recordings.start({ account, profile: signedIn ?? siteFolder(site), scope: author.scope, website, tasks }, make);
       });
 
     const show = (scope: string, id: string): Effect.Effect<{ readonly address: string }, WindowFailure | RecordingRefusal> =>
@@ -264,7 +325,10 @@ export const makeAuthor = <E>({ rows, store, leaseOf, originsOf, named: namedOri
           Effect.gen(function* () {
             if (held.raises !== undefined) return { address: held.address, ended: undefined, raises: held.raises };
             if (held.seat !== undefined) yield* closes(held, held.seat);
-            const window = yield* Scope.provide(held.lease.show(held.address), held.scope);
+            const wasSealed = held.isSealed;
+            held.isSealed = true;
+            if (!held.opens(held.address)) held.address = held.start;
+            const window = yield* Effect.onError(Scope.provide(held.lease.show(held.address), held.scope), () => Effect.sync(() => void (held.isSealed = wasSealed)));
             held.asks = true;
             held.raises = window.raise;
             return { address: held.address, ended: Effect.ensuring(window.ended, Effect.sync(() => void (held.raises = undefined))), raises: window.raise };

@@ -438,6 +438,7 @@ export const scriptedLease = (acquire: (account: string, check: LeaseCheck) => R
     leaseOf: (account) => ({ acquire: (_, check) => Effect.andThen(Effect.sync(() => acquired.push(account)), acquire(account, check)) }),
     window: (account) => Effect.fail(new SessionUnavailable({ account })),
     recording: (account) => Effect.fail(new SessionUnavailable({ account })),
+    siteRecording: ({ origin }) => Effect.fail(new SessionUnavailable({ account: origin })),
     identify: (account) => Effect.fail(new SessionUnavailable({ account })),
     forget: (account) => Effect.fail(new SessionUnavailable({ account })),
     rest: () => Effect.void,

@@ -25,12 +25,14 @@ const sentences = {
   quiet: "The assistant took no step for 5 minutes.",
   stopped: "OwnMCP stopped.",
   switchedOff: "Recording was turned off for this assistant.",
+  accessLowered: "The access of this assistant to the account was lowered.",
+  accountPaused: "The account was paused.",
   accountDisconnected: "The account was disconnected.",
   accountDeleted: "The account was deleted.",
   recordingDeleted: "The recording was deleted.",
 } as const;
 
-export type Taken = Extract<keyof typeof sentences, "switchedOff" | "accountDisconnected" | "accountDeleted" | "recordingDeleted">;
+export type Taken = Extract<keyof typeof sentences, "switchedOff" | "accessLowered" | "accountPaused" | "accountDisconnected" | "accountDeleted" | "recordingDeleted">;
 
 export interface RecordingOwner {
   readonly account: string;
@@ -38,6 +40,7 @@ export interface RecordingOwner {
 }
 
 export interface Place extends RecordingOwner {
+  readonly profile: string;
   readonly website: string;
   readonly tasks: ReadonlyArray<string>;
 }
@@ -118,7 +121,7 @@ export const makeRecordings = <Held, E>(rows: RecordingRows<E>) =>
       starting.withPermit(
         Effect.gen(function* () {
           const now = [...open.values()];
-          const same = now.filter(({ place: { account } }) => account === place.account);
+          const same = now.filter(({ place: { profile } }) => profile === place.profile);
           const limit = same.length > 0 ? "account" : now.length >= recordingLimits.onDevice ? "device" : undefined;
           if (limit !== undefined) {
             const meant = limit === "account" ? same : now;

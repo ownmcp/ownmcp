@@ -19,6 +19,7 @@ import { DispatchJournal } from "./platform.ts";
 import { connectionFor, fencedFor, fencedOverKnown, principalFor } from "./policy.ts";
 import { SettingsStores } from "./settings.ts";
 import type { Caller, Connection } from "./profiles.ts";
+import type { SitePlace } from "./site-profiles.ts";
 
 export class NoSignIn extends Schema.TaggedError<NoSignIn>()("NoSignIn", { account: Schema.String }) {}
 
@@ -68,6 +69,7 @@ export type RecordingTab = {
 };
 
 export type RecordingLease = {
+  readonly holdsSignIn: Effect.Effect<boolean>;
   readonly reports: Effect.Effect<ReadonlyMap<string, SignInReport>, LeaseFailure>;
   readonly tab: (rules: TabRules) => Effect.Effect<RecordingTab, LeaseFailure, Scope.Scope>;
   readonly show: (address: string) => Effect.Effect<Pick<SignInWindow, "ended" | "raise">, WindowFailure, Scope.Scope>;
@@ -79,6 +81,7 @@ export class AccountLease extends Context.Service<
     readonly leaseOf: (account: string) => ExecutorLease["Service"];
     readonly window: (account: string, origin: string, pause?: SignInPause) => Effect.Effect<SignInWindow, WindowFailure, Scope.Scope>;
     readonly recording: (account: string) => Effect.Effect<RecordingLease, SessionUnavailable, Scope.Scope>;
+    readonly siteRecording: (site: SitePlace) => Effect.Effect<RecordingLease, SessionUnavailable, Scope.Scope>;
     readonly identify: (account: string, pause?: SignInPause) => Effect.Effect<ReadonlyMap<string, SignInReport>, NoSignIn | SessionUnavailable>;
     readonly forget: (account: string) => Effect.Effect<void, FolderKept | SessionUnavailable>;
     readonly rest: (account: string) => Effect.Effect<void>;

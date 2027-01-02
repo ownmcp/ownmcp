@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AuthorInput } from "@ownmcp.dev/contracts/authoring";
 import { firstConnection } from "@ownmcp.dev/core/account";
 import { memoryCustodian } from "@ownmcp.dev/core/redact";
-import { Context, Effect, Layer, Logger, Result, Schema } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Logger, Result, Schema } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { Generation } from "../../../../packages/browser/supervisor.ts";
@@ -19,7 +19,7 @@ import { Credentials } from "../../../../packages/mirror/credential.ts";
 import { openFence } from "../../../../packages/mirror/test/lifetime-support.ts";
 import { carrier, fixedGrowth } from "../../../../packages/mirror/test/support.ts";
 import { AccountRegistry, unreadRegistry } from "../../src/accounts.ts";
-import { type AuthorParts, makeAuthor, type Recognized, toolOf } from "../../src/author.ts";
+import { type Author, type AuthorParts, makeAuthor, type Recognized, siteAccount, toolOf } from "../../src/author.ts";
 import { AccountLease } from "../../src/dispatch.ts";
 import type { Instrument } from "../../src/lease.ts";
 import type { Ended } from "../../src/recordings.ts";
@@ -53,7 +53,12 @@ const signedInAs = (chrome: Generation, person: string) =>
     yield* chrome.call("Runtime.evaluate", { expression: `fetch("/session", { method: "POST", body: JSON.stringify({ account: "${person}" }) }).then(({ status }) => status)`, awaitPromise: true }, sessionId);
   });
 
-const recording = (more: { readonly signedOut?: boolean; readonly alsoOpens?: boolean } = {}) =>
+interface More {
+  readonly signedOut?: boolean;
+  readonly origins?: (site: FixtureSite["Service"]) => ReadonlyArray<string>;
+}
+
+const recording = (more: More = {}) =>
   Effect.gen(function* () {
     const site = yield* FixtureSite;
     const root = temporary();
@@ -66,18 +71,22 @@ const recording = (more: { readonly signedOut?: boolean; readonly alsoOpens?: bo
     return { site, root, started, lease };
   });
 
-const authored = <A, E>(
-  use: (given: {
-    readonly site: FixtureSite["Service"];
-    readonly started: ReadonlyArray<Generation>;
-    readonly act: (input: AuthorInput) => Effect.Effect<Record<string, unknown>>;
-    readonly id: string;
-    readonly show: Effect.Effect<unknown, unknown>;
-    readonly end: Effect.Effect<Ended, unknown>;
-    readonly captured: Effect.Effect<ReadonlyArray<string>, unknown>;
-  }) => Effect.Effect<A, E>,
-  more: Parameters<typeof recording>[0] = {},
-) =>
+interface Started {
+  readonly act: (input: AuthorInput) => Effect.Effect<Record<string, unknown>>;
+  readonly id: string;
+  readonly show: Effect.Effect<unknown, unknown>;
+  readonly end: Effect.Effect<Ended, unknown>;
+}
+
+interface Given {
+  readonly site: FixtureSite["Service"];
+  readonly root: string;
+  readonly started: ReadonlyArray<Generation>;
+  readonly begin: (place: { readonly account?: string; readonly address: string; readonly scope?: string }) => Effect.Effect<Started, unknown>;
+  readonly captured: Effect.Effect<ReadonlyArray<string>, unknown>;
+}
+
+const inEngine = <A, E>(use: (given: Given) => Effect.Effect<A, E>, more: More = {}) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -91,17 +100,16 @@ const authored = <A, E>(
               const captures = yield* makeCaptures({ directory: path.join(root, "capture"), fence, growth });
               yield* captures.recover;
               const owner = { _tag: "Account", account } as const;
-              const scope = session.scope;
               const opened: Array<string> = [];
               const parts: AuthorParts<unknown> = {
                 rows: {
-                  begin: () => journal.openSession({ account, scope }),
+                  begin: ({ account, scope }) => journal.openSession({ account, scope }),
                   end: (owner, id) => journal.endSession(owner, id),
                   unended: Effect.succeed([]),
                 },
-                store: { openIn: (_, __, opening) => Effect.tap(captures.open(owner, opening), ({ id }) => Effect.sync(() => opened.push(id))), step: () => Effect.void },
-                leaseOf: (held) => lease.recording(held),
-                originsOf: () => Effect.succeed(new Set(more.alsoOpens === true ? [site.origin, site.secondOrigin] : [site.origin])),
+                store: { openIn: (held, _, opening) => Effect.tap(captures.open(held.account === account ? owner : { _tag: "Site", site: new URL(held.account.slice("site:".length)).hostname }, opening), ({ id }) => Effect.sync(() => opened.push(id))), step: () => Effect.void },
+                lease,
+                accounts: Effect.succeed(more.origins === undefined ? [] : [{ account, origins: new Set(more.origins(site)) }]),
                 named: Effect.succeed(new Set([site.origin, site.secondOrigin])),
                 recognized: (_, reports) =>
                   Effect.sync((): Recognized => {
@@ -115,15 +123,25 @@ const authored = <A, E>(
                 cools: (held, cooldown) => journal.coolDown(held, site.origin, cooldown),
               };
               const author = yield* makeAuthor(parts);
-              const chain = yield* chainOf(journal, { ...session, account, authorities: fencedBy(Effect.succeed(rights)) });
-              const id = yield* author.start({ author: { scope, chain, allows: () => Effect.succeed(true) }, account, address: `${site.origin}/`, tasks: ["Save a note"] });
+              const begin: Given["begin"] = ({ account: signedIn, address, scope = session.scope }) =>
+                Effect.gen(function* () {
+                  const held = signedIn ?? siteAccount(new URL(address).origin);
+                  const given = { ...rights, accounts: [{ kind: "account" as const, account: held, integration: "fixture" }] };
+                  const chain = yield* chainOf(journal, { ...session, account: held, authorities: fencedBy(Effect.succeed(given)) });
+                  const as: Author = { scope, chain, allows: () => Effect.succeed(true), sees: () => Effect.succeed(true), waits: () => Effect.undefined };
+                  const id = yield* author.start({ author: as, ...(signedIn === undefined ? {} : { account: signedIn }), address, tasks: ["Save a note"] });
+                  return {
+                    id,
+                    act: (input) => Effect.map(Effect.result(author.act(scope, id, input)), (answer): Record<string, unknown> => (Result.isSuccess(answer) ? { ...answer.success } : { ...answer.failure })),
+                    show: author.show(scope, id),
+                    end: author.end(scope, id),
+                  };
+                });
               return yield* use({
                 site,
+                root,
                 started,
-                id,
-                act: (input) => Effect.map(Effect.result(author.act(scope, id, input)), (answer): Record<string, unknown> => (Result.isSuccess(answer) ? { ...answer.success } : { ...answer.failure })),
-                show: author.show(scope, id),
-                end: author.end(scope, id),
+                begin,
                 captured: Effect.map(Effect.forEach(opened, (capture) => captures.read(owner, capture)), (kept) => kept.flatMap((entries) => (entries ?? []).map(({ detail }) => JSON.stringify(detail)))),
               });
             }).pipe(Effect.provideService(Credentials, makeKeys().service), Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer)),
@@ -132,6 +150,9 @@ const authored = <A, E>(
       }),
     ).pipe(Effect.provide(Layer.merge(layerWith({ ports: fixedPorts }), Logger.layer([])))),
   );
+
+const authored = <A, E>(use: (given: Given & Started) => Effect.Effect<A, E>, more: More = {}) =>
+  inEngine((given) => Effect.flatMap(given.begin({ account, address: `${given.site.origin}/` }), (begun) => use({ ...given, ...begun })), { origins: ({ origin }) => [origin], ...more });
 
 const idOf = (answer: Record<string, unknown>) => String(answer["id"]);
 
@@ -191,7 +212,7 @@ describe("a recording of an account", () => {
           yield* end;
           return { answers: [first, gone, again, other, still].map(seenIn).map(({ line: _, standing: __, ...rest }) => rest), isReplayed: idOf(replayed) === idOf(again), starts: started.length };
         }),
-      { alsoOpens: true },
+      { origins: ({ origin, secondOrigin }) => [origin, secondOrigin] },
     );
     expect(seen).toEqual({
       answers: [{ outcome: "navigated", at: "/home" }, { cause: "SessionUnavailable", next: "navigate" }, { outcome: "navigated", at: "/next" }, { outcome: "navigated", at: "/landing" }, { outcome: "observed", at: "/landing" }],
@@ -208,13 +229,8 @@ describe("a recording of an account", () => {
             const first = yield* act({ action: "navigate", after: id, address: `${site.origin}/home` });
             yield* show;
             const during = yield* act({ action: "snapshot" });
-            const window = started[1];
-            if (window === undefined) return yield* Effect.die(new Error("No window opened."));
-            yield* signedInAs(window, person);
+            yield* signsIn(started[1], person);
             const before = (yield* site.count("page")).requests;
-            yield* Effect.ignore(window.call("Browser.close", {}));
-            yield* Effect.exit(window.ended);
-            yield* Effect.sleep("500 millis");
             const next = yield* act({ action: "navigate", after: idOf(first), address: `${site.origin}/next` });
             const nextPages = (yield* site.count("page")).requests - before;
             yield* end;
@@ -231,4 +247,84 @@ describe("a recording of an account", () => {
         nextPages: person === account ? 1 : 0,
       });
     }, 120_000);
+});
+
+const signsIn = (window: Generation | undefined, person: string) =>
+  Effect.gen(function* () {
+    if (window === undefined) return yield* Effect.die(new Error("No window opened."));
+    yield* signedInAs(window, person);
+    yield* Effect.ignore(window.call("Browser.close", {}));
+    yield* Effect.exit(window.ended);
+    yield* Effect.sleep("500 millis");
+  });
+
+const profilesIn = (root: string) => (existsSync(path.join(root, "browser")) ? readdirSync(path.join(root, "browser")).filter((name) => Buffer.from(name, "hex").toString("utf8").startsWith("site-")).length : 0);
+
+const refusalOf = (begun: Effect.Effect<unknown, unknown>) => Effect.map(Effect.exit(begun), (exit) => (Exit.isFailure(exit) ? Cause.squash(exit.cause) : "started"));
+
+const inTheClear = ({ outcome, cause, address, closed }: Record<string, unknown>) => seenIn({ outcome, cause, address, closed, next: { kind: "" } });
+
+describe("a recording of a website without an account", () => {
+  test("opens every website while nobody signed in, starts empty each time, and leaves no profile", async () => {
+    const seen = await inEngine(({ site, root, begin }) =>
+      Effect.gen(function* () {
+        const one = yield* begin({ address: `${site.origin}/home` });
+        const first = yield* one.act({ action: "navigate", after: one.id, address: `${site.origin}/home` });
+        const other = yield* one.act({ action: "navigate", after: idOf(first), address: `${site.secondOrigin}/landing` });
+        const during = profilesIn(root);
+        yield* one.end;
+        return { answers: [first, other].map(inTheClear), standing: first["standing"], profiles: [during, profilesIn(root)] };
+      }),
+    );
+    expect(seen).toEqual({ answers: [{ outcome: "navigated", at: "/home", line: undefined }, { outcome: "navigated", at: "/landing", line: undefined }], standing: "none", profiles: [1, 0] });
+  }, 120_000);
+
+  test("keeps the sign-in of the person for the next recording of the same assistant alone, and opens only that website from then on", async () => {
+    const seen = await inEngine(({ site, root, started, begin }) =>
+      Effect.gen(function* () {
+        const one = yield* begin({ address: `${site.origin}/home` });
+        const first = yield* one.act({ action: "navigate", after: one.id, address: `${site.secondOrigin}/landing` });
+        yield* one.show;
+        yield* signsIn(started[1], "a");
+        const closed = yield* one.act({ action: "navigate", after: idOf(first), address: `${site.secondOrigin}/landing` });
+        yield* one.end;
+        const again = yield* begin({ address: `${site.origin}/home` });
+        const stranger = yield* begin({ address: `${site.origin}/home`, scope: "another assistant" });
+        const mine = yield* again.act({ action: "navigate", after: again.id, address: `${site.origin}/home` });
+        const still = yield* again.act({ action: "navigate", after: idOf(mine), address: `${site.secondOrigin}/landing` });
+        const theirs = yield* stranger.act({ action: "navigate", after: stranger.id, address: `${site.secondOrigin}/landing` });
+        yield* again.end;
+        yield* stranger.end;
+        return { answers: [first, closed, mine, still, theirs].map(inTheClear), profiles: profilesIn(root) };
+      }),
+    );
+    expect(seen).toEqual({
+      answers: [
+        { outcome: "navigated", at: "/landing", line: undefined },
+        { cause: "OriginDenied", next: "", closed: ["/landing"], line: undefined },
+        { outcome: "navigated", at: "/home", line: undefined },
+        { cause: "OriginDenied", next: "", at: "/home", closed: ["/landing"], line: undefined },
+        { outcome: "navigated", at: "/landing", line: undefined },
+      ],
+      profiles: 1,
+    });
+  }, 180_000);
+
+  test("names the account of the person at its website, and keeps that website closed after a redirect", async () => {
+    const seen = await inEngine(
+      ({ site, begin }) =>
+        Effect.gen(function* () {
+          const atAccount = yield* refusalOf(begin({ address: `${site.secondOrigin}/landing` }));
+          const elsewhere = yield* refusalOf(begin({ account, address: `${site.origin}/home` }));
+          const free = yield* begin({ address: `${site.origin}/home` });
+          const sent = yield* free.act({ action: "navigate", after: free.id, address: `${site.origin}/redirect/chain` });
+          const asked = yield* free.act({ action: "navigate", after: free.id, address: `${site.secondOrigin}/landing` });
+          yield* free.end;
+          return { refusals: [atAccount, elsewhere], closed: [sent, asked].map(({ closed }) => closed), second: yield* site.secondOriginRequests, origins: [site.origin, site.secondOrigin] };
+        }),
+      { origins: ({ secondOrigin }) => [secondOrigin] },
+    );
+    const [origin, second] = seen.origins;
+    expect(seen).toMatchObject({ refusals: [{ _tag: "AccountNeeded", accounts: [account] }, { _tag: "AddressClosed", address: `${origin}/home` }], closed: [[`${second}/landing`], [`${second}/landing`]], second: 0 });
+  }, 120_000);
 });

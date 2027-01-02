@@ -151,6 +151,7 @@ describe("the watch over the requests of an account", () => {
       leaseOf: () => ({ acquire: () => Effect.never }),
       window: () => Effect.never,
       recording: () => Effect.never,
+      siteRecording: () => Effect.never,
       identify: (account, given) => Effect.suspend(() => (pauses.push(given), Effect.fail(new SessionUnavailable({ account })))),
       forget: () => Effect.void,
       rest: () => Effect.void,

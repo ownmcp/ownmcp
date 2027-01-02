@@ -27,6 +27,7 @@ import { FenceStore } from "./platform.ts";
 import { type Call, departures, leaveWithin, type RunningCalls, runningCalls } from "./running-calls.ts";
 import { type SignInArrivals, signInArrivals, windowEndOf } from "./sign-in-arrival.ts";
 import { askedBeside, type HiddenTab } from "./sign-in-check.ts";
+import { siteFolder, type SitePlace, siteProfiles } from "./site-profiles.ts";
 import { watchingAt } from "./witness.ts";
 
 export type Tab = { readonly origin: string; readonly subject: string; readonly evaluate: (expression: string) => Effect.Effect<unknown, SessionUnavailable> };
@@ -392,6 +393,9 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const live = new Map<string, Generation>();
       const windows = new Set<string>();
       const recordings = new Set<string>();
+      const sites = new Set<string>();
+      const profiles = siteProfiles(data, table);
+      yield* Effect.forkScoped(profiles.swept((folder) => sites.has(folder)));
       const closers = new Map<string, Effect.Effect<void>>();
       const forgetting = new Set<string>();
       const retiring = new Set<string>();
@@ -414,6 +418,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const planOf = (account: string) =>
         Effect.gen(function* () {
           const unavailable = new SessionUnavailable({ account });
+          if (sites.has(account)) return { anonymous: false, bindings: [], document: undefined, layout: accountLayout(data, account) };
           const known = yield* knownAs(account);
           const recipe = known === undefined ? Option.none() : recipes.of(known.integration);
           if (known?.folder === undefined || Option.isNone(recipe)) return yield* unavailable;
@@ -619,7 +624,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           const ended = yield* Deferred.make<WindowEnd>();
           let reason: WindowEnd | undefined;
           const claimed = Effect.gen(function* () {
-            if ((yield* knownAs(account)) === undefined) return yield* unavailable;
+            if (!sites.has(account) && (yield* knownAs(account)) === undefined) return yield* unavailable;
             if (windows.has(account)) return yield* new WindowOpen({ account });
             if (barred(account)) return yield* unavailable;
             windows.add(account);
@@ -670,7 +675,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           const { anonymous, bindings, document, layout } = yield* planOf(account);
           if (anonymous) return yield* new NoSignIn({ account });
           const binding = bindings.find((held) => held.origin === origin);
-          if (binding === undefined) return yield* unavailable;
+          if (binding === undefined || document === undefined) return yield* unavailable;
           const asksNoMore = yield* Deferred.make<SignInRefusal | undefined>();
           const arrivalsIn = (chrome: Generation, end: (why: WindowEnd) => Effect.Effect<void>) =>
             Effect.gen(function* () {
@@ -780,7 +785,25 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             tab: (rules: Pick<GateRules, "opens" | "shows">) => recordingTab(account, rules),
             reports: Effect.catchTag(identify(account, noPause, { ...forCalls, records: true }), "NoSignIn", () => Effect.succeed(new Map<string, SignInReport>())),
             show: (address: string) => Effect.flatMap(planOf(account), ({ layout }) => Effect.map(shownIn(account, layout, noPause, (chrome, end) => signInPage(chrome, address, end, unwatched)), raisedBy)),
+            holdsSignIn: Effect.succeed(true),
           };
+        });
+
+      const siteRecording = (site: SitePlace) =>
+        Effect.gen(function* () {
+          const folder = siteFolder(site);
+          yield* Effect.acquireRelease(
+            Effect.suspend(() => (sites.has(folder) ? Effect.fail(new SessionUnavailable({ account: folder })) : Effect.sync(() => sites.add(folder)))),
+            () =>
+              Effect.gen(function* () {
+                yield* retire(folder);
+                yield* (yield* profiles.isKept(folder)) ? profiles.stays(folder, site.origin) : profiles.goes(folder);
+                sites.delete(folder);
+              }),
+          );
+          yield* profiles.swept((held) => held !== folder && sites.has(held));
+          const lease = yield* recording(folder);
+          return { ...lease, show: (address: string) => Effect.tap(lease.show(address), () => profiles.stays(folder, site.origin)), holdsSignIn: profiles.isKept(folder) };
         });
 
       const countedOn = (account: string, opened: (since: number) => Effect.Effect<Chrome, LeaseFailure>) =>
@@ -881,6 +904,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
         leaseOf: (account) => ({ acquire: (origin) => borrowed(account, origin) }),
         window: signInWindow,
         recording,
+        siteRecording,
         identify,
         forget,
         rest,
