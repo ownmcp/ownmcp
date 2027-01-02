@@ -9,7 +9,7 @@ import { Effect } from "effect";
 import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, heldClock, stableChrome } from "../test/connect-engine.ts";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { scratch } from "../test/harness.ts";
-import { callAction, fixtureRecipe, grantOver, integration, shifted } from "../test/platform-engine.ts";
+import { callAction, fixtureRecipe, fixtureRecipes, grantOver, integration, openIntegration, shifted } from "../test/platform-engine.ts";
 import { type PageAnswer, probedBrowser } from "../test/probed-browser.ts";
 import { changesOf, described } from "../test/recipe-changes.ts";
 import { assistantAt, closeAll, decodeAttempts, gate, inRegistry, until } from "../test/registered-accounts.ts";
@@ -688,6 +688,18 @@ describe("a start of an assistant at a site whose recipe is not on the device", 
     await left;
     expect(answered).toBe(answer);
   }, 30_000);
+});
+
+describe("a site without a sign-in", () => {
+  test("gives an assistant its account without a window, and stays off for it once the user disconnected it", async () => {
+    const { engine, outcome, ends, attemptOf, stateOf, during, allows } = await worldOf("open-site", { recipes: fixtureRecipes });
+    await allows("every account");
+    const added = await during(async () => ends(await attemptOf({ integration: openIntegration })));
+    const account = String(Reflect.get(Object(added.value), "account"));
+    await callAction(engine.target, "account disconnect", { account });
+    const refused = await during(() => outcome(connect, { integration: openIntegration }));
+    expect({ added: added.value, windows: [added.windows, refused.windows], refused: refused.value, state: await stateOf(account) }).toEqual({ added: expect.objectContaining({ state: "connected", account }), windows: [0, 0], refused: "InputInvalid", state: "disconnected" });
+  });
 });
 
 describe("an account that needs no sign-in of an assistant", () => {

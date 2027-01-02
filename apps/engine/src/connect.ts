@@ -23,7 +23,7 @@ import { isConnected } from "./publication-rule.ts";
 import { RecipeRegistry } from "./registry.ts";
 import { type Confirmed, forgottenOn, pauseNameOf, type Prepared, type Published, SavedAccounts } from "./saved-accounts.ts";
 import { unknownAccount } from "./settings-actions.ts";
-import { besideSaved, foundIn, refusedWith, type Reports, type SignInEvidence, type SignInFinding, signInOrigin, strangerRemoved } from "./sign-in-finding.ts";
+import { besideSaved, foundIn, needsNoSignIn, refusedWith, type Reports, type SignInEvidence, type SignInFinding, signInOrigin, strangerRemoved, withoutSignIn } from "./sign-in-finding.ts";
 import { type SignInSource, SignInSources, type StepCode } from "./sign-in-steps.ts";
 import { codeOf, cutoffOf, personOf, type ShownStep, stepping, type Stepping } from "./stepping.ts";
 
@@ -114,10 +114,12 @@ const remaining = ({ account, held }: Registered): Result.Result<void, CatalogEr
   return held?._tag === "Erased" ? Result.fail(unknownAccount(account)) : Result.void;
 };
 
+const disconnectedByUser = (path: string) => refusedAt(path, "This account is disconnected. Ask the user to connect it in the OwnMCP app.");
+
 const repairNeeded = ({ account, held }: Registered): Result.Result<void, CatalogError> => {
   switch (held?._tag) {
     case "Disconnected":
-      return Result.fail(refusedAt("/account", "This account is disconnected. Ask the user to connect it in the OwnMCP app."));
+      return Result.fail(disconnectedByUser("/account"));
     case "Paused":
       return Result.fail({ _tag: "AccountPaused" });
     case "Active":
@@ -188,6 +190,8 @@ const isFailing = (event: Event) => event._tag === "Refused" || (event._tag === 
 const isNamed = (event: Event) => event._tag === "Refused" && event.error._tag === "InputInvalid";
 
 const isOver = ({ state }: Held) => state._tag === "Ended";
+
+const skipsSignIn = (provider: Provider) => provider.by === "window" && needsNoSignIn(provider.recipe);
 
 const limitOf = (provider: Provider): AccountLimit => (provider.by === "window" ? "one" : provider.source.accounts);
 
@@ -361,7 +365,7 @@ const make = Effect.gen(function* () {
             const abandoned = logged("The end of a sign-in could not be stored", saved.abandon(made.attempt));
             yield* Effect.addFinalizer(() => (provider.by === "steps" ? abandoned : Effect.andThen(Effect.andThen(untilStopped(leases.retire(key)), chromesEnded), abandoned)));
             if (provider.by === "window") yield* candidates.hold({ ...made, account: key });
-            return { look: false };
+            return { look: skipsSignIn(provider) };
           }),
         ),
       ),
@@ -393,7 +397,7 @@ const make = Effect.gen(function* () {
         if (provider.by === "steps") return { look: false };
         yield* Effect.addFinalizer(() => resting);
         yield* candidates.hold({ account, integration, bindings: identity.bindings, folder: identity.folder });
-        return { look: markOf((yield* rowOf)?.held) !== "AccountCheckpoint" };
+        return { look: skipsSignIn(provider) || markOf((yield* rowOf)?.held) !== "AccountCheckpoint" };
       }),
       judged: (finding) => (finding._tag === "Expected" ? Effect.map(fence.use((held) => held.compared(account, finding.person)), (comparison) => besideSaved(account, finding, comparison)) : Effect.succeed(finding)),
       publish: (person) => Effect.map(saved.confirm(account, connection, limitOf(provider), person), publicationOf),
@@ -459,7 +463,7 @@ const make = Effect.gen(function* () {
       case "Preparing":
         return Effect.map(restore(way.prepare), ({ look }) => ({ _tag: "Prepared", look }));
       case "Looking":
-        return restore(found(way, recipe, pause, beforeWindow));
+        return needsNoSignIn(recipe) ? Effect.succeed<Event>({ _tag: "Found", finding: withoutSignIn(recipe, recipes.sameIdOf(recipe)) }) : restore(found(way, recipe, pause, beforeWindow));
       case "Clearing":
         return Effect.as(Effect.mapError(strangerRemoved(leases, state.other), () => sessionUnavailable), { _tag: "Cleared" });
       case "Opening":
@@ -598,12 +602,12 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const providerOf = (integration: string, path: string, missing: CatalogError): Result.Result<Provider, CatalogError> => {
+  const providerOf = (integration: string, missing: CatalogError): Result.Result<Provider, CatalogError> => {
     const source = sources.of(integration);
     if (Option.isSome(source)) return Result.succeed({ by: "steps", source: source.value });
     const recipe = recipes.of(integration);
     if (Option.isNone(recipe)) return Result.fail(Option.isSome(recipes.known(integration)) ? recipes.missing(integration) : missing);
-    return recipe.value.document.auth.kind === "anonymous" ? Result.fail(refusedAt(path, "This site needs no sign-in.")) : Result.succeed({ by: "window", recipe: recipe.value });
+    return Result.succeed({ by: "window", recipe: recipe.value });
   };
 
   const connectedAt = (rows: ReadonlyArray<Registered>, integration: string) => rows.filter((row) => row.integration === integration && isConnected(row));
@@ -612,7 +616,7 @@ const make = Effect.gen(function* () {
 
   const addIn = (rows: ReadonlyArray<Registered>, { integration, label, site }: NewAccount) =>
     Result.gen(function* () {
-      const provider = yield* providerOf(integration, "/integration", unknownIntegration(integration));
+      const provider = yield* providerOf(integration, unknownIntegration(integration));
       yield* placeFree(rows, integration, provider);
       return { kind: "add", integration, site, provider, label } satisfies Add;
     });
@@ -631,7 +635,8 @@ const make = Effect.gen(function* () {
     Result.gen(function* () {
       const row = yield* rowIn(rows, account);
       const { integration } = row;
-      const provider = yield* providerOf(integration, "/account", recipeRemoved);
+      const provider = yield* providerOf(integration, recipeRemoved);
+      if (skipsSignIn(provider) && isConnected(row)) return yield* Result.fail(refusedAt("/account", "This site needs no sign-in."));
       if (!isConnected(row)) yield* placeFree(rows, integration, provider);
       return { kind: "repair", account, integration, provider, connection: row.held.connection, connected: isConnected(row) } satisfies Repair;
     });
@@ -651,7 +656,7 @@ const make = Effect.gen(function* () {
       return Effect.gen(function* () {
         if ("integration" in target) {
           yield* ready(target.integration);
-          yield* Effect.fromResult(providerOf(target.integration, "/integration", unknownIntegration(target.integration)));
+          yield* Effect.fromResult(providerOf(target.integration, unknownIntegration(target.integration)));
         }
         const rows = yield* registry.known;
         if ("account" in target) yield* ready((yield* Effect.fromResult(rowIn(rows, target.account))).integration);
@@ -683,6 +688,8 @@ const make = Effect.gen(function* () {
     const live = liveIn(addsOf(target));
     if (live !== undefined) return Result.succeed({ held: live });
     if (connected.length > 0) return Result.fail(limitReached);
+    const isLeft = ({ integration: site, held }: Registered) => site === integration && (held?._tag === "Disconnected" || held?._tag === "Deleting");
+    if (Option.exists(recipes.of(integration), needsNoSignIn) && rows.some(isLeft)) return Result.fail(disconnectedByUser("/integration"));
     const same = several ? addsOf(target) : among((other) => isAt(other, target));
     const held = liveIn(same) ?? lastIn(same);
     if (held === undefined || (isOver(held) && !holdsAt(now, held))) return Result.succeed({ integration, begins: addIn(rows, target) });

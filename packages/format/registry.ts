@@ -92,7 +92,7 @@ export type SignInChange =
   | { readonly _tag: "SignInRequestChanged"; readonly saved: ReadonlyArray<string>; readonly digest: string };
 
 export const signInCheck = (recipe: CompiledRecipe, sameId: ReadonlyArray<string>, saved: SavedSignIn): ReadonlyArray<SignInChange> => {
-  if (recipe.document.auth.kind === "anonymous") return [{ _tag: "SignInMissing" }];
+  if (recipe.document.auth.kind === "anonymous") return saved.origins.length === 0 && saved.digests.length > 0 ? [] : [{ _tag: "SignInMissing" }];
   const origins = [...recipe.origins.keys()];
   const digest = signInDigest(recipe);
   return [

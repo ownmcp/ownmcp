@@ -95,13 +95,9 @@ describe("integration list", () => {
     expect(await listed()).toEqual({ integrations: [shownAs("site", "Fixture site", "browserSession")] });
   });
 
-  test("says of a site with a sign-in window browserSession, and of one that account connect refuses for lack of a sign-in anonymous", async () => {
-    const { target, listed } = await daemonWith(new Map([["site-open", openRecipe], ["site", fixtureRecipe]]));
-    const refused = await actionOver(target, "account connect", { integration: "site-open" });
-    expect({ sites: (await listed()).integrations.map(({ integration, auth }) => [integration, auth]), refused: Result.isFailure(refused) && refused.failure }).toEqual({
-      sites: [["site", "browserSession"], ["site-open", "anonymous"]],
-      refused: { _tag: "InputInvalid", details: [{ origin: "core", text: "This site needs no sign-in." }], paths: ["/integration"] },
-    });
+  test("says of a site with a sign-in window browserSession, and of one without a sign-in anonymous", async () => {
+    const { listed } = await daemonWith(new Map([["site-open", openRecipe], ["site", fixtureRecipe]]));
+    expect((await listed()).integrations.map(({ integration, auth }) => [integration, auth])).toEqual([["site", "browserSession"], ["site-open", "anonymous"]]);
   });
 
   test("shows a site that is added or replaced in the running engine in the next answer", async () => {
