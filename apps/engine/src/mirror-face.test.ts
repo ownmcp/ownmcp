@@ -17,6 +17,7 @@ import { regranted } from "../test/grants.ts";
 import { type Enrolled, layerAccounts } from "./accounts.ts";
 import { layerActionsFor, platformToolOf } from "./actions.ts";
 import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
+import { generationOf } from "./offered.ts";
 import { layerNoAccounts } from "../test/admission-seams.ts";
 import { actingAs, layerProfiles, owner, Principal, Profiles } from "./profiles.ts";
 import { layerSettings, SettingsStores } from "./settings.ts";
@@ -366,7 +367,7 @@ describe("list coverage and log rows through the platform tool", () => {
       Effect.gen(function* () {
         const { called, grant, root } = yield* composedWith({ accounts: ["a", "c"], seeded: true });
         yield* grant(allAccounts);
-        const foreign = continuationOf("listConversations", JSON.stringify({ account: "c", device: "device-1", generation: 0, input: {}, cursor: "15" }));
+        const foreign = continuationOf("listConversations", JSON.stringify({ account: "c", device: "device-1", generation: generationOf(fixtureRecipe), input: {}, cursor: "15" }));
         const page = yield* called({ tool: "list_conversations", account: "c", input: { continuation: foreign } });
         return { items: itemsIn(page.result), coverage: storeRows(root, "c", "SELECT scope FROM coverage") };
       }),
