@@ -1009,7 +1009,7 @@ test.describe("a new try", () => {
     const { confirm, again, dialog, done } = await ask(page, "disconnected");
     await set(page, { deletion: { refused: { _tag: "StorageFull", store: "accounts", limit: "volume" } } });
     await confirm.click();
-    await again.click();
+    await again.press("Enter");
     await expect(dialog).toHaveAccessibleName("Delete the data of this account?");
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(dialog).toHaveCount(0);
