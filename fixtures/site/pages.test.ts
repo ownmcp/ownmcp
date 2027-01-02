@@ -141,7 +141,7 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("a page of 
     const rows = async (cursor: string) => (await (await visit(`/api/conversations?view=rows&limit=4&cursor=${cursor}`)).json()) as { readonly items: ReadonlyArray<{ readonly id: string; readonly peer: string; readonly last: string }>; readonly next: string | null };
     const [first, second] = [await rows("0"), await rows("4")];
     const all = [...first.items, ...second.items];
-    expect(all.map(({ peer }) => peer)).toEqual(["Lee Ostrander", "Bram Tollundsen", "Mika Sandvold", "Mika Sandvold", "Oda Fenwick", "Tamsin Vale-Okeke"]);
+    expect(all.map(({ peer }) => peer)).toEqual(["Lee Ostrander", "Bram Tollundsen", "Mika Sandvold", "Mika Sandvold", "Oda Fenwick", "Tamsin Vale-Okeke", "Rhea Lundqvale"]);
     expect([first.next, second.next, all[2]?.last === all[3]?.last, all[2]?.id === all[3]?.id]).toEqual(["4", null, true, false]);
 
     const newest = async (id = "", before = "") => (await (await visit(`/api/conversations/${id}/newest${before === "" ? "" : `?before=${before}`}`)).json()) as Newest;
@@ -178,6 +178,47 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("a page of 
     expect(await (await visit(to)).text()).toContain("<title>Is a person here?</title>");
     const pressed = await visit(to, undefined, { method: "POST" });
     expect([pressed.status, pressed.headers.get("location"), (await visit("/messages")).status]).toEqual([303, "/messages", 200]);
+  });
+
+  const writer = (visit: Awaited<ReturnType<typeof started>>["visit"], headers: Readonly<Record<string, string>>) => {
+    const post = async (path: string, body: object, more: Readonly<Record<string, string>> = {}) => (await visit(path, { ...headers, ...more }, { method: "POST", body: JSON.stringify(body) })).status;
+    const tokenFor = async (to: string) => ((await (await visit(`/api/compose?${to}`)).json()) as { readonly token: string }).token;
+    return { post, tokenFor };
+  };
+
+  test("delivers a text to one person, once for each fresh value, and lists it in the conversation with them", async () => {
+    const { site, run, ada, visit } = await started();
+    const { post, tokenFor } = writer(visit, ada.headers);
+    await run(site.add({ kind: "person", id: "nela-brandvik", name: "Nela Brandvik", headline: "Keeper", sections: {} }));
+    expect(await (await visit("/api/people?name=NELA")).json()).toEqual({ people: [{ id: "nela-brandvik", name: "Nela Brandvik", headline: "Keeper" }] });
+
+    const [tamsin, nela] = [await tokenFor("person=tamsin-vale"), await tokenFor("person=nela-brandvik")];
+    const before = await (await visit("/api/conversations?view=rows&limit=50")).text();
+    expect(before).not.toContain("Nela");
+    expect(await post("/api/people/tamsin-vale/messages", { text: "The 9:40 is on time.", token: nela })).toBe(409);
+    expect(await post("/api/people/tamsin-vale/messages", { text: "The 9:40 is on time.", token: tamsin }, { "x-csrf-token": "other" })).toBe(403);
+    expect(await post("/api/people/nobody/messages", { text: "Hello", token: tamsin })).toBe(404);
+    expect(await run(site.board.sent)).toEqual([]);
+
+    expect(await post("/api/people/tamsin-vale/messages", { text: "The 9:40 is on time.", token: tamsin })).toBe(201);
+    expect(await post("/api/people/tamsin-vale/messages", { text: "The 9:40 is on time.", token: tamsin })).toBe(409);
+    expect(await post("/api/people/nela-brandvik/messages", { text: "Is the light on?", token: nela })).toBe(201);
+    expect(await post("/api/people/nela-brandvik/messages", { text: "Thank you.", token: await tokenFor("person=nela-brandvik") })).toBe(201);
+    const sent = await run(site.board.sent);
+    expect(sent.map(({ account, peer, text }) => [account, peer, text])).toEqual([["a", "Tamsin Vale-Okeke", "The 9:40 is on time."], ["a", "Nela Brandvik", "Is the light on?"], ["a", "Nela Brandvik", "Thank you."]]);
+    const { items } = (await (await visit("/api/conversations?view=rows&limit=50")).json()) as { readonly items: ReadonlyArray<{ readonly id: string; readonly peer: string; readonly last: string }> };
+    expect(items.slice(-3).map(({ peer, last }) => [peer, last])).toEqual([["Tamsin Vale-Okeke", "The 9:40 is on time."], ["Rhea Lundqvale", "Assistant: answer with yes."], ["Nela Brandvik", "Thank you."]]);
+    expect((await run(site.messages("a", sent[1]?.conversation ?? ""))).map(({ text }) => text)).toEqual(["Is the light on?", "Thank you."]);
+  });
+
+  test("counts comments apart from messages", async () => {
+    const { site, run, ada, visit } = await started();
+    const { post } = writer(visit, ada.headers);
+    expect([await post("/api/comments", { text: "Keep the early ferry." }, { "x-csrf-token": "other" }), await post("/api/comments", { text: " " }), (await visit("/api/comments", { ...ada.headers, cookie: "" })).status]).toEqual([403, 400, 401]);
+    expect(await run(site.board.comments)).toEqual([]);
+    expect(await post("/api/comments", { text: "Keep the early ferry." })).toBe(201);
+    expect(await (await visit("/api/comments")).json()).toEqual({ comments: [{ author: "Ada", text: "Keep the early ferry." }] });
+    expect([await run(site.board.comments), await run(site.board.sent)]).toEqual([[{ account: "a", text: "Keep the early ferry." }], []]);
   });
 
   test("of a company links its jobs", async () => {

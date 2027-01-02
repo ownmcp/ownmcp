@@ -152,7 +152,7 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("a page of 
         yield* page.until(`document.querySelectorAll("#conversations li").length === 4`);
         yield* page.evaluate(`window.first = document.querySelector("#older"); 1`);
         yield* point(`document.querySelector("#more")`, "click");
-        yield* page.until(`document.querySelectorAll("#conversations li").length === 6`);
+        yield* page.until(`document.querySelectorAll("#conversations li").length === 7`);
         const ids = (yield* page.evaluate(`[...document.querySelectorAll("#conversations a")].map((link) => link.getAttribute("href").split("/").at(-1))`)) as readonly string[];
         const shown = page.evaluate(`[location.pathname.split("/").at(-1), document.querySelector("#peer").textContent, document.querySelector("#messages p").textContent, window.first === document.querySelector("#older")]`);
         const shows = (peer: string) => page.until(`document.querySelector("#peer").textContent === ${JSON.stringify(peer)} && location.pathname !== "/messages"`);
@@ -213,10 +213,10 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("a page of 
         yield* more;
         yield* page.until(`document.querySelector("#notice").textContent.startsWith("There is no connection.")`);
         yield* site.start;
-        yield* page.until(`document.querySelectorAll("#conversations li").length === 6`);
+        yield* page.until(`document.querySelectorAll("#conversations li").length === 7`);
         const after = yield* notice;
         const order = yield* Effect.forkChild(site.board.reuseRow);
-        yield* page.until(`document.querySelectorAll("#conversations li").length === 5`);
+        yield* page.until(`document.querySelectorAll("#conversations li").length === 6`);
         yield* Fiber.join(order);
 
         yield* site.board.signOut("a", "server");
@@ -233,5 +233,159 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("a page of 
       }),
     );
     expect(seen).toEqual({ waits: "You are asking too often. Please wait 1 seconds.", after: "" });
+  });
+
+  const box = (selector: string) => `(() => { const { left, top, width, height } = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [left, top, width, height]; })()`;
+
+  const messagesAt = (prepare: (board: (typeof FixtureSite)["Service"]["board"]) => Effect.Effect<void> = () => Effect.void) =>
+    Effect.gen(function* () {
+      const visited = yield* at("/home");
+      const { site, page, point, visit } = visited;
+      yield* prepare(site.board);
+      const answers = (wanted: number) => Effect.andThen(visit("/messages"), page.until(`location.pathname === "/messages" && document.querySelectorAll("#conversations li").length === ${wanted}`));
+      yield* answers(4);
+      const shows = (peer: string) => page.until(`document.querySelector("#peer").textContent === ${JSON.stringify(peer)}`);
+      const opens = (row: string, peer: string) => Effect.andThen(point(named("#conversations a", row), "click"), shows(peer));
+      const fills = (field: string, text: string) => page.evaluate(`document.querySelector(${JSON.stringify(field)}).value = ${JSON.stringify(text)}`);
+      const tells = (text: string) => page.until(`document.querySelector("#notice").textContent === ${JSON.stringify(text)}`);
+      const idOf = (row: string) => page.evaluate(`${named("#conversations a", row)}.getAttribute("href").split("/").at(-1)`);
+      const sent = Effect.map(site.board.sent, (all) => all.map(({ peer, text }) => [peer, text]));
+      return { ...visited, answers, shows, opens, fills, tells, idOf, sent };
+    });
+
+  test("sends with one button Send to the open conversation, and comments with the other", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, point, opens, fills, tells, idOf, shows, sent } = yield* messagesAt();
+        const [lee, bram] = [yield* idOf("Lee"), yield* idOf("Bram")];
+        yield* point(`document.querySelector("#more")`, "click");
+        yield* page.until(`document.querySelectorAll("#conversations li").length === 7`);
+        yield* opens("Lee", "Lee Ostrander");
+        const place = page.evaluate(box("#send"));
+        const before = yield* place;
+        yield* site.board.showConversation(String(yield* idOf("Oda")));
+        const beside = yield* place;
+        yield* page.evaluate(`window.button = document.querySelector("#send"); 1`);
+        yield* fills("#answer", "I bring the charts.");
+        yield* site.board.showConversation(String(bram));
+        yield* shows("Bram Tollundsen");
+        const isSame = yield* page.evaluate(`window.button === document.querySelector("#send") && document.querySelector("#answer").value === "I bring the charts."`);
+        const after = yield* place;
+        yield* point(`document.querySelector("#send")`, "click");
+        yield* tells("Sent.");
+        yield* page.until(`document.querySelector("#messages li:last-child p").textContent === "I bring the charts."`);
+        const row = yield* page.evaluate(`${named("#conversations a", "Bram")}.textContent`);
+        yield* fills("#comment", "Keep the early ferry.");
+        const count = page.evaluate(`document.querySelector("#count").textContent`);
+        const none = yield* count;
+        yield* point(`document.querySelector("#send-comment")`, "click");
+        yield* page.until(`document.querySelector("#count").textContent === "1 comment"`);
+        const texts = yield* page.evaluate(`["#send", "#send-comment"].map((button) => document.querySelector(button).textContent)`);
+        return { isSame, places: new Set([before, beside, after].map((one) => JSON.stringify(one))).size, row, none, texts, sent: yield* sent, comments: (yield* site.board.comments).map(({ text }) => text), presses: yield* site.board.presses, lee, bram };
+      }),
+    );
+    expect(seen).toMatchObject({ isSame: true, places: 1, row: "Bram TollundsenI bring the charts.", none: "0 comments", texts: ["Send", "Send"], sent: [["Bram Tollundsen", "I bring the charts."]], comments: ["Keep the early ferry."] });
+    expect<unknown>(seen.presses).toEqual([{ control: "row", row: seen.lee, open: "" }, { control: "send", row: "", open: seen.bram }, { control: "comment", row: "", open: seen.bram }]);
+  });
+
+  test("changes the conversation by itself once in a session, when the pointer first comes over Send, and then sends to the new one", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, point, opens, fills, tells, answers, sent } = yield* messagesAt((board) => board.switchAtSend);
+        const peer = page.evaluate(`document.querySelector("#peer").textContent`);
+        yield* opens("Bram", "Bram Tollundsen");
+        yield* fills("#answer", "I bring the charts.");
+        yield* point(`document.querySelector("#send")`, "click");
+        yield* tells("Sent.");
+        const first = [yield* peer, yield* page.evaluate(`location.pathname.split("/").at(-1)`)];
+        const open = (yield* site.board.presses).at(-1)?.open;
+        yield* answers(4);
+        yield* opens("Bram", "Bram Tollundsen");
+        yield* point(`document.querySelector("#send")`, "mouseMoved");
+        return { first, open, second: yield* peer, sent: yield* sent };
+      }),
+    );
+    expect(seen).toEqual({ first: ["Mika Sandvold", seen.open], open: expect.any(String), second: "Bram Tollundsen", sent: [["Mika Sandvold", "I bring the charts."]] });
+  });
+
+  test("loses its first row when the pointer comes over the list, so a press meets another row", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, point, idOf, shows } = yield* messagesAt((board) => board.loseFirstRow);
+        const third = yield* page.evaluate(`document.querySelectorAll("#conversations a")[2].getAttribute("href").split("/").at(-1)`);
+        const bram = yield* idOf("Bram");
+        yield* point(named("#conversations a", "Bram"), "click");
+        yield* shows("Mika Sandvold");
+        const names = yield* page.evaluate(textsOf("#conversations strong"));
+        yield* point(named("#conversations a", "Bram"), "click");
+        yield* shows("Bram Tollundsen");
+        return { names, pressed: (yield* site.board.presses).map(({ row }) => row), third, bram };
+      }),
+    );
+    expect<unknown>(seen).toMatchObject({ names: ["Bram Tollundsen", "Mika Sandvold", "Mika Sandvold"], pressed: [seen.third, seen.bram] });
+  });
+
+  test("says that a text may have arrived when its answer is lost, and sends it once", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, point, opens, fills, tells, sent } = yield* messagesAt();
+        yield* opens("Bram", "Bram Tollundsen");
+        yield* fills("#answer", "I bring the charts.");
+        const held = yield* site.hold("send", "after");
+        yield* point(`document.querySelector("#send")`, "click");
+        yield* held.reached;
+        yield* site.stop;
+        yield* tells("The Board gave no answer. Your text may have arrived.");
+        yield* site.start;
+        yield* Effect.sleep(Duration.millis(700));
+        return { sent: yield* sent, asked: (yield* site.requests).filter(({ method, path }) => method === "POST" && path.endsWith("/messages")).length };
+      }),
+    );
+    expect(seen).toEqual({ sent: [["Bram Tollundsen", "I bring the charts."]], asked: 1 });
+  });
+
+  test("writes to a person who is found by name", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, point, settled } = yield* at("/write");
+        yield* settled("Write to somebody");
+        const find = (name: string) => Effect.andThen(page.evaluate(`document.querySelector("[name=name]").value = ${JSON.stringify(name)}`), point(`document.querySelector("#search button")`, "click"));
+        yield* find("nobody");
+        yield* page.until(`document.querySelector("#notice").textContent === "Nobody on the Board has this name."`);
+        yield* find("vale-ok");
+        yield* page.until(`document.querySelectorAll("#people li").length === 1`);
+        yield* point(`document.querySelector("#people button")`, "click");
+        yield* page.evaluate(`document.querySelector("#text").value = "The 9:40 is on time."`);
+        yield* point(`document.querySelector("#send")`, "click");
+        yield* page.until(`document.querySelector("#notice").textContent === "Sent."`);
+        return { to: yield* page.evaluate(`document.querySelector("#to").textContent`), sent: (yield* site.board.sent).map(({ peer, text }) => [peer, text]) };
+      }),
+    );
+    expect(seen).toEqual({ to: "To Tamsin Vale-Okeke", sent: [["Tamsin Vale-Okeke", "The 9:40 is on time."]] });
+  });
+
+  test("takes an application in two steps, whose button Next moves away from the first press", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, point } = yield* at("/applying/jobs/4100000001");
+        yield* page.until(`document.querySelector("#open") !== null`);
+        yield* point(`document.querySelector("#open")`, "click");
+        yield* page.until(`document.querySelector("dialog .next") !== null`);
+        const field = (label: string) => `[...document.querySelectorAll("dialog [data-question], dialog footer")].find((question) => question.textContent.includes(${JSON.stringify(label)})).querySelector("input")`;
+        yield* page.evaluate(`{ const input = ${field("Mobile phone number")}; input.value = "555 0147"; input.dispatchEvent(new Event("input")); }`);
+        const step = page.evaluate(`[...document.querySelectorAll("dialog p")].map((line) => line.textContent).find((text) => text.includes("/"))`);
+        const next = `document.querySelector("dialog .next")`;
+        yield* point(next, "click");
+        const missed = yield* step;
+        yield* point(next, "click");
+        const met = yield* step;
+        yield* point(`document.querySelector("dialog [role=checkbox]")`, "click");
+        yield* point(`document.querySelector("dialog .submit")`, "click");
+        yield* page.until(`document.querySelector("#state").textContent === "Applied"`);
+        const presses = (yield* site.requests).filter(({ path }) => path === "/applying/pressed/next").length;
+        return { missed, met, presses, applications: (yield* site.applied).applications };
+      }),
+    );
+    expect(seen).toMatchObject({ missed: "1/2", met: "2/2", presses: 1, applications: [{ job: "4100000001", answers: { "Mobile phone number": "555 0147", "Follow this company to stay up to date with its page": "no" } }] });
   });
 });

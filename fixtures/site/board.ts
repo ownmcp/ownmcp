@@ -4,7 +4,7 @@ import type { Changing } from "./changing.ts";
 import type { Card, Entry } from "./entries.ts";
 import { written } from "./picture.ts";
 import { escaped } from "./reading.ts";
-import type { AccountId, Said, State } from "./state.ts";
+import { type AccountId, accounts, type Said, type State } from "./state.ts";
 
 interface Crossing {
   readonly from: string;
@@ -66,6 +66,11 @@ export interface Press {
   readonly open: string;
 }
 
+export interface Comment {
+  readonly account: AccountId;
+  readonly text: string;
+}
+
 const signOf = ({ number, order }: Waiting) => `data: ${JSON.stringify({ number, order })}\n\n`;
 
 interface Waiting {
@@ -89,6 +94,9 @@ export const makeBoard = (state: State, { meet }: Pick<Changing, "meet">) => Eff
   const parcels = new Map(seededParcels);
   const boards = new Map<string, AccountId>();
   const members = new Map<string, { readonly value: string; isBack: boolean }>();
+  const comments: Comment[] = [];
+  const switched = new Set<string>();
+  const moves = { inList: false, atSend: false };
   const checked = new Set<AccountId>();
   const endingByReply = new Set<AccountId>();
   const waiting = new Map<number, Waiting>();
@@ -161,6 +169,10 @@ export const makeBoard = (state: State, { meet }: Pick<Changing, "meet">) => Eff
         return by === "server" ? state.endSessions(account) : Effect.sync(() => void endingByReply.add(account));
       },
       showConversation: (id: string) => order({ show: id }),
+      switchAtSend: Effect.sync(() => void (moves.atSend = true)),
+      loseFirstRow: Effect.sync(() => void (moves.inList = true)),
+      sent: state.sent,
+      comments: Effect.sync((): readonly Comment[] => [...comments]),
       reuseRow: Effect.suspend(() => order({ reuse: true })),
       presses: Effect.map(state.requests, (requests): readonly Press[] =>
         requests.flatMap(({ method, path, query }) => {
@@ -176,6 +188,11 @@ export const makeBoard = (state: State, { meet }: Pick<Changing, "meet">) => Eff
         waiting.delete(number);
         return found === undefined ? Effect.void : Effect.asVoid(Deferred.succeed(found.done, undefined));
       }),
+    movesFor: (session: string) => ({ losesRow: moves.inList, isSwitching: moves.atSend && !switched.has(session) }),
+    passSwitch: (session: string) => void switched.add(session),
+    people: (name: string) => ({ people: Object.entries(entries.people).flatMap(([id, person]) => (person.name.toLowerCase().includes(name.trim().toLowerCase()) ? [{ id, name: person.name, headline: person.headline }] : [])) }),
+    comment: (account: AccountId, text: string) => void comments.push({ account, text }),
+    commented: () => ({ comments: comments.map(({ account, text }) => ({ author: accounts[account], text })) }),
     isChecked: (account: AccountId) => checked.has(account),
     passCheck: (account: AccountId) => void checked.delete(account),
     endsByReply: (account: AccountId) => endingByReply.delete(account),

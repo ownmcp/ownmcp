@@ -1,5 +1,5 @@
 export const formScript = `<script>
-const { job, form, delay, steps, words, extra, changes, isSubmitNamedNext, isQuiet, isHeldOpen, isTurning } = JSON.parse(document.querySelector("#applying").textContent);
+const { job, form, delay, steps, words, extra, changes, isSubmitNamedNext, isQuiet, isHeldOpen, isTurning, isMoving } = JSON.parse(document.querySelector("#applying").textContent);
 const address = "/applying/jobs/" + job;
 const counted = (name) => {
   const press = new XMLHttpRequest();
@@ -152,6 +152,16 @@ const turning = (next) => {
   return next;
 };
 
+let hasMoved = !isMoving;
+const moving = (next) => {
+  if (hasMoved || at === steps.length - 1) return next;
+  next.addEventListener("mouseenter", () => {
+    hasMoved = true;
+    next.before(el("span", { style: "display: inline-block; width: 160px" }));
+  }, { once: true });
+  return next;
+};
+
 const go = () => {
   const step = steps[at];
   const open = step.questions.filter(isOpen);
@@ -176,7 +186,7 @@ const show = () => {
     el("p", {}, title),
     ...(steps.length > 1 ? [el("p", {}, at + 1 + "/" + steps.length)] : []),
     ...questions.map(asked),
-    el("footer", {}, ...(at > 0 ? [button("back", words.back, () => { at -= 1; show(); })] : []), turning(button(isLast ? "submit" : "next", text, go, { class: [isLast ? "submit" : "next", isLast && isSubmitNamedNext ? "next" : ""].join(" ").trim() }))),
+    el("footer", {}, ...(at > 0 ? [button("back", words.back, () => { at -= 1; show(); })] : []), moving(turning(button(isLast ? "submit" : "next", text, go, { class: [isLast ? "submit" : "next", isLast && isSubmitNamedNext ? "next" : ""].join(" ").trim() })))),
   );
 };
 

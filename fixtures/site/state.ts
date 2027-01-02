@@ -98,6 +98,14 @@ type ReceiptReply = "receipt" | "accepted" | "bare-error" | "partial" | "other-a
 
 export type Outcome = { readonly reply: ReceiptReply; readonly token: string; readonly receipt: Receipt } | { readonly reply: Exclude<Reply, ReceiptReply>; readonly token: string };
 
+export interface Sent {
+  readonly account: AccountId;
+  readonly conversation: string;
+  readonly peer: string;
+  readonly text: string;
+  readonly token: string;
+}
+
 export type Session = { readonly account: AccountId; readonly csrf: string };
 
 export type TokenCheck = "valid" | "used" | "invalid";
@@ -148,6 +156,8 @@ const seed = (idOf: IdOf, owners: readonly AccountId[]) =>
   );
 
 export const makeStateWith = (idOf: IdOf, isBoard = false) => Effect.sync(() => {
+  const known = copied();
+  const sent: Sent[] = [];
   const conversations = seed(idOf, isBoard ? ["b", "c"] : ["a", "b", "c"]);
   const saved: Readonly<Record<AccountId, Set<string>>> = { a: new Set(["4100000001", "4100000002"]), b: new Set(["4100000003"]), c: new Set() };
   const sessions = new Map<string, Session>();
@@ -192,6 +202,8 @@ export const makeStateWith = (idOf: IdOf, isBoard = false) => Effect.sync(() => 
     bump(operation, "effects");
     const message: Message = { id: `${conversation.id}-m${conversation.messages.length + 1}`, text, sentAt: new Date().toISOString(), author: { id: idOf(account), name: accounts[account] }, direction: "out" };
     conversation.messages.push(message);
+    conversations.set(keyOf(account, conversation.id), conversation);
+    sent.push({ account, conversation: conversation.id, peer: conversation.peer, text, token });
     const receipt: Receipt = { account, conversationId: conversation.id, messageId: message.id, token };
     receipts.set(keyOf(account, message.id), receipt);
     return receipt;
@@ -203,21 +215,30 @@ export const makeStateWith = (idOf: IdOf, isBoard = false) => Effect.sync(() => 
     return { reply, token, receipt: reply === "duplicate" ? latest(conversation, token) : apply(operation, account, conversation, text, token) };
   };
 
+  const emptyWith = (owner: AccountId, peer: string, id: string): Conversation => ({ id, owner, peer, title: `${peer} and ${accounts[owner]}`, legacyId: undefined, messages: [] });
+
   const converse = (owner: AccountId, peer: string, said: readonly Said[]) => {
     const index = [...conversations.values()].filter((conversation) => conversation.owner === owner).length + 1;
     const id = idOf(`c-${index}`);
     const authors = { in: { id: idOf(`p-${index}`), name: peer }, out: { id: idOf(owner), name: accounts[owner] } };
     const messages = said.map(({ direction, text, sentAt }, position): Message => ({ id: `${id}-m${position + 1}`, text, sentAt, author: authors[direction], direction }));
-    conversations.set(keyOf(owner, id), { id, owner, peer, title: `${peer} and ${accounts[owner]}`, legacyId: undefined, messages });
+    conversations.set(keyOf(owner, id), { ...emptyWith(owner, peer, id), messages });
   };
 
   if (isBoard) for (const [peer, messages] of talks) converse("a", peer, messages);
 
   return {
-    entries: copied(),
+    entries: known,
     saved,
     idOf: (account: AccountId) => idOf(account),
     converse,
+    sent: Effect.sync((): readonly Sent[] => [...sent]),
+    conversationWith: (account: AccountId, person: string) =>
+      Effect.sync(() => {
+        const name = Object.hasOwn(known.people, person) ? known.people[person]?.name : undefined;
+        if (name === undefined) return Option.none<Conversation>();
+        return Option.some([...conversations.values()].find(({ owner, peer }) => owner === account && peer === name) ?? emptyWith(account, name, idOf(`c-${person}`)));
+      }),
     count: (operation: Operation) => Effect.sync(() => counts.get(operation) ?? zero),
     log: (at: ArrivedAt, { method, url, headers, session }: Asked) =>
       Effect.sync(() => {

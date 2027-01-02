@@ -10,7 +10,7 @@ import { selfSigned } from "./certificate.ts";
 import { type Entry, type Feed, makeFeed } from "./feed.ts";
 import { type Gateway, makeGateway } from "./gateway.ts";
 import type { Ports } from "./ports.ts";
-import { checkPage, codePage, crossingsPage, crossingsQuery, deskHeader, deskValue, harboursPage, memberCookie, messagesPage, parcelsPage, picturePage, savedPage, signInPage } from "./board-page.ts";
+import { checkPage, codePage, crossingsPage, crossingsQuery, deskHeader, deskValue, harboursPage, memberCookie, messagesPage, parcelsPage, picturePage, savedPage, signInPage, writePage } from "./board-page.ts";
 import { type Board, makeBoard } from "./board.ts";
 import { boat, tree } from "./picture.ts";
 import { type Applying, makeApplying } from "./applying.ts";
@@ -59,9 +59,9 @@ export { siteVersion, versionHeader } from "./strict.ts";
 export { type Card, entries, type Entry, type Link } from "./entries.ts";
 export type { Application, Applied } from "./applying.ts";
 export type { Call, CallCounts, Changed, Delivered, Relation, Turn } from "./changing.ts";
-export type { Added, Press, SignOut } from "./board.ts";
+export type { Added, Comment, Press, SignOut } from "./board.ts";
 export { type WayToLeave, waysToLeave } from "./reading.ts";
-export type { AccountId, Arrival, Counts, HeldOperation, Hold, LimitForm, Logged, Message, Operation, OriginName, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
+export type { AccountId, Arrival, Counts, HeldOperation, Hold, LimitForm, Logged, Message, Operation, OriginName, Reply, Sent, Side, StreamEnds, WriteOperation } from "./state.ts";
 export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry-after.ts";
 export { sessionCookie } from "./state.ts";
 
@@ -213,9 +213,9 @@ const signInWith = (state: State, csrf: CsrfOptions, body: string) =>
 const conversationRead = (state: State, cookies: CookieJar, id: string) =>
   signedIn(state, cookies, (account) => owned(state, account, id, (conversation) => HttpServerResponse.jsonUnsafe({ account: state.idOf(account), conversation: conversationView(conversation) }, { headers: uncached })));
 
-const composeRead = (state: State, cookies: CookieJar, url: URL) =>
+const composeRead = (state: State, cookies: CookieJar, { searchParams }: URL) =>
   signedIn(state, cookies, (account) =>
-    Effect.flatMap(Effect.andThen(state.pass("compose", "before"), state.conversation(account, url.searchParams.get("conversation") ?? "")), (conversation) =>
+    Effect.flatMap(Effect.andThen(state.pass("compose", "before"), searchParams.has("person") ? state.conversationWith(account, searchParams.get("person") ?? "") : state.conversation(account, searchParams.get("conversation") ?? "")), (conversation) =>
       Option.isNone(conversation)
         ? Effect.succeed(failure(404, "not-found"))
         : Effect.map(state.issueToken(account, conversation.value.id), (token) => HttpServerResponse.jsonUnsafe({ account: state.idOf(account), token }, { headers: uncached })),
@@ -438,7 +438,7 @@ type WriteInput = {
   readonly cookies: CookieJar;
   readonly csrf: string | undefined;
   readonly account: string | undefined;
-  readonly conversationId: string;
+  readonly conversation: (account: AccountId) => Effect.Effect<Option.Option<Conversation>>;
   readonly body: string;
 };
 
@@ -453,7 +453,7 @@ const write = (state: State, csrf: CsrfOptions, operation: WriteOperation, input
     if (Option.isNone(body)) return { response: failure(400, "invalid-body"), applied: false };
     const token = body.value.token ?? "";
     const { account } = session.value;
-    const conversation = yield* state.conversation(account, input.conversationId);
+    const conversation = yield* input.conversation(account);
     if (Option.isNone(conversation)) return { response: failure(404, "not-found"), applied: false };
     const check = yield* state.spendToken(account, conversation.value.id, token);
     const repeatsAfter = yield* state.repeatsAfter;
@@ -463,6 +463,19 @@ const write = (state: State, csrf: CsrfOptions, operation: WriteOperation, input
     const outcome = yield* state.write(operation, account, conversation.value, body.value.text, token);
     const rotated = csrf.rotating === true ? yield* state.rotate(sessionId) : undefined;
     return { response: withSetCookies(outcomeResponse(state, input.origin, outcome), rotated === undefined ? [] : [csrfSetCookie(csrf, rotated)]), applied: applies(outcome.reply) };
+  });
+
+const sending = (state: State, csrf: CsrfOptions, request: HttpServerRequest.HttpServerRequest, conversation: WriteInput["conversation"]) =>
+  Effect.gen(function* () {
+    const { response } = yield* write(state, csrf, "send", {
+      origin: located(request).origin,
+      cookies: request.cookies,
+      csrf: request.headers[csrfHeader],
+      account: request.headers[accountHeader],
+      conversation,
+      body: yield* bodyOf(request),
+    });
+    return response;
   });
 
 const counted = <E, R>(state: State, operation: Operation, handler: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<Answer, E, R>) => (request: HttpServerRequest.HttpServerRequest) =>
@@ -551,10 +564,16 @@ const boardRoutes = (state: State, csrf: CsrfOptions, strict: boolean, board: Bo
     forMember(({ account }) =>
       Effect.gen(function* () {
         if (board.isChecked(account)) return askedBack("/check", request);
-        if (id === "" || Option.isSome(yield* state.conversation(account, id))) return page("Messages", messagesPage(strict, id));
+        if (id === "" || Option.isSome(yield* state.conversation(account, id))) return page("Messages", messagesPage(strict, id, board.movesFor(request.cookies[sessionCookie] ?? "")));
         return HttpServerResponse.setStatus(page("No such conversation", "<h1>This conversation does not exist</h1>"), 404);
       }),
     )(request);
+
+  const proven = ({ cookies, headers }: HttpServerRequest.HttpServerRequest, use: (account: AccountId) => Effect.Effect<Answer>) =>
+    Effect.flatMap(state.session(cookies[sessionCookie]), (session) => {
+      if (Option.isNone(session)) return Effect.succeed(failure(401, "signed-out"));
+      return headers[csrfHeader] === csrfText(csrf, session.value.csrf) ? use(session.value.account) : Effect.succeed(failure(403, "csrf"));
+    });
 
   const attended = (request: HttpServerRequest.HttpServerRequest, answering: Effect.Effect<Answer>) =>
     signedIn(state, request.cookies, (account) =>
@@ -576,13 +595,12 @@ const boardRoutes = (state: State, csrf: CsrfOptions, strict: boolean, board: Bo
     HttpRouter.route("POST", "/code", (request) => Effect.map(bodyOf(request), (body) => (new URLSearchParams(body).get("code") === oneTimeCode ? page("Confirmed", "<h1>Thank you</h1>") : HttpServerResponse.setStatus(page("Enter your code", codePage), 403)))),
     HttpRouter.route("GET", "/code/picture", Effect.sync(() => pictured(tree()))),
     HttpRouter.route("GET", "/api/crossings", (request) =>
-      Effect.gen(function* () {
-        const { searchParams } = located(request);
-        const session = Option.getOrUndefined(yield* state.session(request.cookies[sessionCookie]));
-        if (session === undefined) return failure(401, "signed-out");
-        if (request.headers[csrfHeader] !== csrfText(csrf, session.csrf)) return failure(403, "csrf");
-        return searchParams.get("query") === crossingsQuery ? foundOr404(board.crossings(searchParams.get("from") ?? "", searchParams.get("day") ?? "")) : failure(400, "unknown-query");
-      }),
+      proven(request, () =>
+        Effect.sync(() => {
+          const { searchParams } = located(request);
+          return searchParams.get("query") === crossingsQuery ? foundOr404(board.crossings(searchParams.get("from") ?? "", searchParams.get("day") ?? "")) : failure(400, "unknown-query");
+        }),
+      ),
     ),
     HttpRouter.route("GET", "/harbours", Effect.sync(() => page("Harbour offices", harboursPage(strict)))),
     HttpRouter.route("GET", "/api/harbours", Effect.sync(() => foundOr404(board.harbours()))),
@@ -607,6 +625,26 @@ const boardRoutes = (state: State, csrf: CsrfOptions, strict: boolean, board: Bo
     }))(request)),
     HttpRouter.route("GET", "/messages", conversationPage("")),
     HttpRouter.route("GET", "/messages/:id", (request) => Effect.flatMap(pathId, (id) => conversationPage(id)(request))),
+    HttpRouter.route("POST", "/messages/switched", ({ cookies }) =>
+      Effect.sync(() => {
+        board.passSwitch(cookies[sessionCookie] ?? "");
+        return HttpServerResponse.empty({ status: 204 });
+      }),
+    ),
+    HttpRouter.route("GET", "/api/comments", (request) => signedIn(state, request.cookies, () => Effect.sync(() => foundOr404(board.commented())))),
+    HttpRouter.route("POST", "/api/comments", (request) =>
+      proven(request, (account) =>
+        Effect.map(bodyOf(request), (body) => {
+          const typed = Option.getOrUndefined(decodeTyped(body))?.text.trim() ?? "";
+          if (typed === "") return failure(400, "invalid-body");
+          board.comment(account, typed);
+          return HttpServerResponse.jsonUnsafe(board.commented(), { status: 201 });
+        }),
+      ),
+    ),
+    HttpRouter.route("GET", "/write", forMember(() => Effect.sync(() => page("Write to somebody", writePage(strict))))),
+    HttpRouter.route("GET", "/api/people", (request) => signedIn(state, request.cookies, () => Effect.sync(() => foundOr404(board.people(located(request).searchParams.get("name") ?? ""))))),
+    HttpRouter.route("POST", "/api/people/:id/messages", counted(state, "send", (request) => Effect.flatMap(pathId, (id) => sending(state, csrf, request, (account) => state.conversationWith(account, id))))),
     HttpRouter.route("POST", "/messages/pressed", Effect.succeed(HttpServerResponse.empty({ status: 204 }))),
     HttpRouter.route("GET", "/api/conversations/:id/newest", (request) => Effect.flatMap(pathId, (id) => attended(request, newestMessages(state, request.cookies, located(request), id)))),
     HttpRouter.route("GET", "/updates", Effect.sync(() => HttpServerResponse.stream(Stream.encodeText(board.updates), { contentType: "text/event-stream", headers: uncached }))),
@@ -675,23 +713,7 @@ const routes = (state: State, csrf: CsrfOptions, strict: boolean, applying: Appl
       "/api/compose",
       counted(state, "compose", (request) => composeRead(state, request.cookies, located(request))),
     ),
-    HttpRouter.route(
-      "POST",
-      "/api/conversations/:id/messages",
-      counted(state, "send", (request) =>
-        Effect.gen(function* () {
-          const written = yield* write(state, csrf, "send", {
-            origin: located(request).origin,
-            cookies: request.cookies,
-            csrf: request.headers[csrfHeader],
-            account: request.headers[accountHeader],
-            conversationId: yield* pathId,
-            body: yield* bodyOf(request),
-          });
-          return written.response;
-        }),
-      ),
-    ),
+    HttpRouter.route("POST", "/api/conversations/:id/messages", counted(state, "send", (request) => Effect.flatMap(pathId, (id) => sending(state, csrf, request, (account) => state.conversation(account, id))))),
     HttpRouter.route(
       "GET",
       "/api/receipts/:id",
@@ -864,7 +886,7 @@ const transportWrite = (state: State, csrf: CsrfOptions, origin: string, request
       cookies,
       csrf: single(request.headers[csrfHeader]),
       account: single(request.headers[accountHeader]),
-      conversationId,
+      conversation: (account) => state.conversation(account, conversationId),
       body: yield* requestText(request),
     });
     const response = HttpServerResponse.toWeb(written.response);
@@ -1084,7 +1106,7 @@ export const make = (options: SiteOptions = {}) =>
     const feed = yield* makeFeed;
     const gateway = makeGateway(feed);
     const changing = makeChanging(state);
-    const applying = makeApplying(state);
+    const applying = makeApplying(state, options.board);
     const board = yield* makeBoard(state, changing);
     const scope = yield* Effect.scope;
     const pages = () => {

@@ -38,6 +38,33 @@ const ask = async (path, headers = {}) => {
   return answer.ok && body.notice === undefined ? body : undefined;
 };`;
 
+const csrf = `
+const csrf = () => /(?:^|; )csrf="?([^";]*)/.exec(document.cookie)?.[1] ?? "";`;
+
+const writing = (strict: boolean) => `${csrf}
+const post = async (path, body) => {
+  try {
+    const answer = await fetch(path, { method: "POST", headers: { "content-type": "application/json", ${strict ? `"${versionHeader}": "${siteVersion}", ` : ""}"x-csrf-token": csrf() }, body: JSON.stringify(body) });
+    await answer.text();
+    if (answer.status === 401) return leave("/sign-in");
+    if (!answer.ok) tell("The Board did not take your text.");
+    return answer.ok;
+  } catch {
+    tell("The Board gave no answer. Your text may have arrived.");
+    return false;
+  }
+};
+const send = async (to, path, text) => {
+  const letter = await ask("/api/compose?" + new URLSearchParams(to));
+  return letter !== undefined && post(path, { text, token: letter.token });
+};
+const taken = (field) => {
+  const text = field.value.trim();
+  field.value = "";
+  if (text === "") tell("Please write something first.");
+  return text;
+};`;
+
 const updates = `
 const follow = (does) => {
   const source = new EventSource("/updates");
@@ -58,11 +85,10 @@ const choices = (values: readonly string[]) => values.map((value) => `<option>${
 
 export const crossingsPage = (strict: boolean, harbours: readonly string[], days: readonly string[], board: string) => `<h1>Crossings</h1>
 <form id="search"><label>From <select name="from">${choices(harbours)}</select></label> <label>Day <select name="day">${choices(days)}</select></label> <button>Search</button></form>${notice}
-<table id="crossings"></table><h2>Today</h2><img src="${board}" alt="The board at the pier"><script>${common(strict)}
+<table id="crossings"></table><h2>Today</h2><img src="${board}" alt="The board at the pier"><script>${common(strict)}${csrf}
 at("#search").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const csrf = /(?:^|; )csrf="?([^";]*)/.exec(document.cookie)?.[1] ?? "";
-  const found = await ask("/api/crossings?" + new URLSearchParams({ query: "${crossingsQuery}", ...Object.fromEntries(new FormData(event.target)) }), { "x-csrf-token": csrf });
+  const found = await ask("/api/crossings?" + new URLSearchParams({ query: "${crossingsQuery}", ...Object.fromEntries(new FormData(event.target)) }), { "x-csrf-token": csrf() });
   if (found === undefined) return;
   if (found.crossings.length === 0) tell("No ferry leaves on this day.");
   at("#crossings").replaceChildren(...found.crossings.map(({ departs, to, arrives, ship }) => {
@@ -144,25 +170,72 @@ void show();
 
 export const codePage = `<h1>Enter your code</h1><img src="/code/picture" alt="The picture that you chose"><form method="post"><label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code"></label> <button>Confirm</button></form>`;
 
-export const messagesPage = (strict: boolean, opened: string) => `<style>#conversations { width: 320px; padding: 0; list-style: none } #conversations a { display: block; padding: 8px } #conversations span { display: block } main { position: absolute; left: 380px; top: 16px }</style>
+export const writePage = (strict: boolean) => `<h1>Write to somebody</h1><form id="search"><label>Name <input name="name"></label> <button>Find</button></form>${notice}<ul id="people"></ul>
+<section id="letter" hidden><h2 id="to"></h2><label>Message <textarea id="text"></textarea></label> <button id="send" type="button">Send</button></section><script>${common(strict)}${writing(strict)}
+let chosen = "";
+at("#search").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const found = await ask("/api/people?" + new URLSearchParams(new FormData(event.target)));
+  if (found === undefined) return;
+  if (found.people.length === 0) tell("Nobody on the Board has this name.");
+  at("#people").replaceChildren(...found.people.map(({ id, name, headline }) => {
+    const row = made("li", "");
+    const choice = made("button", name, { type: "button" });
+    choice.addEventListener("click", () => {
+      chosen = id;
+      at("#to").textContent = "To " + name;
+      at("#letter").hidden = false;
+    });
+    row.append(choice, " ", headline);
+    return row;
+  }));
+});
+at("#send").addEventListener("click", async () => {
+  const text = taken(at("#text"));
+  if (text !== "" && (await send({ person: chosen }, "/api/people/" + chosen + "/messages", text))) tell("Sent.");
+});
+</script>`;
+
+export interface Moves {
+  readonly losesRow: boolean;
+  readonly isSwitching: boolean;
+}
+
+export const messagesPage = (strict: boolean, opened: string, { losesRow, isSwitching }: Moves) => `<style>#conversations { width: 320px; padding: 0; list-style: none } #conversations a { display: block; padding: 8px } #conversations span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis } #notice { min-height: 1.2em; width: 320px } textarea { display: block; width: 300px; height: 48px } main { position: absolute; left: 380px; top: 16px }</style>
 <h1>Messages</h1><ul id="conversations"></ul><button id="more" type="button" hidden>More conversations</button>${notice}
-<main><h2 id="peer">No conversation is open</h2><button id="older" type="button" hidden>Older messages</button><ol id="messages"></ol></main><script>${common(strict)}${updates}
+<section><h2>Winter timetable</h2><p>The harbour office asks for your comments until Friday.</p><p id="count"></p><label>Your comment <textarea id="comment"></textarea></label><button id="send-comment" type="button">Send</button></section>
+<main><h2 id="peer">No conversation is open</h2><div id="answering" hidden><label>Your answer <textarea id="answer"></textarea></label><button id="send" type="button">Send</button></div><button id="older" type="button" hidden>Older messages</button><ol id="messages"></ol></main><script>${common(strict)}${updates}${writing(strict)}
 let open = ${JSON.stringify(opened)};
-let [next, older] = ["0", null];
+let [next, older, wanted] = ["0", null, open];
+let [isSwitching, ahead] = [${isSwitching}, undefined];
 const pressed = (control, row = "") => fetch("/messages/pressed?" + new URLSearchParams({ control, row, open }), { method: "POST", keepalive: true });
 const lineOf = ({ author, text, sentAt }) => {
   const line = made("li", "");
   line.append(made("strong", author?.name ?? "Somebody"), " ", made("time", sentAt.slice(0, 16).replace("T", " "), { dateTime: sentAt }), made("p", text));
   return line;
 };
-const show = async (id) => {
-  const page = await ask("/api/conversations/" + id + "/newest");
-  if (page === undefined) return false;
-  open = id;
+const newest = (id) => ask("/api/conversations/" + id + "/newest");
+const put = (page) => {
+  open = wanted = page.conversation.id;
   older = page.older;
   at("#peer").textContent = page.conversation.peer;
   at("#messages").replaceChildren(...page.messages.map(lineOf));
   at("#older").hidden = older === null;
+  at("#answering").hidden = false;
+};
+const linkTo = (id) => [...document.querySelectorAll("#conversations a")].find((link) => idIn(link) === id);
+const neighbourOf = (id) => {
+  const ids = [...document.querySelectorAll("#conversations a")].map(idIn);
+  return ids[ids.indexOf(id) + 1] ?? ids.find((one) => one !== id);
+};
+const show = async (id) => {
+  wanted = id;
+  const page = await newest(id);
+  if (page === undefined) return false;
+  const other = isSwitching ? await newest(neighbourOf(id)) : undefined;
+  if (wanted !== id) return false;
+  put(page);
+  ahead = other;
   return true;
 };
 const go = async (id) => {
@@ -192,7 +265,33 @@ at("#conversations").addEventListener("click", (event) => {
   void go(idIn(link));
 });
 at("#more").addEventListener("click", more);
-at("#older").addEventListener("click", async () => {
+const count = ({ comments }) => { at("#count").textContent = comments.length + (comments.length === 1 ? " comment" : " comments"); };
+at("#send").addEventListener("click", async () => {
+  void pressed("send");
+  const [id, text] = [open, taken(at("#answer"))];
+  if (text === "" || !(await send({ conversation: id }, "/api/conversations/" + id + "/messages", text))) return;
+  const [link, page] = [linkTo(id), await newest(id)];
+  if (link !== undefined) link.querySelector("span").textContent = text;
+  if (page !== undefined && open === id && wanted === id) put(page);
+  tell("Sent.");
+});
+at("#send-comment").addEventListener("click", async () => {
+  void pressed("comment");
+  const text = taken(at("#comment"));
+  if (text === "" || !(await post("/api/comments", { text }))) return;
+  count(await ask("/api/comments"));
+  tell("Sent.");
+});
+at("#send").addEventListener("mouseenter", () => {
+  if (ahead === undefined) return;
+  const page = ahead;
+  [isSwitching, ahead] = [false, undefined];
+  void fetch("/messages/switched", { method: "POST", keepalive: true });
+  put(page);
+  history.pushState(null, "", "/messages/" + open);
+});
+${losesRow ? `at("#conversations").addEventListener("mouseenter", () => at("#conversations li")?.remove(), { once: true });
+` : ""}at("#older").addEventListener("click", async () => {
   const [id, before] = [open, older];
   const page = await ask("/api/conversations/" + id + "/newest?before=" + before);
   if (page === undefined || id !== open || before !== older) return;
@@ -215,6 +314,7 @@ const reuse = () => {
 };
 const start = async () => {
   await more();
+  count(await ask("/api/comments"));
   if (open !== "") await show(open);
   follow({ leave: forget, reuse, show: go });
 };

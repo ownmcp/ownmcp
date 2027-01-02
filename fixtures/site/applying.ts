@@ -130,6 +130,7 @@ const jobPage = (known: Jobs, job: string, query: URLSearchParams, isApplied: bo
     isQuiet: query.has("quiet"),
     isHeldOpen: query.has("stays-open"),
     isTurning: query.has("next-turns"),
+    isMoving: query.has("next-moves"),
   };
   return shown(
     lang,
@@ -165,7 +166,9 @@ export interface VisitReply {
 
 const kept = (response: HttpServerResponse.HttpServerResponse): VisitReply => ({ response, isLost: false });
 
-export const makeApplying = (state: State) => {
+const ownForm = new URLSearchParams({ steps: "contact,review", "next-moves": "" });
+
+export const makeApplying = (state: State, isBoard = false) => {
   const applications: Application[] = [];
   const drafts: Record<"discarded" | "kept" | "openings", readonly string[]> = { openings: [], discarded: [], kept: [] };
   const moved = { archived: new Set<string>(), removed: new Set<string>() };
@@ -202,7 +205,7 @@ export const makeApplying = (state: State) => {
       const isArchive = query.get("stage") === "archived";
       return trackerPage(state.entries.jobs, query, Object.keys(state.entries.jobs).filter((one) => !moved.removed.has(one) && moved.archived.has(one) === isArchive));
     }
-    return kind === "jobs" && part === "" ? jobPage(state.entries.jobs, job, query, applications.some((one) => one.job === job), secondOrigin) : notFound;
+    return kind === "jobs" && part === "" ? jobPage(state.entries.jobs, job, isBoard && query.size === 0 ? ownForm : query, applications.some((one) => one.job === job), secondOrigin) : notFound;
   };
 
   return {
