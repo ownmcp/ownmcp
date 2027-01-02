@@ -459,6 +459,28 @@ describe("a form of another make", () => {
     expect(await shownForm(places("Oslo"), applies, { answers: { City: "Oslo, Norway" } })).toEqual({ label: "done", fields: [{ label: "City", kind: "suggestion", required: false, value: "Oslo" }], sent: ["?c=Oslo"] });
   }, 60_000);
 
+  const coded = (writes: string, more = "") => inQuestion("City", `<input id="c" role="combobox" aria-autocomplete="list" aria-label="City" oninput="document.querySelector('#places').hidden = false"><ul id="places" role="listbox" hidden onclick="this.hidden = true; document.querySelector('#c').value = 'Oslo'; ${writes}"><li role="option">Oslo</li></ul><input type="hidden" id="code" name="city">`) + more;
+  const writes = (code: number) => `document.querySelector('#code').value = '${code}'`;
+  const filling = (oninput: string) => name.replace("<input", `<input oninput="${oninput}"`);
+  const city = { City: "Oslo" };
+
+  test.each([
+    ["at once", coded(writes(7)), city, "?c=Oslo&code=7"],
+    ["with a reply after 300 ms", coded(`fetch('/check').then(() => { ${writes(7)} })`), city, "?c=Oslo&code=7"],
+    ["in the place of another one", coded(writes(7)).replace(`id="code"`, `id="code" value="5"`), city, "?c=Oslo&code=7"],
+    ["beside another question", coded(writes(7), name), { ...city, Name: "Ada" }, "?c=Oslo&code=7&n=Ada"],
+  ])("is sent with a hidden code that its own answer writes %s", async (_, fields, sent, search) => {
+    expect(await shownForm(fields, applies, { answers: sent }, { routes: { "/check": after(300, () => ({ body: "" })) } })).toEqual({ label: "done", fields: [], sent: [search] });
+  }, 60_000);
+
+  test.each([
+    ["was there before its answer", coded("").replace(`id="code"`, `id="code" value="5"`), city, ""],
+    ["changes with the answer to another question", coded(writes(7), filling(writes(9))), { ...city, Name: "Ada" }, ""],
+    ["changes again during the handover", coded(writes(7)), city, writes(9)],
+  ])("is never sent if its hidden code %s", async (_, fields, sent, script) => {
+    expect(await shownForm(fields, applies, { answers: sent }, { handOver: (submit, targetId) => Effect.andThen(inPage(targetId, script), submit(late())) })).toEqual({ label: "changed", fields: [], sent: [] });
+  }, 60_000);
+
   test.each([
     ["ends inside a word of its entry", places("Osl"), { City: "Oslo, Norway" }, { label: "City", kind: "suggestion", required: false, value: "Osl", problem: "not_named" }],
     ["has another number", `<label>Area<input id="a" onchange="this.value = this.value.normalize('NFKC')"></label>`, { Area: "10\u00B2" }, { label: "Area", kind: "text", required: false, value: "102", problem: "not_named" }],
@@ -543,6 +565,10 @@ describe("a form of another make", () => {
 
   test("is never sent if it changes an answer of a step that it hides", async () => {
     expect(await shownForm(steps("document.querySelector('#n').value = 'Bo'"), applies, { answers: { Name: "Ada", Level: "One" } })).toEqual({ label: "changed", fields: [], sent: [] });
+  }, 60_000);
+
+  test.each([["keeps", "done", "", ["?c=Oslo&code=7&l=1"]], ["changes", "changed", writes(9), []]])("that %s the hidden code of a step that it hides ends as %s", async (_, label, more, sent) => {
+    expect(await shownForm(steps(more, coded(writes(7))), applies, { answers: { ...city, Level: "One" } })).toEqual({ label, fields: [], sent });
   }, 60_000);
 
   test("is never sent if two buttons submit it", async () => {

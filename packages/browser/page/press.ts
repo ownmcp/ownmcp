@@ -63,6 +63,7 @@ const FormLooked = Schema.Struct({
   boxes: Schema.Array(Schema.Boolean),
   unseen: Schema.Array(FieldLooked),
   ticksUnseen: Schema.Boolean,
+  codes: Schema.Array(Schema.Struct({ key: Schema.String, labels: Schema.Array(Schema.String), value: Schema.String, isTold: Schema.Boolean, isShown: Schema.Boolean })),
   nexts: Schema.Number,
   submits: Schema.Number,
   text: Schema.String,

@@ -79,6 +79,7 @@ export const walked = <E>({ changed, several, look, settled, pressed, typed, cho
     const given = new Map(entries.toReversed().map((entry) => [entry.name, entry]));
     const isReading = answers === undefined;
     const rewritten: Array<FormField> = [];
+    const ownCodes = new Map<string, string>();
 
     const formIn = (looked: Looked | undefined) => looked?.standing.form;
     const settledForm = (isLast = false) => Effect.flatMap(settled(isLast), (looked) => {
@@ -125,18 +126,34 @@ export const walked = <E>({ changed, several, look, settled, pressed, typed, cho
       for (const option of options) if (now?.includes(folded(option)) !== wanted?.includes(folded(option))) yield* pressed({ as: "fills", label, option });
     });
 
+    const areCodesOwn = ({ codes }: FormSeen) => codes.every(({ key, value, isTold, isShown }) => isTold || (!isShown && !ownCodes.has(key)) || value === (ownCodes.get(key) ?? ""));
+
+    const coded = Effect.fnUntraced(function* (before: FormSeen, { label }: Known) {
+      if (!before.codes.some(({ isShown }) => isShown)) return before;
+      yield* left;
+      const now = yield* settledForm();
+      const values = new Map(before.codes.map(({ key, value }) => [key, value]));
+      const written = now.codes.filter(({ key, value }) => value !== (values.get(key) ?? ""));
+      if (written.some(({ labels }) => !labels.includes(label))) return yield* changed;
+      for (const { key, value } of written) ownCodes.set(key, value);
+      return now;
+    });
+
     const answered = Effect.fnUntraced(function* (form: FormSeen, known: ReadonlyArray<Known>) {
       const problems: Array<Pick<FormField, "problem" | "options"> | undefined> = [];
+      let seen = form;
       for (const field of known) {
         const answer = given.get(folded(field.label))?.answer;
         const problem = problemOf(field, answer);
         const offers = problem === undefined && answer !== undefined ? yield* filled(field, answer) : undefined;
         problems.push(offers === undefined ? problem : { problem: "unknown_option", options: offers });
+        if (problem === undefined && answer !== undefined && !isSame(field, answer)) seen = yield* coded(seen, field);
       }
       if (!isKept && form.boxes.includes(true)) yield* pressed({ as: "unchecks" });
       yield* left;
       const after = yield* settledForm(form.submits === 1);
-      if (!isStep(form, after) || (!isKept && after.boxes.includes(true))) return yield* changed;
+      if (!isStep(form, after) || (!isKept && after.boxes.includes(true)) || !areCodesOwn(after)) return yield* changed;
+      for (const { key, value, isShown } of after.codes) if (isShown) ownCodes.set(key, value);
       const fields = (yield* knownIn(after)).map((field, index): FormField => {
         const [shown, problem] = [shownAs(field), problems[index]];
         const answer = given.get(folded(field.label))?.answer;
@@ -169,6 +186,7 @@ export const walked = <E>({ changed, several, look, settled, pressed, typed, cho
     for (let form: FormSeen | undefined = yield* settledForm(); form !== undefined; ) {
       const known = yield* knownIn(form);
       if (known.some(({ label }) => all.some((field) => folded(field.label) === folded(label)))) return yield* changed;
+      if (isReading && !areCodesOwn(form)) return yield* changed;
       const step: { readonly fields: ReadonlyArray<FormField>; readonly form: FormSeen } = isReading ? { fields: known.map(shownAs), form } : yield* answered(form, known);
       all.push(...step.fields);
       if (step.form.submits === 1) {
