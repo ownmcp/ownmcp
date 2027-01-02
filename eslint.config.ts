@@ -2,6 +2,7 @@ import { builtinModules } from "node:module";
 import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
 import { noComments } from "./scripts/no-comments.ts";
+import { noIntlAtLoad } from "./scripts/no-intl-at-load.ts";
 
 const portable = "This package runs in a Worker too. Use effect or a web standard API.";
 const providerNeutral = "The kernel runs any provider through Operation. Put what a recipe needs into packages/core/recipe-provider.ts.";
@@ -33,7 +34,7 @@ export default defineConfig(
     linterOptions: { noInlineConfig: true },
     plugins: {
       "@typescript-eslint": tseslint.plugin,
-      ownmcp: { rules: { "no-comments": noComments } },
+      ownmcp: { rules: { "no-comments": noComments, "no-intl-at-load": noIntlAtLoad } },
     },
     rules: {
       "@typescript-eslint/no-explicit-any": "error",
@@ -50,6 +51,11 @@ export default defineConfig(
         { selector: "CallExpression[callee.name='require']", message: bundled },
       ],
     },
+  },
+  {
+    files: ["apps/engine/src/**", "packages/**"],
+    ignores: ["**/*.test.ts"],
+    rules: { "ownmcp/no-intl-at-load": "error" },
   },
   {
     files: ["apps/engine/**/*.test.ts"],
