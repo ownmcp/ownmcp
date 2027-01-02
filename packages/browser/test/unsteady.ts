@@ -12,7 +12,7 @@ const at = (path: string, isSignedIn = false) =>
     const page = yield* opened(browser, site.origin);
     if (isSignedIn) yield* signIn(page, "a");
     yield* page.evaluate(`location.href = ${JSON.stringify(path)}`);
-    yield* page.until(`location.pathname === ${JSON.stringify(path)} && document.readyState === "complete"`);
+    yield* page.until(`location.pathname + location.search === ${JSON.stringify(path)} && document.readyState === "complete"`);
     return { site, browser, page };
   });
 
@@ -107,6 +107,23 @@ describe.each([["open", {}], ["strict", { strict: true }]] as const)("an unstead
       }),
     );
     expect(seen).toEqual({ asked: "Step 2,Sign in", after: "Step 2,Next step", session: 200 });
+  });
+
+  test("signs in at a second origin and comes back to the page and the step where it began", async () => {
+    const start = "/unsteady/sign-in?at=second&step=2";
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page } = yield* at(start);
+        const click = page.evaluate(`document.querySelector("#sign-in button, a#sign-in").click()`);
+        yield* click;
+        yield* page.until(`location.origin === ${JSON.stringify(site.secondOrigin)} && document.querySelector("#sign-in button") !== null`);
+        const asked = (yield* site.secondOriginPaths).filter((visited) => visited !== "/favicon.ico");
+        yield* click;
+        yield* page.until(`location.origin === ${JSON.stringify(site.origin)} && document.querySelector("#next") !== null`);
+        return { asked, address: yield* page.evaluate("location.pathname + location.search"), step: yield* page.evaluate(`document.querySelector("h1").textContent`), session: yield* page.evaluate(`fetch("/session").then(({ status }) => status)`) };
+      }),
+    );
+    expect(seen).toEqual({ asked: ["/unsteady/sign-in"], address: start, step: "Step 2", session: 200 });
   });
 
   test("opens the next page in a new tab and stays where it was", async () => {
