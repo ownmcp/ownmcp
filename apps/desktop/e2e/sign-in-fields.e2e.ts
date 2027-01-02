@@ -193,11 +193,12 @@ test.describe("a user name and a password", () => {
   for (const [width, height] of [[390, 844], [600, 480]] as const)
     test(`fit a window of ${width} x ${height}, and no answer moves them`, async ({ page }) => {
       await page.setViewportSize({ width, height });
-      const { dialog, field, note, next, press } = await filled(page, { site: "http://moodle.example.edu" });
+      const { dialog, field, note, next, press } = await filled(page, { site: "http://moodle.faculty-of-computer-science.example-university.edu" });
       await settle(page);
       const before = await dialog.boundingBox();
       const seen = async () => {
         for (const part of [field("User name"), field("Password"), note, press("Cancel"), next]) await expect(part).toBeInViewport({ ratio: 1 });
+        expect(await dialog.locator("[data-slot=scroll-area-viewport]").evaluate(({ scrollHeight, clientHeight }) => scrollHeight - clientHeight)).toBe(0);
         expect(await dialog.boundingBox()).toEqual(before);
       };
       await seen();
