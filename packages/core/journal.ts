@@ -765,7 +765,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const emptiedAt = (account: string, scope: string) =>
     Effect.map(
-      sql<{ readonly at: number | null }>`SELECT MAX(settled_at) AS at FROM claim WHERE account = ${account} AND scope = ${scope} AND effect = 'write' AND outcome IN ('committed', 'maybe_committed') AND intent IS NULL AND COALESCE(identity, ${swept}) = ${swept}`,
+      sql<{ readonly at: number | null }>`SELECT MAX(settled_at) AS at FROM claim WHERE account = ${account} AND scope = ${scope} AND effect = 'write' AND class <> '' AND outcome IN ('committed', 'maybe_committed') AND intent IS NULL AND COALESCE(identity, ${swept}) = ${swept}`,
       ([row]) => row?.at ?? undefined,
     );
 

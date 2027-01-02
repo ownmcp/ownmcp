@@ -629,6 +629,20 @@ describe("the record of a deleted account", () => {
     });
   }
 
+  test("is no emptied record when an account has recordings alone", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          yield* (yield* recordedIn(journal, "account-a")).steps;
+          const recorded = yield* journal.emptiedAt("account-a", scopeOf(owner));
+          yield* journal.forget(["account-a"]);
+          return { recorded, forgotten: yield* journal.emptiedAt("account-a", scopeOf(owner)) };
+        }), fresh),
+      );
+      expect(seen).toEqual({ recorded: undefined, forgotten: undefined });
+    });
+  });
+
   test("leaves no row of a website and no list names it, and a later recording of the same website keeps its steps", async () => {
     await scratch(async (file) => {
       const website = "website:0a1b";
