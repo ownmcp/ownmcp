@@ -3,12 +3,13 @@ import { Duration, Effect, Option, Queue, type Schema } from "effect";
 import type { Answered, Observed } from "../apps/engine/test/bridge/harness.ts";
 import { WriteRequestId } from "../packages/bridge-sdk/post.ts";
 import { type Asked, isObject, judged, lateAfter, type NamedProbe } from "./bridge-conformance-files.ts";
+import { withinTurns } from "./bridge-conformance-time.ts";
 
 const text = "An invented text to look up";
 
 const shown = (answer: Answered) => JSON.stringify("json" in answer ? answer.json : answer);
 
-const withPatience = ({ longest }: Asked, asking: Effect.Effect<Answered>): Effect.Effect<Answered> => Effect.map(Effect.timeoutOption(asking, longest), Option.getOrElse((): Answered => ({ refused: lateAfter(longest) })));
+const withPatience = ({ longest }: Asked, asking: Effect.Effect<Answered>): Effect.Effect<Answered> => Effect.map(withinTurns(asking, longest), Option.getOrElse((): Answered => ({ refused: lateAfter(longest) })));
 
 const post = (asked: Asked, id: string) => withPatience(asked, asked.engine.post({ id: WriteRequestId.make(id), thread: asked.engine.address(asked.sample.chat), content: { text } }));
 
@@ -49,7 +50,7 @@ const findsOne = (ends: "accepted" | "lost", when: string) => (asked: Asked) =>
 
 const isReady = (event: Observed) => "json" in event && isObject(event.json) && event.json["_tag"] === "Health" && event.json["state"] === "ready";
 
-const untilReady = ({ engine, longest }: Asked) => Queue.take(engine.events).pipe(Effect.repeat({ until: isReady }), Effect.timeoutOption(longest), Effect.map(Option.isSome));
+const untilReady = ({ engine, longest }: Asked) => Queue.take(engine.events).pipe(Effect.repeat({ until: isReady }), withinTurns(longest), Effect.map(Option.isSome));
 
 const findsLater = (asked: Asked) =>
   Effect.gen(function* () {
@@ -57,7 +58,7 @@ const findsLater = (asked: Asked) =>
     const sent = yield* posted(asked, "write-1", "lost", later);
     if (sent.length > 0) return judged(sent);
     const { disconnect, events, connect } = asked.engine;
-    const connected = yield* Effect.timeoutOption(Effect.andThen(Effect.andThen(disconnect, Queue.clear(events)), connect), asked.longest);
+    const connected = yield* withinTurns(Effect.andThen(Effect.andThen(disconnect, Queue.clear(events)), connect), asked.longest);
     if (Option.isNone(connected)) return judged([`the next connection: ${lateAfter(asked.longest)}`]);
     if (connected.value !== undefined) return judged([`the next connection ended with ${shown(connected.value)}`]);
     const wanted = addressOf(asked, later);

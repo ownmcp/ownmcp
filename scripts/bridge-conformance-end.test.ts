@@ -8,6 +8,7 @@ import { type Bridge, ChatError, type Host } from "../packages/bridge-sdk/index.
 import type { WriteOutcome } from "../packages/bridge-sdk/post.ts";
 import { probeReport } from "./bridge-conformance.ts";
 import { endProbes } from "./bridge-conformance-end.ts";
+import { withinTurns } from "./bridge-conformance-time.ts";
 
 const connecting = (connect: Bridge["connect"]): Candidate => ({ ...defaultCandidate, bridge: { ...chatBridge, connect } });
 
@@ -28,7 +29,7 @@ const inADownload = "an end in the middle of a download";
 
 const ending = (atItsEnd: (host: Host) => Effect.Effect<unknown>) => connecting((host, checkpoints) => Effect.andThen(Effect.addFinalizer(() => atItsEnd(host)), chatBridge.connect(host, checkpoints)));
 
-const slow = ending(() => Effect.sleep("12 seconds"));
+const slow = ending(() => withinTurns(Effect.never, Duration.seconds(12)));
 
 const leaving = ending((host) => Effect.promise(() => host.fetch("https://chat.invented.example/chat?id=logout")));
 

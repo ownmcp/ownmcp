@@ -101,7 +101,7 @@ The engine refuses a deletion without a thread from any other bridge. If it find
 
 ### Health
 
-The bridge reports a lost connection, because only it knows whether the phone or the provider is away. It reports `disconnected`, tries again by itself, and reports `ready` once the connection is back. The engine reports one thing itself: that the worker has ended.
+The bridge reports a lost connection, because only it knows whether the phone or the provider is away. It reports `disconnected`, tries again by itself, and reports `ready` once the connection is back. After each refused attempt the bridge waits longer, up to a limit that it chooses, and it starts over once the provider has accepted the connection. The engine reports one thing itself: that the worker has ended.
 
 | State | Meaning |
 | --- | --- |
@@ -141,6 +141,7 @@ Mentions count in UTF-16 units of the text as it arrived. `validMentions` leaves
 - `Submitted` says that the provider took the write. Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient. With `upTo` the state holds for all earlier messages of the thread too.
 - A write ends with its connection. One that has not left answers `Rejected` with `Transport` and `retry: "retry"`, and one that may have left answers `Unknown`.
 - A bridge links a message to a write by an id, never by equal text, author or time.
+- The message of a write may also arrive as `MessageCreated`, with the id that `PostLinked` names, before or after it. The engine keeps one message per id.
 
 ### Look up a post
 
@@ -185,6 +186,7 @@ The files of one message or row have different ids.
 ### Upload
 
 - `files` of a `PostContent` has the name, the type, the size and the SHA-256 of each file, and its bytes as `content`.
+- If `fileWithoutText` stands in `limits`, a post has a text or a file. The bridge answers `Rejected` with `InvalidRequest` to a post with both, before it reads a byte of the file. It never makes two messages of one post.
 - A bridge can read `content` again from the start, for a provider whose upload has to be repeated before anything is published. The engine checks each reading. A reading fails with `FileStopped` if the file is no longer the stated one, or if the person has ended the upload.
 - A bridge sends the message only after a reading of each file that ended without `FileStopped`. The check comes with the end of the reading, so a bridge waits for it after the last byte too.
 - After a `FileStopped` before the message, the bridge answers `Rejected` with `Transport` and `retry: "retry"`. Once the message may have left, a lost answer is `Unknown`, as for every write.
@@ -268,13 +270,13 @@ What the engine has to do, because the package cannot:
 
 ## How the platforms fit
 
-Read from the published code and documents of each platform between 24 November and 30 December 2026. A row is proven once a case in `fixtures/conformance/` has it. The cases of Moodle come with its own bridge, and every other platform has its cases there.
+Read from the published code and documents of each platform between 24 November and 31 December 2026. A row is proven once a case in `fixtures/conformance/` has it. The cases of Moodle come with its own bridge, and every other platform has its cases there.
 
 | Platform | What differs from a plain chat | Where the contract has it |
 | --- | --- | --- |
 | LinkedIn | It runs in the browser of the person, as a recipe. It has pages and no live events. | `Descriptor` and `Limits`, no bridge |
 | WhatsApp | A code is replaced several times before it is scanned. Older messages arrive in pushed parts. A person has a phone id and a hidden id. The library confirms a message before OwnMCP has saved it. The server names the hosts for files. | `Display`, `Pending`, `HistoryDone`, `AliasFound`, `acknowledged_early`, a family of hosts in `requests`, `headers` of `webSocket`, `ThreadCleared`, `ThreadDeleted` |
-| LINE | After the code, the person types a PIN on the phone. A second desktop session can end this one. The access token changes. A new device has no key for some old messages. A receipt holds for all earlier messages. | two `Display` steps, `replaced`, `transact`, `withheld`, `upTo` |
+| LINE | After the code, the person types a PIN on the phone. A second desktop session can end this one. The access token changes. A new device has no key for some old messages. A receipt holds for all earlier messages. | two `Display` steps, `signed_out`, `transact`, `withheld`, `upTo`, `fileWithoutText` in `Limits` |
 | Telegram | A code can be followed by a password. A deletion in a private chat names the message and no chat. A long absence needs a repair, or leaves a gap. | `Display`, `Input`, `messageIds`, `repair`, `SyncGap` |
 | Discord | A server has channels, and a channel has threads. A person can use a channel for reading only. The server names the address for a new connection. | `ThreadParent`, `capabilities` in `ThreadInfo`, a family of hosts in `requests` |
 | X | An encrypted chat needs a PIN on this device. Its keys come back only with that PIN. | `Unlock`, `locked`, `withheld` |
