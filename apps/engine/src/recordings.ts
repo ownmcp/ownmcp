@@ -1,4 +1,4 @@
-import { Clock, Deferred, Duration, Effect, Exit, Schema, Scope, Semaphore } from "effect";
+import { Clock, Deferred, Duration, Effect, Exit, Option, Schema, Scope, Semaphore } from "effect";
 
 export const recordingLimits = { quietSeconds: 300, onDevice: 3 } as const;
 
@@ -18,7 +18,7 @@ export class RecordingUnknown extends Schema.TaggedError<RecordingUnknown>()("Re
 
 export class RecordingOver extends Schema.TaggedError<RecordingOver>()("RecordingOver", { ended: Ended }) {}
 
-export class RecordingsFull extends Schema.TaggedError<RecordingsFull>()("RecordingsFull", { limit: Schema.Literals(["account", "device"]), open: Schema.Array(OpenRecording) }) {}
+export class RecordingsFull extends Schema.TaggedError<RecordingsFull>()("RecordingsFull", { limit: Schema.Literals(["account", "device"]), open: Schema.Array(OpenRecording), others: Schema.Int }) {}
 
 const sentences = {
   done: "Task done.",
@@ -47,17 +47,20 @@ export interface RecordingRows<E> {
   readonly unended: Effect.Effect<ReadonlyArray<RecordingOwner & { readonly id: string; readonly seenAt: number }>, E>;
 }
 
+const takenBy = (taken: Taken) => ({ state: "interrupted", reason: sentences[taken] }) as const;
+
 interface Recording<Held> {
   readonly id: string;
   readonly place: Place;
   readonly held: Held;
   readonly scope: Scope.Closeable;
   readonly turn: Semaphore.Semaphore;
-  readonly cut: Deferred.Deferred<never, RecordingOver>;
+  readonly cut: Deferred.Deferred<void>;
   readonly over: Deferred.Deferred<Ended>;
   quiet: number;
   holds: number;
   isEnding: boolean;
+  taken: Taken | undefined;
   hasTyped: boolean;
   last: Step | undefined;
 }
@@ -76,14 +79,13 @@ export const makeRecordings = <Held, E>(rows: RecordingRows<E>) =>
 
     yield* Effect.forEach(yield* rows.unended, ({ id, account, scope, seenAt }) => rows.end({ account, scope }, id, { state: "interrupted", reason: sentences.stopped, at: seenAt }), { discard: true });
 
-    const finish = (one: Recording<Held>, { state, reason }: Pick<Ended, "state" | "reason">, cuts = false) =>
+    const finish = (one: Recording<Held>, asked: Pick<Ended, "state" | "reason">) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
           if (one.isEnding) return yield* Deferred.await(one.over);
           one.isEnding = true;
           const at = yield* Clock.currentTimeMillis;
-          const ended = (): Ended => ({ state, reason, at, ...(one.last === undefined ? {} : { last: one.last }), ...(one.hasTyped ? { lost: "Text that was typed and not sent is gone." } : {}) });
-          if (cuts) yield* Deferred.fail(one.cut, new RecordingOver({ ended: ended() }));
+          const ended = (): Ended => ({ ...(one.taken === undefined ? asked : takenBy(one.taken)), at, ...(one.last === undefined ? {} : { last: one.last }), ...(one.hasTyped ? { lost: "Text that was typed and not sent is gone." } : {}) });
           return yield* one.turn.withPermit(
             Effect.gen(function* () {
               const told = ended();
@@ -116,16 +118,20 @@ export const makeRecordings = <Held, E>(rows: RecordingRows<E>) =>
         Effect.gen(function* () {
           const now = [...open.values()];
           const same = now.filter(({ place: { account } }) => account === place.account);
-          if (same.length > 0) return yield* new RecordingsFull({ limit: "account", open: same.map(shown) });
-          if (now.length >= recordingLimits.onDevice) return yield* new RecordingsFull({ limit: "device", open: now.map(shown) });
+          const limit = same.length > 0 ? "account" : now.length >= recordingLimits.onDevice ? "device" : undefined;
+          if (limit !== undefined) {
+            const meant = limit === "account" ? same : now;
+            const own = meant.filter((one) => one.place.scope === place.scope);
+            return yield* new RecordingsFull({ limit, open: own.map(shown), others: meant.length - own.length });
+          }
           return yield* Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
               const scope = yield* Scope.make();
               return yield* Effect.gen(function* () {
                 const held = yield* restore(Scope.provide(make, scope));
-                const [cut, done, turn] = [yield* Deferred.make<never, RecordingOver>(), yield* Deferred.make<Ended>(), yield* Semaphore.make(1)];
+                const [cut, done, turn] = [yield* Deferred.make<void>(), yield* Deferred.make<Ended>(), yield* Semaphore.make(1)];
                 const id = yield* rows.begin(place);
-                const one: Recording<Held> = { id, place, held, scope, turn, cut, over: done, quiet: 0, holds: 0, isEnding: false, hasTyped: false, last: undefined };
+                const one: Recording<Held> = { id, place, held, scope, turn, cut, over: done, quiet: 0, holds: 0, isEnding: false, hasTyped: false, taken: undefined, last: undefined };
                 open.set(id, one);
                 yield* Effect.forkIn(ticking(one), lifetime);
                 return id;
@@ -157,10 +163,10 @@ export const makeRecordings = <Held, E>(rows: RecordingRows<E>) =>
       Effect.flatMap(found(scope, id), (one) => {
         const notes: Notes = { step: (step) => void (one.last = step), typed: () => void (one.hasTyped = true) };
         const ended = Effect.flatMap(Deferred.await(one.over), (told) => Effect.fail(new RecordingOver({ ended: told })));
-        const turn = one.turn.withPermit(Effect.suspend(() => (one.isEnding ? Effect.succeedNone : Effect.asSome(Effect.raceFirst(work(one.held, notes), Deferred.await(one.cut))))));
+        const turn = one.turn.withPermit(Effect.suspend(() => (one.isEnding ? Effect.succeedNone : Effect.raceFirst(Effect.asSome(work(one.held, notes)), Effect.as(Deferred.await(one.cut), Option.none())))));
         return holding(
           one,
-          Effect.flatMap(turn, (answer) => (answer._tag === "None" ? ended : Effect.succeed(answer.value))),
+          Effect.flatMap(turn, (answer) => Option.match(answer, { onNone: () => ended, onSome: Effect.succeed })),
         );
       });
 
@@ -170,7 +176,19 @@ export const makeRecordings = <Held, E>(rows: RecordingRows<E>) =>
       waitsFor: (scope: string, id: string, person: Effect.Effect<unknown>) => Effect.flatMap(found(scope, id), (one) => Effect.asVoid(Effect.forkIn(holding(one, person), one.scope))),
       end: (scope: string, id: string, reason?: string) => Effect.flatMap(found(scope, id), (one) => finish(one, reason === undefined ? { state: "done", reason: sentences.done } : { state: "notDone", reason })),
       takeAway: (taken: Taken, isMeant: (place: Place, id: string) => boolean) =>
-        Effect.suspend(() => Effect.forEach([...open.values()].filter(({ place, id }) => isMeant(place, id)), (one) => finish(one, { state: "interrupted", reason: sentences[taken] }, true), { concurrency: "unbounded", discard: true })),
+        Effect.uninterruptible(
+          Effect.flatMap(
+            starting.withPermit(Effect.sync(() => [...open.values()].filter(({ place, id }) => isMeant(place, id)))),
+            Effect.forEach(
+              (one) =>
+                Effect.suspend(() => {
+                  one.taken ??= taken;
+                  return Effect.andThen(Deferred.succeed(one.cut, undefined), finish(one, takenBy(taken)));
+                }),
+              { concurrency: "unbounded", discard: true },
+            ),
+          ),
+        ),
       open: Effect.sync(() => [...open.values()].map(shown)),
     };
   });

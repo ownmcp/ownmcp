@@ -2511,7 +2511,7 @@ describe("the tab of a recording", () => {
             });
           return { tab, evaluated, goes, end: Scope.close(scope, Exit.void) };
         });
-      const targetsOf = (chrome: Generation) => Effect.map(Effect.flatMap(chrome.call("Target.getTargets", { filter: [{}] }), Schema.decodeUnknownEffect(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String })) }))), ({ targetInfos }) => targetInfos.map(({ targetId }) => targetId));
+      const targetsOf = (chrome: Generation) => Effect.map(Effect.flatMap(chrome.call("Target.getTargets", { filter: [{}] }), Schema.decodeUnknownEffect(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String })) }))), ({ targetInfos }) => targetInfos.flatMap(({ targetId, type }) => (type === "page" ? [targetId] : [])));
       return { lease, read, running, loaded, opened, targetsOf, starts: () => started.length };
     });
 

@@ -129,6 +129,42 @@ describe("the ends of a recording", () => {
     expect(seen).toEqual({ running: "RecordingOver", a: "The account was deleted.", b: undefined });
   });
 
+  test("taking it away while its end waits for the step cuts the step and names who did it", async () => {
+    const seen = await played(
+      Effect.gen(function* () {
+        const { recordings, start, endOf } = yield* setUp;
+        const id = yield* start("a");
+        const running = yield* Effect.forkChild(Effect.result(recordings.within("claude", id, () => Effect.never)));
+        yield* Effect.yieldNow;
+        const ending = yield* Effect.forkChild(recordings.end("claude", id));
+        yield* Effect.yieldNow;
+        const waits = endOf(id);
+        yield* recordings.takeAway("switchedOff", ({ scope }) => scope === "claude");
+        return { waits, running: tagOf(yield* Fiber.join(running)), told: (yield* Fiber.join(ending)).reason, stored: endOf(id)?.reason };
+      }),
+    );
+    const reason = "Recording was turned off for this assistant.";
+    expect(seen).toEqual({ waits: undefined, running: "RecordingOver", told: reason, stored: reason });
+  });
+
+  test("taking it away reaches a recording that is starting", async () => {
+    const seen = await played(
+      Effect.gen(function* () {
+        const { recordings, held } = yield* setUp;
+        const made = yield* Deferred.make<void>();
+        const starting = yield* Effect.forkChild(recordings.start(at("a"), Effect.as(Deferred.await(made), "a")));
+        yield* Effect.yieldNow;
+        const taking = yield* Effect.forkChild(recordings.takeAway("switchedOff", () => true));
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(made, undefined);
+        yield* Fiber.join(starting);
+        yield* Fiber.join(taking);
+        return { open: yield* recordings.open, reason: held[0]?.ended?.reason };
+      }),
+    );
+    expect(seen).toEqual({ open: [], reason: "Recording was turned off for this assistant." });
+  });
+
   test("a stop closes the tab at once, and the next start writes that OwnMCP stopped", async () => {
     const seen = await played(
       Effect.gen(function* () {
@@ -151,21 +187,28 @@ describe("the ends of a recording", () => {
 });
 
 describe("who may record", () => {
-  test("one recording of each account and three on the device, and the refusal names the open ones with their last step", async () => {
+  test("one recording of each account and three on the device, and the refusal names the own open ones with their last step and counts those of other assistants", async () => {
     const seen = await played(
       Effect.gen(function* () {
         const { recordings, start } = yield* setUp;
         const first = yield* start("a");
         yield* recordings.within("claude", first, (_, notes) => Effect.sync(() => notes.step(step)));
-        const same = yield* Effect.flip(start("a", "codex"));
+        const same = yield* Effect.flip(start("a"));
+        const other = yield* Effect.flip(start("a", "codex"));
         yield* start("b", "codex");
         yield* start("c");
         const fourth = yield* Effect.flip(start("d"));
         yield* recordings.end("claude", first);
-        return { same: { limit: same.limit, open: same.open }, fourth: { limit: fourth.limit, accounts: fourth.open.map(({ account }) => account) }, then: yield* start("d") };
+        const told = ({ limit, open, others }: typeof same) => ({ limit, open, others });
+        return { same: told(same), other: told(other), fourth: { ...told(fourth), open: fourth.open.map(({ account }) => account) }, then: yield* start("d") };
       }),
     );
-    expect(seen).toEqual({ same: { limit: "account", open: [{ account: "a", website: "https://example.com", last: step }] }, fourth: { limit: "device", accounts: ["a", "b", "c"] }, then: "r-4" });
+    expect(seen).toEqual({
+      same: { limit: "account", open: [{ account: "a", website: "https://example.com", last: step }], others: 0 },
+      other: { limit: "account", open: [], others: 1 },
+      fourth: { limit: "device", open: ["a", "c"], others: 1 },
+      then: "r-4",
+    });
   });
 
   test("another assistant and a wrong id reach no recording, neither while it is open nor after its end", async () => {
