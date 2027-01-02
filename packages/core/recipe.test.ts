@@ -521,11 +521,9 @@ describe("an integration with parts that this engine lacks", () => {
   test("is refused with the name and the place of each part", () => {
     const failure = Result.getOrThrow(Result.flip(compileRecipe(people(), context)));
     if (failure._tag !== "PartMissing") throw new Error(`The integration is refused as ${failure._tag}.`);
-    expect([...new Set(failure.parts.map(({ name }) => name))].toSorted()).toEqual(partNames.filter((name) => name !== "page" && name !== "notFound").toSorted());
+    expect([...new Set(failure.parts.map(({ name }) => name))].toSorted()).toEqual(["form"]);
     const places = [
-      { name: "press", pointer: "/tools/apply/task" },
-      { name: "exclusive_session", pointer: "/operations/send/condition" },
-      { name: "apartSeconds", pointer: "/limits/classes/changes/apartSeconds" },
+      { name: "form", pointer: "/presses/apply/form" },
     ] as const;
     for (const place of places) expect(failure.parts).toContainEqual(place);
   });
@@ -1185,7 +1183,7 @@ describe("writes through two aliases of one operation", () => {
       }),
     );
     const invalid = { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" } };
-    expect(observed).toEqual({ intent: { ...invalid, details: { paths: [], reason: "intentConflict" } }, repeat: { ...invalid, details: { paths: [] } }, requests: 3 });
+    expect(observed).toEqual({ intent: { ...invalid, details: { paths: [], reason: "intentConflict" } }, repeat: { ...invalid, details: { paths: ["/repeatOf"] } }, requests: 3 });
   });
 
   const resumedThroughAlias = (failing: boolean) =>

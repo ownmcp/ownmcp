@@ -87,7 +87,7 @@ describe("the faces of the engine over a signed-in account in its Chrome", () =>
     expect(seen).toEqual({ lengths: [refused, accepted, accepted, refused], refused: { value: ["InputInvalid", "InputInvalid", "InputInvalid"], requests: {}, proved: false } });
   }, 120_000);
 
-  test("the owner and three client profiles send one message each under the same intent id, find only their own, and repeat none, and a lost reply on the command line stays unknown", async () => {
+  test("the owner and three client profiles send one message each under the same intent id, find only their own, and repeat none, and a lost reply on the command line stays unknown, also under another intent id", async () => {
     const seen = await composed({ entries: true }, async ({ stdio, cli, sent, granted, site }) => {
       const input = { ...hello, account: "a", intentId: "k-1" };
       const line = (intentId: string) => cli(["tool", "call", "--tool", "send_message", "--account", "a", "--input", "-", "--intent-id", intentId], hello);
@@ -119,7 +119,7 @@ describe("the faces of the engine over a signed-in account in its Chrome", () =>
       const lost = await sent(() => line("k-2"));
       const after = await sent(() => line("k-2"));
       const next = await sent(() => line("k-3"));
-      return { callers, lost: [lost, after].map(({ value, requests }) => [value.exitCode, field(field(value.output, "error"), "_tag"), requests.send]), next: next.requests.send };
+      return { callers, lost: [lost, after, next].map(({ value, requests }) => [value.exitCode, field(field(value.output, "error"), "_tag"), requests.send]) };
     });
     const profile = (name: string) => ({ entry: "stdio", profile: name });
     expect(seen).toEqual({
@@ -127,8 +127,8 @@ describe("the faces of the engine over a signed-in account in its Chrome", () =>
       lost: [
         [1, "OutcomeUnknown", 1],
         [1, "OutcomeUnknown", undefined],
+        [1, "AttemptOpen", undefined],
       ],
-      next: 1,
     });
   }, 120_000);
 

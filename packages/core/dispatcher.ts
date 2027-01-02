@@ -34,7 +34,8 @@ export {
   type ToolCall,
   type WhileOpen,
 } from "./kernel.ts";
-export type { Allowance, Binding, Bindings, ReadBinding, ReadTask, WriteBinding, WriteTask } from "./recipe-provider.ts";
+export { isWrite } from "./recipe-provider.ts";
+export type { Allowance, Binding, Bindings, LiveWriteBinding, LiveWriteTask, PressBinding, PressedTask, ReadBinding, ReadTask, WriteBinding, WriteTask } from "./recipe-provider.ts";
 
 type BoundTools<Tools extends ToolDefinition> = NoInfer<Bindings<Tools>> & { readonly [tool: string]: Binding | undefined };
 

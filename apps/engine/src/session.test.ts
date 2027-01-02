@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { type Front, maxOpenRequests, serveConnection } from "@ownmcp.dev/front/server";
+import { type Front, serveConnection } from "@ownmcp.dev/front/server";
 import { Effect, Fiber } from "effect";
 import { actingAs, Principal } from "./profiles.ts";
-import { type Duplex, endMarker, openSession } from "./session.ts";
+import { ahead, type Duplex, endMarker, openSession } from "./session.ts";
 import { statusTool } from "./actions.ts";
 import { makeToolbox } from "./tools.ts";
 
@@ -71,8 +71,9 @@ const peer = (input: readonly Uint8Array[], writeMs: number) => {
 
 describe("an engine session", () => {
   test("holds a bounded number of bytes for a client that sends requests and never reads, and cuts it after the grace", async () => {
-    const requests = [...opening, ...Array.from({ length: 3_000 }, (_, index) => status(index + 2))];
+    const requests = [...opening, ...Array.from({ length: 9_000 }, (_, index) => status(index + 2))];
     let pulled = 0;
+    let held = 0;
     let handed = 0;
     const destroyed = Promise.withResolvers<number>();
     let firstWrite = Infinity;
@@ -81,6 +82,7 @@ describe("an engine session", () => {
         pull: (controller) => {
           const next = requests[pulled];
           pulled += 1;
+          held += next?.length ?? 0;
           if (next === undefined) controller.close();
           else controller.enqueue(next);
         },
@@ -93,7 +95,20 @@ describe("an engine session", () => {
       destroy: () => destroyed.resolve(performance.now() - firstWrite),
     });
     const cutAfter = await within(destroyed.promise, 5_000);
-    expect({ cutAfterGrace: cutAfter >= grace - 50, pulledFew: pulled < maxOpenRequests + 10, handedFew: handed < 64 * 1024 }).toEqual({ cutAfterGrace: true, pulledFew: true, handedFew: true });
+    expect({ cutAfterGrace: cutAfter >= grace - 50, pulledFew: held < ahead + 64 * 1024, handedFew: handed < 64 * 1024, hasMore: pulled < requests.length }).toEqual({ cutAfterGrace: true, hasMore: true, pulledFew: true, handedFew: true });
+  });
+
+  test.each([
+    ["sees the end of its input", 200, false],
+    ["sees the end only after it took some input", 200 + ahead / 1024, true],
+  ])("%s behind input that nobody takes", async (_, kilobytes, asks) => {
+    const input = Array.from({ length: kilobytes }, () => new Uint8Array(1024).fill(0x20));
+    const session = openSession({ readable: new ReadableStream<Uint8Array>({ pull: (controller) => (input.length === 0 ? controller.close() : controller.enqueue(input.shift() ?? new Uint8Array())) }), write: async () => undefined, destroy: () => undefined }, grace);
+    await Bun.sleep(50);
+    const before = session.asks();
+    let bytes = 0;
+    for await (const chunk of session.streams.readable) bytes += chunk.length;
+    expect({ before, after: session.asks(), bytes }).toEqual({ before: asks, after: false, bytes: kilobytes * 1024 });
   });
 
   test("delivers every response whose write completes late before it ends the session", async () => {

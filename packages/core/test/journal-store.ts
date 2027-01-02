@@ -1,7 +1,7 @@
 import { Carrier } from "../../mirror/carrier.ts";
 import { carrier } from "../../mirror/test/support.ts";
 import { type Migrations, open } from "../../mirror/store.ts";
-import { Effect } from "effect";
+import { Effect, Hash } from "effect";
 import { Reactivity } from "effect/reactivity";
 import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
@@ -62,15 +62,17 @@ export interface Session {
   readonly generation?: "fresh" | "retained";
   readonly migrations?: Migrations;
   readonly key?: Uint8Array;
-  readonly options?: JournalOptions;
+  readonly options?: Partial<JournalOptions>;
   readonly carrier?: Carrier["Service"];
 }
+
+export const sealed = (content: string) => `seal:${Hash.string(content)}`;
 
 export const withJournal = <A, E, R>(file: string, use: (journal: Journal) => Effect.Effect<A, E, R>, session: Session = {}) =>
   Effect.scoped(
     Effect.gen(function* () {
       const sql = yield* open({ path: file, key: session.key ?? journalKey, identity: "dispatch", generation: session.generation ?? "retained", migrations: session.migrations ?? journalMigrations });
-      return yield* use(makeJournal(sql, session.options));
+      return yield* use(makeJournal(sql, { sealed, ...session.options }));
     }),
   ).pipe(Effect.provideService(Carrier, session.carrier ?? carrier), Effect.provide(Reactivity.layer));
 
@@ -84,9 +86,9 @@ export const withSql = <A, E, R>(file: string, migrations: Migrations, use: (sql
 
 export const withOlderJournal = <A, E, R>(file: string, migrations: Migrations, use: (journal: Journal) => Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
-    yield* withSql(file, migrations, (sql) => Effect.all([sql`ALTER TABLE claim_role ADD COLUMN unit TEXT NOT NULL DEFAULT 'request'`, sql`ALTER TABLE history ADD COLUMN unit TEXT NOT NULL DEFAULT 'request'`, sql`ALTER TABLE claim ADD COLUMN executor TEXT`]), "fresh");
+    yield* withSql(file, migrations, (sql) => Effect.all([sql`ALTER TABLE claim_role ADD COLUMN unit TEXT NOT NULL DEFAULT 'request'`, sql`ALTER TABLE history ADD COLUMN unit TEXT NOT NULL DEFAULT 'request'`, sql`ALTER TABLE claim ADD COLUMN executor TEXT`, sql`CREATE TABLE repeated_send (attempt TEXT, account TEXT, scope TEXT, claim TEXT, PRIMARY KEY (attempt, account, scope))`]), "fresh");
     const written = yield* withJournal(file, use, { migrations });
-    yield* withSql(file, migrations, (sql) => Effect.all([sql`ALTER TABLE claim_role DROP COLUMN unit`, sql`ALTER TABLE history DROP COLUMN unit`, sql`ALTER TABLE claim DROP COLUMN executor`]));
+    yield* withSql(file, migrations, (sql) => Effect.all([sql`ALTER TABLE claim_role DROP COLUMN unit`, sql`ALTER TABLE history DROP COLUMN unit`, sql`ALTER TABLE claim DROP COLUMN executor`, sql`DROP TABLE repeated_send`]));
     return written;
   });
 

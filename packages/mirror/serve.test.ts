@@ -4,7 +4,7 @@ import { SqlClient, type SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { type Journal, journalMigrations, makeJournal } from "../core/journal.ts";
 import { rowFenceOf } from "../core/mirror-answers.ts";
-import { budgetOf, withJournal, writeOf } from "../core/test/journal-store.ts";
+import { budgetOf, sealed, withJournal, writeOf } from "../core/test/journal-store.ts";
 import { Carrier } from "./carrier.ts";
 import { type Candidate, type FenceCheck, type FenceRow, type Mirror, mirrorMigrations, type Observation, type Verdict } from "./mirror.ts";
 import { type AccountSearch, search, type SearchPage, type SearchRequest } from "./search.ts";
@@ -207,7 +207,7 @@ describe("final read", () => {
       Effect.gen(function* () {
         const statements: Array<string> = [];
         const proxy = statementCounter((statement) => statement.includes("WITH requested"), statements, "journal");
-        const journal = makeJournal(yield* open({ path: `${dir}/j`, identity: "dispatch", migrations: journalMigrations, generation: "fresh", key: keyOf(3) }).pipe(Effect.provideService(Carrier, proxy)));
+        const journal = makeJournal(yield* open({ path: `${dir}/j`, identity: "dispatch", migrations: journalMigrations, generation: "fresh", key: keyOf(3) }).pipe(Effect.provideService(Carrier, proxy)), { sealed });
         const claim = yield* claimOf(journal);
         const asked: Array<ReadonlyArray<string>> = [];
         const check = ledger(journal, asked);

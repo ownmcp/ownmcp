@@ -76,7 +76,7 @@ describe("what the answer of the extension means", () => {
     ["an expired request", { extension: { kind: "expired" } }, { read: away, write: unknown, settled: "maybe_committed", proof: away }],
     ["a timeout", { extension: { kind: "timeout" } }, { read: away, write: unknown, settled: "maybe_committed", proof: away }],
     ["a failed request", { extension: { kind: "failed" } }, { read: away, write: unknown, settled: "maybe_committed", proof: away }],
-    ["a redirect", { extension: { kind: "redirected" } }, { read: { _tag: "Redirected" }, write: { _tag: "Redirected" }, settled: "maybe_committed", proof: { _tag: "Redirected" } }],
+    ["a redirect", { extension: { kind: "redirected" } }, { read: { _tag: "Redirected" }, write: unknown, settled: "maybe_committed", proof: { _tag: "Redirected" } }],
     ["a body over the ceiling", { extension: { kind: "bodyTooLarge" } }, { read: { _tag: "ResultTooLarge" }, write: unknown, settled: "maybe_committed", proof: changed }],
     ["a reply of another document", { extension: { ...answeredHere, document: "m" } }, { read: changed, write: unknown, settled: "maybe_committed", proof: changed }],
     ["a port lost after the hand-over", "pipeLost", { read: changed, write: unknown, settled: "maybe_committed", proof: changed }],
@@ -183,6 +183,20 @@ describe("what the extension is asked for", () => {
       { headers: { "Content-Type": "text/plain;charset=UTF-8" }, body: "w6nigqw=" },
       { headers: { "content-type": "application/json" }, body: "w6nigqw=" },
     ]);
+  });
+
+  test("a change that needs a browser of its own is never sent in the browser of the person", async () => {
+    const observed = await runAt(
+      Effect.gen(function* () {
+        const { port, calls } = answering(Effect.succeed({ ...answeredHere, status: 201 }));
+        const executor = yield* pickedOn({ port }, probeAt(origin));
+        const write = (subject: NonNullable<SessionRequest["subject"]>) => outcomeOf(Effect.suspend(() => executor.write({ ...conditioned, subject })));
+        const exclusive = yield* write({ exclusive: true });
+        const before = calls.length;
+        return { exclusive, before, other: yield* write({ provider: "the site names the account", mismatch: 412 }), after: calls.length };
+      }),
+    );
+    expect(observed).toEqual({ exclusive: "UpstreamChanged", before: 0, other: "answered", after: 1 });
   });
 
   test("a body of 8,388,608 bytes arrives whole, and one byte more sends nothing", async () => {

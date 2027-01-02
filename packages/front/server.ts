@@ -1,5 +1,6 @@
 import { controlProperties, splitControls } from "@ownmcp.dev/contracts/controls";
 import { invalidInputFor, toToolResult, type ToolResultError } from "@ownmcp.dev/contracts/errors";
+import { ArrivedCall } from "@ownmcp.dev/core/call-order";
 import type { Catalog, Tools } from "@ownmcp.dev/core/catalog";
 import { describe } from "@ownmcp.dev/core/describe";
 import type { Dispatched, Dispatcher } from "@ownmcp.dev/core/dispatcher";
@@ -145,6 +146,7 @@ const inCall =
       if (asked === undefined) return yield* work;
       return yield* work.pipe(
         Effect.provideService(CurrentCall, asked.call),
+        Effect.provideService(ArrivedCall, asked.arrived),
         Effect.map(asked.answered),
         Effect.onError(() => Effect.sync(asked.left)),
       );
@@ -402,6 +404,7 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
     const id = crypto.randomUUID();
     const report = reportOf(front);
     const calls = callsOf();
+    yield* Effect.addFinalizer(() => Effect.sync(calls.dropped));
     const admitted = yield* Queue.unbounded<Uint8Array>();
     const opening: Opening | undefined = front.listens === undefined ? undefined : { listens: front.listens, scope, refused: (message) => write(message), passed: (line) => Queue.offer(admitted, line) };
     const { admit, answered, calling, updatesOf, ended: listenEnded } = yield* admission(report, calls, clientsOf(front), opening);

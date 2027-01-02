@@ -102,7 +102,8 @@ describe("the owner and the client profiles through the real entries", () => {
     const engine = await started(site);
     await granted(engine.target);
     const owner = await actionOver(engine.target, "tool call", { tool: "send_message", account: "a", input: message, intentId: "k1" });
-    const profiles = await Promise.all(entryProfiles.map((profile) => sentAndRead(engine, profile)));
+    const profiles: Array<Awaited<ReturnType<typeof sentAndRead>>> = [];
+    for (const profile of entryProfiles) profiles.push(await sentAndRead(engine, profile));
     const ids = [fieldOf(outcomeOf(owner), "attemptId"), ...profiles.map(({ id }) => id)];
     const ownerRead = shown(outcomeOf(await actionOver(engine.target, "attempt show", byIntent("k1"))));
     await engine.stop();
@@ -326,7 +327,7 @@ describe("a write whose first reply was lost without an intent id", () => {
     const { engine, client, listed } = await lostWithoutIntent();
     const read = (await client.callTool({ name: "ownmcp_attempt_show", arguments: { attemptId: String(fieldOf(listed, "attempts", "0", "attemptId")) } })).structuredContent;
     await engine.stop();
-    expect(read).toEqual({ state: "maybe_committed", retry: "check_first", principal: { entry: "stdio", profile: "default" }, settledAt: expect.any(String) });
+    expect(read).toEqual({ state: "maybe_committed", retry: "check_first", attemptId: await claimIdOf(engine), until: expect.any(String), principal: { entry: "stdio", profile: "default" }, settledAt: expect.any(String) });
   });
 
   test("L3: attempt list of another profile and of the owner is empty", async () => {
@@ -579,7 +580,7 @@ describe("the desktop through catalog list and catalog call", () => {
     expect({ sources, reduced, handoffs: engine.acquired().length - handoffs, requests: site.requests().length - requests }).toEqual({ sources: ["live", "mirror"], reduced: "GrantDenied", handoffs: 0, requests: 0 });
   });
 
-  test("D5: a desktop write lies in the desktop scope, the desktop's attempt read of the journal names the desktop as its writer, and the owner and a profile find no such attempt", async () => {
+  test("D5: a desktop write lies in the desktop scope, the desktop's attempt read of the journal and that of the owner name the desktop as its writer, and a profile finds no such attempt", async () => {
     const site = fixtureSite();
     const engine = await started(site);
     await desktopOver(engine.target, [on("a", "readWrite")]);
@@ -590,9 +591,10 @@ describe("the desktop through catalog list and catalog call", () => {
     await engine.stop();
     const scopes = (await engine.claims()).map(({ scope }) => scope);
     const shown = await shownAsDesktop(engine.root, attemptId);
-    expect({ scopes, owner, profile, shown: [shown.state, fieldOf(shown, "principal"), fieldOf(shown, "receipt")] }).toEqual({
+    const named = (attempt: unknown) => [fieldOf(attempt, "state"), fieldOf(attempt, "principal"), fieldOf(attempt, "receipt")];
+    expect({ scopes, owner: named(owner), profile, shown: named(shown) }).toEqual({
       scopes: [desktopScope],
-      owner: { state: "absent" },
+      owner: ["committed", { entry: "desktop" }, attemptId],
       profile: { state: "absent" },
       shown: ["committed", { entry: "desktop" }, attemptId],
     });

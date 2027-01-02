@@ -34,7 +34,8 @@
     "./tool-schema": "./tool-schema.ts",
     "./values": "./values.ts",
     "./view": "./view.ts",
-    "./visit": "./visit.ts"
+    "./visit": "./visit.ts",
+    "./visits": "./visits.ts"
   },
   "dependencies": {
     "@ownmcp.dev/contracts": "workspace:*",

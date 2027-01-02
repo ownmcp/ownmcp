@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { lstatSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { DataDeletion, FilesChoice } from "@ownmcp.dev/contracts/account-data";
@@ -20,7 +21,7 @@ import type { ClassHeld } from "@ownmcp.dev/mirror/erase";
 import { cannotOpen, creationLimitOf, diagnosed, writeLimitIn } from "@ownmcp.dev/mirror/storage-limit";
 import { mirrorStore, StoreRefused } from "@ownmcp.dev/mirror/store";
 import { UnicodeUnavailable } from "@ownmcp.dev/mirror/unicode";
-import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Result, Schema, Scope, Semaphore } from "effect";
+import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Option, Result, Schema, Scope, Semaphore } from "effect";
 import { type SqlClient, SqlError } from "effect/sql";
 import { type Deletions, deletionsAt, type ShownFiles } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
@@ -169,14 +170,22 @@ export type Opener<S> = {
   readonly create: (file: string) => Effect.Effect<void, unknown, JournalServices>;
   readonly renew: (file: string) => Effect.Effect<void, unknown, JournalServices>;
   readonly open: (file: string, generation: "retained", onDamage: () => void) => Effect.Effect<SqlClient.SqlClient, unknown, JournalServices | Scope.Scope>;
-  readonly ready: (sql: SqlClient.SqlClient, file: string) => Effect.Effect<S, unknown>;
+  readonly ready: (sql: SqlClient.SqlClient, file: string) => Effect.Effect<S, unknown, JournalServices | Scope.Scope>;
 };
 
 const journalStore = "the device journal";
 
 const settingsStore = "the settings store";
 
-const journalOpener = (place: MirrorPlace): Opener<Journal> => ({
+const emptiedEvery = Duration.days(1);
+
+const emptied = (registry: AccountRegistry, journal: Journal) =>
+  Effect.gen(function* () {
+    const rows = yield* registry.known;
+    yield* journal.forget(rows.filter((row) => row.held?._tag === "Erased").map((row) => row.account));
+  }).pipe(Effect.catchCause((cause) => Effect.logWarning(`The record of the writes of deleted accounts was not emptied: ${described(Cause.squash(cause))}`)));
+
+const journalOpener = (place: MirrorPlace, registry: AccountRegistry): Opener<Journal> => ({
   name: journalStore,
   key: place.stores.keys.journal,
   store: "journal",
@@ -185,9 +194,14 @@ const journalOpener = (place: MirrorPlace): Opener<Journal> => ({
   open: place.stores.journal,
   ready: (sql, file) =>
     Effect.gen(function* () {
-      const journal = makeJournal(sql);
+      const secret = yield* place.stores.contentSecret;
+      const journal = makeJournal(sql, { sealed: (content) => createHmac("sha256", secret).update(content).digest("hex") });
       const recovered = yield* Effect.exit(journal.recover);
-      if (Exit.isSuccess(recovered)) return journal;
+      if (Exit.isSuccess(recovered)) {
+        yield* emptied(registry, journal);
+        yield* Effect.forkScoped(Effect.forever(Effect.delay(emptied(registry, journal), emptiedEvery)));
+        return journal;
+      }
       const error = Cause.squash(recovered.cause);
       const limit = yield* diagnosed(sql, file, error);
       return yield* Effect.fail(limit === undefined ? error : storageFull(journalStore, limit));
@@ -204,9 +218,10 @@ const opened = <S>(opener: Opener<S>, file: string, services: Services, onDamage
     const exit = yield* Effect.exit(
       Scope.provide(
         Effect.gen(function* () {
-          const sql = yield* Effect.provideContext(opener.open(file, "retained", onDamage), yield* services);
+          const context = yield* services;
+          const sql = yield* Effect.provideContext(opener.open(file, "retained", onDamage), context);
           if (identity._tag !== "Present" || !sameIdentity(identity, identityOf(file))) return yield* new JournalReplaced();
-          return yield* opener.ready(sql, file);
+          return yield* Effect.provideContext(opener.ready(sql, file), context);
         }),
         scope,
       ),
@@ -357,16 +372,17 @@ const recorded = <A extends { readonly attempt: StoredAttempt }>(row: Option.Opt
 const adapterOf = (device: Device, resume: Effect.Effect<void, StorageFull>): WriteJournal["Service"] => {
   const lookup = lookupIn(device, resume);
   return {
-    find: (authority, intentId) =>
+    find: ({ account }, intentId, scope) =>
       lookup(Option.none(), (journal) =>
         Effect.flatMap(
-          Effect.mapError(journal.attemptByIntent(authority.account, scopeOf(authority.principal), intentId), () => outcomeUnknown),
+          Effect.mapError(journal.attemptByIntent(account, scope, intentId), () => outcomeUnknown),
           recorded,
         ),
       ),
     resolve: (scope, attemptId) => lookup(Option.none(), (journal) => Effect.flatMap(Effect.mapError(journal.attemptInScope(scope, attemptId), () => outcomeUnknown), recorded)),
     list: (authority, limit) => lookup([], (journal) => Effect.mapError(journal.attemptsOf(authority.account, scopeOf(authority.principal), authority.tool, limit), () => outcomeUnknown)),
     renewedAt: lookup<number | undefined>(undefined, (journal) => Effect.mapError(journal.renewedAt, () => outcomeUnknown)),
+    emptiedAt: ({ account }, scope) => lookup<number | undefined>(undefined, (journal) => Effect.mapError(journal.emptiedAt(account, scope), () => outcomeUnknown)),
   };
 };
 
@@ -433,7 +449,7 @@ export const layerPlatform = (place: MirrorPlace) =>
       const inUse = Effect.gen(function* () {
         return register === undefined || (yield* hasAccounts(registry, place.installation)) || (yield* inRegister(yield* register.current));
       });
-      const journal = yield* deviceAt(journalOpener(place), journalFile(place.installation), services, inUse);
+      const journal = yield* deviceAt(journalOpener(place, registry), journalFile(place.installation), services, inUse);
       const { device } = journal;
       const mirror = Context.get(yield* Layer.build(layerMirror(place, fencesOf(device), services)), Mirror);
       register = mirror;
@@ -565,9 +581,10 @@ export const layerPlatform = (place: MirrorPlace) =>
         const barred = refused !== undefined || after.some(({ state }) => state === "locked");
         return yield* Effect.forEach([...after, yield* listSeen], (held) => Effect.map(renewedAts[held.store], (renewedAt) => ({ ...held, canRenew: held.canRenew && !barred, renewedAt })));
       });
+      const emptying = Effect.ignore(device.use((opened) => emptied(registry, opened)));
       const deleting = <A>({ handles, fence: register, captures, files }: StartedMirror, use: (deletions: Deletions) => Effect.Effect<A, unknown>) =>
         Effect.catch(
-          Effect.flatMap(services, (context) => use(deletionsOf(handles, register, Context.get(context, Credentials), registry, captures, files))),
+          Effect.tap(Effect.flatMap(services, (context) => use(deletionsOf(handles, register, Context.get(context, Credentials), registry, captures, files))), () => emptying),
           refusedAs("the account register", fence),
         );
       const inCaptures = <A>(none: A, use: (captures: Captures) => Effect.Effect<A, unknown>) =>

@@ -2,8 +2,9 @@ import { isJournaled, type ToolDefinition } from "./tool.ts";
 
 export const writeControls = [
   "Every write takes two optional controls.",
-  "intentId names one intent: a retry with the same intentId and input sends only if no earlier attempt since the start of the journal could have reached the site.",
-  "repeatOf takes the claim id of an earlier write with the same input and sends that content again on purpose.",
+  "intentId names one intent: a retry with the same intentId and input sends only if no earlier attempt with that intentId could have reached the site.",
+  "A yes to a second copy is repeatOf with the attempt the answer named, never a new intentId.",
+  "repeatOf takes the claim id of an earlier write with the same input and sends that content again on purpose, once per attempt.",
   "A call with both intentId and repeatOf is refused.",
   "If a call of this tool was stopped, was recorded as rejected or ended without a result, the change may still have reached the site: read ownmcp_attempt_list with this tool and account before you repeat it or say that nothing happened.",
   "If that attempt is maybe_committed, the site can show the change late: when you do not find it there, ask the person before you send it again.",

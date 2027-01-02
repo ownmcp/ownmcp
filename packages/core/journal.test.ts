@@ -1,14 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createDecipheriv } from "node:crypto";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { AttemptRecord } from "@ownmcp.dev/contracts/attempt";
 import { Cause, Effect, Exit, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
+import { ArrivedCall, type Call, calling } from "./call-order.ts";
 import type { Cooldown } from "./executor.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
-import { type Admission, type Budget, type Budgets, type Journal, journalMigrations, type ListedAttempt, markRenewed, type RoleReservation, type Step } from "./journal.ts";
-import { advance, budgetOf, carrier, day, hour, migrationsBefore, readOf, runAt, start, withJournal, withOlderJournal, withSql, writeOf } from "./test/journal-store.ts";
+import { type Admission, type Budget, type Budgets, type Journal, type Settlement, journalMigrations, type ListedAttempt, markRenewed, type RoleReservation, sealedSpan, type Step } from "./journal.ts";
+import { advance, budgetOf, carrier, day, hour, journalKey, migrationsBefore, readOf, runAt, sealed, start, withJournal, withOlderJournal, withSql, writeOf } from "./test/journal-store.ts";
 import { dataVersion, offsetAt, offsetChanges, type TimeZone } from "./time.ts";
 import { periodWindow, zonedBudget } from "./windows.ts";
 
@@ -308,7 +310,7 @@ describe("write identity", () => {
     );
   });
 
-  test("repeatOf naming a claimed, in-flight or maybe_committed write refuses as open with no claim or debit, names a settled one, and is invalid for a released one", async () => {
+  test("repeatOf naming a claimed, in-flight or just lost write refuses as open with no claim or debit, names a settled one and one lost a minute ago, and is invalid for a released one", async () => {
     await scratch((file) =>
       runAt(
         withJournal(
@@ -327,8 +329,12 @@ describe("write identity", () => {
               expect({ pending, inFlight, unknown }).toEqual({ pending: "RepeatOpen", inFlight: "RepeatOpen", unknown: "RepeatOpen" });
               expect((yield* journal.claims).map(({ id }) => id)).toEqual([original.claim.id]);
               expect(yield* journal.balances("account-a", budget, names)).toMatchObject({ class: { spent: 1 }, day: { spent: 1 } });
+              yield* advance(60_000);
+              const yes = yield* journal.admit(budget, repeat);
+              expect(yes).toMatchObject({ _tag: "Claimed", claim: { repeatOf: original.claim.id } });
+              yield* journal.release(yes.claim.id, "sessionLost");
               yield* journal.settle(original.claim.id, { outcome: "committed" }, "succeeded");
-              expect(yield* journal.admit(budget, repeat)).toMatchObject({ _tag: "Claimed", claim: { repeatOf: original.claim.id } });
+              expect(yield* journal.admit(budget, repeat)).toMatchObject({ claim: { repeatOf: original.claim.id } });
               const unsent = yield* journal.admit(budget, writeOf({ identity: "identity-2" }));
               yield* journal.release(unsent.claim.id, "sessionLost");
               expect(yield* Effect.flip(journal.admit(budget, writeOf({ identity: "identity-2", repeatOf: unsent.claim.id })))).toMatchObject({ _tag: "RepeatInvalid" });
@@ -399,6 +405,30 @@ describe("write identity", () => {
   });
 });
 
+describe("the hint that a copy arrived", () => {
+  test("lets a yes send only if its call came after the hint was answered", async () => {
+    const handed = (journal: Journal, call: Call, controls: { readonly intent?: string; readonly repeatOf?: string }) =>
+      Effect.gen(function* () {
+        const { claim } = yield* journal.admit(budgetOf(), writeOf(controls));
+        const outcome = yield* Effect.result(journal.handoff(claim.id, Effect.void, { rules: { content: { call, key: "content", unique: {}, repeatOf: controls.repeatOf } } }));
+        if (Result.isFailure(outcome)) yield* journal.release(claim.id, "platformRefused");
+        return { id: claim.id, tag: Result.isFailure(outcome) ? outcome.failure._tag : "sent" };
+      });
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const { id: repeatOf } = yield* calling((call) => handed(journal, call, { intent: "one" }));
+          yield* journal.settle(repeatOf, { outcome: "committed", value: null }, "succeeded");
+          const yes = Effect.provideService(calling((call) => handed(journal, call, { repeatOf })), ArrivedCall, undefined);
+          const [hinted, during] = yield* calling((call) => Effect.all([handed(journal, call, { intent: "two" }), yes]));
+          return [hinted, during, yield* yes].map(({ tag }) => tag);
+        }), fresh),
+      );
+      expect(seen).toEqual(["AttemptHeld", "AttemptHeld", "sent"]);
+    });
+  });
+});
+
 describe("the search for open calls", () => {
   test("reads the indexes of open calls alone, at the start and before a read is saved", async () => {
     await scratch(async (file) => {
@@ -462,6 +492,379 @@ describe("the migration to the indexes of open calls", () => {
         }),
       ),
     );
+  });
+});
+
+describe("the record of a deleted account", () => {
+  const [text, person] = ["Lunch-at-noon", "pat-ray"];
+  const write = (identity: string, overrides: Partial<Admission> = {}) => writeOf({ identity: `${person}-${identity}`, intent: `to-${person}-${identity}`, invalidates: [`conversation:${person}`], ...overrides });
+  const answered = { outcome: "committed", value: { to: person, text }, continuation: { id: person } } as const;
+  const arrived = (journal: Journal, admission: Admission, occurrence?: string, settlement: Settlement = answered) =>
+    Effect.gen(function* () {
+      const { claim } = yield* journal.admit(budgetOf({ classLimit: 5_000, routeLimit: 5_000, dayLimit: 5_000 }), admission);
+      yield* journal.handoff(claim.id, Effect.void, occurrence === undefined ? {} : { occurrence: { source: "feed", place: occurrence } });
+      yield* journal.settle(claim.id, settlement, "succeeded");
+      return claim.id;
+    });
+  const tellingCells = (file: string, words: ReadonlyArray<string> = [text, person]) =>
+    withSql(file, journalMigrations, (sql) =>
+      Effect.gen(function* () {
+        const tables = yield* sql<{ readonly name: string }>`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`;
+        const cells = yield* Effect.forEach(tables, ({ name }) =>
+          Effect.map(sql.unsafe<Readonly<Record<string, unknown>>>(`SELECT * FROM "${name}"`), (rows) => rows.flatMap((row) => Object.entries(row).flatMap(([column, value]) => (words.some((told) => String(value).includes(told)) ? [`${name}.${column}`] : [])))),
+        );
+        return [...new Set(cells.flat())].toSorted();
+      }),
+    );
+  const everything = ["claim.attempt", "claim.identity", "claim.intent", "fence.entity", "invalidation.entity"];
+
+  const [pageSize, kept] = [4096, 4016];
+  const clear = (page: Buffer, first: boolean) => {
+    const cipher = createDecipheriv("aes-256-cbc", journalKey, page.subarray(kept, kept + 16)).setAutoPadding(false);
+    return Buffer.concat([cipher.update(page.subarray(first ? 16 : 0, kept)), cipher.final()]).toString("latin1");
+  };
+  const pagesOf = async (file: string) => {
+    const [stored, log] = [await readFile(file), await readFile(`${file}-wal`)];
+    const pages = Array.from({ length: stored.length / pageSize }, (_, index) => clear(stored.subarray(index * pageSize, (index + 1) * pageSize), index === 0));
+    const frames = Array.from({ length: Math.floor((log.length - 32) / (pageSize + 24)) }, (_, index) => log.subarray(32 + index * (pageSize + 24)));
+    return [...pages, ...frames.map((frame) => clear(frame.subarray(24, 24 + pageSize), frame.readUInt32BE(0) === 1))].join("\n");
+  };
+  const tracesIn = async (file: string) => {
+    const pages = await pagesOf(file);
+    return { other: pages.includes("conversation:sam-lee"), person: pages.split(person).length - 1, text: pages.split(text).length - 1 };
+  };
+  const many = (journal: Journal) =>
+    Effect.gen(function* () {
+      yield* arrived(journal, writeOf({ account: "account-b", identity: "other", intent: "other", invalidates: ["conversation:sam-lee"] }), undefined, { outcome: "committed", value: { to: "sam-lee" } });
+      for (const index of Array.from({ length: 900 }, (_, place) => place)) yield* arrived(journal, write(String(index), { account: `account-${index % 3}` }));
+    });
+  const deleted = ["account-0", "account-1", "account-2"];
+  const withoutVacuum = {
+    ...carrier,
+    prepare: (...[handle, statement]: Parameters<typeof carrier.prepare>) => {
+      if (statement === "VACUUM") throw new Error("the engine ended");
+      return carrier.prepare(handle, statement);
+    },
+  };
+
+  test("has neither the text nor the recipient in any column, and keeps what happened when", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const id = yield* arrived(journal, write("one"), "42");
+          const before = yield* journal.writesOf({ limit: 5 });
+          yield* journal.release((yield* journal.admit(budgetOf(), write("two"))).claim.id, "platformRefused");
+          const all = yield* Effect.promise(() => runAt(tellingCells(file)));
+          yield* journal.forget(["account-a"]);
+          yield* journal.forget(["account-a"]);
+          const after = yield* journal.writesOf({ limit: 5 });
+          return { all, kept: after.writes.find(({ attemptId }) => attemptId === id), was: before.writes[0], attempt: yield* journal.attemptOf(id), history: (yield* journal.extract("account-a")).length, occurrences: yield* journal.occurrences, id };
+        }), fresh),
+      );
+      expect(seen.all).toEqual(everything);
+      expect(seen.kept).toEqual(seen.was);
+      expect({ attempt: seen.attempt, history: seen.history, occurrences: seen.occurrences.map(({ place }) => place) }).toEqual({ attempt: Option.some({ state: "committed", receipt: seen.id, value: null, continuation: null }), history: 1, occurrences: ["42"] });
+      expect(await runAt(tellingCells(file))).toEqual([]);
+    });
+  });
+
+  const mark = (of: string) => `content-${of}`;
+  const messaged = (journal: Journal, account: string, name: string, settlement: Settlement) =>
+    Effect.gen(function* () {
+      const { claim } = yield* journal.admit(budgetOf(), write(`${name}-${account}`, { account }));
+      const answer = yield* Effect.exit(calling((call) => journal.handoff(claim.id, Effect.void, { rules: { content: { call, key: mark(name), unique: { own: `unique-${name}` } } } })));
+      yield* Exit.isSuccess(answer) ? journal.settle(claim.id, settlement, "succeeded") : journal.release(claim.id, "platformRefused");
+      return Exit.isSuccess(answer);
+    });
+
+  test("has nothing of a send that may have arrived 30 days after the deletion, and the one of a kept account stays", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const cells = (...words: ReadonlyArray<string>) => Effect.promise(() => runAt(tellingCells(file, words)));
+          const left = Effect.map(Effect.all([cells(sealed(mark("lost")), "unique-lost"), cells(sealed(mark("other")))]), ([lost, other]) => [...lost, ...other.map((cell) => `other ${cell}`)]);
+          yield* messaged(journal, "account-a", "lost", { outcome: "maybe_committed" });
+          yield* messaged(journal, "account-c", "other", { outcome: "maybe_committed" });
+          yield* journal.forget(["account-a"]);
+          yield* journal.takeOver("account-b", ["account-a"]);
+          yield* messaged(journal, "account-b", "lost", answered);
+          yield* advance(sealedSpan - 1);
+          yield* journal.forget(["account-a"]);
+          const before = yield* left;
+          yield* advance(1);
+          yield* journal.forget([]);
+          return { before, after: yield* left };
+        }), fresh),
+      );
+      expect(seen).toEqual({ before: ["claim.content", "claim.unique_values", "other claim.content"], after: ["other claim.content"] });
+    });
+  });
+
+  test("keeps the content of a send that may have arrived for the account that took over, until that account is deleted too", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const cells = (...words: ReadonlyArray<string>) => Effect.promise(() => runAt(tellingCells(file, words)));
+          const went = [yield* messaged(journal, "account-a", "arrived", answered), yield* messaged(journal, "account-a", "lost", { outcome: "maybe_committed" })];
+          yield* journal.forget(["account-a"]);
+          const left = { arrived: yield* cells(sealed(mark("arrived")), "unique-arrived"), lost: yield* cells(sealed(mark("lost")), "unique-lost") };
+          yield* journal.takeOver("account-b", ["account-a"]);
+          went.push(yield* messaged(journal, "account-b", "lost", answered));
+          yield* journal.forget(["account-b"]);
+          return { went, left, after: yield* cells(person) };
+        }), fresh),
+      );
+      expect(seen).toEqual({ went: [true, true, false], left: { arrived: [], lost: ["claim.content", "claim.unique_values"] }, after: [] });
+    });
+  });
+
+  const recordedIn = (journal: Journal, account: string, settlement: Settlement = { outcome: "committed", value: { page: text } }) =>
+    Effect.gen(function* () {
+      const own = { account, scope: scopeOf(owner) };
+      const session = yield* journal.openSession(own);
+      const marked: Array<string> = [];
+      let last: string = session;
+      const began = (after: string) =>
+        Effect.gen(function* () {
+          const [id, fingerprint] = [crypto.randomUUID(), crypto.randomUUID()];
+          marked.push(fingerprint);
+          yield* journal.markAction(id, { ...own, session, after, tool: "page_click", fingerprint }, { origin: account, capture: `capture-${id}`, invalidates: [] });
+          return { id, settles: Effect.asVoid(journal.settle(id, settlement, "succeeded")) };
+        });
+      const steps = Effect.gen(function* () {
+        const first = yield* began(last);
+        yield* first.settles;
+        const second = yield* began(first.id);
+        yield* second.settles;
+        last = second.id;
+        return [first.id, second.id];
+      });
+      return { session, marked, began, steps, ends: journal.endSession(own, session), isKept: (id: string) => Effect.map(journal.receiptOf(session, id), (receipt) => receipt !== undefined) };
+    });
+
+  const removals = [
+    ["an account", "account-a", "forget"],
+    ["a website without an account", "website:0a1b", "drop"],
+  ] as const;
+
+  for (const [what, account, remove] of removals) {
+    test(`keeps no recording of ${what}: ended, open at the deletion, and with an action that runs`, async () => {
+      await scratch(async (file) => {
+        const seen = await runAt(
+          withJournal(file, (journal) => Effect.gen(function* () {
+            const [ended, open, running, other] = [yield* recordedIn(journal, account), yield* recordedIn(journal, account), yield* recordedIn(journal, account), yield* recordedIn(journal, `${account}-other`)];
+            for (const recording of [ended, open, other]) yield* recording.steps;
+            const action = yield* running.began(running.session);
+            yield* ended.ends;
+            yield* running.ends;
+            const cells = (words: ReadonlyArray<string>) => Effect.promise(() => runAt(tellingCells(file, words)));
+            yield* journal[remove]([account]);
+            const atOnce = { ended: yield* cells([ended.session]), isRunning: yield* running.isKept(action.id) };
+            yield* open.ends;
+            yield* action.settles;
+            return { atOnce, later: yield* cells([open.session, running.session]), told: (yield* cells([text])).length, other: (yield* cells([other.session])).length > 0 };
+          }), fresh),
+        );
+        expect(seen).toEqual({ atOnce: { ended: [], isRunning: true }, later: [], told: 1, other: true });
+      });
+    });
+  }
+
+  for (const [what, account, remove] of removals) {
+    const recorded = (journal: Journal) =>
+      Effect.gen(function* () {
+        const [gone, other] = [yield* recordedIn(journal, account, { outcome: "maybe_committed" }), yield* recordedIn(journal, `${account}-other`)];
+        for (const _ of Array.from({ length: 60 })) yield* gone.steps;
+        yield* gone.ends;
+        yield* other.steps;
+        return { gone: [...gone.marked, gone.session], other: other.marked };
+      });
+    const foundIn = (file: string, words: ReadonlyArray<string>) => Effect.promise(async () => {
+      const pages = await pagesOf(file);
+      return words.filter((word) => pages.includes(word)).length;
+    });
+
+    test(`leaves no mark of a step of ${what} in the pages and in the log of the file`, async () => {
+      await scratch(async (file) => {
+        const seen = await runAt(
+          withJournal(file, (journal) => Effect.gen(function* () {
+            const { gone, other } = yield* recorded(journal);
+            const before = yield* foundIn(file, gone);
+            yield* journal[remove]([account]);
+            return { told: before === gone.length, after: yield* foundIn(file, gone), other: yield* foundIn(file, other) };
+          }), fresh),
+        );
+        expect(seen).toEqual({ told: true, after: 0, other: 2 });
+      });
+    });
+
+    test(`leaves no mark of a step of ${what} after an end in the middle either, once it is removed again`, async () => {
+      await scratch(async (file) => {
+        const words: Array<string> = [];
+        const ended = await runAt(withJournal(file, (journal) => Effect.flatMap(recorded(journal), ({ gone }) => (words.push(...gone), Effect.exit(journal[remove]([account])))), { ...fresh, carrier: withoutVacuum }));
+        const after = await runAt(withJournal(file, (journal) => Effect.andThen(journal[remove]([account]), Effect.all([foundIn(file, words), Effect.promise(() => runAt(tellingCells(file, words)))]))));
+        expect({ ended: Exit.isFailure(ended), words: words.length, after }).toEqual({ ended: true, words: 121, after: [0, []] });
+      });
+    });
+  }
+
+  test("is no emptied record when an account has recordings alone", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          yield* (yield* recordedIn(journal, "account-a")).steps;
+          const recorded = yield* journal.emptiedAt("account-a", scopeOf(owner));
+          yield* journal.forget(["account-a"]);
+          return { recorded, forgotten: yield* journal.emptiedAt("account-a", scopeOf(owner)) };
+        }), fresh),
+      );
+      expect(seen).toEqual({ recorded: undefined, forgotten: undefined });
+    });
+  });
+
+  test("leaves no row of a website and no list names it, and a later recording of the same website keeps its steps", async () => {
+    await scratch(async (file) => {
+      const website = "website:0a1b";
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const cells = Effect.promise(() => runAt(tellingCells(file, [website])));
+          const [first, running] = [yield* recordedIn(journal, website), yield* recordedIn(journal, website)];
+          yield* journal.record({ account: website, operation: "page_click", requests: 1, result: "succeeded" });
+          yield* journal.setShare(website, "day", "", 1, 2);
+          yield* first.steps;
+          yield* first.ends;
+          yield* journal.drop([website]);
+          const action = yield* running.began(running.session);
+          yield* journal.drop([website]);
+          const again = yield* recordedIn(journal, website);
+          const steps = yield* again.steps;
+          yield* action.settles;
+          yield* running.ends;
+          const kept = yield* Effect.forEach(steps, again.isKept);
+          const listed = (yield* journal.writesOf({ limit: 5 })).writes.map(({ attemptId }) => attemptId).toSorted();
+          yield* again.ends;
+          yield* journal.drop([website]);
+          return { kept, listed, steps: steps.toSorted(), after: yield* cells };
+        }), fresh),
+      );
+      expect(seen).toMatchObject({ kept: [true, true], listed: seen.steps, after: [] });
+    });
+  });
+
+  test("still names the account for the intent of a message that arrived or may have, to the caller that sent it alone, until 30 days after the deletion", async () => {
+    await scratch(async (file) => {
+      const named = (journal: Journal) =>
+        Effect.all({
+          arrived: journal.accountsOf("profile-1", "arrived"),
+          unclear: journal.accountsOf("profile-1", "unclear"),
+          late: journal.accountsOf("profile-1", "late"),
+          refused: journal.accountsOf("profile-1", "refused"),
+          stranger: journal.accountsOf("profile-2", "arrived"),
+        });
+      const seen = await runAt(
+        Effect.gen(function* () {
+          const before = yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* arrived(journal, write("arrived", { intent: "arrived" }));
+              yield* arrived(journal, write("unclear", { intent: "unclear" }), undefined, { outcome: "maybe_committed" });
+              yield* arrived(journal, write("refused", { intent: "refused" }), undefined, { outcome: "rejected" });
+              const { claim } = yield* journal.admit(budgetOf(), write("late", { intent: "late" }));
+              yield* journal.handoff(claim.id, Effect.void);
+              yield* journal.forget(["account-a"]);
+              yield* journal.settle(claim.id, answered, "succeeded");
+              yield* arrived(journal, write("other", { account: "account-b", intent: "arrived" }));
+              return yield* named(journal);
+            }), fresh);
+          yield* advance(sealedSpan - 1);
+          const last = yield* withJournal(file, (journal) => Effect.andThen(journal.forget(["account-a"]), named(journal)));
+          yield* advance(1);
+          const after = yield* withJournal(file, named);
+          yield* withJournal(file, (journal) => journal.forget([]));
+          const rows = yield* withSql(file, journalMigrations, (sql) => sql`SELECT * FROM deleted_intent`);
+          return { before, last, after, rows };
+        }),
+      );
+      const held = { arrived: ["account-a", "account-b"], unclear: ["account-a"], late: ["account-a"], refused: [], stranger: [] };
+      expect(seen).toEqual({ before: held, last: held, after: { arrived: ["account-b"], unclear: [], late: [], refused: [], stranger: [] }, rows: [] });
+    });
+  });
+
+  test("leaves no trace in the pages and in the log of the file, and the record of another account stays", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          yield* many(journal);
+          const before = yield* Effect.promise(() => tracesIn(file));
+          yield* journal.forget(deleted);
+          return { told: before.person > 0 && before.text > 0, after: yield* Effect.promise(() => tracesIn(file)) };
+        }), fresh),
+      );
+      expect(seen).toEqual({ told: true, after: { other: true, person: 0, text: 0 } });
+    });
+  });
+
+  test("leaves no trace after an end in the middle either, once it is emptied again", async () => {
+    await scratch(async (file) => {
+      const ended = await runAt(withJournal(file, (journal) => Effect.andThen(many(journal), Effect.exit(journal.forget(deleted))), { ...fresh, carrier: withoutVacuum }));
+      const after = await runAt(withJournal(file, (journal) => Effect.andThen(journal.forget(deleted), Effect.promise(() => tracesIn(file)))));
+      expect({ ended: Exit.isFailure(ended), after }).toEqual({ ended: true, after: { other: true, person: 0, text: 0 } });
+    });
+  });
+
+  test("knows the time of its last write that may have arrived, for that account and that caller alone", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          const admission = write("one");
+          const id = yield* arrived(journal, admission);
+          yield* arrived(journal, write("one", { account: "account-b" }));
+          yield* journal.release((yield* journal.admit(budgetOf(), write("one", { account: "account-c" }))).claim.id, "platformRefused");
+          yield* arrived(journal, write("two", { account: "account-c" }), undefined, { outcome: "rejected", retry: "as_is" });
+          const asked = (account: string, scope = admission.scope) => journal.emptiedAt(account, scope);
+          const before = yield* asked("account-a");
+          yield* journal.forget(["account-a", "account-c"]);
+          const settled = (yield* journal.writesOf({ limit: 5 })).writes.find(({ attemptId }) => attemptId === id)?.settledAt;
+          return { before, known: settled !== undefined && settled !== null, same: (yield* asked("account-a")) === settled, others: [yield* asked("account-b"), yield* asked("account-a", "stdio/other"), yield* asked("account-c")] };
+        }), fresh),
+      );
+      expect(seen).toEqual({ before: undefined, known: true, same: true, others: [undefined, undefined, undefined] });
+    });
+  });
+
+  test("keeps the fence of a write that is still on its way until it ends, then has nothing of it", async () => {
+    await scratch(async (file) => {
+      const seen = await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          yield* arrived(journal, write("before"));
+          const { claim } = yield* journal.admit(budgetOf(), write("open"));
+          yield* sent(journal, claim.id);
+          yield* journal.forget(["account-a"]);
+          const open = { fence: yield* journal.storable("account-a", `conversation:${person}`, yield* journal.fenceOf("account-a", `conversation:${person}`)), cells: yield* Effect.promise(() => runAt(tellingCells(file))) };
+          yield* journal.settle(claim.id, answered, "succeeded");
+          return { open, outcome: (yield* journal.claims).map(({ outcome }) => outcome) };
+        }), fresh),
+      );
+      expect(seen).toEqual({ open: { fence: false, cells: ["claim.identity", "claim.intent", "fence.entity", "invalidation.entity"] }, outcome: ["committed", "committed"] });
+      expect(await runAt(tellingCells(file))).toEqual([]);
+    });
+  });
+
+  test("has nothing of a write that was on its way when the engine ended, once the journal is open again", async () => {
+    await scratch(async (file) => {
+      await runAt(
+        withJournal(file, (journal) => Effect.gen(function* () {
+          yield* sent(journal, (yield* journal.admit(budgetOf(), write("open"))).claim.id);
+          yield* journal.forget(["account-a"]);
+        }), fresh),
+      );
+      const left = await runAt(tellingCells(file));
+      const outcomes = await runAt(withJournal(file, (journal) => Effect.gen(function* () {
+        yield* journal.recover;
+        yield* journal.forget(["account-a"]);
+        return (yield* journal.claims).map(({ outcome }) => outcome);
+      })));
+      expect({ left: left.length > 0, outcomes, cells: await runAt(tellingCells(file)) }).toEqual({ left: true, outcomes: ["maybe_committed"], cells: [] });
+    });
   });
 });
 
@@ -542,7 +945,7 @@ describe("the migration to the author chain", () => {
         Effect.gen(function* () {
           yield* seeded(file);
           const old = yield* rowsIn(file, migrationsBefore("13_executor"));
-          const migrated = yield* rowsIn(file, journalMigrations);
+          const migrated = yield* rowsIn(file, migrationsBefore("14_content"));
           expect(old.get("claim")?.length).toBeGreaterThan(0);
           expect(migrated).toEqual(new Map([...old].map(([name, rows]) => [name, name === "claim" ? rows.map((row) => ({ ...row, executor: null })) : rows])));
           const observed = yield* withJournal(file, (journal) =>
@@ -556,6 +959,9 @@ describe("the migration to the author chain", () => {
             }),
           );
           expect(observed).toEqual([Option.some(["committed", "companion"]), Option.some(["committed", undefined])]);
+          const repeats = (old.get("claim") ?? []).flatMap(({ id, repeat_of, account, scope }) => (repeat_of === null ? [] : [expect.objectContaining({ attempt: repeat_of, account, scope, claim: id })]));
+          expect(repeats).toHaveLength(1);
+          expect(yield* withSql(file, journalMigrations, (sql) => sql`SELECT * FROM repeated_send`)).toEqual(repeats);
         }),
       ),
     );
@@ -1408,7 +1814,7 @@ describe("the attempt migration", () => {
         ),
       "fresh",
     );
-  const cut = { ...journalMigrations, [`${Object.keys(journalMigrations).length + 1}_cut`]: Effect.die(new Error("cut after the attempt migration ran")) };
+  const cut = { ...journalMigrations, [`${Math.max(...Object.keys(journalMigrations).map((name) => Number.parseInt(name, 10))) + 1}_cut`]: Effect.die(new Error("cut after the attempt migration ran")) };
 
   test("a cut before the commit keeps the old schema, and the store after the commit finds every original intent, answers incomplete and sends nothing again", async () => {
     await scratch((file) =>

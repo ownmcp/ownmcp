@@ -7,6 +7,7 @@ import { type ExecutorFailure, fixedLease, type Host, ProofFailed, Rejected } fr
 import { Admitted } from "@ownmcp.dev/core/journal";
 import { DateTime, Duration, Effect, Option, Result } from "effect";
 import { account, kitOf, readOf, roleOf, steps } from "../../../../packages/core/test/provider.ts";
+import { session } from "../../../../packages/core/test/dispatch.ts";
 import { start, withJournal } from "../../../../packages/core/test/journal-store.ts";
 import { executorOf, running, scratch, sessionOver } from "../../test/bridge/kernel.ts";
 import { type Health, type Heard, readFailureOf, Written, writtenOf } from "./outcomes.ts";
@@ -21,7 +22,7 @@ const second = 1_000;
 
 const until = (at: number, untilOrigin: "core" | "provider") => ({ until: DateTime.makeUnsafe(at), untilOrigin });
 
-const answeredBy = (host: Partial<Host>, effect: "read" | "write") =>
+const answeredBy = (host: Partial<Host>, effect: "read" | "write", wanted: Effect.Effect<boolean> = Effect.succeed(true)) =>
   scratch((file) =>
     running(
       withJournal(
@@ -30,7 +31,7 @@ const answeredBy = (host: Partial<Host>, effect: "read" | "write") =>
           Effect.scoped(
             Effect.gen(function* () {
               const operation = effect === "read" ? readOf(() => Effect.map(reading(steps.poll), (value) => ({ value })), [roleOf("operation", steps.poll, "call")], { requests: 0, calls: 1, operations: { [steps.poll]: 1 } }) : { ...operationOf((_, handoff) => handoff(creating)), output: Written };
-              const call = yield* sessionOver(journal, fixedLease(executorOf({ read: () => Effect.succeed(text), write: () => Effect.succeed(text), ...host })), () => operation);
+              const call = yield* sessionOver(journal, fixedLease(executorOf({ read: () => Effect.succeed(text), write: () => Effect.succeed(text), ...host })), () => operation, { ...session, wanted });
               const answer = yield* call(effect === "read" ? "conversation_read" : "message_send", { text: "hello" });
               const [claim] = yield* journal.claims;
               const attempt = Option.getOrThrow(yield* journal.attemptOf(claim?.id ?? ""));
@@ -86,6 +87,13 @@ const health = (state: Health["state"], at?: number): Health => ({ _tag: "Health
 
 const ending = (outcomeOf: (request: WriteRequestId) => unknown, heard: Heard = quiet) =>
   answeredBy({ write: () => Effect.flatMap(Admitted, ({ claim }) => Effect.fromResult(writtenOf(outcomeOf(WriteRequestId.make(claim)), claim, called, heard))) }, "write");
+
+test("a call cancelled right after its hand-over does not reach the bridge", async () => {
+  const asked = [true];
+  let calls = 0;
+  const { answer, state } = await answeredBy({ write: () => Effect.sync(() => ({ calls: (calls += 1) })) }, "write", Effect.sync(() => asked.shift() ?? false));
+  expect({ answer, state, calls }).toEqual({ answer: { error: { _tag: "CallerLeft" } }, state: "rejected", calls: 0 });
+});
 
 const rejecting = (reason: ChatError.ChatErrorReason) => (request: WriteRequestId): WriteOutcome => ({ _tag: "Rejected", request, reason });
 

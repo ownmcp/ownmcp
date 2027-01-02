@@ -76,9 +76,9 @@ export const WritePage = Schema.Struct({ writes: Schema.Array(ListedWrite), curs
 export type WritePage = typeof WritePage.Type;
 
 export const AttemptState = Schema.Union([
-  Schema.Struct({ ...Pending.fields, ...written, ...sent }),
+  Schema.Struct({ ...Pending.fields, attemptId: AttemptId, ...written, ...sent }),
   Schema.Struct({ ...NotSent.fields, ...settled }),
-  Schema.Struct({ ...MaybeCommitted.fields, ...settled, ...sent }),
+  Schema.Struct({ ...MaybeCommitted.fields, attemptId: AttemptId, until: Schema.DateTimeUtcFromString, ...settled, ...sent }),
   Schema.Struct({ ...Committed.fields, ...settled, ...sent, valueTooLarge: Schema.optionalKey(Schema.Literal(true)) }),
   Schema.Struct({ ...Rejected.fields, ...settled, ...sent }),
   Schema.Struct({ state: Schema.Literal("absent"), ...JournalStart.fields }),

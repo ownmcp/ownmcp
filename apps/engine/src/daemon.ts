@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
-import { RunningWrites, writesSettled } from "@ownmcp.dev/actions/registry";
+import { RunningWrites, Wanted, writesSettled } from "@ownmcp.dev/actions/registry";
 import { catalog, type CatalogError, type StoreName, type ToolResultError, toRefusal } from "@ownmcp.dev/contracts/errors";
 import type { Grant } from "@ownmcp.dev/contracts/grant";
 import { defaultProfile } from "@ownmcp.dev/contracts/profile";
@@ -97,6 +97,8 @@ const created = ({ ref, identity, migrations }: StoreKind) => (file: string) => 
 const renewed = ({ ref, identity, migrations }: StoreKind) => (file: string) =>
   Effect.flatMap(newKeyFor(ref), ({ key, stored }) => create({ path: file, key, identity, migrations, renewing: true, prepared: (sql) => Effect.andThen(markRenewed(sql), stored) }));
 
+const secretFor = (use: string, { ref }: StoreKind = fenceKind) => Effect.map(keyFor(ref, "retained"), (key) => new Uint8Array(createHmac("sha256", key).update(use).digest()));
+
 export const stores = {
   mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck, wake?: (account: string) => Effect.Effect<void>) => mirrorAcquire(pathOf, mirrorMigrations, growth, fence, wake),
   journal: opened(journalKind),
@@ -110,6 +112,7 @@ export const stores = {
     mirror: (account: string, generation: string) => created(mirrorKind(account, generation)),
   },
   keys: { fence: keyFor(fenceKind.ref, "retained"), journal: keyFor(journalKind.ref, "retained"), settings: keyFor(settingsKind.ref, "retained"), registrations: keyFor(registrationsKind.ref, "retained") },
+  contentSecret: secretFor("ownmcp sent contents", journalKind),
   renewed: { journal: renewed(journalKind), settings: renewed(settingsKind), registrations: renewed(registrationsKind) },
 };
 
@@ -162,8 +165,6 @@ export const openFence = (installation: string, generation: "fresh" | "retained"
     const key = yield* keyFor(ref, generation);
     return makeFence(yield* open({ path: mirrorLayout(installation).fence, key, identity, generation, migrations }));
   });
-
-const secretFor = (use: string) => Effect.map(keyFor(fenceKind.ref, "retained"), (key) => new Uint8Array(createHmac("sha256", key).update(use).digest()));
 
 export const reclaimSecret = secretFor("ownmcp reclaim ids");
 
@@ -309,7 +310,7 @@ const terminated = Effect.callback<string>((resume) => {
 });
 
 const instructions =
-  "OwnMCP gives you the user's own accounts on this device. The user decides in the OwnMCP app what you can use: the Integrations page adds an account, and your page under Assistants allows accounts for you and lets you change OwnMCP settings, such as limits. If you may change OwnMCP settings, you can also pause, resume and disconnect the accounts you see, and start the sign-in for a new or a signed-out account. OwnMCP does not ask the user before such a change, so make it only when the user asks for it. When something else is missing or refused, tell the user which page to open.";
+  "OwnMCP gives you the user's own accounts on this device. The user decides in the OwnMCP app what you can use: the Integrations page adds an account, and your page under Assistants allows accounts for you and lets you change OwnMCP settings, such as limits. If you may change OwnMCP settings, you can also pause, resume and disconnect the accounts you see, and start the sign-in for a new or a signed-out account. OwnMCP does not ask the user before such a change, so make it only when the user asks for it. If you cancel a change or your connection ends before OwnMCP sends it, nothing is sent. A change already sent runs to its end, so read what became of it with ownmcp_attempt_show before you try again. When something else is missing or refused, tell the user which page to open.";
 
 type Serve = (duplex: Duplex) => Effect.Effect<void>;
 
@@ -323,6 +324,7 @@ type Served = {
   readonly cut: Effect.Effect<void>;
   readonly session: Session;
   readonly current: Effect.Effect<void, ToolResultError>;
+  readonly asks: Effect.Effect<boolean>;
   readonly carrier?: Delivery;
   readonly entrance: Entrance;
   readonly updates: boolean;
@@ -417,7 +419,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         catalog: { ...catalog, tools: visibleTo(served) },
         dispatcher: {
           dispatch: (call) => {
-            const work = Effect.tap(dispatcher.dispatch(call).pipe(carried, Effect.provideService(Principal, caller), Effect.provideService(ReadingSession, session), Effect.provideService(Stopping, Deferred.await(stopping)), Effect.provideService(UpToDate, served.current)), ({ observation, attemptId }) => (observation === undefined && attemptId === undefined ? Effect.void : answered));
+            const work = Effect.tap(dispatcher.dispatch(call).pipe(carried, Effect.provideService(Principal, caller), Effect.provideService(ReadingSession, session), Effect.provideService(Stopping, Deferred.await(stopping)), Effect.provideService(UpToDate, served.current), Effect.provideService(Wanted, served.asks)), ({ observation, attemptId }) => (observation === undefined && attemptId === undefined ? Effect.void : answered));
             return untilCut(call.tool, cut, provider(call.tool) ? during(work) : Effect.flatMap(Effect.forkDetach(during(connection.during(grantDenied)(work))), Fiber.join));
           },
         },
@@ -428,7 +430,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
       };
     };
 
-    const frontOfProfile = (profile: string, paired: Paired, carrier: Delivery, onError: Served["onError"]) =>
+    const frontOfProfile = (profile: string, paired: Paired, asks: Served["asks"], carrier: Delivery, onError: Served["onError"]) =>
       Effect.map(profiles.connectionOf(profile), (connection) => {
         const caller = { _tag: "Profile", profile } as const;
         return frontOf({
@@ -441,6 +443,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           answered: profiles.answered(profile),
           cut: Effect.never,
           current: upToDate(paired),
+          asks,
           carrier,
           entrance: besideLink(upToDate(paired), carrier, authority),
           updates: updatesOnStdio,
@@ -463,6 +466,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           answered: Effect.asVoid(Effect.forkIn(registrations.note(registration, "answered"), lifetime)),
           cut,
           current: Effect.void,
+          asks: Effect.succeed(true),
           entrance: underOneAnswer(caller, feeds, authority),
           updates: true,
           onError: (error) => void log(Effect.logError(error)),
@@ -471,7 +475,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
 
     const profileServed = (session: SessionHandle, profile: string, paired: Paired, onError: (error: Error) => void) =>
       Effect.gen(function* () {
-        const { streams, sent, endInput, forceEnd } = session;
+        const { streams, sent, asks, gone, endInput, forceEnd } = session;
         const carrier = yield* stdioCarrier(authority, stdio(profile), paired, session);
         const held = yield* profiles.find(profile);
         if (Option.isNone(held) || held.value.disconnected === true) authority.over(carrier);
@@ -481,8 +485,8 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         let undone = false;
         yield* Effect.addFinalizer(() => Effect.sync(() => void (undone && paired.current()?.mark(sent()))));
         yield* Effect.forkScoped(Effect.andThen(Effect.tap(disconnected, () => Effect.sync(() => (undone = true))), Effect.andThen(endInput, Effect.andThen(Effect.sleep(closeGrace), forceEnd))));
-        const { ended } = yield* openConnection(yield* frontOfProfile(profile, paired, carrier, onError), streams);
-        yield* ended;
+        const { ended } = yield* openConnection(yield* frontOfProfile(profile, paired, asks, carrier, onError), streams);
+        yield* Effect.raceFirst(ended, gone);
       });
 
     const serveMcp = (duplex: Duplex, { profile = defaultProfile, installation: named }: Extract<Routed, { readonly route: "mcp" | "rpc" }>, paired: Paired) =>

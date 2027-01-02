@@ -34,6 +34,7 @@ describe("the error catalog", () => {
       IntegrationUnavailable: "integration_unavailable",
       ResultTooLarge: "result_too_large",
       RequestTooLarge: "request_too_large",
+      LanguageUnsupported: "language_unsupported",
       DesktopAppNotRunning: "desktop_app_not_running",
       InstallationUnavailable: "installation_unavailable",
       AssistantDisconnected: "assistant_disconnected",
@@ -47,6 +48,7 @@ describe("the error catalog", () => {
       StoreLocked: "store_locked",
       StoreMissing: "store_missing",
       NetworkUnavailable: "network_unavailable",
+      CallerLeft: "caller_left",
       SettingsConflict: "settings_conflict",
       SettingHistoryUnavailable: "setting_history_unavailable",
       SessionChanged: "session_changed",
@@ -59,6 +61,8 @@ describe("the error catalog", () => {
       NotFound: "not_found",
       AttemptRejected: "attempt_rejected",
       AttemptOpen: "attempt_open",
+      AttemptHeld: "attempt_held",
+      RecipientMismatch: "recipient_mismatch",
       NameInUse: "name_in_use",
       InvalidConfig: "invalid_config",
       ConfigUnreadable: "config_unreadable",
@@ -227,7 +231,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(59 * 59);
+    expect(pairs).toHaveLength(63 * 63);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning" && errorClass !== "InstallationUnavailable" && errorClass !== "AssistantDisconnected")
@@ -364,11 +368,11 @@ describe("the storage, network, session and settings classes", () => {
   test("tells a caller that repeats an open attempt that nothing was sent, to ask the person and which call sends it after a yes", () => {
     const error: ToolResultError = { _tag: "AttemptOpen", attempt: "claim-1" };
     expect({ meta: toToolResult(error)._meta[errorMeta], text: lines(error) }).toEqual({
-      meta: { class: "AttemptOpen", code: "attempt_open", nextAction: { kind: "ask_before_new_attempt" } },
+      meta: { class: "AttemptOpen", code: "attempt_open", nextAction: { kind: "ask_before_new_attempt", repeatOf: "claim-1" } },
       text: [
         "AttemptOpen (attempt_open): An earlier attempt at this write is still open.",
-        'Engine diagnostic: "Attempt claim-1 may have reached the site. Nothing was sent now. Ask the person before you send it again; after a yes, call again with a new intentId and without repeatOf."',
-        "Engine advice: Ask the user. Call again only if they clearly want a new attempt, with a new intent id.",
+        'Engine diagnostic: "Attempt claim-1 may have reached the site. Nothing was sent now. Ask the person before you send it again; after a yes, call again with repeatOf claim-1 in place of intentId."',
+        "Engine advice: Ask the user. Call again only if they clearly want a new attempt.",
       ],
     });
   });
@@ -497,6 +501,19 @@ describe("a checkpoint and a denial by the site", () => {
         text: ["AccountCheckpoint (account_checkpoint): The site holds the account at a security check that the user passes at the device.", `Engine diagnostic: "Only a new sign-in by the user in OwnMCP on the device ends this. Until then, a new try ends the same way. Stored messages stay readable."`, advice],
       },
       { meta: { class: "RequestDenied", code: "request_denied", nextAction: { kind: "ask_the_user" } }, text: ["RequestDenied (request_denied): The site denied the request.", advice] },
+    ]);
+  });
+});
+
+describe("a site in another language", () => {
+  test.each([
+    ["en", "English"],
+    ["pt-BR", "Portuguese (pt-BR)"],
+  ])("names the language that works, %s", (language, name) => {
+    expect(lines({ _tag: "LanguageUnsupported", language })).toEqual([
+      "LanguageUnsupported (language_unsupported): The site shows its pages to this account in a language that this tool does not work in. Nothing was changed.",
+      `Engine diagnostic: "The tool needs the language ${name}. The user can set it in the account's settings on the site."`,
+      "Engine advice: Ask the user to act at the device, then call again.",
     ]);
   });
 });

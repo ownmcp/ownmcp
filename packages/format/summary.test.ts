@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { Result } from "effect";
 import { validateRecipe } from "./document.ts";
 import { spentClasses, summarizeTool } from "./summary.ts";
+import { people } from "./test/people.ts";
 
 type Node = { [name: string]: unknown };
 
@@ -161,5 +162,17 @@ describe("summarizeTool", () => {
       retried: { classes: { read: 3 }, routes: { api: 16 }, day: 16 },
     });
     expect(spentClasses(retried, new Map([["list", 1], ["detail", 2]]))).toEqual({ read: 3 });
+  });
+});
+
+describe("a tool with sections", () => {
+  const summary = Result.getOrThrow(summarizeTool(people([["pages", "skills", "furtherClasses"], ["weekly"]]), "get_person"));
+
+  test("has one role for each page, so each page is counted alone", () => {
+    expect(summary.roles.map(({ role, operation }) => ({ role, operation }))).toEqual([{ role: "page:overview", operation: "overview" }, { role: "page:skills", operation: "skills" }]);
+  });
+
+  test("spends every class of a page that was loaded, and none of a page that was not", () => {
+    expect([spentClasses(summary, new Map([["page:overview", 1]])), spentClasses(summary, new Map([["page:overview", 1], ["page:skills", 1]]))]).toEqual([{ reads: 1, weekly: 0 }, { reads: 2, weekly: 1 }]);
   });
 });

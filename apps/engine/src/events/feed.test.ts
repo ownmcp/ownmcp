@@ -2,17 +2,22 @@ import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import type { FeedSnapshot } from "@ownmcp.dev/contracts/feed";
 import type { Grant } from "@ownmcp.dev/contracts/grant";
+import { MirrorAnswers } from "@ownmcp.dev/core/mirror-answers";
+import { pageStoreOf } from "@ownmcp.dev/core/page-store";
 import type { CompiledRecipe } from "@ownmcp.dev/format/document";
 import { ready, unavailable } from "@ownmcp.dev/mirror/credential";
+import { search } from "@ownmcp.dev/mirror/search";
+import { Unicode } from "@ownmcp.dev/mirror/unicode";
 import { Deferred, Effect, Fiber, Result } from "effect";
-import { siteRecipeWith } from "../../test/edited-recipe.ts";
-import { fileCredentials } from "../../test/mirror-start.ts";
+import { siteRecipeWith, storedPeople } from "../../test/edited-recipe.ts";
+import { fileCredentials, unicode } from "../../test/mirror-start.ts";
 import { fixtureRecipe, type FixtureOptions, integration, storeRows } from "../../test/platform-engine.ts";
 import { feedClient } from "../../test/stream/feed-client.ts";
 import { type Answer, answerOf, both, callers, closing, digestIn, errorOf, type FeedEngine, feedsAt, forBoth, lineOf, linesOf, listed, messageReaders, others, ownerCaller, refusalOf, type Who, without, written } from "../../test/stream/feeds.ts";
 import { closeRoutes } from "../../test/tailscale-route/harness.ts";
 import { installationFile } from "../clients/installation.ts";
 import { mirrorLayout } from "../mirror-layout.ts";
+import { DispatchJournal } from "../platform.ts";
 import type { ActionCaller } from "../profiles.ts";
 import { readPage } from "./feed.ts";
 import { makePositions } from "./position.ts";
@@ -755,6 +760,35 @@ describe("the kinds an assistant may read", () => {
     const answers = await forBoth((who) => engine.snapshot(callers[who].caller));
     const observed = await forBoth(async (who) => ({ held: heldIn(answerOf(answers[who])), names: JSON.stringify(answerOf(answers[who])).includes("message") }));
     expect(observed).toEqual(both({ held: ["conversation/c1 Pat"], names: false }));
+  });
+
+  test.each([
+    ["the page of a person", "read_person"],
+    ["parts of a person", "read_person_parts"],
+  ])("a tool that reads %s opens no row of a list that is closed, and no stored page comes out of a feed or a search", async (_, open) => {
+    const recipe = siteRecipeWith(storedPeople);
+    const engine = await feedsAt(undefined, recipe);
+    await closedTo(engine, ["read_person", "read_person_parts", "list_people"].filter((name) => name !== open));
+    const starts = await forBoth((who) => startOf(engine, who));
+    const now = Date.now();
+    const pages = ["person", "contact"];
+    const found = await engine.within(
+      Effect.gen(function* () {
+        const journal = yield* DispatchJournal.use((held) => held.use(Effect.succeed));
+        const store = pageStoreOf(yield* MirrorAnswers, journal, "a");
+        const rules = pages.map((page) => ({ page, entity: "person", key: "ada", address: `https://people.example/${page}/ada`, digest: page, maxAgeMs: 60_000 }));
+        for (const rule of rules) yield* store.keep(rule, { read: { landing: rule.address, fields: {}, regions: { main: { text: "hidden harbour", links: [] } }, entries: 0 }, readAt: now, end: now }, yield* store.markOf(rule));
+        return [...(yield* store.stored(rules, now)).keys()];
+      }),
+    );
+    await engine.commit([{ ...written("p1", "a listed person"), kind: "person", digest: digestIn(recipe, "listPeople") }]);
+    const searched = await engine.stored(({ mirror }) => search({ query: "harbour", accounts: [{ account: "a", scopes: ["message", ...pages.map((page) => `person.${page}`)], mirror }] }).pipe(Effect.provideService(Unicode, unicode)));
+    const observed = await forBoth(async (who) => {
+      const page = answerOf(await readFrom(engine, who, starts[who].position));
+      const again = await startOf(engine, who);
+      return { read: linesOf(page), snapshot: heldIn(again), closed: [page.notSearched.includes("person"), again.notSearched.includes("person")] };
+    });
+    expect({ found, searched: searched.hits, observed }).toEqual({ found: pages, searched: [], observed: both({ read: [], snapshot: [], closed: [true, true] }) });
   });
 
   test("the closed kinds are the same with and without stored rows of them", async () => {

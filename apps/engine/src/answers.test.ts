@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { calling } from "@ownmcp.dev/core/call-order";
 import type { Journal } from "@ownmcp.dev/core/journal";
 import { filled, type Held, type MirrorRule, scopeFenceOf } from "@ownmcp.dev/core/mirror-answers";
 import type { PageFill, PageRule } from "@ownmcp.dev/core/mirror-pages";
@@ -327,6 +328,17 @@ describe("answers", () => {
       { atFill: gate.hook },
     );
     expect(seen).toEqual({ rows: 0, epoch: 1 });
+  });
+
+  test.each([["stored answers", ["k"]], ["no stored answer", []]] as const)("holds a second equal send that makes %s stale", async (_name, keys) => {
+    const exit = await opened(await installation(), ({ writes, claimed }) =>
+      Effect.gen(function* () {
+        const sent = (claim: string) => calling((call) => writes.handoff(claim, Effect.void, { rules: { content: { call, key: "equal", unique: {} } } }));
+        yield* Effect.orDie(sent(yield* claimed(keys)));
+        return yield* Effect.exit(sent(yield* claimed(keys)));
+      }),
+    );
+    expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({ _tag: "AttemptHeld" });
   });
 
   test("N7 a handoff that dies before its marker keeps the claim, counters and epoch, and recovery resumes it", async () => {

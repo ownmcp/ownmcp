@@ -1,10 +1,12 @@
 import { pointerOf, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import type { Attribution, RowAttribution } from "@ownmcp.dev/contracts/result";
-import { authorshipOf, type CompiledOperation, type CompiledPage, type CompiledRecipe, type Entity, type Operand, pagesOfTask, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, signInMayHaveChanged, statusErrorOf, type Tool, translateInput } from "@ownmcp.dev/format/document";
+import { authorshipOf, changes, type CompiledOperation, type CompiledPage, type CompiledPress, type CompiledRecipe, type Entity, type Operand, pagesOfTask, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, signInMayHaveChanged, statusErrorOf, type Tool, translateInput } from "@ownmcp.dev/format/document";
 import { pageOf } from "@ownmcp.dev/format/evidence";
+import type { Invalidates } from "@ownmcp.dev/format/page";
+import { endOf, rowsOf as matchingRows, sentInput, targetOf, withOthers } from "@ownmcp.dev/format/change";
 import { chosenTask, toolInputOf } from "@ownmcp.dev/format/input";
 import type { AuthorSchema } from "@ownmcp.dev/format/profile";
-import { answerDigest } from "@ownmcp.dev/format/registry";
+import { answerDigest, pageDigest } from "@ownmcp.dev/format/registry";
 import { pageCodec } from "@ownmcp.dev/format/replay";
 import { buildRequest, sameJson } from "@ownmcp.dev/format/request";
 import { type Body, bodyOf, compileSelector, evaluate, readBody, select } from "@ownmcp.dev/format/selector";
@@ -13,18 +15,25 @@ import { matchedOutcomes } from "@ownmcp.dev/format/outcome";
 import { type Part, partsOf } from "@ownmcp.dev/format/parts";
 import { toolSchemasOf } from "@ownmcp.dev/format/tool-schema";
 import { lookupValueOf, operandValueOf, slotValueOf } from "@ownmcp.dev/format/values";
-import { hasNextPage, pageAnswer, visitAddress, wantedEntries } from "@ownmcp.dev/format/visit";
+import { askedPages, askedSections, hasNextPage, linkAddress, pageAnswer, pageOfSubject, sectionsAnswer, visitAddress, wantedEntries } from "@ownmcp.dev/format/visit";
+import type { Visited } from "@ownmcp.dev/format/visits";
 import { type SummaryFailure, summarizeTask, type ToolSummary } from "@ownmcp.dev/format/summary";
 import { Effect, Option, Result, Schema } from "effect";
-import { type Binding, cooldownUntil, type Limits, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
+import { type Binding, cooldownUntil, isWrite, type Limits, type LiveWriteBinding, type PressBinding, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
+import type { Unique } from "./change-task.ts";
+import { type PressSeen, type PressThenProve, type PressVisit, pressTimesOf } from "./page-press.ts";
 import type { MirrorRule } from "./mirror-answers.ts";
 import { mirrorScope, type Paged, type PageRule } from "./mirror-pages.ts";
+import type { PagesRead } from "./page-read.ts";
+import type { StoredPageRule } from "./page-store.ts";
 import {
   CommittedUnreadable,
   type CookieHeader,
+  Ended,
   OriginDenied,
   type PageRole,
   type PageVisit,
+  type PageVisited,
   type ProbeRole,
   type Proof,
   Redirected,
@@ -33,6 +42,9 @@ import {
   SessionChanged,
   type SessionReply,
   type SessionRequest,
+  ReplyLost,
+  TargetMismatch,
+  WrongLanguage,
   Throttled,
   UpstreamChanged,
   type WriteDecodeFailure,
@@ -100,7 +112,9 @@ const refusalOf = (refused: Refused): ToolResultError =>
 
 const unreadable = (error: "InputInvalid" | "CursorExpired"): ToolResultError => (error === "InputInvalid" ? refusalOf(error) : { _tag: error });
 
-const builtParts: ReadonlySet<Part["name"]> = new Set(["page", "notFound"] as const);
+const builtParts: ReadonlySet<Part["name"]> = new Set(["page", "sections", "write", "press", "exclusive_session", "unique", "refused", "empty", "repeatable", "furtherClasses", "apartSeconds", "notFound"] as const);
+
+const made = { uuid: () => crypto.randomUUID(), bytes: () => String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))) } as const;
 
 const pagesInTurn = { kind: "cursor", next: "#", slot: "page" } as const;
 
@@ -129,6 +143,12 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     return page;
   };
 
+  const declaredPress = (id: string): CompiledPress => {
+    const press = recipe.presses.get(id);
+    if (press === undefined) throw new Error(`The compiled recipe holds no press ${id}.`);
+    return press;
+  };
+
   const probes = new Set([...recipe.origins.values()].map(({ probe }) => probe));
   const none: ReadonlyMap<RoleName, Json> = new Map();
 
@@ -138,6 +158,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     roles: ReadonlyMap<RoleName, Json>,
     cursor?: string,
     subject: string | undefined = context.subject,
+    unique: Unique = {},
   ): Result.Result<SessionRequest, "InputInvalid" | "OriginDenied"> => {
     const { declaration } = operation;
     const slots = declaration.request?.slots ?? {};
@@ -162,8 +183,9 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           const output = roles.get(slot.role);
           return isObject(output) ? own(output, slot.field) : undefined;
         }
-        case "auth":
         case "unique":
+          return own(unique, name);
+        case "auth":
           return undefined;
       }
     };
@@ -181,7 +203,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       ...(sent === undefined ? {} : { body: sent }),
       ...(Object.keys(built.success.headers).length === 0 ? {} : { headers: built.success.headers }),
       ...(Object.keys(cookieHeaders).length === 0 ? {} : { cookieHeaders }),
-      ...(declaration.condition === undefined || declaration.condition === "exclusive_session" ? {} : { subject: { provider: declaration.condition.provider, mismatch: declaration.condition.mismatch } }),
+      ...(declaration.condition === "exclusive_session" ? { subject: { exclusive: true } } : declaration.condition === undefined ? {} : { subject: { provider: declaration.condition.provider, mismatch: declaration.condition.mismatch } }),
       ...(replied === undefined ? {} : { subject: { reply: replied.path } }),
     });
   };
@@ -249,7 +271,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       return yield* projected(operation, reply);
     });
 
-  const operandOf = (operand: Operand, input: JsonObject, roles: ReadonlyMap<RoleName, Json>): Json | undefined => {
+  const operandOf = (operand: Operand, input: JsonObject, roles: ReadonlyMap<RoleName, Json>, unique: Unique): Json | undefined => {
     switch (operand.from) {
       case "input":
         return operandValueOf(operand, input);
@@ -260,7 +282,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       case "binding":
         return context.subject;
       case "unique":
-        return undefined;
+        return own(unique, operand.slot);
       case "const":
         return operand.value;
     }
@@ -271,7 +293,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     return status === 404 || (landed !== null && (document.notFound ?? []).some(({ location }) => landed.pathname.startsWith(location)));
   };
 
-  const pageRefused = (page: CompiledPage, { url }: PageVisit, reply: SessionReply): Effect.Effect<never, WriteDecodeFailure> => {
+  const pageRefused = (page: Named, { url }: Pick<PageVisit, "url">, reply: SessionReply): Effect.Effect<never, WriteDecodeFailure> => {
     const left = reply.redirect === undefined ? undefined : redirectErrorOf(document, url, reply);
     if (left !== undefined) return Effect.fail(new Rejected({ operation: page.id, error: left }));
     if (isMissing(url, reply)) return Effect.fail(new Rejected({ operation: page.id, error: "NotFound" }));
@@ -279,15 +301,64 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     return mappedError(page, reply, false) ?? Effect.fail(unchanged(page));
   };
 
-  const decodeWrite = (operation: CompiledOperation) => (reply: SessionReply, input: JsonObject, roles: ReadonlyMap<RoleName, Json>) =>
+  const unreadAt = ({ url }: PageVisit, { redirect }: SessionReply, failure: WriteDecodeFailure) => {
+    if (failure._tag === "UpstreamChanged") return "time";
+    if (failure._tag === "Redirected") return redirect !== undefined && URL.parse(redirect, url)?.origin === new URL(url).origin ? "page_changed" : undefined;
+    return failure._tag === "Rejected" && failure.error === "NotFound" ? "not_on_page" : undefined;
+  };
+
+  const pageSeen = (page: CompiledPage) => (seen: PageVisited, visit: PageVisit): Effect.Effect<Visited<WriteDecodeFailure>, WriteDecodeFailure> => {
+    switch (seen.kind) {
+      case "read":
+        return Effect.succeed({ read: seen.page });
+      case "absent":
+        return Effect.succeed({ notRead: "not_on_page" });
+      case "changed":
+        return Effect.succeed({ notRead: "page_changed", failure: unchanged(page) });
+      case "reply":
+        return Effect.catch(pageRefused(page, visit, seen.reply), (failure) => {
+          const notRead = unreadAt(visit, seen.reply, failure);
+          return notRead === undefined ? Effect.fail(failure) : Effect.succeed({ notRead, failure });
+        });
+    }
+  };
+
+  const pageRuleOf = (page: CompiledPage, input: JsonObject): ReadonlyArray<StoredPageRule> => {
+    const { cache } = page.declaration;
+    const address = visitAddress(page.declaration, page.origin, input);
+    return cache === undefined || Result.isFailure(address) ? [] : [{ page: page.id, entity: cache.entity, key: textOf(own(input, cache.key) ?? null), address: address.success, digest: pageDigest(page), maxAgeMs: cache.maxAge * 1_000 }];
+  };
+
+  const pressSeen = ({ id, declaration }: CompiledPress) => (seen: PressSeen, visit: PressVisit): ReturnType<PressThenProve<Json>["decode"]> => {
+    switch (seen.kind) {
+      case "did":
+        return seen.did.state === "done" ? Effect.void : Effect.fail(new Ended({ value: { state: seen.did.state } }));
+      case "reply":
+        return pageRefused({ id }, visit, seen.reply);
+      case "differs":
+        return Effect.fail(new TargetMismatch({ operation: id, recipient: true }));
+      case "language":
+        return Effect.fail(new WrongLanguage({ operation: id, language: declaration.language }));
+      case "absent":
+        return Effect.fail(declaration.row === undefined ? unchanged({ id }) : new Rejected({ operation: id, error: "NotFound" }));
+      case "changed":
+        return Effect.fail(unchanged({ id }));
+      case "late":
+      case "unread":
+        return Effect.fail(new ReplyLost({ operation: id }));
+    }
+  };
+
+  const decodeWrite = (operation: CompiledOperation) => (reply: SessionReply, input: JsonObject, roles: ReadonlyMap<RoleName, Json>, unique: Unique = {}): Effect.Effect<Json, WriteDecodeFailure> =>
     Effect.gen(function* () {
-      const matched = matchedOutcomes(operation.declaration.outcomes ?? [], { status: reply.status, text: reply.body }, (operand) => operandOf(operand, input, roles));
+      const matched = matchedOutcomes(operation.declaration.outcomes ?? [], { status: reply.status, text: reply.body }, (operand) => operandOf(operand, input, roles, unique));
       const outcomes = new Set(matched.map(({ outcome }) => outcome));
       const [only] = outcomes;
       if (signInMayHaveChanged(operation.declaration, reply.status) || outcomes.size !== 1 || only === undefined || only === "unknown") {
         return yield* reply.status === 999 || statusErrorOf(document, reply.status) === "Cooldown" ? throttled(operation, reply, false) : Effect.fail(unchanged(operation));
       }
-      if (only === "zeroEffect") return yield* mappedError(operation, reply, true) ?? Effect.fail(new Rejected({ operation: operation.id, error: "UpstreamChanged" }));
+      if (only === "zeroEffect" || only === "refused") return yield* mappedError(operation, reply, true) ?? Effect.fail(new Rejected({ operation: operation.id, error: "UpstreamChanged" }));
+      if (matched.some(({ empty }) => empty === true)) return {};
       return yield* Effect.mapError(projected(operation, reply), () => new CommittedUnreadable({ operation: operation.id }));
     });
 
@@ -377,8 +448,8 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     if (given === undefined) return first;
     return Result.flatMap(Result.all({ first, second: compileTask(name, { ...tool, task: given.task }, { ...tool, given }) }), ({ first: always, second }): Result.Result<Binding, CompileFailure> => {
       if (always.origin !== second.origin) return Result.fail({ _tag: "OriginsMixed", tool: name, origins: [always.origin, second.origin] });
-      if (always.task.kind === "tokenThenWrite" || second.task.kind === "tokenThenWrite") throw new Error(`The tool ${name} with two tasks holds a write.`);
-      return Result.succeed({ ...(always as ReadBinding), given: { sets: (raw) => Result.match(translateInput(tool, raw), { onFailure: () => false, onSuccess: (input) => isObject(input) && Object.hasOwn(input, given.field) }), binding: second as ReadBinding } });
+      if (isWrite(always) || isWrite(second)) throw new Error(`The tool ${name} with two tasks holds a write.`);
+      return Result.succeed({ ...always, given: { sets: (raw) => Result.match(translateInput(tool, raw), { onFailure: () => false, onSuccess: (input) => isObject(input) && Object.hasOwn(input, given.field) }), binding: second } });
     });
   };
 
@@ -388,7 +459,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     const summary: ToolSummary = summarized.success;
     const roles = rolesOf(tool.task).map(([role, id]) => [role, operationOf(id)] as const);
     const operations = roles.map(([, operation]) => operation);
-    const origins = [...new Set([...operations, ...pagesOfTask(tool.task).map(declaredPage)].map(({ origin }) => origin))];
+    const origins = [...new Set([...operations, ...pagesOfTask(tool.task).map(declaredPage), ...(tool.task.kind === "press" ? [declaredPress(tool.task.press)] : [])].map(({ origin }) => origin))];
     const [origin] = origins;
     if (origin === undefined || origins.length > 1) return Result.fail({ _tag: "OriginsMixed", tool: name, origins });
     const defined = definitionOf(name, tool);
@@ -396,7 +467,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     const threaded: ReadonlyMap<RoleName, ReadonlyArray<RoleName>> = new Map<RoleName, ReadonlyArray<RoleName>>([
       ["read", ["lookup"]],
       ["detail", ["list"]],
-      ["write", ["token"]],
+      ["write", tool.task.kind === "write" ? ["live"] : ["token"]],
     ]);
     for (const [role, operation] of roles) {
       const declaration = operation.declaration;
@@ -406,10 +477,17 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     }
     const chosenFor = (raw: Json) => Result.flatMap(Result.filterOrFail(translateInput(whole, raw), isObject, () => "InputInvalid" as const), (input) => chosenTask(recipe, whole, input));
     const inputFor = (raw: Json) => (whole.given === undefined ? inputOf(tool, operations, raw) : Result.flatMap(chosenFor(raw), () => inputOf(tool, operations, raw)));
+    const inputAt = (raw: Json) => Result.flatMap(Result.filterOrFail(translateInput(whole, raw), isObject, () => "InputInvalid" as const), (input) => Result.flatMap(chosenTask(recipe, whole, input), () => toolInputOf(recipe, tool.task, input)));
+    const addressAt = ({ declaration, origin: wanted }: { readonly declaration: Parameters<typeof visitAddress>[0]; readonly origin: string }, input: JsonObject, ordinal?: number, found?: JsonObject): Result.Result<string, ToolResultError> =>
+      Result.filterOrFail(
+        Result.mapError(visitAddress(declaration, wanted, input, ordinal, found), () => refusalOf("InputInvalid")),
+        (url) => new URL(url).origin === wanted,
+        () => refusalOf("OriginDenied"),
+      );
     const signedOut = document.auth.kind !== "anonymous" && context.subject === undefined;
     const screening = context.subject ?? "subject";
     const allowance = { invocation: summary.maxHandoffs, roles: Object.fromEntries(summary.roles.map(({ operation }) => [operation, summary.roles.filter((role) => role.operation === operation).reduce((total, role) => total + role.maxHandoffs, 0)])) };
-    const keysOf = (operation: CompiledOperation | CompiledPage) => ({ output: defined.success.output, operation: operation.id, origin, class: operation.declaration.class, route: operation.declaration.route, weight: operation.declaration.weight, allowance, summary, signedOut });
+    const keysOf = (operation: CompiledOperation | CompiledPage | CompiledPress) => ({ output: defined.success.output, operation: operation.id, origin, class: operation.declaration.class, route: operation.declaration.route, weight: operation.declaration.weight, allowance, summary, signedOut });
     const firstOf = (operation: CompiledOperation) => (raw: Json) => sure(Result.flatMap(inputFor(raw), (input) => requestOf(operation, input, none)), operation.id);
     const screenOf =
       (first: ReadonlyArray<CompiledOperation>) =>
@@ -418,6 +496,14 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           Result.flatMap(inputFor(raw), (input) => Result.map(Result.all(first.map((operation) => requestOf(operation, input, none, undefined, screening))), () => undefined)),
           refusalOf,
         );
+    const staleAfter = (entities: typeof Invalidates.Type) => entities.map(({ entity, key: field }) => ({ entity, key: (raw: Json) => textOf(own(sure(inputFor(raw), "the input"), field) ?? null) }));
+    const ruledBy = ({ class: first, furtherClasses, repeatable }: Pick<CompiledPress["declaration"], "class" | "furtherClasses" | "repeatable">, keyed: PressBinding["keyed"]) => {
+      const apart = Object.fromEntries([first, ...(furtherClasses ?? [])].flatMap((name) => {
+        const seconds = own(document.limits.classes, name)?.apartSeconds;
+        return seconds === undefined ? [] : [[name, seconds] as const];
+      }));
+      return { ...(repeatable === undefined ? {} : { repeatable }), ...(keyed === undefined ? {} : { keyed }), ...(Object.keys(apart).length === 0 ? {} : { apart }) };
+    };
     const task = tool.task;
     switch (task.kind) {
       case "single": {
@@ -525,9 +611,60 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           task: { kind: "tokenThenWrite", live, token, write, target: (raw) => (target === undefined ? "" : textOf(own(sure(inputFor(raw), "the input"), target.key) ?? null)) },
           screen: (raw) => (writeOperation.declaration.condition === undefined ? Result.fail<ToolResultError>({ _tag: "UpstreamChanged" }) : screenOf([liveOperation, tokenOperation])(raw)),
           canonical: (raw) => sure(Result.flatMap(translateInput(tool, raw), (input) => (isObject(input) ? Result.succeed(input) : Result.fail("InputInvalid"))), "the input"),
-          ...(writeOperation.declaration.invalidates === undefined
-            ? {}
-            : { invalidates: writeOperation.declaration.invalidates.map(({ entity, key: field }) => ({ entity, key: (raw: Json) => textOf(own(sure(inputFor(raw), "the input"), field) ?? null) })) }),
+          ...ruledBy(writeOperation.declaration, undefined),
+          ...(writeOperation.declaration.invalidates === undefined ? {} : { invalidates: staleAfter(writeOperation.declaration.invalidates) }),
+        };
+        return Result.succeed(binding);
+      }
+      case "write": {
+        const operation = operationOf(task.write);
+        const { declaration } = operation;
+        const { live, message, undo } = task;
+        const liveOperation = live === undefined ? undefined : operationOf(live.operation);
+        const sentFor = (raw: Json) => Result.flatMap(inputFor(raw), (input) => Result.fromNullishOr(sentInput(task, input), () => "InputInvalid" as const));
+        const unique = (): Unique => Object.fromEntries(Object.entries(declaration.request?.slots ?? {}).flatMap(([slot, value]) => (value.from === "unique" ? [[slot, made[value.as]()]] : [])));
+        const rolesWith = (found: Json | undefined): ReadonlyMap<RoleName, Json> => (found === undefined ? none : new Map<RoleName, Json>([["live", found]]));
+        const judged = (value: Json | undefined, raw: Json): Effect.Effect<Json | undefined, Ended | TargetMismatch | UpstreamChanged> => {
+          if (live === undefined || liveOperation === undefined) return Effect.succeed(undefined);
+          const input = sure(sentFor(raw), "the input");
+          const [found, ...more] = matchingRows(live, (Array.isArray(value) ? value : [value ?? null]).filter(isObject), input);
+          if (more.length === 0 && found === undefined && live.row !== undefined) return Effect.fail(new Ended({ value: { state: live.row.none } }));
+          const row = found === undefined || more.length > 0 ? undefined : withOthers(live, found, context.subject);
+          if (row === undefined) return Effect.fail(unchanged(liveOperation));
+          if (targetOf(live, row, input) === undefined) return Effect.fail(new TargetMismatch({ operation: liveOperation.id, recipient: true }));
+          const end = endOf(live, row);
+          return end === undefined ? Effect.succeed(row) : Effect.fail(new Ended({ value: { state: end } }));
+        };
+        const contentOf = (raw: Json, found: Json | undefined): Json => {
+          const input = sure(sentFor(raw), "the input");
+          const to = live === undefined || !isObject(found) ? undefined : targetOf(live, found, input)?.to;
+          return { to: to === undefined || !isObject(found) ? null : (own(found, to) ?? null), text: message === undefined ? null : (own(input, message.text) ?? null) };
+        };
+        const screened = screenOf([liveOperation ?? operation]);
+        const binding: LiveWriteBinding = {
+          ...keysOf(operation),
+          task: {
+            kind: "write",
+            ...(liveOperation === undefined ? {} : { live: { request: firstOf(liveOperation), decode: decodeRead(liveOperation) } }),
+            judge: judged,
+            unique,
+            request: (raw, found, values) => {
+              const built = requestOf(operation, sure(sentFor(raw), "the input"), rolesWith(found), undefined, context.subject, values);
+              return Result.isSuccess(built) ? Effect.succeed(built.success) : Effect.fail(new OriginDenied({ operation: operation.id }));
+            },
+            decode: (reply, { input: raw, live: found, unique: values, sentBefore }) =>
+              Effect.map(decodeWrite(operation)(reply, sure(sentFor(raw), "the input"), rolesWith(found), values), (result) => ({
+                state: "done",
+                result,
+                ...(undo === undefined ? {} : { undo }),
+                ...(sentBefore === undefined || message === undefined ? {} : { sentBefore: new Date(sentBefore).toISOString() }),
+              })),
+            ...(message === undefined ? {} : { content: contentOf }),
+          },
+          screen: (raw) => (declaration.condition === undefined ? Result.fail<ToolResultError>({ _tag: "UpstreamChanged" }) : Result.flatMap(Result.mapError(sentFor(raw), refusalOf), () => screened(raw))),
+          canonical: (raw) => sure(Result.flatMap(translateInput(tool, raw), (input) => Result.fromNullishOr(isObject(input) ? sentInput(task, input) : undefined, () => "InputInvalid" as const)), "the input"),
+          ...ruledBy(declaration, message === undefined ? undefined : { look: message.read }),
+          ...(declaration.invalidates === undefined ? {} : { invalidates: staleAfter(declaration.invalidates) }),
         };
         return Result.succeed(binding);
       }
@@ -535,7 +672,6 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         const page = declaredPage(task.page);
         const { declaration } = page;
         const lookup = task.lookup === undefined ? undefined : { operation: operationOf(task.lookup.operation), when: task.lookup.when };
-        const inputAt = (raw: Json) => Result.flatMap(Result.filterOrFail(translateInput(whole, raw), isObject, () => "InputInvalid" as const), (input) => Result.flatMap(chosenTask(recipe, whole, input), () => toolInputOf(recipe, task, input)));
         const placeAt = (raw: Json) =>
           Result.flatMap(withoutContinuation(raw), ({ continuation, rest }) =>
             Result.flatMap(Result.mapError(inputAt(rest), refusalOf), (input) =>
@@ -547,18 +683,14 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           );
         const visitAt = (raw: Json, found?: JsonObject): Result.Result<PageVisit, ToolResultError> =>
           Result.flatMap(placeAt(raw), ({ input, number }) =>
-            Result.flatMap(Result.mapError(visitAddress(declaration, page.origin, input, number, found), () => refusalOf("InputInvalid")), (url) =>
-              new URL(url).origin === page.origin
-                ? Result.succeed({
-                    account: context.account,
-                    operation: page.id,
-                    url,
-                    page: declaration.page,
-                    limit: wantedEntries(declaration, input),
-                    ...(declaration.paging?.kind === "pager" ? { pager: { within: declaration.paging.within, number } } : {}),
-                  })
-                : Result.fail(refusalOf("OriginDenied")),
-            ),
+            Result.map(addressAt(page, input, number, found), (url) => ({
+              account: context.account,
+              operation: page.id,
+              url,
+              page: declaration.page,
+              limit: wantedEntries(declaration, input),
+              ...(declaration.paging?.kind === "pager" ? { pager: { within: declaration.paging.within, number } } : {}),
+            })),
           );
         const lookupAt = (raw: Json, subject = context.subject) =>
           lookup === undefined ? Result.succeed(undefined) : Result.flatMap(placeAt(raw), ({ input }) => (Object.hasOwn(input, lookup.when) ? Result.mapError(requestOf(lookup.operation, input, none, undefined, subject), refusalOf) : Result.succeed(undefined)));
@@ -588,6 +720,22 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
             return answer === undefined ? Effect.fail(unchanged(page)) : Effect.succeed(answer);
           },
         };
+        if (declaration.cache !== undefined) {
+          const pages: PagesRead = {
+            asked: () => ({ pages: [page.id], subject: null }),
+            rules: (raw) => pageRuleOf(page, sure(inputAt(raw), "the input")),
+            visit: (_page, raw) => sure(visitAt(raw), "the page"),
+            decode: pageSeen(page),
+            answer: (raw, _subject, seen) => {
+              const found = seen.get(page.id);
+              if (found === undefined || ("notRead" in found && found.notRead === "time")) return Result.fail({ _tag: "NetworkUnavailable" });
+              if ("notRead" in found) return found.notRead === "not_on_page" ? Result.succeed({ text: "", links: [], ageSeconds: 0 }) : Result.fail({ _tag: "UpstreamChanged" });
+              const answer = pageAnswer(page, task, found, sure(visitAt(raw), "the page").url, undefined);
+              return answer === undefined ? Result.fail({ _tag: "UpstreamChanged" }) : Result.succeed(answer);
+            },
+          };
+          return Result.succeed<Binding>({ ...keysOf(page), task: { kind: "pages", read: pages }, screen: (raw) => Result.map(visitAt(raw), () => undefined) });
+        }
         const binding: ReadBinding = {
           ...keysOf(page),
           task: { kind: "page", page: read },
@@ -595,10 +743,98 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         };
         return Result.succeed(binding);
       }
-      case "sections":
-      case "write":
-      case "press":
-        return Result.fail({ _tag: "PartMissing", parts: [{ name: task.kind, pointer: pointerOf(["tools", name, "task"]) }] });
+      case "sections": {
+        const { head } = task;
+        const headOperation = "operation" in head ? operationOf(head.operation) : undefined;
+        const pages = pagesOfTask(task).map(declaredPage);
+        const [firstPage] = pages;
+        const keyed = headOperation ?? firstPage;
+        if (keyed === undefined) return Result.fail({ _tag: "OriginsMixed", tool: name, origins });
+        const inputOn = (input: JsonObject, subject: Json) => ({ ...input, [head.input]: "operation" in head ? (isObject(subject) ? (own(subject, head.id) ?? null) : null) : subject });
+        const pagesAt = (input: JsonObject) => askedPages(task, askedSections(task, input));
+        const whole = pageOfSubject(recipe.pages, task);
+        const pageInput = (raw: Json, subject: Json) => inputOn(sure(inputAt(raw), "the input"), subject);
+        const read: PagesRead = {
+          asked: (raw) => {
+            const input = sure(inputAt(raw), "the input");
+            return { pages: pagesAt(input), subject: own(input, head.input) ?? null };
+          },
+          ...(whole === undefined ? {} : { whole }),
+          ...(headOperation === undefined || !("operation" in head)
+            ? {}
+            : {
+                head: {
+                  request: firstOf(headOperation),
+                  decode: (reply: SessionReply) => Effect.flatMap(decodeRead(headOperation)(reply), (value) => (isObject(value) && own(value, head.id) !== undefined ? Effect.succeed(value) : Effect.fail(unchanged(headOperation)))),
+                },
+              }),
+          rules: (raw, subject) => pages.flatMap((page) => pageRuleOf(page, pageInput(raw, subject))),
+          visit: (id, raw, subject) => {
+            const page = declaredPage(id);
+            const input = pageInput(raw, subject);
+            return { account: context.account, operation: id, url: sure(addressAt(page, input), "the page"), page: page.declaration.page, limit: wantedEntries(page.declaration, input) };
+          },
+          decode: (seen, visit) => pageSeen(declaredPage(visit.operation))(seen, visit),
+          answer: (raw, subject, seen) => Result.succeed(sectionsAnswer(recipe.pages, task, subject, askedSections(task, sure(inputAt(raw), "the input")), seen)),
+        };
+        return Result.succeed<Binding>({
+          ...keysOf(keyed),
+          task: { kind: "pages", read },
+          screen: (raw) =>
+            Result.flatMap(Result.mapError(inputAt(raw), refusalOf), (input) =>
+              headOperation === undefined
+                ? Result.map(Result.all(pagesAt(input).map((id) => addressAt(declaredPage(id), input))), () => undefined)
+                : Result.map(Result.mapError(requestOf(headOperation, input, none, undefined, screening), refusalOf), () => undefined),
+            ),
+        });
+      }
+      case "press": {
+        const press = declaredPress(task.press);
+        const { declaration } = press;
+        const { compare = [], invalidates, proof, repeatable, request, row } = declaration;
+        if (declaration.effect === "read" || proof === undefined) return Result.fail({ _tag: "PartMissing", parts: [{ name: "form", pointer: pointerOf(["presses", press.id, "form"]) }] });
+        const rowAt = ({ select, link }: NonNullable<typeof row>, input: JsonObject) =>
+          Result.mapBoth(linkAddress(link, press.origin, input), { onFailure: () => refusalOf("InputInvalid"), onSuccess: (url) => ({ select, path: new URL(url).pathname }) });
+        const placed = (raw: Json) =>
+          Result.flatMap(Result.mapError(inputAt(raw), refusalOf), (input) =>
+            Result.all({
+              input: Result.succeed(input),
+              url: addressAt(press, input),
+              row: row === undefined ? Result.succeed(undefined) : rowAt(row, input),
+              proof: Result.all({
+                url: addressAt({ declaration: { path: proof.path, request: { ...(proof.query === undefined ? {} : { query: proof.query }), ...(request?.slots === undefined ? {} : { slots: request.slots }) } }, origin: press.origin }, input),
+                shows: "row" in proof.shows ? Result.map(rowAt(proof.shows.row, input), (found) => ({ row: found })) : Result.succeed(proof.shows),
+              }),
+            }),
+          );
+        const binding: PressBinding = {
+          ...keysOf(press),
+          task: {
+            kind: "press",
+            visit: (raw, begun) => {
+              const { input, url, row: found, proof: proven } = sure(placed(raw), "the press");
+              return {
+                account: context.account,
+                operation: press.id,
+                url,
+                press: declaration,
+                ...pressTimesOf(begun),
+                compare: compare.map(({ select, input: field }) => ({ select, value: textOf(own(input, field) ?? "") })),
+                proof: proven,
+                ...(found === undefined ? {} : { row: found }),
+              };
+            },
+            decode: pressSeen(press),
+            done: { state: "done", ...(task.undo === undefined ? {} : { undo: task.undo }) },
+            ...(repeatable === true ? {} : { content: ({ operation, url, row: at }) => ({ press: operation, page: url, ...(at === undefined ? {} : { row: at.path }) }) }),
+          },
+          screen: (raw) => Result.map(placed(raw), () => undefined),
+          canonical: (raw) => sure(inputAt(raw), "the input"),
+          ...ruledBy(declaration, repeatable === true ? undefined : task.read === undefined ? {} : { look: task.read }),
+          ...(invalidates === undefined ? {} : { invalidates: invalidates.map(({ entity, key: field }) => ({ entity, key: (raw: Json) => textOf(own(sure(inputAt(raw), "the input"), field) ?? null) })) }),
+        };
+        return Result.succeed(binding);
+      }
     }
   };
 
@@ -614,7 +850,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     }
     const described = { name, description: tool.description, input: input.codec, output: output.codec };
     return Result.succeed(
-      tool.task.kind === "tokenThenWrite" ? { ...described, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, journaled: true } : { ...described, annotations: { readOnlyHint: true } },
+      changes(recipe.document, tool.task) ? { ...described, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, journaled: true } : { ...described, annotations: { readOnlyHint: true } },
     );
   };
 

@@ -1,3 +1,4 @@
+import { type Arrival, arrival } from "@ownmcp.dev/core/call-order";
 import { Context, type Effect, Option, type Result, Schema, type Scope } from "effect";
 import { McpSchema } from "effect/ai";
 
@@ -68,7 +69,7 @@ const ToolCall = Schema.fromJsonString(
 
 const readCall = Schema.decodeUnknownOption(ToolCall);
 
-type Asked = { readonly leavings: Array<Leaving>; readonly call: Call; readonly close: () => void };
+type Asked = { readonly leavings: Array<Leaving>; readonly call: Call; readonly close: () => void; readonly arrival: Arrival };
 
 export type Asking = { readonly line: string; readonly cancelled: () => void; readonly answered: () => void };
 
@@ -83,8 +84,9 @@ export const callsOf = () => {
   let last = 0;
   let written = 0;
 
-  const over = (number: number, { close }: Asked) => {
+  const over = (number: number, { close, arrival }: Asked) => {
     close();
+    arrival.answered();
     return asked.delete(number);
   };
 
@@ -97,7 +99,7 @@ export const callsOf = () => {
     if (Option.isNone(read)) return undefined;
     const number = (last += 1);
     const leavings: Array<Leaving> = [];
-    const held: Asked = { leavings, ...heldBy(leavings) };
+    const held: Asked = { leavings, ...heldBy(leavings), arrival: arrival() };
     asked.set(number, held);
     const { params, ...request } = read.value;
     return {
@@ -113,6 +115,7 @@ export const callsOf = () => {
     if (typeof number !== "number" || found === undefined) return undefined;
     return {
       call: found.call,
+      arrived: found.arrival.call,
       answered: (result: McpSchema.CallToolResult) => {
         found.close();
         return found.leavings.length === 0 ? result : new McpSchema.CallToolResult({ ...result, _meta: { ...result._meta, [label]: number } });
@@ -140,7 +143,11 @@ export const callsOf = () => {
     return { text, bytes };
   };
 
-  return { ask, callIn, taken };
+  const dropped = () => {
+    for (const [number, held] of asked) over(number, held);
+  };
+
+  return { ask, callIn, taken, dropped };
 };
 
 export type Calls = ReturnType<typeof callsOf>;

@@ -7,7 +7,7 @@ import { open } from "../../mirror/store.ts";
 import { type AuthorAction, type AuthorChain, makeAuthorChain, type Session, type Settlement } from "../dispatcher.ts";
 import { type Admitted, type Journal, journalMigrations, type JournalOptions, makeJournal } from "../journal.ts";
 import { fencedBy, fixture, grantedFor, session } from "./dispatch.ts";
-import { carrier, journalKey } from "./journal-store.ts";
+import { carrier, journalKey, sealed } from "./journal-store.ts";
 
 export const authorRights = grantedFor({ page_click: "write", page_type: "write", page_look: "read" });
 
@@ -58,7 +58,7 @@ export type Intercept = (text: string) => Fault | undefined;
 
 export interface Opening {
   readonly generation?: "fresh" | "retained";
-  readonly options?: JournalOptions;
+  readonly options?: Partial<JournalOptions>;
   readonly intercept?: Intercept;
 }
 
@@ -89,6 +89,6 @@ export const withStore = <A, E, R>(file: string, use: (journal: Journal, sql: Sq
   Effect.scoped(
     Effect.gen(function* () {
       const sql = yield* open({ path: file, key: journalKey, identity: "dispatch", generation, migrations: journalMigrations });
-      return yield* use(makeJournal(sql, options), sql);
+      return yield* use(makeJournal(sql, { sealed, ...options }), sql);
     }),
   ).pipe(Effect.provideService(Carrier, intercept === undefined ? carrier : intercepted(intercept)), Effect.provide(Reactivity.layer));

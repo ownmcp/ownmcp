@@ -17,13 +17,15 @@ export const settledAt = Date.parse("2026-12-10T09:00:00.000Z");
 
 const timeOf = (scope: Scope, record: AttemptRecord) => (scope.settledAt === undefined ? (record.state === "pending" ? null : settledAt) : scope.settledAt);
 
-const keyOf = (scope: Pick<Scope, "principal" | "account" | "intentId">) => JSON.stringify([scopeOf(scope.principal), scope.account, scope.intentId]);
+const keyIn = (scope: string, { account, intentId }: Pick<Scope, "account" | "intentId">) => JSON.stringify([scope, account, intentId]);
 
-const foundOf = (scope: Scope, record: AttemptRecord) => ({ tool: scope.unrecorded === true ? null : scope.tool, record, settledAt: timeOf(scope, record) });
+const keyOf = (scope: Pick<Scope, "principal" | "account" | "intentId">) => keyIn(scopeOf(scope.principal), scope);
 
-export type Lookups = { readonly failure?: LookupFailure; readonly during?: Effect.Effect<void>; readonly renewedAt?: number };
+const foundOf = (scope: Scope, record: AttemptRecord) => ({ id: scope.attemptId ?? scope.intentId, tool: scope.unrecorded === true ? null : scope.tool, record, settledAt: timeOf(scope, record) });
 
-export const journalOf = (records: ReadonlyArray<readonly [Scope, AttemptRecord]>, { failure, during = Effect.void, renewedAt }: Lookups = {}) => {
+export type Lookups = { readonly failure?: LookupFailure; readonly during?: Effect.Effect<void>; readonly renewedAt?: number; readonly emptiedAt?: number };
+
+export const journalOf = (records: ReadonlyArray<readonly [Scope, AttemptRecord]>, { failure, during = Effect.void, renewedAt, emptiedAt }: Lookups = {}) => {
   const held = new Map(records.map(([scope, record]) => [keyOf(scope), [scope, record] as const]));
   let lookups = 0;
   const looked = <A>(answer: () => Option.Option<A>) =>
@@ -35,7 +37,7 @@ export const journalOf = (records: ReadonlyArray<readonly [Scope, AttemptRecord]
       }),
     );
   const journal: Journal = {
-    find: ({ principal, account }, intentId) => looked(() => Option.map(Option.fromNullishOr(held.get(keyOf({ principal, account, intentId }))), ([scope, record]) => foundOf(scope, record))),
+    find: ({ account }, intentId, scope) => looked(() => Option.map(Option.fromNullishOr(held.get(keyIn(scope, { account, intentId }))), ([recorded, record]) => foundOf(recorded, record))),
     resolve: (scope, attemptId) =>
       looked(() =>
         Option.map(
@@ -45,6 +47,7 @@ export const journalOf = (records: ReadonlyArray<readonly [Scope, AttemptRecord]
       ),
     list: () => Effect.succeed([]),
     renewedAt: Effect.succeed(renewedAt),
+    emptiedAt: () => Effect.succeed(emptiedAt),
   };
   return { journal, settle: (scope: Scope, record: AttemptRecord) => held.set(keyOf(scope), [scope, record]), lookups: () => lookups };
 };

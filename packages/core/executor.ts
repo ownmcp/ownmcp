@@ -1,9 +1,10 @@
 import type { AttemptExecutor } from "@ownmcp.dev/contracts/attempt";
 import { Origin, SessionUnavailableReason } from "@ownmcp.dev/contracts/errors";
-import { Context, Effect, Schema, type Scope } from "effect";
+import { Clock, Context, Effect, Schema, type Scope } from "effect";
 import type { Mark } from "./account.ts";
 import type { Admitted, CoolingDown } from "./journal.ts";
-import type { PageVisit, PageVisited } from "./page-visit.ts";
+import type { Presses } from "./page-press.ts";
+import { endOf, type PageVisit, type PageVisited, startOf } from "./page-visit.ts";
 
 export type { PageVisit, PageVisited };
 
@@ -14,7 +15,7 @@ export type CookieTransform = "raw" | "unquote";
 
 export type CookieHeader = { readonly cookie: string; readonly transform: CookieTransform };
 
-export type SubjectCheck = { readonly provider: string; readonly mismatch: number } | { readonly reply: ReadonlyArray<string> };
+export type SubjectCheck = { readonly provider: string; readonly mismatch: number } | { readonly reply: ReadonlyArray<string> } | { readonly exclusive: true };
 
 export interface SessionRequest {
   readonly account: string;
@@ -26,7 +27,7 @@ export interface SessionRequest {
   readonly cookieHeaders?: Readonly<Record<string, CookieHeader>>;
   readonly subject?: SubjectCheck;
   readonly notAfter?: number;
-  readonly unpaused?: Effect.Effect<void, AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown>;
+  readonly unpaused?: Effect.Effect<void, AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | Unwanted>;
   readonly heard?: (reply: SessionReply) => Effect.Effect<void>;
 }
 
@@ -45,7 +46,9 @@ export class UpstreamChanged extends Schema.TaggedError<UpstreamChanged>()("Upst
 export class OriginDenied extends Schema.TaggedError<OriginDenied>()("OriginDenied", { operation: Schema.String }) {}
 export class RequestTooLarge extends Schema.TaggedError<RequestTooLarge>()("RequestTooLarge", { operation: Schema.String }) {}
 export class Redirected extends Schema.TaggedError<Redirected>()("Redirected", { operation: Schema.String }) {}
-export class TargetMismatch extends Schema.TaggedError<TargetMismatch>()("TargetMismatch", { operation: Schema.String }) {}
+export class TargetMismatch extends Schema.TaggedError<TargetMismatch>()("TargetMismatch", { operation: Schema.String, recipient: Schema.optionalKey(Schema.Literal(true)) }) {}
+export class WrongLanguage extends Schema.TaggedError<WrongLanguage>()("WrongLanguage", { operation: Schema.String, language: Schema.String }) {}
+export class Ended extends Schema.TaggedError<Ended>()("Ended", { value: Schema.Json }) {}
 
 export const Cooldown = Schema.Struct({ until: Schema.Number, untilOrigin: Origin });
 export type Cooldown = typeof Cooldown.Type;
@@ -69,17 +72,31 @@ export class AccountMarked extends Schema.TaggedError<AccountMarked>()("AccountM
 
 export class RecipeWithdrawn extends Schema.TaggedError<RecipeWithdrawn>()("RecipeWithdrawn", { account: Schema.String }) {}
 
-export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | ReplyLost | Throttled | CeilingReached | OriginDenied | RequestTooLarge | Redirected | UpstreamChanged | ProofFailed;
+export class Unwanted extends Schema.TaggedError<Unwanted>()("Unwanted", {}) {}
+
+export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | Unwanted | ReplyLost | Throttled | CeilingReached | OriginDenied | RequestTooLarge | Redirected | UpstreamChanged | ProofFailed;
 
 export class CallRefused extends Schema.TaggedError<CallRefused>()("CallRefused", { operation: Schema.String }) {}
+
+export class Withdrawn extends Schema.TaggedError<Withdrawn>()("Withdrawn", {}) {}
+export class Stalled extends Schema.TaggedError<Stalled>()("Stalled", {}) {}
+
+export type VisitRefused = CallRefused | Withdrawn | Stalled;
 
 export interface Executor<Refused = never> {
   readonly name?: AttemptExecutor;
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure | Refused>;
   readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure | Refused>;
   readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure | Refused, Admitted>;
-  readonly visit?: (visit: PageVisit) => Effect.Effect<PageVisited, ExecutorFailure | Refused>;
+  readonly visits?: <A, E, R>(call: PagesCall, walk: (open: OpenPage<Refused>) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | ExecutorFailure | Refused, R>;
+  readonly presses?: Presses<Refused>;
 }
+
+export type PageExecutor = Required<Executor>;
+
+export type PagesCall = Pick<PageVisit, "account" | "operation" | "unpaused" | "heard"> & { readonly startBy: number };
+
+export type OpenPage<Refused = never> = (visit: PageVisit) => Effect.Effect<PageVisited, ExecutorFailure | Refused>;
 
 export interface HostCall {
   readonly operation: string;
@@ -93,7 +110,7 @@ export interface Host {
   readonly write: (call: HostCall & Required<Pick<SessionRequest, "account" | "notAfter">>) => Effect.Effect<Schema.Json, HostWriteFailure, Admitted>;
 }
 
-export type GateRefusal = AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | CeilingReached | CallRefused;
+export type GateRefusal = AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | Unwanted | CeilingReached | CallRefused;
 
 export interface GatedHost {
   readonly read: (call: HostCall) => Effect.Effect<Schema.Json, ExecutorFailure | CallRefused>;
@@ -104,7 +121,8 @@ export interface HostedExecutor extends Executor {
   readonly host?: Host;
 }
 
-export interface GatedExecutor extends Executor<CallRefused> {
+export interface GatedExecutor extends Omit<Executor<CallRefused>, "visits"> {
+  readonly visits?: Required<Executor<VisitRefused>>["visits"];
   readonly host?: GatedHost;
 }
 
@@ -112,7 +130,7 @@ export class SessionExecutor extends Context.Service<SessionExecutor, GatedExecu
 
 export type LeaseFailure = SessionChanged | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | ReplyLost | OriginDenied;
 
-export type LeaseCheck = Required<Pick<SessionRequest, "unpaused">>;
+export type LeaseCheck = { readonly unpaused: Effect.Effect<void, Exclude<Effect.Error<NonNullable<SessionRequest["unpaused"]>>, Unwanted>> };
 
 export class ExecutorLease extends Context.Service<ExecutorLease, { readonly acquire: (origin: string, check: LeaseCheck) => Effect.Effect<HostedExecutor, LeaseFailure, Scope.Scope> }>()("ownmcp/core/ExecutorLease") {}
 
@@ -141,7 +159,7 @@ export interface ProbeRole extends Role<void, Proof> {
   readonly observesRedirect: boolean;
 }
 
-const readWith = <I, O>(role: Role<I, O>, input: I) => readRequest(role, role.request(input), input);
+export const readWith = <I, O>(role: Role<I, O>, input: I) => readRequest(role, role.request(input), input);
 
 const readRequest = <I, O>(role: Role<I, O>, request: SessionRequest, input: I) =>
   Effect.gen(function* () {
@@ -169,13 +187,15 @@ export interface PageRole<I, O> {
   readonly decode: (seen: PageVisited, visit: PageVisit, input: I) => Effect.Effect<O, DecodeFailure>;
 }
 
+export const openPages = <A, E, R>({ account, operation }: PageVisit, begun: number, walk: (open: OpenPage<VisitRefused>) => Effect.Effect<A, E, R>) =>
+  Effect.flatMap(SessionExecutor, ({ visits }): Effect.Effect<A, E | ExecutorFailure | VisitRefused, R> => (visits === undefined ? Effect.fail(new SessionUnavailable({ account })) : visits({ account, operation, startBy: startOf(begun) }, walk)));
+
 export const readPage = <I, O>(role: PageRole<I, O>, input: I) =>
   Effect.gen(function* () {
     const lookup = role.lookup(input);
     const visit = lookup === undefined ? role.visit(input) : yield* readWith(lookup, input);
-    const executor = yield* SessionExecutor;
-    if (executor.visit === undefined) return yield* new SessionUnavailable({ account: visit.account });
-    return yield* role.decode(yield* executor.visit(visit), visit, input);
+    const begun = yield* Clock.currentTimeMillis;
+    return yield* openPages(visit, begun, (open) => Effect.flatMap(open({ notAfter: endOf(begun), ...visit }), (seen) => role.decode(seen, visit, input)));
   });
 
 export interface TokenThenWrite<I, T, O> {

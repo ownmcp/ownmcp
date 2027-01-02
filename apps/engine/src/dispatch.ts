@@ -1,8 +1,10 @@
+import { Wanted } from "@ownmcp.dev/actions/registry";
 import { ChromeRefused } from "@ownmcp.dev/browser/errors";
 import type { AttemptRequest } from "@ownmcp.dev/contracts/attempt";
 import { type Controls, readControlProperties } from "@ownmcp.dev/contracts/controls";
 import { CatalogError, type ToolResultError } from "@ownmcp.dev/contracts/errors";
 import { markOf } from "@ownmcp.dev/core/account";
+import { ArrivedCall } from "@ownmcp.dev/core/call-order";
 import { type Dispatched, layerDispatch, type Settings, SettingsUnavailable, type WhileOpen } from "@ownmcp.dev/core/dispatcher";
 import { AccountMarked, AccountPaused, ConnectionReplaced, type Cooldown, ExecutorLease, type LeaseCheck, RecipeWithdrawn, type SessionRequest, type SessionUnavailable } from "@ownmcp.dev/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, idOf, resourceLevel, type Scope as CallerScope, scopeOf } from "@ownmcp.dev/core/grant";
@@ -114,7 +116,7 @@ const CallConnection = Context.Reference<Connection>("ownmcp/engine/CallConnecti
 
 const CallRecipe = Context.Reference<Offer | undefined>("ownmcp/engine/CallRecipe", { defaultValue: () => undefined });
 
-const ofTheRuntime = [ConnectionLimit, Clock.Clock, Logger.CurrentLoggers, References.MinimumLogLevel, Scheduler.Scheduler] as const;
+const ofTheCall = [ArrivedCall, ConnectionLimit, Clock.Clock, Logger.CurrentLoggers, References.MinimumLogLevel, Scheduler.Scheduler] as const;
 
 const inItsOwnFiber = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.flatMap(Effect.forkDetach(work), Fiber.join);
 
@@ -159,7 +161,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
       const whileOpen = turns.whileOpen(account, open(enrolled));
       const inConnection: WhileOpen = (work) => Effect.flatMap(CallConnection, ({ during }) => during(new AccountPaused({ account }))(whileOpen(work)));
       const leased = (origin: string, check: LeaseCheck) => Effect.flatMap(called, ({ provider }) => provider.leaseOf(leases, account).acquire(origin, check));
-      return session(source.device, journal, settings, { account, scope, ...rights, whileOpen: inConnection, unmarked: Effect.andThen(installedFor(account), unmarked(account)) }).pipe(
+      return session(source.device, journal, settings, { account, scope, ...rights, whileOpen: inConnection, wanted: Effect.flatten(Wanted), unmarked: Effect.andThen(installedFor(account), unmarked(account)) }).pipe(
         Effect.provideService(ExecutorLease, { acquire: (origin, check) => inItsOwnFiber(inConnection(Effect.updateContext(leased(origin, check), (current: Context.Context<Scope.Scope>) => Context.merge(own, current)))) }),
         Effect.provideService(MirrorAnswers, answers),
         Effect.provideService(MirrorPages, pages),
@@ -205,11 +207,15 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         return { enrolled, offer, reads: effect === "read" };
       });
 
-    const accountFor = (tool: string, intentId: string | undefined, scope: CallerScope, fenced: Fenced) =>
+    const accountFor = (tool: string, { intentId, repeatOf }: Controls, scope: CallerScope, fenced: Fenced) =>
       Effect.gen(function* () {
         const { choices, writing } = yield* fenced((current) => Effect.succeed({ choices: [...new Set(choicesOf(current, tool))], writing: writes(current, tool) })).pipe(Effect.catchTag("Expired", () => Effect.fail(storeLocked)));
         if (choices.length === 0) return yield* Effect.fail(grantDenied);
-        const attempted = writing && intentId !== undefined ? yield* journals.use((journal) => Effect.orDie(journal.accountsOf(scope, intentId))) : [];
+        const earlier = (journal: Journal) =>
+          intentId !== undefined
+            ? journal.accountsOf(scope, intentId)
+            : repeatOf === undefined ? Effect.succeed([]) : Effect.map(journal.attemptInScope(scope, repeatOf), Option.match({ onNone: () => [], onSome: ({ account }) => [account] }));
+        const attempted = writing ? yield* journals.use((journal) => Effect.orDie(earlier(journal))) : [];
         return yield* selected(choices, attempted);
       });
 
@@ -239,10 +245,11 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         const afterSend = yield* Effect.provideContext(fencedOverKnown(caller), policy);
         const fenced = yield* Effect.provideContext(fencedFor(caller), policy);
         const connection = yield* Effect.provideContext(connectionFor(caller), policy);
-        return { principal: principal.success, scope, fenced, afterSend, connection };
+        const wanted = yield* Wanted;
+        return { principal: principal.success, scope, fenced, afterSend, connection, wanted };
       });
 
-    const asked = ({ principal, scope, fenced, afterSend, connection }: Effect.Success<ReturnType<typeof actingFor>>, tool: string, account: string, journal: Journal, ask: Ask) => {
+    const asked = ({ principal, scope, fenced, afterSend, connection, wanted }: Effect.Success<ReturnType<typeof actingFor>>, tool: string, account: string, journal: Journal, ask: Ask) => {
       const key = JSON.stringify([account, scope, principal]);
       const sent = (): Effect.Effect<Dispatched, ToolResultError> =>
         Effect.gen(function* () {
@@ -250,8 +257,9 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
           const session = yield* sessionOf(key, enrolled.connection, opened(enrolled, offer.provider, scope, { authorities: fenced, afterSend }, journal));
           return yield* session.dispatch(enrolled, offer.provider, ask).pipe(
             Effect.provideService(CallConnection, connection),
+            Effect.provideService(Wanted, wanted),
             Effect.provideService(CallRecipe, offer),
-            Effect.updateContext((current: Context.Context<never>) => Context.pick(...ofTheRuntime)(current)),
+            Effect.updateContext((current: Context.Context<never>) => Context.pick(...ofTheCall)(current)),
             Effect.catchTag("SessionClosed", sent),
             Effect.filterOrFail(
               () => !reads || !offer.isWithdrawn(),
@@ -270,7 +278,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
       Effect.gen(function* () {
         const acting = yield* actingFor(caller);
         const { scope, fenced, afterSend } = acting;
-        const chosen = account ?? (yield* accountFor(tool, controls.intentId, scope, fenced).pipe(explained(tool, undefined, afterSend)));
+        const chosen = account ?? (yield* accountFor(tool, controls, scope, fenced).pipe(explained(tool, undefined, afterSend)));
         return yield* journals.use((journal) => asked(acting, tool, chosen, journal, ({ dispatch }) => dispatch({ tool, input: { ...input, ...controls } })));
       });
 

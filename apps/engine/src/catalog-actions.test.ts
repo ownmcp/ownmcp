@@ -3,10 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { accountList, integrationActions } from "@ownmcp.dev/actions/registry";
 import type { Grant, IntegrationActions } from "@ownmcp.dev/contracts/grant";
+import { calling, cameBefore, hinted } from "@ownmcp.dev/core/call-order";
 import { traceOf } from "@ownmcp.dev/core/log";
 import type { ToolDefinition } from "@ownmcp.dev/core/tool";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp.dev/format/document";
-import { Cause, Effect, Exit, Layer, Option, Result, Schema } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Schema } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
 import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
 import { scratch } from "../test/harness.ts";
@@ -198,6 +199,37 @@ describe("tool call", () => {
         }),
       ),
     );
+
+  test("counts a call that still looks up its tool as made before the answer another call gets meanwhile", async () => {
+    const seen = await Effect.runPromise(
+      calling(() => Effect.never).pipe(
+        Effect.raceFirst(
+          Effect.gen(function* () {
+            const answers: Array<boolean> = [];
+            const found = yield* Deferred.make<void>();
+            const second = runTool(owner, { tool: "tool", input: {}, intentId: "k2" }).pipe(
+              Effect.provideService(PlatformDispatcher, {
+                definitionOf: () => Effect.andThen(Deferred.await(found), Effect.succeedSome(write)),
+                refusalOf: () => Effect.succeed({ _tag: "GrantDenied" }),
+                check: () => Effect.void,
+                call: () => calling((call) => Effect.sync(() => {
+                  answers.push(cameBefore(call, "lookup", "scope"));
+                  return { value: { id: "m-1" } };
+                })),
+              }),
+            );
+            const waiting = yield* Effect.forkChild(second, { startImmediately: true });
+            yield* calling((call) => Effect.sync(() => hinted(call, "lookup", "scope")));
+            yield* Deferred.succeed(found, undefined);
+            yield* Fiber.join(waiting);
+            yield* second;
+            return answers;
+          }),
+        ),
+      ),
+    );
+    expect(seen).toEqual([true, false]);
+  });
 
   test("answers a write whose result does not fit its schema with OutcomeUnknown, and ends such a read as a defect", async () => {
     const [written, seen] = [await called(write, "h1"), await called(read)];

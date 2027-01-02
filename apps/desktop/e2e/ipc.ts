@@ -44,11 +44,11 @@ type Json = null | boolean | number | string | readonly Json[] | { readonly [key
 
 type Installed = { readonly name: string; readonly integration: string; readonly description: string; readonly effect: "read" | "write"; readonly input: { readonly [key: string]: Json } };
 
-type CatalogCall = { readonly tool: string; readonly account: string; readonly input: { readonly [key: string]: Json }; readonly intentId?: string };
+type CatalogCall = { readonly tool: string; readonly account: string; readonly input: { readonly [key: string]: Json }; readonly intentId?: string; readonly repeatOf?: string };
 
-type Settling = { readonly outcome: "committed" | "rejected" | "maybe_committed"; readonly error: CatalogError };
+type Settling = { readonly outcome: "committed" | "rejected" | "maybe_committed" | "pending"; readonly error: CatalogError; readonly ago?: number };
 
-type Attempt = { readonly attemptId: string; readonly outcome: Settling["outcome"] | "not_sent"; readonly content: string };
+type Attempt = { readonly attemptId: string; readonly outcome: Settling["outcome"] | "not_sent"; readonly content: string; readonly at: number; readonly asked?: boolean; readonly copy?: string };
 
 type Kept = "remaining" | ReclaimReceipt["skipped"][number]["reason"];
 
@@ -162,6 +162,11 @@ export type MockedShell = {
   readonly requests: string[];
   readonly calls: CatalogCall[];
   readonly writes: CatalogCall[];
+  readonly looks: string[];
+  readonly settles: (outcome: Settling["outcome"]) => void;
+  readonly forgets: () => void;
+  losing: boolean;
+  remembers: boolean;
   readonly reclaims: StorageReclaim[];
   readonly routeTurns: unknown[];
   readonly limitSets: LimitSetting[];
@@ -248,21 +253,89 @@ const journal = new Map<string, Attempt>(JSON.parse(sessionStorage.getItem(journ
 
 const contentOf = ({ tool, account, input }: CatalogCall) => JSON.stringify([tool, account, Object.entries(input).sort(([left], [right]) => (left < right ? -1 : 1))]);
 
+const unknownRepeat: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "The repeated call names no earlier write of this account and action with the same content." }], paths: ["/repeatOf"] };
+
 const otherContent: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "The intent id already names a call with other content." }], reason: "intentConflict" };
 
-const written = (call: CatalogCall): unknown => {
+const underway = 60_000;
+
+const keepJournal = () => sessionStorage.setItem(journalKey, JSON.stringify([...journal]));
+
+const attemptNamed = (attemptId: unknown) => [...journal].find(([, held]) => held.attemptId === attemptId);
+
+const change = (name: string, attempt: Attempt) => {
+  journal.set(name, attempt);
+  keepJournal();
+};
+
+const sends = (call: CatalogCall, name: string | undefined): unknown => {
   const { access, settling, results, writes } = window.ownmcpShell;
+  const paused = access.accounts.some(({ selector, state }) => selector === call.account && state === "paused");
+  const attempt: Attempt = { attemptId: crypto.randomUUID(), outcome: paused ? "not_sent" : (settling?.outcome ?? "committed"), content: contentOf(call), at: Date.now() - (settling?.ago ?? 0) };
+  if (name !== undefined) change(name, attempt);
+  if (paused) return { refused: { _tag: "AccountPaused" } };
+  writes.push(call);
+  return settling === null ? { result: results[call.tool] ?? {}, attemptId: attempt.attemptId } : { refused: settling.error };
+};
+
+const isOpen = ({ outcome }: Attempt) => outcome === "maybe_committed" || outcome === "pending";
+
+const asked = (name: string, attempt: Attempt) => {
+  change(name, { ...attempt, asked: true });
+  const until = attempt.at + underway;
+  return { refused: { _tag: "AttemptOpen", attempt: attempt.attemptId, ...(until > Date.now() ? { until: new Date(until).toISOString() } : {}) } };
+};
+
+const heldBack = (name: string, attempt: Attempt) => {
+  change(name, { ...attempt, asked: false });
+  return { refused: { _tag: "AttemptHeld", attempt: attempt.attemptId, reason: "sent" } };
+};
+
+const copied = (call: CatalogCall): unknown => {
+  const found = attemptNamed(call.repeatOf);
+  if (found === undefined || found[1].content !== contentOf(call)) return { refused: unknownRepeat };
+  const [name, named] = found;
+  if (named.outcome === "pending" || (isOpen(named) && named.at + underway > Date.now())) return asked(name, named);
+  const copy = named.copy === undefined ? undefined : attemptNamed(named.copy);
+  if (copy !== undefined && isOpen(copy[1])) return asked(...copy);
+  if (copy?.[1].outcome === "committed") return { result: { duplicateOf: copy[1].attemptId, outcome: "committed" } };
+  if (named.outcome === "committed" && named.asked === true) {
+    return heldBack(name, named);
+  }
+  const next = `copy of ${named.attemptId}`;
+  const answer = sends(call, next);
+  change(name, { ...named, copy: journal.get(next)?.attemptId ?? "" });
+  return answer;
+};
+
+const written = (call: CatalogCall): unknown => {
+  if (call.repeatOf !== undefined) return copied(call);
   const known = call.intentId === undefined ? undefined : journal.get(call.intentId);
   if (known !== undefined && known.content !== contentOf(call)) return { refused: otherContent };
   if (known?.outcome === "committed") return { result: { duplicateOf: known.attemptId, outcome: known.outcome } };
   if (known !== undefined && known.outcome !== "not_sent") return { refused: { _tag: known.outcome === "rejected" ? "AttemptRejected" : "OutcomeUnknown" } };
-  const paused = access.accounts.some(({ selector, state }) => selector === call.account && state === "paused");
-  const attempt: Attempt = { attemptId: crypto.randomUUID(), outcome: paused ? "not_sent" : (settling?.outcome ?? "committed"), content: contentOf(call) };
-  if (call.intentId !== undefined) journal.set(call.intentId, attempt);
-  sessionStorage.setItem(journalKey, JSON.stringify([...journal]));
-  if (paused) return { refused: { _tag: "AccountPaused" } };
-  writes.push(call);
-  return settling === null ? { result: results[call.tool] ?? {}, attemptId: attempt.attemptId } : { refused: settling.error };
+  const earlier = [...journal].findLast(([, held]) => held.content === contentOf(call) && (isOpen(held) || (window.ownmcpShell.remembers && held.outcome === "committed")));
+  if (earlier === undefined) return sends(call, call.intentId);
+  return isOpen(earlier[1]) ? asked(...earlier) : heldBack(...earlier);
+};
+
+const shownAttempt = (payload: unknown): unknown => {
+  const { attemptId, intentId } = Object(payload);
+  const held = attemptId === undefined ? journal.get(String(intentId)) : attemptNamed(attemptId)?.[1];
+  window.ownmcpShell.looks.push(String(attemptId ?? intentId));
+  if (held === undefined) return { state: "absent" };
+  const settled = { principal: { entry: "desktop" }, settledAt: new Date(held.at).toISOString() };
+  switch (held.outcome) {
+    case "pending":
+      return { state: held.outcome, attemptId: held.attemptId, principal: settled.principal };
+    case "maybe_committed":
+      return { state: held.outcome, retry: "check_first", attemptId: held.attemptId, until: new Date(held.at + underway).toISOString(), ...settled };
+    case "committed":
+      return { state: held.outcome, receipt: held.attemptId, value: null, continuation: null, ...settled };
+    case "not_sent":
+    case "rejected":
+      return { state: held.outcome, retry: "as_is", ...settled };
+  }
 };
 
 const called = (payload: unknown): unknown => {
@@ -272,7 +345,8 @@ const called = (payload: unknown): unknown => {
   if (!shown.some(({ name }) => name === payload.tool)) return { refused: unknownTool(payload.tool) };
   if (window.ownmcpShell.failing !== null) return { refused: window.ownmcpShell.failing };
   if (Result.isFailure(checkGrant(grant, resources, current, { tool: payload.tool, account: payload.account }))) return { refused: { _tag: "GrantDenied" } };
-  return current.some(({ name, effect }) => name === payload.tool && effect === "write") ? written(payload) : { result: window.ownmcpShell.results[payload.tool] ?? {} };
+  const answer = current.some(({ name, effect }) => name === payload.tool && effect === "write") ? written(payload) : { result: window.ownmcpShell.results[payload.tool] ?? {} };
+  return window.ownmcpShell.losing ? { refused: { _tag: "OutcomeUnknown" } } : answer;
 };
 
 const isReclaim = (payload: unknown): payload is StorageReclaim => typeof payload === "object" && payload !== null && "selections" in payload && Array.isArray(payload.selections);
@@ -609,6 +683,8 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return { tools: desktopView().shown };
     case "catalog call":
       return called(payload);
+    case "attempt show":
+      return shownAttempt(payload);
     case "storage show": {
       const { unread } = window.ownmcpShell.storage;
       return unread === null ? shownStorage() : { refused: unread };
@@ -887,6 +963,13 @@ window.ownmcpShell = {
   requests: [],
   calls: [],
   writes: [],
+  looks: [],
+  settles: (outcome) => {
+    for (const [name, held] of journal) if (isOpen(held)) change(name, { ...held, outcome, ...(outcome === "committed" ? { asked: true } : {}) });
+  },
+  forgets: () => journal.clear(),
+  losing: false,
+  remembers: false,
   reclaims: [],
   routeTurns: [],
   limitSets: [],

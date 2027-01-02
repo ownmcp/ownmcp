@@ -10,6 +10,8 @@ export const closeGrace = 2_000;
 
 export const piece = 4 * 1024;
 
+export const ahead = 1024 * 1024;
+
 export type Duplex = {
   readonly readable: ReadableStream<Uint8Array>;
   readonly write: (chunk: Uint8Array) => Promise<void>;
@@ -19,6 +21,8 @@ export type Duplex = {
 export type Session = {
   readonly streams: ByteStreams;
   readonly sent: () => number;
+  readonly asks: () => boolean;
+  readonly gone: Promise<void>;
   readonly endInput: () => void;
   readonly forceEnd: () => void;
 };
@@ -46,10 +50,32 @@ const finished = { done: true, value: undefined } as const;
 
 export const openSession = (duplex: Duplex, grace: number, sleep = defaultSleep): Session => {
   const source = duplex.readable.getReader();
-  const read = () => source.read().catch(() => finished);
+  let asking = true;
+  let reading = false;
+  let waiting = 0;
+  const reads: Array<ReturnType<typeof source.read>> = [];
+  const read = async () => {
+    const result = await source.read().catch(() => finished);
+    if (result.done || result.value.includes(endMarker)) asking = false;
+    if (result.done) return result;
+    reading = false;
+    waiting += result.value.length;
+    readAhead();
+    return result;
+  };
+  const readAhead = () => {
+    if (reading || waiting >= ahead) return;
+    reading = true;
+    reads.push(read());
+  };
+  const taken = ({ length }: Uint8Array) => {
+    void reads.shift();
+    waiting -= length;
+    readAhead();
+  };
+  readAhead();
   const stopped = Promise.withResolvers<typeof finished>();
   const peerClosed = Promise.withResolvers<void>();
-  let next = read();
   let inputOpen = true;
   let fenced = false;
   let closing = false;
@@ -74,7 +100,7 @@ export const openSession = (duplex: Duplex, grace: number, sleep = defaultSleep)
     inputOpen = false;
     stopped.resolve(finished);
     void (async () => {
-      while (!(await next).done) next = read();
+      for (let next = await reads[0]; next?.done === false; next = await reads[0]) taken(next.value);
       peerEnded();
       peerClosed.resolve();
     })();
@@ -82,14 +108,14 @@ export const openSession = (duplex: Duplex, grace: number, sleep = defaultSleep)
 
   const readable = new ReadableStream<Uint8Array>({
     pull: async (controller) => {
-      const result = await Promise.race([next, stopped.promise]);
+      const result = await Promise.race([reads[0], stopped.promise]);
       if (!inputOpen) return controller.close();
-      if (result.done) {
+      if (result === undefined || result.done) {
         peerEnded();
         endInput();
         return controller.close();
       }
-      next = read();
+      taken(result.value);
       const marker = result.value.indexOf(endMarker);
       const chunk = marker === -1 ? result.value : result.value.subarray(0, marker);
       if (chunk.length > 0) controller.enqueue(chunk);
@@ -137,12 +163,14 @@ export const openSession = (duplex: Duplex, grace: number, sleep = defaultSleep)
     abort: forceEnd,
   });
 
-  return { streams: { readable, writable }, sent: () => sent, endInput, forceEnd };
+  return { streams: { readable, writable }, sent: () => sent, asks: () => asking, gone: peerClosed.promise, endInput, forceEnd };
 };
 
 export type SessionHandle = {
   readonly streams: ByteStreams;
   readonly sent: () => number;
+  readonly asks: Effect.Effect<boolean>;
+  readonly gone: Effect.Effect<void>;
   readonly endInput: Effect.Effect<void>;
   readonly forceEnd: Effect.Effect<void>;
 };
@@ -153,7 +181,7 @@ export class SessionTransport extends Context.Service<SessionTransport, { readon
       open: (duplex) =>
         Effect.context<never>().pipe(
           Effect.flatMap((context) => Effect.acquireRelease(Effect.sync(() => openSession(duplex, grace, sleepOn(context))), (session) => Effect.sync(session.endInput))),
-          Effect.map((session) => ({ streams: session.streams, sent: session.sent, endInput: Effect.sync(session.endInput), forceEnd: Effect.sync(session.forceEnd) })),
+          Effect.map((session) => ({ streams: session.streams, sent: session.sent, asks: Effect.sync(session.asks), gone: Effect.promise(() => session.gone), endInput: Effect.sync(session.endInput), forceEnd: Effect.sync(session.forceEnd) })),
         ),
     });
 }
