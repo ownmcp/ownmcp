@@ -791,10 +791,9 @@ describe("the dispatcher over the journal and the session executor", () => {
         ),
       ),
     );
-    const redirected = { error: { class: "Redirected", code: "redirected", nextAction: { kind: "repair_integration" } } };
     const denied = { error: { class: "OriginDenied", code: "origin_denied", nextAction: { kind: "repair_integration" } } };
     expect(observed).toEqual([
-      { result: redirected, again: unknownOutcome, outcomes: ["maybe_committed"], mutations: 1 },
+      { result: unknownOutcome, again: unknownOutcome, outcomes: ["maybe_committed"], mutations: 1 },
       { result: denied, again: denied, outcomes: ["rejected", "rejected"], mutations: 2 },
     ]);
   });

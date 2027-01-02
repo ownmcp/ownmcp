@@ -9,6 +9,7 @@ const TargetInfo = Schema.Struct({ targetId: Schema.String, type: Schema.String,
 const commands = {
   "Target.attachToTarget": Schema.Struct({ sessionId: Schema.String }),
   "Page.getFrameTree": Schema.Struct({ frameTree: Schema.Struct({ frame: Frame }) }),
+  "Page.addScriptToEvaluateOnNewDocument": Schema.Struct({}),
   "Page.createIsolatedWorld": Schema.Struct({ executionContextId: Schema.Number }),
   "Network.enable": Schema.Struct({}),
   "Runtime.evaluate": Schema.Struct({
@@ -35,6 +36,7 @@ const commands = {
 type Params = {
   readonly "Target.attachToTarget": { readonly targetId: string; readonly flatten: true };
   readonly "Page.getFrameTree": Record<string, never>;
+  readonly "Page.addScriptToEvaluateOnNewDocument": { readonly source: string; readonly worldName: string };
   readonly "Page.createIsolatedWorld": { readonly frameId: string; readonly worldName: string };
   readonly "Network.enable": Record<string, never>;
   readonly "Runtime.evaluate": { readonly expression: string; readonly contextId: number; readonly awaitPromise: true; readonly returnByValue: true };

@@ -1,12 +1,13 @@
 import { landsOn, type Page, type PageRead } from "@ownmcp.dev/format/page";
-import { OriginDenied, type PageVisit as Visit, ReplyLost, SessionUnavailable } from "@ownmcp.dev/core/executor";
-import { Clock, Data, Deferred, Duration, Effect, Option, PubSub, Schema, type Scope } from "effect";
-import { attach, type Session } from "../cdp.ts";
-import type { BrowserFailure } from "../errors.ts";
+import { OriginDenied, type PageVisit as Visit, ReplyLost, type SessionUnavailable } from "@ownmcp.dev/core/executor";
+import { Clock, Data, Duration, Effect, Option, Schema, type Scope } from "effect";
+import type { Session } from "../cdp.ts";
 import type { Generation } from "../supervisor.ts";
-import { type Activity, activityOf, type Refusal } from "./activity.ts";
+import type { Refusal } from "./activity.ts";
 import { barOf, extract, look, seeing, spotOf } from "./document.ts";
-import { guardedTab } from "./guard.ts";
+import { answerWithin, asked as askedIn, drawn as drawnIn, mouse as mouseIn, navigated, openedTab, type OpenTab, type PageFailure, type PageTab, type Point } from "./tab.ts";
+
+export { type PageFailure, PageNotDrawn, type PageTab } from "./tab.ts";
 
 export type PageVisit = Pick<Visit, "operation" | "url" | "page" | "limit" | "pager"> & { readonly notAfter?: number };
 
@@ -17,20 +18,9 @@ export type PageFound =
 
 class Ended extends Data.TaggedError("Ended")<{ readonly found: PageFound }> {}
 
-export class PageNotDrawn extends Schema.TaggedError<PageNotDrawn>()("PageNotDrawn", { operation: Schema.String }) {}
-
-export type PageFailure = OriginDenied | PageNotDrawn | ReplyLost | SessionUnavailable;
-
 export type PageReader = {
   readonly targetId: string;
   readonly visit: (visit: PageVisit) => Effect.Effect<PageFound, PageFailure>;
-};
-
-export type PageTab = {
-  readonly account: string;
-  readonly origin: string;
-  readonly create: Effect.Effect<string, BrowserFailure | SessionUnavailable>;
-  readonly prepare: (sessionId: string) => Effect.Effect<unknown, BrowserFailure | SessionUnavailable>;
 };
 
 const quietFor = 1_000;
@@ -38,12 +28,6 @@ const quietFor = 1_000;
 const quietWithin = 15_000;
 
 const between = Duration.millis(200);
-
-const answerWithin = Duration.seconds(5);
-
-const frameWithin = { least: 1_000, most: 5_000 };
-
-const nextFrame = "new Promise((resolve) => requestAnimationFrame(() => resolve(true)))";
 
 const staleRounds = 3;
 
@@ -56,8 +40,6 @@ const numbered = "button, a, [role=button]";
 const longestId = 200;
 
 const looksBeforePress = 3;
-
-const isDialog = Schema.is(Schema.Struct({ type: Schema.String }));
 
 const Standing = Schema.Struct({ landing: Schema.String, asks: Schema.Boolean });
 
@@ -107,39 +89,18 @@ const idsIn = (session: Session, requests: ReadonlyArray<string>, prefixes: Read
 
 const signOf = ({ absent }: Page, url: string, pathname: string) => (absent ?? []).some((sign) => "landing" in sign && landsOn({ landing: [sign.landing] }, url, pathname));
 
-const visited = (session: Session, frameId: string, worldName: string, activity: Activity, { operation, url, page, limit = 0, pager, notAfter = Infinity }: PageVisit) =>
+const visited = (tab: OpenTab, { operation, url, page, limit = 0, pager, notAfter = Infinity }: PageVisit) =>
   Effect.gen(function* () {
     const lost = new ReplyLost({ operation });
     const { forMs = quietFor, withinMs = quietWithin } = page.quiet ?? {};
-    const navigated = yield* Effect.mapError(session.send("Page.navigate", { url, transitionType: "auto_toplevel" }, Duration.millis(withinMs)), () => lost);
-    const { loaderId } = navigated;
-    if (loaderId === undefined) return yield* lost;
-    const answered = yield* Effect.timeoutOption(
-      Effect.gen(function* () {
-        while (!activity.answered(loaderId)) yield* Effect.sleep(Duration.millis(10));
-      }),
-      Duration.seconds(1),
-    );
-    const refused = activity.refusal(loaderId);
+    const { session, activity } = tab;
+    const refused = yield* navigated(tab, { operation, url }, Duration.millis(withinMs));
     if (refused !== undefined) return { kind: "status", ...refused } satisfies PageFound;
-    if (Option.isNone(answered) || navigated.errorText !== undefined) return yield* lost;
 
-    const world = Effect.map(session.send("Page.createIsolatedWorld", { frameId, worldName }, answerWithin), ({ executionContextId }) => executionContextId);
-
-    const drawnWithin = Effect.map(Clock.currentTimeMillis, (now) => Duration.millis(Math.max(frameWithin.least, Math.min(notAfter - now, frameWithin.most))));
-
-    const drawn = Effect.flatMap(Effect.all([world, drawnWithin]), ([contextId, within]) => session.send("Runtime.evaluate", { expression: nextFrame, contextId, awaitPromise: true, returnByValue: true }, within)).pipe(
-      Effect.retry({ while: (failure) => failure._tag === "Refused", times: 3 }),
-      Effect.mapError((failure) => (failure._tag === "NoAnswer" ? new PageNotDrawn({ operation }) : lost)),
-    );
+    const drawn = drawnIn(tab, operation, notAfter);
 
     const ask = <I, O, A>(run: (input: I) => O, input: I, found: Schema.Codec<A, unknown>) =>
-      Effect.gen(function* () {
-        const top = (yield* session.send("Page.getFrameTree", {}, answerWithin)).frameTree.frame;
-        const contextId = yield* world;
-        const { result } = yield* session.send("Runtime.evaluate", { expression: seeing(page, run, input), contextId, awaitPromise: true, returnByValue: true }, answerWithin);
-        return { ...(yield* Schema.decodeUnknownEffect(Schema.Struct({ standing: Standing, found }))(result.value)), loaderId: top.loaderId };
-      }).pipe(Effect.orElseSucceed(() => undefined));
+      Effect.map(askedIn(tab, seeing(page, run, input), Schema.Struct({ standing: Standing, found })), (seen) => (seen === undefined ? undefined : { ...seen.answer, loaderId: seen.loaderId }));
 
     let awaitsPress = page.press !== undefined;
 
@@ -175,8 +136,7 @@ const visited = (session: Session, frameId: string, worldName: string, activity:
       }
     });
 
-    const mouse = (type: "mouseMoved" | "mousePressed" | "mouseReleased", { x, y }: { readonly x: number; readonly y: number }) =>
-      Effect.mapError(session.send("Input.dispatchMouseEvent", { type, x, y, ...(type === "mouseMoved" ? {} : { button: "left", clickCount: 1 }) }, answerWithin), () => lost);
+    const mouse = (type: Parameters<typeof mouseIn>[1], point: Point) => Effect.mapError(mouseIn(tab, type, point), () => lost);
 
     const asked = <I, O, A>(run: (input: I) => O, input: I, found: Schema.Codec<A, unknown>) =>
       Effect.gen(function* () {
@@ -335,47 +295,12 @@ const visited = (session: Session, frameId: string, worldName: string, activity:
     } satisfies PageFound;
   }).pipe(Effect.catchTag("Ended", ({ found }) => Effect.succeed(found)));
 
-const causeOf = (failure: BrowserFailure | SessionUnavailable) => `${failure._tag}${"method" in failure ? ` of ${failure.method}` : ""}${"detail" in failure ? `, ${failure.detail}` : ""}`;
-
-export const pageReader = (generation: Generation, { account, origin, create, prepare }: PageTab): Effect.Effect<PageReader, SessionUnavailable, Scope.Scope> =>
-  Effect.gen(function* () {
-    const unavailable = new SessionUnavailable({ account });
-    const crashed = yield* Deferred.make<void>();
-    const { targetId, left, gone } = yield* guardedTab(generation, origin, create);
-    const session = yield* attach(generation, targetId);
-    const frameId = (yield* session.send("Page.getFrameTree", {})).frameTree.frame.id;
-    const activity = activityOf(session.id, frameId, origin);
-    const worldName = `ownmcp-${crypto.randomUUID()}`;
-    const events = yield* generation.events;
-    yield* Effect.forkScoped(
-      Effect.forever(
-        Effect.gen(function* () {
-          const event = yield* PubSub.take(events);
-          activity.hears(event);
-          if (event.sessionId !== session.id) return;
-          if (event.method === "Inspector.targetCrashed") yield* Deferred.succeed(crashed, undefined);
-          if (event.method === "Page.javascriptDialogOpening" && isDialog(event.params)) yield* Effect.forkScoped(Effect.ignore(session.send("Page.handleJavaScriptDialog", { accept: event.params.type === "beforeunload" })));
-        }),
-      ),
-    );
-    yield* session.send("Page.enable", {});
-    yield* session.send("Network.enable", {});
-    yield* session.send("Network.setBypassServiceWorker", { bypass: true });
-    yield* prepare(session.id);
-    const over = Effect.flatMap(
-      Effect.raceAll([Effect.as(gone, "it was closed"), Effect.as(Deferred.await(crashed), "it crashed"), Effect.map(generation.ended, causeOf)]),
-      (cause) => Effect.andThen(Effect.logWarning(`the page tab of account ${account} ended: ${cause}`), unavailable),
-    );
-    return {
-      targetId,
-      visit: (visit) => {
-        const { operation } = visit;
-        const denied = Effect.andThen(left, new OriginDenied({ operation }));
-        if (URL.parse(visit.url)?.origin !== origin) return Effect.fail(new OriginDenied({ operation }));
-        return Effect.raceFirst(visited(session, frameId, worldName, activity, visit), Effect.raceFirst(denied, over));
-      },
-    } satisfies PageReader;
-  }).pipe(
-    Effect.tapError((failure) => Effect.logWarning(`the page tab of account ${account} not opened: ${causeOf(failure)}`)),
-    Effect.mapError(() => new SessionUnavailable({ account })),
-  );
+export const pageReader = (generation: Generation, place: PageTab): Effect.Effect<PageReader, SessionUnavailable, Scope.Scope> =>
+  Effect.map(openedTab(generation, place), (tab) => ({
+    targetId: tab.targetId,
+    visit: (visit) => {
+      const { operation } = visit;
+      if (URL.parse(visit.url)?.origin !== place.origin) return Effect.fail(new OriginDenied({ operation }));
+      return Effect.raceFirst(visited(tab, visit), Effect.raceFirst(tab.denied(operation), tab.over));
+    },
+  }));

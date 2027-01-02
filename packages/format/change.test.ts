@@ -20,7 +20,8 @@ const post = (path: string, value: { readonly [name: string]: string } | undefin
 });
 const sends = (tool: string, input: Input, expected: Expect, exchanges: ReplayCase["exchanges"], rest: Partial<ReplayCase> = {}) => failuresOf(caseOf(tool, input, expected, exchanges, { unique: { token: "t-1" }, ...rest }));
 const done = (result: { readonly [name: string]: string }, more: { readonly undo?: string } = {}): Expect => ({ result: { state: "done", result, ...more }, write: "committed" });
-const refused: Expect = { error: "InputInvalid", write: "not_sent" };
+const invalid: Expect = { error: "InputInvalid", write: "not_sent" };
+const mismatch: Expect = { error: "RecipientMismatch", write: "not_sent" };
 
 const send = ["operations", "send"] as const;
 const messageTask = ["tools", "send_message", "task"] as const;
@@ -93,7 +94,7 @@ describe("a message to a person", () => {
   });
 
   test("is not sent under another name or without text", async () => {
-    expect([await sends("send_message", { person: "pat", name: "Ada Ray", text: "Hello" }, refused, [pat]), await sends("send_message", { person: "pat", name: "Pat Ray", text: " " }, refused, [])]).toEqual([[], []]);
+    expect([await sends("send_message", { person: "pat", name: "Ada Ray", text: "Hello" }, mismatch, [pat]), await sends("send_message", { person: "pat", name: "Pat Ray", text: " " }, invalid, [])]).toEqual([[], []]);
   });
 
   test("may be compared by the name alone", () => {
@@ -116,7 +117,7 @@ describe("a reply in a conversation", () => {
   const mono = { id: "m-3", first: "Mono", last: " " };
   const at = (group: boolean, title: string | null, participants: ReturnType<typeof everybody>) => get("/api/conversations/c-1", { id: "c-1", group, title, people: participants });
   const sent = post("/api/conversations/c-1/messages", { text: "Yes", token: "t-1" }, { status: 201, json: { id: "x-2", token: "t-1" } });
-  const replies = (target: Input, live: ReturnType<typeof at>, goesOut: boolean) => sends("reply", { conversation: "c-1", text: "Yes", ...target }, goesOut ? done({ id: "x-2" }) : refused, goesOut ? [live, sent] : [live]);
+  const replies = (target: Input, live: ReturnType<typeof at>, goesOut: boolean) => sends("reply", { conversation: "c-1", text: "Yes", ...target }, goesOut ? done({ id: "x-2" }) : mismatch, goesOut ? [live, sent] : [live]);
 
   test("names the only other person, and a company by its name", async () => {
     expect([
@@ -172,7 +173,7 @@ describe("a change that the site may not need", () => {
       await sends("accept", input, done({}), [received(row("ada", "Ada Test"), row("pat", "Pat Ray")), accepted({ status: 200 })]),
       await sends("accept", input, { error: "OutcomeUnknown", write: "maybe_committed" }, [received(row("pat", "Pat Ray")), accepted({ status: 200, json: { id: "x" } })]),
       await sends("accept", input, { result: { state: "no_open_invitation" }, write: "not_sent" }, [received(row("ada", "Ada Test"))]),
-      await sends("accept", input, refused, [received(row("pat", "Ada Test"))]),
+      await sends("accept", input, mismatch, [received(row("pat", "Ada Test"))]),
       await sends("accept", input, { error: "UpstreamChanged", write: "not_sent" }, [received(row("pat", "Pat Ray"), row("pat", "Pat Ray"))]),
     ]).toEqual([[], [], [], [], []]);
   });
@@ -206,6 +207,9 @@ describe("a change by pressing on a page", () => {
     ["a selector that does not parse in a later step", "/presses/apply/form/dialogs/0/discard/1/select", [[[...apply, "form", "dialogs", 0, "discard"], [{ key: "Escape" }, { select: "button:contains(Discard)" }]]]],
     ["a language that is a name", "/presses/apply/language", [[[...apply, "language"], "English"]]],
     ["a checkbox bound to a text", "/presses/apply/form/dialogs/0/uncheck/unless", [[[...apply, "form", "dialogs", 0, "uncheck", "unless"], "title"]]],
+    ["a needed request at another site", "/presses/archive/needed/0", [[[...archive, "needed"], ["//other.example/live"]]]],
+    ["a needed request with an input in its path", "/presses/apply/needed/1", [[[...apply, "needed"], ["/live/*/form", "/live/{job}"]]]],
+    ["a needed request with * in a part of a segment", "/presses/archive/needed/0", [[[...archive, "needed"], ["/live/*.json"]]]],
     ["a row without its link", "/presses/archive/row/link", [[[...archive, "row", "link"], "/jobs/"]]],
     ["a selector that does not parse", "/presses/apply/open/0/select", [[[...apply, "open", 0, "select"], "button:contains(Apply)"]]],
     ["a comparison with an input that it lacks", "/presses/apply/compare/0/input", [[[...apply, "compare", 0, "input"], "company"]]],

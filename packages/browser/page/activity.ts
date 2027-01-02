@@ -25,6 +25,7 @@ export type Activity = {
   readonly answered: (loaderId: string) => boolean;
   readonly busy: (loaderId: string, needed: Page["needed"]) => boolean;
   readonly failed: (loaderId: string, needed: Page["needed"]) => boolean;
+  readonly unanswered: () => boolean;
   readonly refusal: (loaderId: string) => Refusal | undefined;
   readonly replies: (loaderId: string) => ReadonlyArray<string>;
 };
@@ -36,6 +37,7 @@ const addressOf = (url: string) => url.replace(/#.*$/su, "");
 export const activityOf = (sessionId: string, frameId: string, origin: string): Activity => {
   const documents = new Map<string, string>();
   const waiting = new Map<string, Request>();
+  const unanswered = new Set<string>();
   const refusals = new Map<string, Answer>();
   const own = new Map<string, string>();
   const counted = new Map<string, Request>();
@@ -56,9 +58,11 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
           counted.set(requestId, sent);
         }
         if (card) own.set(requestId, loaderId);
+        if (cards.has(type)) unanswered.add(requestId);
       }
       if (method === "Network.responseReceived" && isAnswered(params)) {
         const { requestId, loaderId, type, response } = params;
+        unanswered.delete(requestId);
         const answer = { status: response.status, headers: Object.fromEntries(Object.entries(response.headers).map(([name, value]) => [name.toLowerCase(), value])) };
         if (type === "Document" && params.frameId === frameId) {
           documents.set(loaderId, response.url);
@@ -74,6 +78,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
         const { requestId, canceled } = params;
         const request = counted.get(requestId);
         waiting.delete(requestId);
+        unanswered.delete(requestId);
         if (method === "Network.loadingFinished") finished.add(requestId);
         if (request === undefined) return;
         if (method === "Network.loadingFailed") {
@@ -87,6 +92,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
     answered: (loaderId) => documents.has(loaderId),
     busy: (loaderId, needed) => [...waiting.values()].some((request) => request.loaderId === loaderId && (needed === undefined || request.type === "Script" || brings(request, needed))),
     failed: (loaderId, needed) => [...failures.values()].some((request) => request.loaderId === loaderId && (needed === undefined ? sameOrigin(request.address, origin) || delivered.has(sourceOf(request)) : request.type !== "Script" && brings(request, needed))),
+    unanswered: () => unanswered.size > 0,
     refusal: (loaderId) => {
       const answer = refusals.get(loaderId);
       return answer === undefined ? undefined : { ...answer, landing: documents.get(loaderId) ?? "" };

@@ -28,6 +28,9 @@ import { Clock, Duration, Effect, Fiber, Option, PubSub, Schema, type Scope, Sem
 import { attach, browserOf, type Session } from "./cdp.ts";
 import type { BrowserFailure } from "./errors.ts";
 import { expressionOf, markerOf, type PageOutcome, type PageRequest } from "./page.ts";
+import type { HandOver, Presses, PressSeen } from "@ownmcp.dev/core/page-press";
+import type { PagePresser } from "./page/press.ts";
+import { PageNotDrawn } from "./page/tab.ts";
 import type { PageReader } from "./page/reader.ts";
 import { proofIn, qualified, returned, sameRequest, wrapped } from "./proof.ts";
 import type { Event, Generation } from "./supervisor.ts";
@@ -48,6 +51,8 @@ export type Binding = {
   readonly moved?: Effect.Effect<void>;
   readonly witness?: Witness;
   readonly reader?: Effect.Effect<PageReader, SessionUnavailable, Scope.Scope>;
+  readonly presser?: Effect.Effect<PagePresser, SessionUnavailable, Scope.Scope>;
+  readonly whilePressing?: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 };
 
 export type AccountExecutor<Name extends AttemptExecutor = AttemptExecutor> = {
@@ -59,6 +64,7 @@ export type AccountExecutor<Name extends AttemptExecutor = AttemptExecutor> = {
 
 export type AppChromeExecutor = AccountExecutor<"desktop"> & {
   readonly visits: <A, E, R>(call: PagesCall, walk: (open: OpenPage) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | ExecutorFailure, R>;
+  readonly presses: Presses;
 };
 
 const visitWithin = 45_000;
@@ -93,6 +99,8 @@ const originOf = (url: string) => {
     return undefined;
   }
 };
+
+const alone = (identity: Identity, { subject }: SessionRequest) => identity._tag !== "Anonymous" && subject !== undefined && "exclusive" in subject;
 
 const unanswered = (operation: string) => new ReplyLost({ operation });
 
@@ -262,7 +270,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
 
     const run = (identity: Identity, request: SessionRequest, send: boolean, effect: "read" | "write") =>
       Effect.gen(function* () {
-        if (!qualified(identity, request, send, effect)) return yield* new UpstreamChanged({ operation: request.operation });
+        if (!alone(identity, request) && !qualified(identity, request, send, effect)) return yield* new UpstreamChanged({ operation: request.operation });
         if (request.account !== account) return yield* changed;
         const context = yield* authority(request.operation, identity);
         const { unpaused = Effect.void } = request;
@@ -300,7 +308,9 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
         failure._tag === "Rejected" && failure.sign !== undefined ? Effect.andThen(seen(failure.sign), Effect.fail(wrapped(failure))) : Effect.void,
       );
 
-    const { reader } = binding;
+    const { reader, presser, whilePressing = (work) => work } = binding;
+
+    const inTurn = <A>(opening: Effect.Effect<A, SessionUnavailable, Scope.Scope>, startBy: number) => Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.timeoutOption(opening, Duration.millis(Math.max(0, startBy - now))));
 
     const opened = (reader: PageReader, seen: (sign: Sign) => Effect.Effect<void>) => ({ operation, url, page, limit, pager, notAfter, account: asked, unpaused = Effect.void, heard = () => Effect.void }: PageVisit): Effect.Effect<PageVisited, ExecutorFailure> =>
       Effect.gen(function* () {
@@ -329,10 +339,37 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
         const signedIn = Effect.flatMap(authority(operation, identity), (context) => proved(context, identity, call));
         yield* signedIn;
         const seen = yield* witness;
-        const inTurn = Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.timeoutOption(reader, Duration.millis(Math.max(0, startBy - now))));
-        const walked = yield* Effect.scoped(Effect.flatMap(inTurn, (pages): Effect.Effect<A, E | ExecutorFailure, R> => (Option.isNone(pages) ? Effect.fail(unanswered(operation)) : walk(opened(pages.value, seen))))) as Effect.Effect<A, E | ExecutorFailure, R>;
+        const walked = yield* Effect.scoped(Effect.flatMap(inTurn(reader, startBy), (pages): Effect.Effect<A, E | ExecutorFailure, R> => (Option.isNone(pages) ? Effect.fail(unanswered(operation)) : walk(opened(pages.value, seen))))) as Effect.Effect<A, E | ExecutorFailure, R>;
         yield* signedIn;
         return walked;
+      });
+
+    const pressedAt = (identity: Identity): Presses => <E>({ account: asked, operation, url, press, row, compare, proof, startBy, notAfter, unpaused = Effect.void, heard = () => Effect.void }: Parameters<Presses>[0], handOver: HandOver<E>) =>
+      Effect.gen(function* () {
+        if (presser === undefined || identity._tag === "Anonymous") return yield* new UpstreamChanged({ operation });
+        if (asked !== account) return yield* changed;
+        const signedIn = Effect.flatMap(authority(operation, identity), (context) => proved(context, identity, { unpaused, heard }));
+        yield* signedIn;
+        const seen = yield* witness;
+        return yield* Effect.scoped(
+          Effect.flatMap(inTurn(presser, startBy), (opened): Effect.Effect<PressSeen, ExecutorFailure | E> => {
+            if (Option.isNone(opened)) return Effect.fail(unanswered(operation));
+            const visit = { operation, url, press, notAfter, unpaused, ...(row === undefined ? {} : { row }), ...(compare === undefined ? {} : { compare }), ...(proof === undefined ? {} : { proof }) };
+            const pressed = Effect.andThen(
+              authority(operation, identity),
+              Effect.catchIf(opened.value.press<E | ExecutorFailure>(visit, (submit) => Effect.andThen(signedIn, handOver(submit))), (failure) => failure instanceof PageNotDrawn, () => Effect.fail(unavailable)),
+            );
+            return whilePressing(
+              Effect.flatMap(pressed, (found): Effect.Effect<PressSeen, ExecutorFailure> => {
+                if (found.kind === "did") return Effect.succeed(found);
+                if (found.kind === "elsewhere") return Effect.as(landed(sentTo(found.landing), seen), { kind: "reply", reply: sentTo(found.landing) });
+                if (found.kind !== "status") return Effect.succeed({ kind: found.kind });
+                const reply = { status: found.status, headers: found.headers, body: "" };
+                return Effect.as(Effect.andThen(landed(sentTo(found.landing), seen), heard(reply)), { kind: "reply", reply });
+              }),
+            );
+          }),
+        );
       });
 
     const replied = (identity: Identity, request: SessionRequest, effect: "read" | "write") =>
@@ -346,6 +383,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
         read: (request) => replied(identity, request, "read"),
         write: (request) => replied(identity, request, "write"),
         visits: (call, walk) => visits(identity, call, walk),
+        presses: pressedAt(identity),
       }),
     } satisfies AppChromeTab;
   });

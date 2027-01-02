@@ -16,6 +16,7 @@
     "./extension-executor": "./extension-executor.ts",
     "./job": "./job.ts",
     "./locator": "./locator.ts",
+    "./page-presser": "./page/press.ts",
     "./page-reader": "./page/reader.ts",
     "./processes": "./processes.ts",
     "./profile": "./profile.ts",

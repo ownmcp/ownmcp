@@ -219,6 +219,11 @@ export const makeState = Effect.sync(() => {
         if (id !== undefined) sessions.delete(id);
       }),
     session: (id: string | undefined) => Effect.sync(() => Option.fromNullishOr(id === undefined ? undefined : sessions.get(id))),
+    move: (id: string | undefined, account: AccountId) =>
+      Effect.sync(() => {
+        const session = id === undefined ? undefined : sessions.get(id);
+        if (id !== undefined && session !== undefined) sessions.set(id, { ...session, account });
+      }),
     rotate: (id: string) =>
       Effect.sync(() => {
         const session = sessions.get(id);

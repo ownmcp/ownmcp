@@ -28,6 +28,7 @@ describe("the sentence of a view after a failed call", () => {
       [{ _tag: "RateLimited", reason: "requestAllowance" }, "This tool needs more requests than OwnMCP allows in one run. Running it again does not help, but an OwnMCP update can fix it."],
       [{ _tag: "OutsideSchedule", opensAt: later }, "This is outside the active times set for this kind of action. You can try this again at 14:05 on 24 Dec."],
       [{ _tag: "OutsideSchedule", reason: "noRule" }, "The current active times leave no time for this action to run. An assistant that may change OwnMCP settings can update them."],
+      [{ _tag: "LanguageUnsupported", language: "en" }, `This tool works only while the site shows your account in English. Change the language in your settings on the site. ${again}`],
       [{ _tag: "OriginDenied" }, "OwnMCP stopped this tool from reaching a site it is not made for. An OwnMCP update can fix this."],
       [{ _tag: "StoreLocked", keyringLocked: true }, `Your device's keychain or keyring is locked, so unlock it first. ${again}`],
       [{ _tag: "StoreLocked" }, "OwnMCP cannot open your data. Quit OwnMCP and open it again."],
