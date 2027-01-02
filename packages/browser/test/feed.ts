@@ -1,10 +1,10 @@
 import { memoryCustodian } from "@ownmcp.dev/core/redact";
 import { Effect, PubSub } from "effect";
-import { type ActionSeen, makeMarks, type Observation, type Observed, type Receipt, record, type Recorder, type RecorderOptions } from "../authoring/recorder.ts";
+import { type ActionSeen, type CookieObservation, makeMarks, type Observation, type Observed, type Receipt, record, type Recorder, type RecorderOptions } from "../authoring/recorder.ts";
 import { type BrowserFailure, Refused } from "../errors.ts";
 import type { Event, Generation } from "../supervisor.ts";
 
-export const tab = { target: "t", session: "s", frame: "main", loader: "l1" } as const;
+export const tab = { target: "t", session: "s", frame: "main", loader: "l1", host: "shop.example" } as const;
 
 export const site = "https://shop.example";
 
@@ -23,10 +23,11 @@ export interface Exchange {
   readonly frame?: string | undefined;
   readonly loader?: string;
   readonly at?: number;
+  readonly took?: number;
   readonly headers?: Readonly<Record<string, string>>;
   readonly sent?: string | "omitted";
   readonly stack?: object;
-  readonly redirects?: { readonly status: number; readonly headers: Readonly<Record<string, string>> };
+  readonly redirects?: { readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly isTold?: boolean };
   readonly status?: number;
   readonly answered?: Readonly<Record<string, string>>;
   readonly body?: string | Uint8Array;
@@ -37,25 +38,28 @@ export interface Exchange {
 const json = { "content-type": "application/json" };
 
 export const exchange = (options: Exchange): ReadonlyArray<Event> => {
-  const { id, url = `${site}/api`, method = "GET", type = "Fetch", session = tab.session, loader = tab.loader, at = 1, headers = {}, sent, stack, redirects, status = 200, answered = json, body = "", until = "finished" } = options;
+  const { id, url = `${site}/api`, method = "GET", type = "Fetch", session = tab.session, loader = tab.loader, at = 1, took = 0, headers = {}, sent, stack, redirects, status = 200, answered = json, body = "", until = "finished" } = options;
   const frame = "frame" in options ? options.frame : tab.frame;
   const event = (name: string, params: object): Event => ({ method: `Network.${name}`, params: { requestId: id, ...params }, sessionId: session });
   const request = {
     url,
+    isSameSite: new URL(url).protocol.startsWith("http") && new URL(url).hostname.endsWith(tab.host),
     method,
     headers,
     ...(sent === undefined ? {} : { hasPostData: true }),
     ...(sent === undefined || sent === "omitted" ? {} : { postData: sent }),
   };
+  const ended = { timestamp: 1000 + (at + took) / 1000 };
   const events = [
     event("requestWillBeSent", {
       loaderId: loader,
       request,
       wallTime: at / 1000,
+      timestamp: 1000 + at / 1000,
       type,
       initiator: { type: "script", ...(stack === undefined ? {} : { stack }) },
       ...(frame === undefined ? {} : { frameId: frame }),
-      ...(redirects === undefined ? {} : { redirectResponse: redirects }),
+      ...(redirects === undefined ? {} : { redirectResponse: redirects, redirectHasExtraInfo: redirects.isTold ?? true }),
     }),
   ];
   if (until === "sent") return events;
@@ -63,9 +67,33 @@ export const exchange = (options: Exchange): ReadonlyArray<Event> => {
   if (until === "answered") return events;
   const size = options.size ?? (typeof body === "string" ? Buffer.byteLength(body) : body.length);
   events.push(event("dataReceived", { dataLength: size }));
-  events.push(until === "failed" ? event("loadingFailed", { errorText: "net::ERR_FAILED", canceled: true }) : event("loadingFinished", {}));
+  events.push(until === "failed" ? event("loadingFailed", { ...ended, errorText: "net::ERR_FAILED", canceled: true }) : event("loadingFinished", ended));
   return events;
 };
+
+export interface Jar {
+  readonly session?: string;
+  readonly sets?: ReadonlyArray<string>;
+  readonly refused?: ReadonlyArray<readonly [line: string, reason: string]>;
+  readonly withheld?: ReadonlyArray<readonly [name: string, value: string, reason: string]>;
+  readonly sends?: ReadonlyArray<readonly [name: string, value: string]>;
+}
+
+export const withCookies = (id: string, { session = tab.session, sets = [], refused = [], sends, withheld = sends?.map(([name, value]) => [name, value, ""] as const) }: Jar): Event =>
+  withheld === undefined
+    ? { method: "Network.responseReceivedExtraInfo", params: { requestId: id, headers: { "set-cookie": [...sets, ...refused.map(([line]) => line)].join("\n") }, blockedCookies: refused.map(([cookieLine, reason]) => ({ cookieLine, blockedReasons: [reason] })) }, sessionId: session }
+    : { method: "Network.requestWillBeSentExtraInfo", params: { requestId: id, headers: {}, associatedCookies: withheld.map(([name, value, reason]) => ({ cookie: { name, value, domain: "shop.example", path: "/", expires: -1 }, blockedReasons: reason === "" ? [] : [reason] })) }, sessionId: session };
+
+export interface StoredCookie {
+  readonly name: string;
+  readonly value: string;
+  readonly domain: string;
+  readonly path: string;
+  readonly expires: number;
+  readonly httpOnly: boolean;
+}
+
+export const stored = (name: string, value: string, more: Partial<StoredCookie> = {}): StoredCookie => ({ name, value, domain: "shop.example", path: "/", expires: -1, httpOnly: false, ...more });
 
 export const navigated = (loader: string, frame: string = tab.frame): Event => ({ method: "Page.frameNavigated", params: { frame: { id: frame, loaderId: loader } }, sessionId: tab.session });
 
@@ -89,6 +117,7 @@ export interface Feed {
   readonly earlier: Array<Event>;
   readonly replies: Map<string, Effect.Effect<object, BrowserFailure>>;
   readonly loses: Set<string>;
+  readonly stored: Array<StoredCookie>;
   readonly generation: Pick<Generation, "call" | "events" | "ended">;
   readonly publish: (events: ReadonlyArray<Event>) => Effect.Effect<void>;
   readonly answer: (id: string, body: string | Uint8Array | Effect.Effect<never>) => void;
@@ -103,6 +132,7 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
     const earlier: Feed["earlier"] = [listed("targetCreated", tab.target, { url: site }), listed("targetCreated", "other", { url: "" })];
     const replies: Feed["replies"] = new Map();
     const loses: Feed["loses"] = new Set();
+    const cookies: Feed["stored"] = [];
     const documents = new Map<string, { id: string; loaderId: string; url: string }>([[tab.session, { id: tab.frame, loaderId: tab.loader, url: site }]]);
     const targets = new Map<string, { readonly targetId: string; readonly type: string; readonly parentFrameId: string }>();
     const follows = ({ method, params, sessionId, skipped }: Event) => {
@@ -134,6 +164,7 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
       earlier,
       replies,
       loses,
+      stored: cookies,
       answer: (id, body) => void bodies.set(id, body),
       publish: (list) => Effect.asVoid(publishAll(list)),
       generation: {
@@ -147,6 +178,7 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
             if (method === "Target.attachToTarget") targets.clear();
             if (method === "Target.setDiscoverTargets") return Effect.as(publishAll(earlier), {});
             if (method === "Target.attachToTarget" && Reflect.get(params ?? {}, "targetId") !== tab.target) return Effect.succeed({ sessionId: `session of ${Reflect.get(params ?? {}, "targetId")}` });
+            if (method === "Storage.getCookies") return Effect.succeed({ cookies: [...cookies] });
             if (method === "Target.getTargets") return Effect.succeed({ targetInfos: [...targets.values()] });
             if (method === "Page.getFrameTree") return Effect.succeed({ frameTree: { frame: documents.get(sessionId ?? "") ?? { id: String(sessionId).replace("session of ", ""), loaderId: `first of ${sessionId}`, url: site } } });
             if (method !== "Network.getResponseBody") return Effect.succeed(usual[method] ?? {});
@@ -161,28 +193,32 @@ export const makeFeed = (ended: Generation["ended"] = Effect.never) =>
 
 export interface Taken {
   readonly requests: ReadonlyArray<Observation>;
+  readonly cookies: ReadonlyArray<CookieObservation>;
   readonly observed: Observed | undefined;
   readonly receipt: Receipt;
 }
 
 export type Setup = Partial<Omit<RecorderOptions<never>, "generation" | "sink">> & { readonly action?: Partial<ActionSeen>; readonly holds?: ReadonlyArray<string> };
 
-export const recordingOn = <A>(feed: Feed, { action: _, holds = [], ...options }: Setup, during: (recorder: Recorder<never>, taken: Pick<Taken, "requests"> & { observed: Observed | undefined }) => Effect.Effect<A>): Effect.Effect<A> =>
+export const recordingOn = <A>(feed: Feed, { action: _, holds = [], ...options }: Setup, during: (recorder: Recorder<never>, taken: Pick<Taken, "requests" | "cookies"> & { observed: Observed | undefined }) => Effect.Effect<A>): Effect.Effect<A> =>
   Effect.gen(function* () {
     const requests: Array<Observation> = [];
-    const taken: Pick<Taken, "requests"> & { observed: Observed | undefined } = { requests, observed: undefined };
+    const cookies: Array<CookieObservation> = [];
+    const taken: Pick<Taken, "requests" | "cookies"> & { observed: Observed | undefined } = { requests, cookies, observed: undefined };
     const recorder = yield* Effect.orDie(
       record<never>({
         generation: feed.generation,
         target: tab.target,
         navigates: false,
         typed: [],
+        types: true,
         required: ["accounts"],
         marks: makeMarks("s"),
         custodians: Effect.succeed([memoryCustodian("accounts", holds.map((value) => ({ value, identified: true })))]),
         ...options,
         sink: {
           request: (observation) => Effect.sync(() => void requests.push(observation)),
+          cookie: (cookie) => Effect.sync(() => void cookies.push(cookie)),
           observed: (last) =>
             Effect.sync(() => {
               taken.observed = last;
