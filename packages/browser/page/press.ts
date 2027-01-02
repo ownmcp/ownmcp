@@ -67,7 +67,7 @@ const FormLooked = Schema.Struct({
   boxes: Schema.Array(Schema.Boolean),
   unseen: Schema.Array(FieldLooked),
   ticksUnseen: Schema.Boolean,
-  codes: Schema.Array(Schema.Struct({ key: Schema.String, name: Schema.String, label: Schema.String, labels: Schema.Array(Schema.String), value: Schema.String, shown: Schema.String, isShown: Schema.Boolean })),
+  codes: Schema.Array(Schema.Struct({ key: Schema.String, name: Schema.String, label: Schema.String, labels: Schema.Array(Schema.String), value: Schema.String, isShown: Schema.Boolean })),
   nexts: Schema.Number,
   submits: Schema.Number,
   text: Schema.String,
@@ -144,7 +144,7 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
   const withoutKeys = (looked: Looked): Effect.Effect<Looked> => {
     const { form } = looked.standing;
     if (form === undefined) return Effect.succeed(looked);
-    const masked = (code: CodeSeen) => Effect.map(Effect.flatMap(comparison, (known) => redact({ [code.name]: code.value }, known, credentialNames)), (copy) => ({ ...code, shown: Object.values(copy).join("") }));
+    const masked = (code: CodeSeen) => code.value === "" ? Effect.succeed(code) : Effect.map(Effect.flatMap(comparison, (known) => redact({ [code.name]: code.value }, known, credentialNames)), (copy) => ({ ...code, value: Object.values(copy).join("") }));
     return Effect.map(Effect.orDie(Effect.forEach(form.codes, masked)), (codes) => ({ ...looked, standing: { ...looked.standing, form: { ...form, codes } } }));
   };
 

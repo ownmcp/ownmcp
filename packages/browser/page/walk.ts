@@ -70,7 +70,12 @@ const problemOf = ({ kind, required, value, options = [] }: Known, answer: strin
 
 const shownCodesIn = (form: FormSeen | undefined) => form?.codes.filter(({ isShown }) => isShown) ?? [];
 
-const codeField = ({ label, shown }: CodeSeen): Known => ({ label, kind: "choice", required: false, value: shown, options: [shown] });
+const codeField = ({ label, value }: CodeSeen): Known => ({ label, kind: "choice", required: false, value, options: [value] });
+
+const goneCodes = (before: FormSeen, now: FormSeen) => {
+  const left = new Set(now.codes.map(({ key }) => key));
+  return before.codes.filter(({ key, value }) => value !== "" && !left.has(key)).map((code) => ({ ...code, value: "" }));
+};
 
 const isStep = (left: FormSeen, right: FormSeen) => {
   const [before, now] = [left, right].map(({ fields }) => JSON.stringify(fields.map(({ label }) => label)));
@@ -140,7 +145,7 @@ export const walked = <E>({ changed, several, look, settled, pressed, typed, cho
       yield* left;
       const now = yield* settledForm();
       const values = new Map(before.codes.map(({ key, value }) => [key, value]));
-      const written = now.codes.filter(({ key, value }) => value !== (values.get(key) ?? ""));
+      const written = [...now.codes, ...goneCodes(before, now)].filter(({ key, value }) => value !== (values.get(key) ?? ""));
       if (written.some(({ labels }) => !labels.includes(label))) return yield* changed;
       for (const { key, value } of written) own.set(key, value);
       return now;
@@ -162,7 +167,7 @@ export const walked = <E>({ changed, several, look, settled, pressed, typed, cho
       const after = yield* settledForm(form.submits === 1);
       if (!isStep(form, after) || (!isKept && after.boxes.includes(true))) return yield* changed;
       const first = new Map(form.codes.map(({ key, value }) => [key, value]));
-      if (shownCodesIn(after).some(({ key, value }) => value !== (own.get(key) ?? first.get(key) ?? ""))) return yield* changed;
+      if ([...shownCodesIn(after), ...goneCodes(form, after)].some(({ key, value }) => value !== (own.get(key) ?? first.get(key) ?? ""))) return yield* changed;
       const known = yield* knownIn(after);
       const fields = known.map((field, index): FormField => {
         const [shown, problem] = [shownAs(field), problems[index]];

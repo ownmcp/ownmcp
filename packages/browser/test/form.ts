@@ -380,6 +380,7 @@ describe("a form of another make", () => {
     ["a card that keeps an empty field hidden", `${name}<own-card></own-card>${own("own-card", "<p>Ada Brook</p><div hidden><input></div>")}`, { label: "Name", kind: "text", required: false }],
     ["a hidden field without a value", inQuestion("City", `<input><input type="hidden" name="city">`), { label: "City", kind: "text", required: false }],
     ["a picked entry as a text beside its empty field", inQuestion("Country", `<div><div>Germany</div><div><input role="combobox" aria-autocomplete="list"></div><button>Clear</button></div>`), { label: "Country", kind: "suggestion", required: false, value: "Germany" }],
+    ["a faded list field in a faded box", `${name}<div style="opacity:0"><input role="combobox" aria-autocomplete="list" aria-label="Country" style="opacity:0"></div>`, { label: "Name", kind: "text", required: false }],
     ["a hint beside an empty field", inQuestion("Country", `<div><div id="hint">Choose</div><div><input role="combobox" aria-autocomplete="list" aria-describedby="hint"></div></div>`), { label: "Country", kind: "suggestion", required: false }],
     ["a hidden field with the name of its box", inQuestion("Alerts", `<input type="hidden" name="alerts" value="0"><input type="checkbox" name="alerts" value="1" aria-label="Alerts">`), { label: "Alerts", kind: "checkbox", required: false }],
     ["files beside a button for another one", `<div data-question><p>Resume</p><label><input type="radio" name="r" checked>ada.pdf</label><label>Upload<input type="file"></label></div>`, { label: "Resume", kind: "choice", required: false, value: "ada.pdf", options: ["ada.pdf"] }],
@@ -452,6 +453,27 @@ describe("a form of another make", () => {
     const seen = await shownForm(inQuestion("City", `<input><input type="hidden" name="${key}" value="&quot;b7f2&quot;">`), reads);
     expect([seen.label, seen.fields.at(-1)?.label, JSON.stringify(seen.fields).includes("b7f2"), seen.fields.at(-1)?.value?.includes("redacted")]).toEqual(["done", `City: ${key}`, false, true]);
   }, 60_000);
+
+  const keyed = (id: string, value: string, more = "") => inQuestion("City", `<input id="c" oninput="${more}"><input type="hidden" id="${id}" name="${id}" value="${value}">`);
+  const turns = `this.dataset.turn = Number(this.dataset.turn ?? 0) + 1; document.querySelector('#csrf').value = 'key' + this.dataset.turn`;
+
+  test("is sent if its site changes a key with an answer to another question and during the handover", async () => {
+    const other = `<label>Name<input id="n" oninput="document.querySelector('#csrf').value = 'named'"></label>`;
+    const seen = await shownForm(keyed("csrf", "b7f2", turns) + other, applies, { answers: { City: "Oslo", "City: csrf": "[redacted:name]", Name: "Ada" } }, { handOver: (submit, targetId) => Effect.andThen(inPage(targetId, `document.querySelector("#csrf").value = "late"`), submit(late())) });
+    expect(seen).toEqual({ label: "done", fields: [], sent: ["?c=Oslo&csrf=late&n=Ada"] });
+  }, 60_000);
+
+  const token = "form_token";
+  const spoils = (script: string) => `<label>Name<input id="n" oninput="${script}"></label>`;
+
+  test.each([
+    ["is a key no more", keyed(token, "abcdefghij") + spoils(`document.querySelector('#${token}').value = 'weekly'`)],
+    ["is gone", keyed(token, "abcdefghij") + spoils(`document.querySelector('#${token}')?.remove()`)],
+    ["is empty", keyed(token, "abcdefghij") + spoils(`document.querySelector('#${token}').value = ''`)],
+    ["comes anew", keyed(token, "") + spoils(`document.querySelector('#${token}').value = 'abcdefghij'`)],
+  ])("is never sent if a key %s after the answer to another question", async (_, fields) => {
+    for (const named of [{}, { [`City: ${token}`]: "[redacted:name]" }]) expect(await shownForm(fields, applies, { answers: { City: "Oslo", Name: "Ada", ...named } })).toEqual({ label: "changed", fields: [], sent: [] });
+  }, 90_000);
 
   test("is sent with a hidden value that holds a key once it is named without the key", async () => {
     const fields = inQuestion("Source", `<input id="s"><input type="hidden" id="h" name="source" value="from=fair&token=abcdefghijklmnop">`);

@@ -46,7 +46,6 @@ export type CodeSeen = {
   readonly label: string;
   readonly labels: ReadonlyArray<string>;
   readonly value: string;
-  readonly shown: string;
   readonly isShown: boolean;
 };
 
@@ -264,7 +263,7 @@ export const forms = ({ around, collapsed, fits, isSeen, rootsIn, seenIn }: Sigh
         const inQuestion = before.filter((one) => questionOf(one) === question).length;
         const labels = groups.filter((group) => group.question === question).map((group) => fieldOf(group).label);
         const name = control.name === "" ? "hidden" : control.name;
-        return { key: `${control.name} ${before.length}`, name, label: `${labels[0] ?? ""}: ${name}${inQuestion === 0 ? "" : ` ${inQuestion + 1}`}`, labels, value, shown: value, isShown };
+        return { key: `${control.name} ${before.length}`, name, label: `${labels[0] ?? ""}: ${name}${inQuestion === 0 ? "" : ` ${inQuestion + 1}`}`, labels, value, isShown };
       });
     };
     const ticks = ([...form.querySelectorAll(`input[type="checkbox"]`)] as unknown as ReadonlyArray<Control>).filter(isBox).flatMap((control) => [...within(control), ...handlesOf(control)]);
