@@ -1,12 +1,13 @@
 import type { ToolResultError } from "@ownmcp.dev/contracts/errors";
 import type { RowAttribution } from "@ownmcp.dev/contracts/result";
-import { spentClasses, type ToolSummary } from "@ownmcp.dev/format/summary";
+import { partOf, spentClasses, type ToolSummary } from "@ownmcp.dev/format/summary";
 import { Effect, Result, type Schema } from "effect";
 import { listPaged, listThenDetail, lookupThenRead, type PageRole, readPage, type Role, type SessionExecutor, single, tokenThenWrite, type WriteRole } from "./executor.ts";
 import type { Admission, RoleReservation, SpentClasses } from "./journal.ts";
 import type { Operation, ReadFailure } from "./kernel.ts";
 import type { EntityRef, MirrorRule } from "./mirror-answers.ts";
 import type { Paged, PageRule } from "./mirror-pages.ts";
+import type { PagesRead } from "./page-read.ts";
 import type { JsonObject, ToolDefinition, WriteTool } from "./tool.ts";
 
 type Json = Schema.Json;
@@ -18,7 +19,8 @@ export type ReadTask =
   | { readonly kind: "listPaged"; readonly list: Role<Json, Paged>; readonly pages?: PageRule }
   | { readonly kind: "lookupThenRead"; readonly lookup: Role<Json, unknown>; readonly read: Role<unknown, Json> }
   | { readonly kind: "listThenDetail"; readonly list: Role<Json, ReadonlyArray<unknown>>; readonly detail: Role<unknown, Json>; readonly cap: number }
-  | { readonly kind: "page"; readonly page: PageRole<Json, Json> };
+  | { readonly kind: "page"; readonly page: PageRole<Json, Json> }
+  | { readonly kind: "pages"; readonly read: PagesRead };
 
 export type WriteTask = {
   readonly kind: "tokenThenWrite";
@@ -53,16 +55,13 @@ export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T
 const reservationsOf = (binding: Bound<unknown>): ReadonlyArray<RoleReservation> =>
   binding.summary === undefined
     ? [{ role: "operation", operation: binding.operation, class: binding.class, route: binding.route, weight: binding.weight, multiplicity: 1, attempts: binding.allowance.invocation, handoffs: binding.allowance.invocation }]
-    : binding.summary.roles.map((role) => ({
-        role: role.role,
-        operation: role.operation,
-        class: role.class,
-        route: role.route,
-        weight: role.weight,
-        multiplicity: role.multiplicity,
-        attempts: role.maxOriginRequests,
-        handoffs: role.maxHandoffs,
-      }));
+    : binding.summary.roles.flatMap((role) => {
+        const shared = { operation: role.operation, route: role.route, weight: role.weight, multiplicity: role.multiplicity };
+        return [
+          { ...shared, role: role.role, class: role.class, attempts: role.maxOriginRequests, handoffs: role.maxHandoffs },
+          ...(role.furtherClasses ?? []).map((name) => ({ ...shared, role: `${role.role}+${name}`, class: name, attempts: 0, handoffs: 0 })),
+        ];
+      });
 
 const nothingReserved: ToolResultError = { _tag: "RateLimited", reason: "requestAllowance" };
 
@@ -74,7 +73,7 @@ const planOf = (binding: Bound<unknown>): Result.Result<Operation["plan"], ToolR
 const spentOf = (summary: ToolSummary) => (performed: ReadonlyMap<string, number>): SpentClasses =>
   spentClasses(summary, new Map(summary.roles.map(({ role }) => [role, performed.get(role) ?? 0])));
 
-const readTask = (task: ReadTask, input: Json): Effect.Effect<Paged, ReadFailure, SessionExecutor> => {
+const readTask = (task: Exclude<ReadTask, { readonly kind: "pages" }>, input: Json): Effect.Effect<Paged, ReadFailure, SessionExecutor> => {
   switch (task.kind) {
     case "single":
       return Effect.map(single(task.read, input), (value) => ({ value }));
@@ -110,6 +109,16 @@ const plannedAs = (binding: Binding, plan: Operation["plan"]): Operation => {
     };
   }
   const { allowance, summary, task, ...shared } = binding;
+  if (task.kind === "pages") {
+    const planned = (pages: ReadonlyArray<string>) => {
+      const reduced = summary === undefined ? binding : { ...binding, summary: partOf(summary, pages) };
+      return Result.map(planOf(reduced), (parts) => {
+        const [{ operation, class: name, route, weight }] = parts;
+        return { operation, class: name, route, weight, plan: parts, ...(reduced.summary === undefined ? {} : { spent: spentOf(reduced.summary) }) };
+      });
+    };
+    return { ...shared, ...spent, effect: "read", plan, bounds, pagesRead: { ...task.read, planned } };
+  }
   const pages = task.kind === "listPaged" && task.pages !== undefined ? { pages: task.pages } : {};
   return { ...shared, ...spent, ...pages, effect: "read", plan, bounds, read: (input) => readTask(task, input) };
 };

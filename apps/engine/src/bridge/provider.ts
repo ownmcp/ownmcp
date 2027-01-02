@@ -161,7 +161,7 @@ const lookupIn = (integration: BridgeIntegration, { busy }: BridgeConnections, {
   const finding = findingOf(tool, attempt);
   if (wrote === undefined || !isWrite(wrote) || wrote.write.operation !== "post" || refusalOf(integration, finding) !== undefined) return undefined;
   const operation = operationOf(integration, finding, account, busy);
-  return operation.effect === "read" ? operation : undefined;
+  return "read" in operation ? operation : undefined;
 };
 
 const definitionOf = (tool: BridgeTool): ToolDefinition => (isWrite(tool) ? { ...tool.definition, output: Written, journaled: true } : tool.definition);

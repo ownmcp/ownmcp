@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
 import { Effect, Layer, Logger, ManagedRuntime, Schema } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import { chromeBrowser, connectEngineAt } from "../connect-engine.ts";
 import { siteRecipeWith } from "../edited-recipe.ts";
 import { scratch } from "../harness.ts";
-import { actionOver, callAction, integration, type Watched, watching } from "../platform-engine.ts";
+import { actionOver, callAction, grantOver, integration, mcpAt, type Watched, watching } from "../platform-engine.ts";
 import { answerOf, closeAll } from "../registered-accounts.ts";
 import { closeByPerson, evaluateIn, settles, signedInAs } from "./person.ts";
 
@@ -46,11 +48,12 @@ const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ target
 const readingOf = async ({ chrome, made }: Watched) =>
   Schema.decodeUnknownSync(Targets)(await Effect.runPromise(chrome.call("Target.getTargets", { filter: [{}] }))).targetInfos.filter(({ targetId, type, subtype }) => subtype === undefined && (type === "page" || made.includes(targetId)));
 
-const worldOf = async (label: string) => {
+const worldOf = async (label: string, profiles: ReadonlyArray<string> = ["default"]) => {
   const runtime = ManagedRuntime.make(Layer.merge(layerWith({ ports: fixedPorts }), Logger.layer([])));
   closers.push(() => runtime.dispose());
   const site = await runtime.runPromise(FixtureSite);
   const root = scratch(`pages-${label}`);
+  writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: profiles.map((id) => ({ id, desktopControl: false })) }));
   const watch = watching();
   const engine = await connectEngineAt(root, chromeBrowser(root, watch.instrument), { chromes: "installed", recipes: new Map([[integration, recipe]]) });
   closers.push(engine.stop);
@@ -99,7 +102,15 @@ const worldOf = async (label: string) => {
   const stateNow = async () => (await engine.list()).accounts.find(({ selector }) => selector === account)?.state;
   const arrived = async (path: string) => (await Effect.runPromise(site.arrivals)).filter((arrival) => arrival.path === path).map(({ at }) => at);
 
-  return { site, engine, watch, account, call, reads, windowOf, firstTab, signedOut, openPage, left, stateNow, arrived };
+  const documents = async () => (await Effect.runPromise(site.arrivals)).flatMap(({ path: at, destination, time }) => (destination === "document" && at.startsWith("/reading/") ? [time] : []));
+  const assistant = async (profile: string) => {
+    await grantOver(engine.target, { principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel: "read" }, newTools: "level", known: [], entries: [] }, [account]);
+    const client = await mcpAt(engine.target, profile);
+    closers.push(async () => void client.close());
+    return async (input: { readonly [key: string]: string }) => JSON.stringify((await client.called("read_person", { account, ...input })).result ?? {});
+  };
+
+  return { site, engine, watch, account, call, reads, windowOf, firstTab, signedOut, openPage, left, stateNow, arrived, documents, assistant };
 };
 
 const textIn = (answer: Awaited<ReturnType<typeof answerOf>>) => (typeof answer === "object" && answer !== null && "result" in answer ? String(Reflect.get(Object(answer.result), "text")) : answer);
@@ -173,6 +184,16 @@ describe("a tool that reads a page of a signed-in account", () => {
     await openPage();
     const { value, within } = await timed(Promise.all([answers, callAction(engine.target, "account pause", { account })]));
     expect({ answers: value[0], ended: within(5_000) }).toEqual({ answers: ["AccountPaused", "AccountPaused"], ended: true });
+  }, 120_000);
+
+  test("loads one page at a time for three calls of two assistants", async () => {
+    const { call, assistant, documents } = await worldOf("turns", ["default", "second"]);
+    await call("whoami");
+    const [first, second] = [await assistant("default"), await assistant("second")];
+    const delay = "3000";
+    const answers = await Promise.all([first({ person: "tamsin-vale", delay }), first({ person: "bram-tollund", delay }), second({ person: "tamsin-vale", delay })]);
+    const times = await documents();
+    expect({ read: answers.map((answer) => answer.includes("Experience")), pauses: times.slice(1).map((time, index) => time - (times[index] ?? time) >= 3_000) }).toEqual({ read: [true, true, true], pauses: [true, true] });
   }, 120_000);
 
   test("ends when somebody closes its tab, and the next one works in the same Chrome", async () => {
