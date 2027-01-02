@@ -9,7 +9,7 @@ import { type HandOver, type Pressed, pagePresser, type PressVisit } from "../pa
 import type { Answers } from "../page/walk.ts";
 import type { Generation } from "../supervisor.ts";
 import { account, data, printSamplesAtTheEnd, run, started } from "./chrome.ts";
-import { blank, browser, prepared, readsInOneChrome, servedBy } from "./page-support.ts";
+import { after, blank, browser, prepared, readsInOneChrome, servedBy } from "./page-support.ts";
 
 printSamplesAtTheEnd();
 readsInOneChrome();
@@ -132,7 +132,7 @@ describe.each(["dialog", "shadow"])("a form in a %s that is read", (form) => {
   }, 60_000);
 
   test("gives no field if its draft stays open", async () => {
-    expect(await formed(`form=${form}&steps=resume,review&stays-open`)).toEqual({ label: "changed", fields: [], applications: [], openings: 1, discarded: 0, kept: 0, presses: ["open", "next", "escape"] });
+    expect(await formed(`form=${form}&steps=resume,review&stays-open`)).toEqual({ label: "draft", fields: [], applications: [], openings: 1, discarded: 0, kept: 0, presses: ["open", "next", "escape"] });
   }, 60_000);
 });
 
@@ -206,6 +206,7 @@ describe.each(["dialog", "shadow"])("a form in a %s that is submitted", (form) =
     ["a question is added", `${inForm}.querySelector("footer").insertAdjacentHTML("beforebegin", '<label for="more">More</label><input id="more">')`],
     ["the company is followed again", `${inForm}.querySelector("[role=checkbox]").click()`],
     ["a second button submits", `${inForm}.querySelector("footer").append(${inForm}.querySelector(".submit").cloneNode(true))`],
+    ["its text names another company", `${inForm}.querySelector("footer").insertAdjacentText("beforebegin", "It goes to the lamp factory.")`],
     ["its job is another one", `document.querySelector("h1").textContent = "Lamp Keeper"`],
   ])("is discarded if %s while it is handed over", async (_, script) => {
     const seen = await applied(`form=${form}&steps=single`, { "First name": "Ada" }, { handOver: (submit, targetId) => Effect.andThen(evaluated(targetId, script), submit(late())) });
@@ -307,7 +308,9 @@ test("a form is not sent if Chrome dies before the press that submits it", async
   expect(seen).toMatchObject({ label: "SessionUnavailable", applications: [] });
 }, 90_000);
 
-const shownForm = (fields: string, press: Press, visit: Partial<PressVisit> = {}) =>
+type Shown = { readonly chrome?: (same: Generation) => Generation; readonly routes?: Parameters<typeof servedBy>[0] };
+
+const shownForm = (fields: string, press: Press, visit: Partial<PressVisit> = {}, { chrome = (same) => same, routes = {} }: Shown = {}) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -318,8 +321,9 @@ const dialog = document.querySelector("dialog");
 document.querySelector("#state button")?.addEventListener("click", () => dialog.showModal());
 document.querySelector(".submit").addEventListener("click", () => fetch("/sent?" + [...dialog.querySelectorAll("input, select, textarea")].filter((field) => !["radio", "checkbox"].includes(field.type) || field.checked).map((field) => field.id + "=" + encodeURIComponent(field.value)).join("&")));
 </script></body></html>`;
-        const site = yield* servedBy({ "/": () => ({ headers: { "content-type": "text/html" }, body: page() }), "/sent": ({ search }) => (sent.push(decodeURIComponent(search)), { body: "" }) });
-        const presser = yield* pagePresser(browser, { account, origin: site.origin, create: blank(browser), prepare: prepared(browser) });
+        const site = yield* servedBy({ "/": () => ({ headers: { "content-type": "text/html" }, body: page() }), "/sent": ({ search }) => (sent.push(decodeURIComponent(search)), { body: "" }), ...routes });
+        const own = chrome(browser);
+        const presser = yield* pagePresser(own, { account, origin: site.origin, create: blank(own), prepare: prepared(own) });
         const url = `${site.origin}/`;
         const exit = yield* Effect.exit(presser.press({ operation: "form", url, press, notAfter: late(), unpaused: Effect.void, ...(press.effect === "read" ? {} : { compare: [{ select: "main h1", value: "Route Planner" }], proof: { url, shows: { select: "#state span", text: ["Applied"] } } }), ...visit }, (submit) => submit(late())));
         return { label: labelled(exit), fields: fieldsOf(exit), sent };
@@ -337,11 +341,14 @@ const days = `<fieldset><legend>Which days suit you?</legend>${["Monday", "Tuesd
 
 describe("a form of another make", () => {
   test.each([
-    ["options that only a small mark shows", english, { label: "How well do you speak English?", kind: "choice", required: false, options: ["A little", "Well"] }],
+    ["options that only a small mark shows", english, { label: "How well do you speak English?", kind: "choice", required: true, options: ["A little", "Well"] }],
     ["several boxes under a legend", days, { label: "Which days suit you?", kind: "choices", required: false, value: "Monday\nTuesday", options: ["Monday", "Tuesday", "Friday"] }],
     ["a name that another element gives", `<h3 id="t"><b>S</b>alary <i>in crowns</i> *</h3><input id="s" aria-labelledby="t" value=" 12 ">`, { label: "Salary in crowns", kind: "text", required: true, value: "12" }],
     ["a name that stands there twice", `<label for="c"><span aria-hidden="true">City</span><span>City</span></label><textarea id="c" aria-required="true"></textarea>`, { label: "City", kind: "text", required: true }],
-    ["a list with an entry nobody can take", `<label for="l">Level</label><select id="l"><option value="">Choose</option><option value="1">One</option><option value="2" disabled>Two</option></select>`, { label: "Level", kind: "choice", required: false, options: ["One"] }],
+    ["a list with an entry nobody can take", `<label for="l">Level</label><select id="l"><option value="">Choose</option><option value="1">One</option><option value="2" disabled>Two</option></select>`, { label: "Level", kind: "choice", required: false, value: "Choose", options: ["Choose", "One"] }],
+    ["a list whose first entry only asks to choose", `<label for="l">Level</label><select id="l"><option value="" disabled selected>Choose</option><option value="1">One</option></select>`, { label: "Level", kind: "choice", required: false, options: ["One"] }],
+    ["a star that only its style draws", `<style>.must::after { content: " *" }</style><label for="c" class="must">City</label><input id="c">`, { label: "City", kind: "text", required: true }],
+    ["a field that nobody can change", `<label>Salary<input value="30000" disabled></label>`, { label: "Salary", kind: "text", required: false, value: "30000" }],
     ["files beside a button for another one", `<div data-question><p>Resume</p><label><input type="radio" name="r" checked>ada.pdf</label><label>Upload<input type="file"></label></div>`, { label: "Resume", kind: "choice", required: false, value: "ada.pdf", options: ["ada.pdf"] }],
   ] as const)("is read if it has %s", async (_, fields, field) => {
     expect(await shownForm(fields, reads)).toEqual({ label: "done", fields: [field as FormField], sent: [] });
@@ -354,10 +361,21 @@ describe("a form of another make", () => {
     ["a list that takes several", `<label for="m">Cities</label><select id="m" multiple><option value="1">One</option></select>`],
     ["a field that the page draws by itself", `<p>Note</p><div contenteditable="true">Text</div>`],
     ["a switch without a field", `<div role="switch" aria-label="Alerts">On</div>`],
-    ["a page inside it", `<iframe srcdoc="<input>"></iframe>`],
+    ["a page inside it", `<label>Name<input></label><iframe srcdoc="<input>"></iframe>`],
     ["a field inside a part of its own", `<div id="part"></div><script>document.querySelector("#part").attachShadow({ mode: "open" }).innerHTML = "<input aria-label='Name'>"</script>`],
     ["an option without a name", `<fieldset><legend>Boat</legend><div><input type="radio" name="b"></div><div><input type="radio" name="b">Yes</div></fieldset>`],
     ["a dialog that asks something", `<div role="alertdialog">Is it you?</div>`],
+    ["a list under a drawn one", `<div data-question style="position:relative"><p>Share it?</p><div>Yes</div><select style="opacity:0;position:absolute"><option value="yes">Yes</option></select></div>`],
+    ["two buttons as a choice", `<p>Do you need a visa?</p><button aria-pressed="true">No</button><button aria-pressed="false">Yes</button><input type="hidden" value="no">`],
+    ["a question with buttons and no field", `<div data-question><p>Do you need a visa?</p><button>No</button><button>Yes</button></div>`],
+    ["a button for a file whose field is hidden", `<p>Resume</p><input type="file" style="display:none"><button>Upload resume</button>`],
+    ["a label whose field is hidden", `<label for="h">Share my profile</label><select id="h" style="display:none"><option value="">Choose</option><option value="yes">Yes</option></select>`],
+    ["a hidden field with a value that no question names", `<select style="display:none"><option value="yes">Yes</option></select>`],
+    ["a field of its own beside its box", `<form id="apply"></form><script>addEventListener("DOMContentLoaded", () => {
+  document.querySelector(".submit").setAttribute("form", "apply");
+  document.body.insertAdjacentHTML("beforeend", '<label>Share my profile<select form="apply"><option value="yes">Yes</option></select></label>');
+});</script>`],
+    ["two questions with one name for a choice each", `<fieldset><legend>How you work</legend>${["place", "hours"].map((name) => `<label><input type="radio" name="${name}">First</label><label><input type="radio" name="${name}">Second</label>`).join("")}</fieldset>`],
   ])("gives no field if it has %s", async (_, fields) => {
     expect(await shownForm(fields, reads)).toEqual({ label: "changed", fields: [], sent: [] });
   }, 60_000);
@@ -370,9 +388,68 @@ describe("a form of another make", () => {
 
   test.each([
     ["keeps another text than was typed", `<label>Name<input id="n" oninput="this.value = this.value.slice(0, 3)"></label>`, { Name: "Ada Brook" }],
+    ["has a box to follow that nobody sees", `<div><input type="checkbox" id="f" checked style="display:none"><div role="img" aria-label="Follow"></div></div>`, {}],
     ["takes a choice back", `<label>Level<select id="l" onchange="this.value = ''"><option value="">Choose</option><option value="1">One</option></select></label>`, { Level: "One" }],
   ])("is never sent if it %s", async (_, fields, sent) => {
     expect(await shownForm(fields, applies, { answers: sent })).toEqual({ label: "changed", fields: [], sent: [] });
+  }, 60_000);
+
+  test.each([
+    ["another case", "https://go.example/AbC", "https://go.example/abc", "https://go.example/abc"],
+    ["more spaces", "Ada  Brook", "Ada Brook", "Ada Brook"],
+    ["spaces around it alone", " Ada ", "Ada", " Ada "],
+  ])("is sent with the exact answer if what stands there has %s", async (_, value, answer, sent) => {
+    expect(await shownForm(`<label>Name<input id="n" value="${value}"></label>`, applies, { answers: { Name: answer } })).toEqual({ label: "done", fields: [], sent: [`?n=${sent}`] });
+  }, 60_000);
+
+  test("is never sent if a call answers one question twice", async () => {
+    expect(await shownForm(`<label>Salary<input id="s"></label>`, applies, { answers: { Salary: "30000", "salary ": "60000" } })).toEqual({
+      label: "needs_answers",
+      fields: [{ label: "Salary", kind: "text", required: false, value: "30000" }, { label: "salary ", kind: "text", required: false, problem: "unknown_field" }],
+      sent: [],
+    });
+  }, 60_000);
+
+  test.each([["the box shows", ""], ["only the label shows", ` style="opacity:0;width:0;height:0;margin:0"`]])("is sent with a box whose label holds a link, if %s", async (_, style) => {
+    const terms = `<label><input type="checkbox" id="c" value="yes" required${style}> I agree to the <a href="/terms">terms of the harbour office</a> today</label>`;
+    expect(await shownForm(terms, applies, { answers: { "I agree to the terms of the harbour office today": "yes" } })).toEqual({ label: "done", fields: [], sent: ["?c=yes"] });
+  }, 60_000);
+
+  const steps = (more = "") =>
+    `<style>dialog:has(#two[hidden]) .submit { display: none }</style><div id="one"><label>Name<input id="n"></label></div><div id="two" hidden><label>Level<select id="l"><option value="1">One</option></select></label></div><footer><button class="next" onclick="document.querySelector('#one').hidden = true; document.querySelector('#two').hidden = false; this.remove(); ${more}">Next</button></footer>`;
+
+  test("is sent with the answers of a step that it hides", async () => {
+    expect(await shownForm(steps(), applies, { answers: { Name: "Ada", Level: "One" } })).toEqual({ label: "done", fields: [], sent: ["?n=Ada&l=1"] });
+  }, 60_000);
+
+  test("is never sent if it changes an answer of a step that it hides", async () => {
+    expect(await shownForm(steps("document.querySelector('#n').value = 'Bo'"), applies, { answers: { Name: "Ada", Level: "One" } })).toEqual({ label: "changed", fields: [], sent: [] });
+  }, 60_000);
+
+  test("is never sent if two buttons submit it", async () => {
+    expect(await shownForm(`<label>Name<input id="n"></label><footer><button class="submit">Submit application</button></footer>`, applies, { answers: { Name: "Ada" } })).toEqual({ label: "several", fields: [], sent: [] });
+  }, 60_000);
+
+  const asking = (method: string) => `<label>Name<input id="n" onchange="fetch('/check', { method: '${method}' }).then(() => document.querySelector('footer').insertAdjacentHTML('beforebegin', '<label>More<input></label>'))"></label>`;
+
+  test.each([
+    ["for longer than 15 seconds", "unread", "GET", 17_500, applies],
+    ["with a change that its format does not name", "changed", "POST", 1_500, { ...applies, needed: ["/content"] }],
+  ] as const)("is never sent while it still asks its site %s", async (_, label, method, wait, press) => {
+    expect(await shownForm(asking(method), press, { answers: { Name: "Ada" } }, { routes: { "/check": after(wait, () => ({ body: "" })) } })).toEqual({ label, fields: [], sent: [] });
+  }, 60_000);
+
+  test("says that a draft may be left if its tab is closed while the draft is discarded", async () => {
+    let tab: unknown;
+    const chrome = (same: Generation): Generation => ({
+      ...same,
+      call: (method, params, sessionId, within) => {
+        const sent = same.call(method, params, sessionId, within);
+        if (method === "Target.createTarget") return Effect.tap(sent, (created) => Effect.sync(() => void (tab = created)));
+        return method === "Input.dispatchKeyEvent" ? Effect.andThen(Effect.ignore(same.call("Target.closeTarget", tab as object)), sent) : sent;
+      },
+    });
+    expect(await shownForm(`<label>Name<input id="n"></label>`, reads, {}, { chrome })).toEqual({ label: "draft", fields: [], sent: [] });
   }, 60_000);
 });
 
