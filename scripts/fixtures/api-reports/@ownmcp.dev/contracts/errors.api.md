@@ -203,6 +203,7 @@ export const catalog: {
         readonly details: (input: {
             readonly _tag: "AttemptOpen";
             readonly attempt: string;
+            readonly until?: DateTime.Utc;
             readonly look?: {
                 readonly tool?: string;
             };
@@ -210,7 +211,15 @@ export const catalog: {
             readonly origin: "unknown" | "core" | "integration" | "provider" | "caller";
             readonly text: string;
         }[];
-        readonly next: () => {
+        readonly next: (input: {
+            readonly _tag: "AttemptOpen";
+            readonly attempt: string;
+            readonly until?: DateTime.Utc;
+            readonly look?: {
+                readonly tool?: string;
+            };
+        }) => {
+            after?: DateTime.Utc;
             kind: "ask_before_new_attempt";
         };
     };
@@ -219,7 +228,7 @@ export const catalog: {
         readonly summary: "An earlier attempt has the same content, so nothing was sent now.";
         readonly details: (error: {
             readonly _tag: "AttemptHeld";
-            readonly reason: "underway" | "sent" | "newer";
+            readonly reason: "underway" | "sent";
             readonly attempt: string;
             readonly until?: DateTime.Utc;
             readonly at?: DateTime.Utc;
@@ -230,7 +239,7 @@ export const catalog: {
         }[];
         readonly next: (input: {
             readonly _tag: "AttemptHeld";
-            readonly reason: "underway" | "sent" | "newer";
+            readonly reason: "underway" | "sent";
             readonly attempt: string;
             readonly until?: DateTime.Utc;
             readonly at?: DateTime.Utc;
@@ -709,13 +718,14 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     readonly AttemptRejected: Schema.TaggedStruct<"AttemptRejected", {}>;
     readonly AttemptOpen: Schema.TaggedStruct<"AttemptOpen", {
         readonly attempt: Schema.String;
+        readonly until: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
         readonly look: Schema.optionalKey<Schema.Struct<{
             readonly tool: Schema.optionalKey<Schema.String>;
         }>>;
     }>;
     readonly AttemptHeld: Schema.TaggedStruct<"AttemptHeld", {
         readonly attempt: Schema.String;
-        readonly reason: Schema.Literals<readonly ["underway", "sent", "newer"]>;
+        readonly reason: Schema.Literals<readonly ["underway", "sent"]>;
         readonly at: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
         readonly until: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
         readonly another: Schema.optionalKey<Schema.Literal<true>>;
@@ -995,7 +1005,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
 export const errorMeta = "ownmcp/error";
 
 // @public (undocumented)
-export const HeldReason: Schema.Literals<readonly ["underway", "sent", "newer"]>;
+export const HeldReason: Schema.Literals<readonly ["underway", "sent"]>;
 
 // @public (undocumented)
 export type HeldReason = typeof HeldReason.Type;

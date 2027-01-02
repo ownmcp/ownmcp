@@ -45,7 +45,7 @@ import {
 import { type Authorities, authorize, type Effect as Access, Expired, type Fenced, grantDenied, type GrantDenied, isWrite as grantsWrite, type Scope, scopeOf } from "./grant.ts";
 import type { Outgoing } from "./change-task.ts";
 import { identityOf } from "./identity.ts";
-import { type ActionMark, type AttemptHeld, type ActionReceipt, type Admission, Admitted, type Budget, type CaptureDisposition, type Claim, type CoolingDown, type HandoffRules, type HistoryResult, type Journal, type Keys, LimitReached, type LimitsGone, type Marker, type NamedAction, NotDispatchable, type Position, type RoleReservation, type Settlement, type SpentClasses, TooSoon, type Unit } from "./journal.ts";
+import { type ActionMark, type Apart, type AttemptHeld, type ActionReceipt, type Admission, Admitted, type Budget, type CaptureDisposition, type Claim, type CoolingDown, type HandoffRules, type HistoryResult, type Journal, type Keys, LimitReached, type LimitsGone, type Marker, type NamedAction, NotDispatchable, type Position, type RoleReservation, type Settlement, type SpentClasses, TooSoon, type Unit } from "./journal.ts";
 import type { HandOver, NotSent, Presses, PressVisit, Submit } from "./page-press.ts";
 import type { SendRequest } from "./send-rule.ts";
 import { admitTask, type Balances } from "./limits.ts";
@@ -116,7 +116,7 @@ export type WriteOperation = Common & {
   readonly canonical?: (input: Json) => Schema.JsonObject;
   readonly repeatable?: true;
   readonly keyed?: { readonly look?: string };
-  readonly apart?: { readonly [name: string]: number };
+  readonly apart?: Apart;
   readonly needs: (content: Schema.JsonObject) => ReadonlyArray<string>;
   readonly write: <B, E, R>(
     content: Schema.JsonObject,
@@ -871,17 +871,22 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
               ...(binding.apart === undefined ? {} : { apart: binding.apart }),
             };
             const once = fenced(tool, "write", (notAfter) => whileOpen(Effect.andThen(holdOf(tool, binding).over, handedOff(claim, sentOnce(send, notAfter), { tool, executor: name, rules })))).pipe(Effect.catchTag("Expired", () => expired));
-            for (;;) {
-              const sent = yield* Effect.result(once);
-              if (Result.isSuccess(sent)) return sent.success;
-              const { failure } = sent;
-              if (!(failure instanceof TooSoon)) return yield* Effect.fail(failure);
-              const pause = failure.until - (yield* Clock.currentTimeMillis);
-              if (pause > longestPause) return yield* Effect.fail(new LimitReached({ key: "class", resetAt: failure.until, share: false }));
-              yield* Effect.sleep(Duration.millis(Math.max(1, pause)));
-            }
+            return yield* Effect.mapError(once, (failure) => (failure instanceof TooSoon ? tooEarly(failure.until) : failure));
           });
-        const writing = Effect.catchIf(Effect.suspend(() => binding.write(content, handoff)), (failure): failure is Ended => failure instanceof Ended, ({ value }) => Effect.sync(() => void (ended = Option.some(value))));
+        const tooEarly = (until: number) => new LimitReached({ key: "class", resetAt: until, share: false });
+        const { apart } = binding;
+        const clear = (apart: Apart): Effect.Effect<void, LimitReached> =>
+          Effect.gen(function* () {
+            const until = yield* Effect.orDie(journal.clearAt(claim, session.account, apart));
+            if (until === undefined) return;
+            const pause = until - (yield* Clock.currentTimeMillis);
+            if (pause > longestPause) return yield* Effect.fail(tooEarly(until));
+            yield* Effect.sleep(Duration.millis(Math.max(1, pause)));
+            return yield* clear(apart);
+          });
+        const write = Effect.suspend(() => binding.write(content, handoff));
+        const inTime = apart === undefined ? write : journal.inLine(session.account, apart, Effect.andThen(clear(apart), write));
+        const writing = Effect.catchIf(inTime, (failure): failure is Ended => failure instanceof Ended, ({ value }) => Effect.sync(() => void (ended = Option.some(value))));
         const judged = Effect.catchCauseIf(sorted(running(writing)), brokeOnItsOwn, (cause) => Effect.as(Effect.logError(cause), Result.fail(refusedCall)));
         const ran = yield* Effect.onError(judged, () => kept(claim));
         if (Result.isFailure(ran)) yield* cooledDown(binding, ran.failure);

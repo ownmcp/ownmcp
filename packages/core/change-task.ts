@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { type CallRefused, type DecodeFailure, type Ended, type ExecutorFailure, type OriginDenied, readWith, type Role, SessionExecutor, type SessionReply, type SessionRequest, type TargetMismatch, type UpstreamChanged, type WriteDecodeFailure } from "./executor.ts";
+import { CallRefused, type DecodeFailure, type Ended, type ExecutorFailure, type OriginDenied, readWith, type Role, SessionExecutor, type SessionReply, type SessionRequest, type TargetMismatch, type UpstreamChanged, type WriteDecodeFailure } from "./executor.ts";
 import { Admitted } from "./journal.ts";
 
 export type Unique = { readonly [slot: string]: string };
@@ -33,6 +33,7 @@ export const liveThenWrite = <I, O, B, E, R>(
     const send = Effect.gen(function* () {
       const { unique: granted, sentBefore } = yield* Admitted;
       const unique = granted === undefined ? own : yield* Effect.orDie(decodeUnique(granted));
+      if (Object.keys(own).some((slot) => !Object.hasOwn(unique, slot))) return yield* new CallRefused({ operation: first.operation });
       const request = granted === undefined ? first : yield* roles.request(input, live, unique);
       return yield* roles.decode(yield* (yield* SessionExecutor).write(request), { input, live, unique, sentBefore });
     });

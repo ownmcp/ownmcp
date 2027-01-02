@@ -5,6 +5,7 @@ export type EarlierSend = {
   readonly at: number;
   readonly outcome: "open" | "lost" | "committed";
   readonly endedAt?: number;
+  readonly agreed?: boolean;
 };
 
 export type SendRequest = { readonly control: "none" } | { readonly control: "intent" } | { readonly control: "repeat"; readonly of: string };
@@ -12,9 +13,8 @@ export type SendRequest = { readonly control: "none" } | { readonly control: "in
 export type SendRuling =
   | { readonly _tag: "Send"; readonly sentBefore?: number; readonly continues?: string }
   | { readonly _tag: "Wait"; readonly attempt: string; readonly until: number }
-  | { readonly _tag: "SentRecently"; readonly attempt: string; readonly at: number; readonly until: number }
-  | { readonly _tag: "AskPerson"; readonly attempt: string }
-  | { readonly _tag: "NotNewest"; readonly newest: string };
+  | { readonly _tag: "AlreadySent"; readonly attempt: string; readonly at: number }
+  | { readonly _tag: "AskPerson"; readonly attempt: string; readonly until?: number };
 
 const sinceLastSuccess = (earlier: ReadonlyArray<EarlierSend>) => {
   const success = earlier.findLastIndex(({ outcome }) => outcome === "committed");
@@ -28,11 +28,11 @@ export const sendRuling = (earlier: ReadonlyArray<EarlierSend>, request: SendReq
   const newest = unclear.at(-1) ?? success;
   if (newest === undefined) return { _tag: "Send" };
   const waiting = unclear.filter((attempt) => now < clearFrom(attempt)).toSorted((left, right) => clearFrom(right) - clearFrom(left))[0];
-  if (waiting !== undefined) return { _tag: "Wait", attempt: waiting.id, until: clearFrom(waiting) };
+  if (waiting !== undefined) return { _tag: waiting.outcome === "lost" ? "AskPerson" : "Wait", attempt: waiting.id, until: clearFrom(waiting) };
   const lost = unclear.at(-1);
-  if (request.control === "repeat" && request.of !== newest.id) return { _tag: "NotNewest", newest: newest.id };
-  if (lost !== undefined) return request.control === "intent" ? { _tag: "Send", continues: lost.id } : { _tag: "AskPerson", attempt: lost.id };
+  if (lost !== undefined) return request.control === "intent" && lost.agreed === true ? { _tag: "Send", continues: lost.id } : { _tag: "AskPerson", attempt: lost.id };
   const sentAt = newest.endedAt ?? newest.at;
-  if (request.control !== "repeat" && now < sentAt + sendSpans.recent) return { _tag: "SentRecently", attempt: newest.id, at: sentAt, until: sentAt + sendSpans.recent };
+  const wanted = request.control === "repeat" ? request.of === newest.id : now >= sentAt + sendSpans.recent;
+  if (!wanted) return { _tag: "AlreadySent", attempt: newest.id, at: sentAt };
   return { _tag: "Send", sentBefore: sentAt };
 };

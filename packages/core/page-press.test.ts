@@ -181,12 +181,25 @@ describe("an application for the same job", () => {
     ["61 s after a lost reply", [{ after: "arrives unseen" }, { wait: 61 * second }], ["OutcomeUnknown", "AttemptOpen"], 1],
     ["61 s after a missing proof", [{ after: "has no proof" }, { wait: 61 * second }], ["OutcomeUnknown", "AttemptOpen"], 1],
     ["61 s after the call ended during the press", [{ after: "hangs" }, { wait: 61 * second }], ["AttemptOpen"], 1],
-    ["30 s after a lost reply, with a yes", [{ after: "arrives unseen" }, { wait: 30 * second, intent: true }], ["OutcomeUnknown", "AttemptHeld"], 1],
+    ["30 s after a lost reply, with a new intent", [{ after: "arrives unseen" }, { wait: 30 * second, intent: true }], ["OutcomeUnknown", "AttemptOpen"], 1],
     ["after a lost reply and a yes, when the page shows it", [{ after: "arrives unseen" }, { wait: 61 * second, intent: true, before: "already_applied" }], ["OutcomeUnknown", "already_applied"], 1],
-    ["after a lost reply and a yes, when the page still takes it", [{ after: "is lost" }, { wait: 61 * second, intent: true }], ["OutcomeUnknown", "done"], 1],
+    ["after a lost reply and a yes, when the page still takes it", [{ after: "is lost" }, { wait: 61 * second }, { intent: true }], ["OutcomeUnknown", "AttemptOpen", "done"], 1],
   ])("%s", async (_name, all, states, submitted) => {
     const seen = await steps(...all);
     expect({ states: seen.states, submitted: seen.submitted }).toEqual({ states: [...states], submitted });
+  });
+
+  test("is pressed once if an assistant repeats its held call with the same intent", async () => {
+    const seen = await played(({ page, first, second: other }) => Effect.gen(function* () {
+      page.after.push("arrives unseen");
+      const outcomes = [yield* first("apply", application)];
+      for (const wait of [30 * second, 31 * second]) {
+        yield* advance(wait);
+        outcomes.push(yield* other("apply", { ...application, intentId: "mine" }));
+      }
+      return { states: outcomes.map(stateOf), submitted: page.submitted.length };
+    }));
+    expect(seen).toEqual({ states: ["OutcomeUnknown", "AttemptOpen", "AttemptOpen"], submitted: 1 });
   });
 
   test("names the tool with the list to an assistant that may use it, else the site", async () => {
