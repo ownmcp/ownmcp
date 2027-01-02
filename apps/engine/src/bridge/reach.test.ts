@@ -16,7 +16,7 @@ const outside = ["93.184.216.34", "2606:4700::1111", "1.1.1.1"] as const;
 
 type Seen = { readonly method: string; readonly host: string | null; readonly kind: "request" | "socket" };
 let seen: Seen[] = [];
-let answer: (request: Request) => Response | undefined = () => undefined;
+let answer: (request: Request) => Response | Promise<Response> | undefined = () => undefined;
 let server: ReturnType<typeof Bun.serve>;
 const trusted = tls.getCACertificates("default");
 const { key, cert } = selfSigned([`DNS:${known}`]);
@@ -65,6 +65,11 @@ const outcomeOf = (call: Promise<unknown>) =>
     (value) => value,
     (error: unknown) => (error instanceof RequestRefused ? "refused" : error instanceof NotConnected ? `not connected, ${error.code}` : error instanceof Error && "code" in error ? error.code : String(error)),
   );
+const abortedWith = (reason: Error) => {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(reason), 50);
+  return controller.signal;
+};
 const textOf = async (call: Promise<Response>) => (await call).text();
 const firstMessage = (socket: WebSocket) =>
   new Promise<unknown>((resolve) => {
@@ -85,9 +90,14 @@ describe("a name of a bridge", () => {
     expect({ message: await firstMessage(socket), url: socket.url, seen }).toEqual({ message: "hello", url: `${at(known, "wss:")}/`, seen: [{ method: "GET", host: `${known}:${server.port}`, kind: "socket" }] });
   });
 
-  test("stays the address of the answer", async () => {
-    const { url } = await homeOf(known, to([here])).fetch(`${at(known)}/a?b=1`);
-    expect(url).toBe(`${at(known)}/a?b=1`);
+  test("stays the address of the answer and of its copy", async () => {
+    const response = await homeOf(known, to([here])).fetch(`${at(known)}/a?b=1`);
+    const copy = response.clone().clone();
+    expect({ urls: [response.url, copy.url], texts: [await response.text(), await copy.text()] }).toEqual({ urls: Array.from({ length: 2 }, () => `${at(known)}/a?b=1`), texts: ["ok", "ok"] });
+  });
+
+  test("gives way to an IPv6 address in brackets", async () => {
+    expect(await outcomeOf(reachOf({ lookup: to([outside[1]]) })(new URL("https://a.example:8443/b"), null))).toEqual({ href: `https://[${outside[1]}]:8443/b`, serverName: "a.example" });
   });
 
   test("gets no request if the certificate of the server lacks it", async () => {
@@ -111,6 +121,64 @@ describe("a name of a bridge", () => {
   test("keeps the reason of a failed lookup", async () => {
     const missing = Object.assign(new Error("no such name"), { code: "ENOTFOUND" });
     expect(await outcomeOf(homeOf(known, () => Promise.reject(missing)).fetch(at(known)))).toBe("not connected, ENOTFOUND");
+  });
+});
+
+describe("an error of a connection", () => {
+  const wordsOf = (error: unknown) => (error instanceof Error ? [error.message, error.stack, ...Object.getOwnPropertyNames(error).map((name) => String(Reflect.get(error, name)))].join("\n") : String(error));
+  const plain = (port: number) => {
+    const address = SiteAddress.make(at(known, "http:", port));
+    const requests = [{ purpose: "test", method: "GET", destination: "site" }, { purpose: "test", method: "GET", destination: at(known, "ws:", port) }] as const;
+    return { address, network: networkOf({ requests }, address, reachOf({ site: { address, isNear: true }, lookup: to([here]) })) };
+  };
+  const answering = async (reply: string | undefined, work: (port: number) => Promise<void>) => {
+    const listener = net.createServer((socket) => {
+      socket.on("error", () => undefined);
+      socket.once("data", () => (reply === undefined ? socket.destroy() : socket.end(reply)));
+    });
+    await new Promise<void>((resolve) => listener.listen(0, here, resolve));
+    const address = listener.address();
+    try {
+      await work(typeof address === "object" && address !== null ? address.port : 0);
+    } finally {
+      listener.close();
+    }
+  };
+
+  test("has its code, and neither the address nor the query", () =>
+    answering(undefined, async (port) => {
+      const { address, network } = plain(port);
+      const error = await network.fetch(`${address}/a?key=invented`).catch((cause: unknown) => cause);
+      expect({ error, code: Object(error).code, words: wordsOf(error) }).toEqual({ error: expect.any(TypeError), code: "ECONNRESET", words: expect.not.stringMatching(/127\.0\.0\.1|invented/u) });
+    }));
+
+  test("has neither of them while the answer is read", () =>
+    answering("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc", async (port) => {
+      const { address, network } = plain(port);
+      const response = await network.fetch(`${address}/a?key=invented`);
+      const copy = response.clone();
+      const errors = await Promise.all([response.text(), copy.json()].map((read) => read.catch((cause: unknown) => cause)));
+      expect(errors.map((error) => ({ error, words: wordsOf(error) }))).toEqual(errors.map(() => ({ error: expect.any(TypeError), words: expect.not.stringMatching(/127\.0\.0\.1|invented/u) })));
+    }));
+
+  test("has neither of them in a socket", () =>
+    answering(undefined, async (port) => {
+      const { address, network } = plain(port);
+      const socket = await network.webSocket(`${address.replace("http", "ws")}/a?key=invented`);
+      const event = await new Promise<Event>((resolve) => socket.addEventListener("error", resolve));
+      expect({ code: Object(event).error.code, words: `${Object(event).message}\n${wordsOf(Object(event).error)}` }).toEqual({ code: "ECONNRESET", words: expect.not.stringMatching(/127\.0\.0\.1|invented/u) });
+    }));
+
+  test("leaves the error of an answer that is no JSON, of the body of the bridge and of its signal alone", async () => {
+    const network = homeOf(known, to([here]));
+    const own = new Error("its own words");
+    const body = new ReadableStream({ pull: () => Promise.reject(own) });
+    const stop = Object.assign(new Error("stopped by the bridge"), { code: "stopped" });
+    answer = () => new Promise(() => undefined);
+    const stopped = network.fetch(at(known), { signal: AbortSignal.any([AbortSignal.timeout(5_000), abortedWith(stop)]) });
+    expect(await stopped.catch((cause: unknown) => cause)).toBe(stop);
+    answer = () => undefined;
+    expect([await (await network.fetch(at(known))).json().catch((cause: unknown) => cause), await network.fetch(at(known), { method: "POST", body }).catch((cause: unknown) => cause)]).toEqual([expect.any(SyntaxError), own]);
   });
 });
 
