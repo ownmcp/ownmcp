@@ -46,6 +46,12 @@ test.each([
   expect(parsed(text)).toBeUndefined();
 });
 
+test("a long text of JSON that was cut out of a string is passed over at once", () => {
+  const begun = performance.now();
+  expect(parsed(`{\\"text\\":\\"${"a".repeat(2 * piece)}\\",\\"items\\":[${listOf(3_000, (index) => `{\\"id\\":${index},\\"name\\":\\"Latte\\"}`)}]}`)).toBeUndefined();
+  expect(performance.now() - begun).toBeLessThan(1_000);
+});
+
 test("a long list is read in many short steps", () => {
   expect([...parsing(`[${listOf(1_000_000, () => "1")}]`)].length).toBeGreaterThan(12);
 });

@@ -27,6 +27,7 @@ interface PageElement {
 interface PageField extends PageElement {
   readonly type: string;
   readonly value: string;
+  readonly maxLength: number;
   readonly name: string;
   readonly id: string;
   readonly placeholder: string;
@@ -62,7 +63,7 @@ const hearsInPage = (told: string, isCard: (text: string) => boolean, controls: 
   const seen: Seen = (isFirst ? undefined : held.enteredSeen) ?? { secrets: new WeakSet(), numbers: new WeakMap(), last: 0 };
   Object.defineProperty(held, "enteredSeen", { value: seen, configurable: true });
   const secret = /(?:^|\s)(?:one-time-code|current-password|new-password|cc-number|cc-csc)(?:\s|$)/;
-  const named = /one.?time|otp|einmal|passcode|password|passwort|kennwort|^\s*code\s*$|(?:^|[^a-z])pin(?:[^a-z]|$)|(?:verif\w*|security|confirm\w*|best\S*|login|sms|2fa|mfa).?code/i;
+  const named = /one.?time|otp|einmal|passcode|password|passwort|kennwort|^\s*code\s*$|(?:^|[^a-z])pin(?:[^a-z]|$)|(?:verif\w{0,16}|security|confirm\w{0,16}|best\S{0,24}|login|sms|2fa|mfa|auth(?:entication|orization|orisation)?).?code|cv[cv]|(?:^|[^a-z])csc|csc(?:[^a-z]|$)|card(?!.{0,32}(?:post|zip|country|area|currency|type|error|status)).{0,32}code/i;
   const counted = /quantit|quantidad|cantidad|qty|amount|menge|anzahl|aantal|stück|stueck|(?:^|[^a-z])(?:count|stk|pcs)(?:[^a-z]|$)/i;
   const longest = 4096;
   const waiting: Array<string> = [];
@@ -98,6 +99,29 @@ const hearsInPage = (told: string, isCard: (text: string) => boolean, controls: 
     return rows;
   };
   const rowOf = (field: PageField) => (field.value.length === 1 ? rowsIn(fieldsIn(document)).find((row) => row.includes(field)) : undefined) ?? [field];
+  const areDigits = ({ value }: PageField) => /^\d+$/.test(value);
+  const isFull = ({ value, maxLength }: PageField) => value.length === maxLength && /^[\p{L}\p{N}]+$/u.test(value);
+  const valueOf = (group: ReadonlyArray<PageField>) => group.map(({ value }) => value).join("");
+  const cardsIn = (fields: ReadonlyArray<PageField>) =>
+    fields.flatMap((_, from) => [2, 3, 4, 5, 6].map((count) => fields.slice(from, from + count)).filter((group, at) => group.length === at + 2 && group.every(areDigits) && isCard(valueOf(group))));
+  const codesIn = (fields: ReadonlyArray<PageField>) => {
+    const rows: Array<Array<Array<PageField>>> = [[]];
+    for (const field of fields) {
+      const row = rows.at(-1);
+      const run = row?.at(-1);
+      if (field.maxLength < 3 || field.maxLength > 10) rows.push([]);
+      else if (run?.[0]?.maxLength === field.maxLength) run.push(field);
+      else row?.push([field]);
+    }
+    return rows.flatMap((row) => row.filter((run) => (row.length === 1 || run.some(isSecret)) && run.length > 1 && run.length < 5 && run.every(isFull) && valueOf(run).length <= 10 && !run.every(isCounted)));
+  };
+  const joins = (fields: ReadonlyArray<PageField>, node?: PageField) => {
+    for (const group of [...cardsIn(fields), ...codesIn(fields)]) {
+      const [first] = group;
+      if (first !== undefined && (node === undefined || group.includes(node))) waiting.push(`${numberOf(first)}.${group.length} ${valueOf(group)}`);
+    }
+    tells();
+  };
   const looks = (row: ReadonlyArray<PageField>, isLeft: boolean) => {
     const [first] = row;
     if (first === undefined || first.value === "") return;
@@ -108,7 +132,9 @@ const hearsInPage = (told: string, isCard: (text: string) => boolean, controls: 
     tells();
   };
   const looksAtAll = (isLeft: boolean) => {
-    for (const row of rowsIn(fieldsIn(document))) looks(row, isLeft);
+    const fields = fieldsIn(document);
+    for (const row of rowsIn(fields)) looks(row, isLeft);
+    joins(fields);
   };
   const mayHost = (node: object) => "tagName" in node && /-|^(?:ARTICLE|ASIDE|BLOCKQUOTE|DIV|FOOTER|H[1-6]|HEADER|MAIN|NAV|P|SECTION|SPAN)$/.test(String(node.tagName));
   const isOpen = (node: object | undefined) => node === undefined || ("tagName" in node && /^(?:INPUT|TEXTAREA|SELECT)$/.test(String(node.tagName))) || ("isContentEditable" in node && node.isContentEditable === true);
@@ -118,6 +144,7 @@ const hearsInPage = (told: string, isCard: (text: string) => boolean, controls: 
     if (event.type === "paste") setTimeout(() => looksAtAll(false));
     else if (isField(node)) {
       looks(rowOf(node), event.type === "change");
+      if (areDigits(node) || isFull(node)) joins(fieldsIn(document), node);
       setTimeout(() => {
         const row = rowOf(node);
         if (row.length >= rowFrom) looks(row, false);
@@ -165,7 +192,7 @@ interface Entry {
 const runsIn = (row: string) => [row, ...Array.from(row, (_, at) => Array.from({ length: runEnd - rowFrom + 1 }, (_, more) => row.slice(at, at + rowFrom + more))).flat().filter(({ length }) => length >= rowFrom)];
 
 const entryIn = ({ params, sessionId = "" }: Event, payload: string): Entry | undefined => {
-  const [, number, kind, value] = /^(\d+)([ !#])(.+)$/su.exec(payload) ?? [];
+  const [, number, kind, value] = /^([\d.]+)([ !#])(.+)$/su.exec(payload) ?? [];
   return number === undefined || value === undefined ? undefined : { field: [sessionId, Option.getOrUndefined(Told(params))?.executionContextId, number].join("/"), value, isLeft: kind === "!", isRow: kind === "#" };
 };
 

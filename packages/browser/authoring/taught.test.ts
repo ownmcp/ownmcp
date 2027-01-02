@@ -230,7 +230,7 @@ describe("a value that a reply teaches", () => {
 });
 
 describe("a one-time code", () => {
-  test.each(["pin", "otp", "passcode", "verification_code", "smsCode", "2fa-code", "code", "totp", "mfa_code", "one_time_code", "loginCode", "confirmation_code", "backup-code", "recovery_code"])("is masked in an address and in a body under %s, and wherever it stands beside it", async (name) => {
+  test.each(["pin", "otp", "passcode", "verification_code", "smsCode", "2fa-code", "code", "totp", "mfa_code", "one_time_code", "loginCode", "confirmation_code", "backup-code", "recovery_code", "auth_code", "authorizationCode", "card-auth-code", "authentication_code"])("is masked in an address and in a body under %s, and wherever it stands beside it", async (name) => {
     const short = written("60", "41");
     const seen = await Promise.all([code, short].map((value) => recorded({}, [reply("a", { [name]: value, again: value, ...(value === code ? { note: `You wrote ${value}.` } : {}) }, `https://shop.example/check?${name}=${value}`)])));
     expect([seen.map(({ requests }) => requests.length), seen.map((one, at) => holds(one, at === 0 ? code : short))]).toEqual([[1, 1], [false, false]]);
@@ -251,7 +251,10 @@ describe("a one-time code", () => {
     ["cvv", "12345", false],
     ["tangent", "49381", false],
     ["cvv_result", "123", false],
-    ...["cvv2", "cvc2", "cc-csc", "csc", "security_code"].map((name) => [name, "123", true] as const),
+    ["cardPostalCode", "5206", false],
+    ["card_country_code", "276", false],
+    ["author_code", "276", false],
+    ...["cvv2", "cvc2", "cc-csc", "csc", "security_code", "CardAuthCode", "cardCvc", "cvv_code", "auth_code", "authorizationCode", "card_check_code"].map((name) => [name, "123", true] as const),
     ...["card_number", "cardNumber", "cc-number", "cc_number", "card_no", "pan", "card[number]", "payment[credit_card][number]"].map((name) => [name, card, true] as const),
     ["card_number", `${card.slice(0, -1)}1`, false],
     ["card_number", card.slice(0, 12), false],
@@ -291,6 +294,15 @@ describe("a one-time code", () => {
     expect(typed.requests[1]?.address).toBe(`https://shop.example/find?${word.replace(" ", "_")}=[typed:1]&city=Aachen` as RedactedText);
   });
 
+  test.each([
+    ...["cf-turnstile-response", "g-recaptcha-response", "h-captcha-response", "captchaResponse", "accessKey", "access_key", "hmac"].map((name) => [name, true] as const),
+    ...["page_token", "address_session_token", "response"].map((name) => [name, false] as const),
+  ])("is no other than the long value under %s: %p", async (name, isMasked) => {
+    const value = written("harbor-lantern", "-violet");
+    const { requests } = await recorded({}, [{ ...reply("a", {}, `https://shop.example/items?${name}=${value}`), method: "POST", sent: JSON.stringify({ [name]: value }) }]);
+    expect(holds({ requests }, value)).toBe(!isMasked);
+  });
+
   test.each(["pin", "otp", "totp", "passcode"])("with letters in it is masked by the name %s alone", async (name) => {
     const { requests } = await recorded({}, [reply("a", { [name]: "harbor lights" })]);
     expect(holds({ requests }, "harbor lights")).toBe(false);
@@ -310,6 +322,17 @@ describe("a one-time code", () => {
   ])("is not seen in %s", async (_, body, shown) => {
     expect(holds(await recorded({}, [reply("a", body)]), shown)).toBe(true);
   });
+});
+
+test.each([
+  ["card", 80_000],
+  ["captcha", 300_000],
+  ["autho", 300_000],
+])("a name made of %s again and again takes no longer than its length", async (part, length) => {
+  const name = part.repeat(length / part.length);
+  const begun = performance.now();
+  const { requests } = await recorded({}, [reply("a", { [name]: "1234" }, `https://shop.example/items?${name}=1234`)]);
+  expect([requests[0]?.address?.endsWith("=1234"), requests[0]?.received.state, performance.now() - begun < 1_000]).toEqual([true, "complete", true]);
 });
 
 describe("a code or password that a person typed", () => {
@@ -394,6 +417,27 @@ describe("a code or password that a person typed", () => {
     expect([textOf(requests[0] ?? {}).includes(code), ...((await listed(taught, [`Saved: ${code}`])) ?? [])]).toEqual([false, expect.stringMatching(/^Saved: \[redacted:known[^\]]*\]$/u)]);
   });
 
+  test("of four digits leaves the prices, versions and single numbers with its digits", async () => {
+    const taught = makeTaught();
+    await recorded({ taught }, typing(written("10", "00")));
+    const shown = ["10.00", "1.000", "1.0.0.0", "10.00 €", "10", "00"];
+    const { requests } = await recorded({ taught }, [{ ...reply("a", shown), url: "https://shop.example/items?from=10&to=00" }]);
+    expect([textOf(requests[0] ?? {}), await listed(taught, shown), textOf(await masked(taught, JSON.stringify(shown))), String(requests[0]?.address)]).toEqual([JSON.stringify(shown), shown, JSON.stringify(shown), "https://shop.example/items?from=10&to=00"]);
+  });
+
+  test.each([
+    ["a code in two halves", code, [code.slice(0, 3), code.slice(3)]],
+    ["a code in three pairs", code, code.match(/../gu) ?? []],
+    ["a card number in four groups", card, card.match(/.{4}/gu) ?? []],
+  ])("is masked where a form and an address carry %s, and the fields beside it stay", async (_, typed, parts) => {
+    const fields = [["CCpart0", "817"], ["month", "04"], ...parts.map((part, at) => [`CCpart${at + 1}`, part]), ["year", "31"]];
+    const form = fields.map(([name, value]) => `${name}=${value}`).join("&");
+    const { requests } = await recorded({}, [...typing(typed), { ...reply("a", {}, `https://shop.example/pay?${form}#a`), method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, sent: form }]);
+    const left = `CCpart0=817&month=04&${parts.map((__, at) => `CCpart${at + 1}=mask`).join("&")}&year=31`;
+    const sent = requests[0]?.sent;
+    expect([String(requests[0]?.address), sent !== undefined && "text" in sent ? String(sent.text) : ""].map((text) => text.replaceAll(/\[redacted:known[^\]]*\]/gu, "mask"))).toEqual([`https://shop.example/pay?${left}#a`, left]);
+  });
+
   test("of four digits in groups is masked where it is the whole value, and left in a sentence", async () => {
     const taught = makeTaught();
     await recorded({ taught }, typing(written("60", "41")));
@@ -411,6 +455,14 @@ describe("a code or password that a person typed", () => {
 });
 
 describe("the end of a stored text that was cut", () => {
+  test("is read once when it holds nothing but backslashes", async () => {
+    const taught = makeTaught();
+    await recorded({ taught }, [reply("a", { accessToken: words.repeat(4_000) })]);
+    const begun = performance.now();
+    await masked(taught, `${"\\".repeat(60_000)}!`, "cut");
+    expect(performance.now() - begun).toBeLessThan(1_000);
+  });
+
   const before = "Hello anyone. ".repeat(3_000);
 
   test("stays as it is when no later value begins there, whatever their number and length", async () => {

@@ -10,6 +10,8 @@ export const laterFrom = 3;
 
 const inside = 16;
 
+const fieldValues = /[\s"'<>#?]+|=([^\s"'<>&#]*)/gu;
+
 const fieldName = /^[\w$-]{1,15}$/u;
 
 const parseDepth = 3;
@@ -101,7 +103,7 @@ const rowFrom = 4;
 
 const widestStep = 4;
 
-const words = /[\p{L}\p{N}]+/gu;
+const words = /(?<![\p{L}\p{N}.])[\p{L}\p{N}](?:\.[\p{L}\p{N}]){3}(?![\p{L}\p{N}.])|[\p{L}\p{N}]+/gu;
 
 const isOne = (text: string) => /^[\p{L}\p{N}]$/u.test(text);
 
@@ -181,7 +183,7 @@ export const makeCarrying = () => {
         if (isDue()) yield;
         let longest = { value: "", count: 1 };
         for (const { value, ones, isWhole } of heads.get(headFrom(pieces, from)) ?? []) {
-          const count = isWhole ? piecesFrom(pieces, from, ones.join("")) : 0;
+          const count = isWhole && ones.length > rowFrom ? piecesFrom(pieces, from, ones.join("")) : 0;
           if (count > longest.count) longest = { value, count };
         }
         for (let index = 0; longest.count > 1 && index < longest.count; index += 1) marks(from + index, longest.value);
@@ -295,6 +297,12 @@ export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>, current: 
         if (isDue()) yield;
         all.push({ word, start: index, end: index + word.length });
       }
+      const sent: Array<Range & { readonly word: string }> = [];
+      for (const { 0: whole, 1: word = "", index } of text.matchAll(fieldValues)) {
+        if (isDue()) yield;
+        sent.push({ word, start: index + whole.length - word.length, end: index + whole.length });
+      }
+      for (const [at, value] of yield* inFields.find(sent.map(({ word }) => word))) found.push(...sent.slice(at, at + 1).map((range) => ({ ...range, value })));
       for (const [at, value] of yield* inFields.find(all.map(({ word }) => word), false)) found.push(...all.slice(at, at + 1).map((range) => ({ ...range, value })));
     }
     return found.map((range) => ({ ...original(range), mark: markOf(range.value ?? text.slice(range.start, range.end)) }));

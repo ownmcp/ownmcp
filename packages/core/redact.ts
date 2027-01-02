@@ -1167,7 +1167,7 @@ const makeDivided = (): Search => {
           pause += characters;
           yield undefined;
         }
-        const end = isStart(text, start) ? dividedFrom(text, start, (code, at, isDivided) => isDivided && codes.has(code) && stands(text, start, at, code.length >= insideFrom)) : undefined;
+        const end = isStart(text, start) ? dividedFrom(text, start, (code, at, isDivided) => isDivided && codes.has(code) && (code.length > codeSeed || !text.slice(start, at).includes(".")) && stands(text, start, at, code.length >= insideFrom)) : undefined;
         if (end !== undefined) yield { start, end };
       }
     },
@@ -1252,7 +1252,7 @@ const beginning = 3;
 
 const beginningsAtOnce = 256;
 
-const unfinished = [/(?:%(?:25)*[\da-f]?|\\+(?:u[\da-f]{0,3}|x[\da-f]?)?|&[#\w]{0,8})$/iu, /(?:%(?:25)*[\da-f]{2}){1,3}(?:%(?:25)*[\da-f]?)?$/iu];
+const unfinished = [/(?:%(?:25)*[\da-f]?|(?<!\\)\\+(?:u[\da-f]{0,3}|x[\da-f]?)?|&[#\w]{0,8})$/iu, /(?:%(?:25)*[\da-f]{2}){1,3}(?:%(?:25)*[\da-f]?)?$/iu];
 
 const endings = (text: string) => {
   const once = unfinished.map((end) => text.replace(end, ""));

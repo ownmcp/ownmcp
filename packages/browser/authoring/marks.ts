@@ -73,7 +73,7 @@ const nested = "%(?:25)*";
 
 const later = `${nested}[89abAB][\\da-fA-F]`;
 
-const host = String.raw`(?::|${nested}3[aA])(?:\\*\/|${nested}2[fF]){2}[A-Za-z\d.-]+(?![\w.@-]|:[^\s/?#"'<>@]*@)|(?<![^\s"'(=])(?:\\*\/){2}[A-Za-z\d-]+(?:\.[A-Za-z\d-]+)+(?![\w.@-])`;
+const host = String.raw`(?::|${nested}3[aA])(?:\\*\/|${nested}2[fF]){2}[A-Za-z\d.-]+(?![\w.@-]|:[^\s/?#"'<>@]{0,1024}@)|(?<![^\s"'(=])(?:\\*\/){2}[A-Za-z\d-]+(?:\.[A-Za-z\d-]+)+(?![\w.@-])`;
 
 const escape = String.raw`${nested}(?:[0-7][\da-fA-F]|[cdCD][\da-fA-F]${later}|[eE][\da-fA-F]${later}${later}|[fF][0-4]${later}${later}${later})|\\+(?:u[\da-fA-F]{4}|x[\da-fA-F]{2}|["\\/bfnrt])|&(?:amp;)*(?:#x?[\da-fA-F]{1,7}|[a-z]{2,8});`;
 

@@ -50,7 +50,7 @@ type Open = { readonly sign: string; readonly key: string };
 
 type Piece = { readonly start: number; readonly open: ReadonlyArray<Open> };
 
-const structure = /"[^"\\]*(?:\\[\s\S][^"\\]*)*"|[[\]{}]/gu;
+const structure = /"[^"\\]*(?:\\[\s\S][^"\\]*)*(?:"|\\?$)|[[\]{}]/gu;
 
 const pieceLength = 262_144;
 

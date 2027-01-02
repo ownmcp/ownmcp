@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type Exchange, recorded, site, written } from "../test/feed.ts";
+import { withMarks } from "./marks.ts";
 import { makeMarks, type Marks } from "./recorder.ts";
 
 const json = { "content-type": "application/json" };
@@ -23,6 +24,13 @@ test.each([
 ])("%s stay", async (_, values) => {
   const body = JSON.stringify({ values });
   expect(await stored(body)).toBe(body);
+});
+
+test("a text that begins the same address again and again takes no longer than its length", () => {
+  const text = ":%252F%25252Fz".repeat(40_000);
+  const begun = performance.now();
+  expect(withMarks(text, makeMarks("s"))).toBe(text);
+  expect(performance.now() - begun).toBeLessThan(1_500);
 });
 
 const [padded, sliced, plus, forAddress] = [written("pQ9xT3v", "B7nI"), written("aB3d/Ef9", "h/Ij7K/w/Lm2N"), written("oT9q4xW+Z8x1a", "+kQ7mP2vL"), written("pQ9xT3v", "-B7nI2")];

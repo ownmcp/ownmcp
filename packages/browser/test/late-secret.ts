@@ -40,7 +40,7 @@ const sixSent = `<script>
         document.querySelector("h1").textContent = "Welcome";
       });
     };
-    root.addEventListener("input", ({ target }) => { if (target.value.length === fields.length) [...target.value].forEach((digit, at) => { fields[at].value = digit; }); else target.value = target.value.slice(-1); fields[fields.indexOf(target) + 1]?.focus(); done(); });
+    root.addEventListener("input", ({ target }) => { if (target.value.length === fields.length) [...target.value].forEach((digit, at) => { fields[at].value = digit; }); else { target.value = target.value.slice(-1); fields[fields.indexOf(target) + 1]?.focus(); } done(); });
     root.addEventListener("paste", (event) => { event.preventDefault(); [...event.clipboardData.getData("text/plain")].forEach((digit, at) => { fields[at].value = digit; }); done(); });
     document.addEventListener("go", () => fields[0].focus());
   };
@@ -80,6 +80,7 @@ const answers: { readonly [path: string]: () => Response } = {
     });</script>`),
   "/check": () => Response.json({ isRight: true }),
   "/six/plain": () => html(six(`inputmode="numeric" aria-label="Please enter OTP character $"`, (input) => input)),
+  "/six/unnamed": () => html(six(`aria-label="Digit $"`, (input) => input)),
   "/six/deep": () => html(six(`maxlength="1" aria-label="Digit $"`, (input) => `<div><div>${input}</div></div>`)),
   "/six/side": () => html(six(`maxlength="1" aria-label="Digit $"`, (input) => input)),
   "/six/counted": () => html(six(`maxlength="1" aria-label="Digit $"`, (input) => input, `<label>Guests <input value="2"></label>`, `<label>Nights <input value="3"></label>`)),
@@ -132,6 +133,30 @@ const answers: { readonly [path: string]: () => Response } = {
     });
   </script>`),
   "/named": () => html(`<h1>Morgenlatte</h1><input id="note" role="${"note ".repeat(10)}${secrets.words}"><script src="/script.js"></script><script>ask("/words").then(() => document.querySelector("h1").textContent = "Welcome");</script>`),
+  "/parts": () => html(`<h1>Morgenlatte</h1><form></form><p></p><script>
+    const form = document.querySelector("form");
+    form.innerHTML = [...new URLSearchParams(location.search)].map(([name, length]) => '<input name="' + name + '" maxlength="' + length + '">').join("");
+    const fields = [...form.children];
+    const done = () => {
+      const parts = fields.map(({ value }) => value);
+      const sends = (body, type) => fetch("/check", { method: "POST", headers: { "content-type": type }, body });
+      void sends(JSON.stringify({ parts }), "application/json").then(() => sends(new URLSearchParams(new FormData(form)), "application/x-www-form-urlencoded")).then(() => {
+        document.querySelector("p").textContent = "Saved " + parts.join(" ");
+        document.querySelector("h1").textContent = "Welcome";
+      });
+    };
+    addEventListener("input", ({ target }) => {
+      if (target.value.length < target.maxLength) return;
+      const next = fields[fields.indexOf(target) + 1];
+      if (next === undefined) done();
+      else next.focus();
+    });
+    addEventListener("paste", (event) => {
+      let text = event.clipboardData.getData("text/plain");
+      for (const field of fields) [field.value, text] = [text.slice(0, field.maxLength), text.slice(field.maxLength)];
+      setTimeout(done, 50);
+    });
+  </script>`),
   "/keep": () => Response.json({ isKept: true }),
   "/welcome": () => html(`<main><h1>Welcome</h1><p>${person.password} ${person.code} ${person.word}</p></main>`),
   "/spoken": () => new Response(Object.values(secrets).flatMap(readings).join("\n")),
@@ -323,6 +348,9 @@ describe("what a person types into a password or code field", () => {
   const sentTo = (entries: ReadonlyArray<ReadonlyArray<StoredEntry>>, path: string) =>
     entries.flat().flatMap(({ kind, detail, sent: body }) => (kind === "request" && String(Reflect.get(Object(detail), "address")).endsWith(path) && body !== undefined && "text" in body ? [String(body.text)] : []));
 
+  const pastes = (browser: Parameters<Beside>[0], session: string, text: string) =>
+    browser.call("Runtime.evaluate", { expression: `(() => { const clipboardData = new DataTransfer(); clipboardData.setData("text/plain", ${JSON.stringify(text)}); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true, composed: true })); })()`, userGesture: true }, session);
+
   const sixIn = (way: "typed" | "whole" | "pasted"): Beside => (browser, { sessionId }) =>
     Effect.gen(function* () {
       const runs = (expression: string) => browser.call("Runtime.evaluate", { expression, userGesture: true }, sessionId);
@@ -330,7 +358,7 @@ describe("what a person types into a password or code field", () => {
       yield* runs(`document.dispatchEvent(new Event("go"))`);
       if (way === "typed") for (const text of person.code) yield* Effect.andThen(browser.call("Input.insertText", { text }, sessionId), Effect.sleep(Duration.millis(60)));
       else if (way === "whole") yield* browser.call("Input.insertText", { text: person.code }, sessionId);
-      else yield* runs(`(() => { const clipboardData = new DataTransfer(); clipboardData.setData("text/plain", ${JSON.stringify(person.code)}); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true, composed: true })); })()`);
+      else yield* pastes(browser, sessionId, person.code);
     });
 
   test.each([
@@ -338,12 +366,40 @@ describe("what a person types into a password or code field", () => {
     ["fields in two elements of their own", "/six/deep", "typed"],
     ["fields of an open component", "/six/shadow", "typed"],
     ["fields that the page fills after a paste", "/six/side", "pasted"],
-    ["fields that the page fills from the first one", "/six/plain", "whole"],
+    ["fields that the page fills from the first one", "/six/unnamed", "whole"],
     ["fields between two others with one digit", "/six/counted", "typed"],
   ] as const)("in %s is one code, in the request and in the list", async (_, address, way) => {
     const { steps, entries } = await run(played(address, () => [welcomed, shown], () => Effect.void, { acts: sixIn(way), when: "during" }));
     expect(sentTo(entries, "/check")).toEqual([expect.stringMatching(/^\{"word":"harbor","value":"\[redacted:known[^"]*"\}$/u)]);
     expect([steps.at(-1)?.names.includes("Welcome"), JSON.stringify([steps, entries]).includes(person.code)]).toEqual([true, false]);
+  }, 120_000);
+
+  test.each([
+    ["a card number in four fields", { n1: "4000", n2: "0566", n3: "5566", n4: "5556" }, 4, "typed"],
+    ["a card number that the page spreads after a paste", { n1: "4000", n2: "0566", n3: "5566", n4: "5556" }, 4, "pasted"],
+    ["a card number in fields of 4, 6 and 5 digits", { n1: "3782", n2: "822463", n3: "10005" }, 3, "typed"],
+    ["a card number beside its month", { n1: "4000", n2: "0566", n3: "5566", n4: "5556", month: "04" }, 4, "typed"],
+    ["a code in two fields", { n1: "604", n2: "127" }, 2, "typed"],
+    ["a code in two fields that name it, beside a postcode", { otp1: "604", otp2: "127", zip: "52062" }, 2, "typed"],
+    ["a time in two fields", { hour: "10", minute: "45" }, 0, "typed"],
+    ["a date in three fields", { day: "03", month: "11", year: "27" }, 0, "typed"],
+    ["a phone number in three fields", { n1: "241", n2: "809", n3: "3170" }, 0, "typed"],
+    ["two quantities", { quantity1: "120", quantity2: "250" }, 0, "typed"],
+  ] as const)("is known from several fields that hold %s", async (_, fields, count, way) => {
+    const texts = Object.values(fields);
+    const lengths = new URLSearchParams(Object.entries(fields).map(([name, text]) => [name, String(text.length)] as [string, string]));
+    const acts: Beside = (browser, { sessionId, evaluate }) =>
+      Effect.gen(function* () {
+        yield* Effect.sleep(Duration.millis(700));
+        yield* evaluate(`document.querySelector("input").focus()`);
+        if (way === "pasted") yield* pastes(browser, sessionId, texts.join(""));
+        else for (const text of texts.join("")) yield* Effect.andThen(browser.call("Input.insertText", { text }, sessionId), Effect.sleep(Duration.millis(40)));
+      });
+    const { steps, entries } = await run(played(`/parts?${lengths}`, () => [welcomed, shown], () => Effect.void, { acts, when: "during" }));
+    const without = (text: string) => text.replaceAll(/\[redacted:known[^\]]*\]/gu, "mask");
+    const left = texts.map((text, at) => (at < count ? "mask" : text));
+    expect(sentTo(entries, "/check").map(without)).toEqual([JSON.stringify({ parts: left }), Object.keys(fields).map((name, at) => `${name}=${left[at]}`).join("&")]);
+    expect((steps.at(-1)?.names ?? []).map(without)).toContain(["Saved", ...(count > 0 ? ["mask"] : []), ...texts.slice(count)].join(" "));
   }, 120_000);
 
   test("stands in no list when the page draws each digit in an element of its own", async () => {
