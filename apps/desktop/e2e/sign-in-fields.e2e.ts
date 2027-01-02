@@ -198,6 +198,7 @@ test.describe("a user name and a password", () => {
       const before = await dialog.boundingBox();
       const seen = async () => {
         for (const part of [field("User name"), field("Password"), note, press("Cancel"), next]) await expect(part).toBeInViewport({ ratio: 1 });
+        expect(await dialog.locator("[data-slot=scroll-area-viewport]").evaluate(({ scrollHeight, clientHeight }) => scrollHeight - clientHeight)).toBe(0);
         expect(await dialog.boundingBox()).toEqual(before);
       };
       await seen();

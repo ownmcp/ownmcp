@@ -181,7 +181,7 @@ export const focusIn = ({ fields, red, state }: Entry) => {
   if (state === "over") return FocusInput.make({ id: againId, selects: false });
   const reds = fields.filter(({ name }) => red.includes(name));
   const aim = reds.findLast(isHidden) ?? reds[0] ?? fields[0];
-  return FocusInput.make({ id: inputOf(fields.indexOf(aim)), selects: aim.kind !== "phone" });
+  return FocusInput.make({ id: inputOf(fields.indexOf(aim)), selects: reds.length > 0 && aim.kind !== "phone" });
 };
 
 const FocusNew = Mount.make("ownmcp/FocusNew", {}, (input: HTMLElement) =>
