@@ -1271,9 +1271,20 @@ describe("the request of account connect", () => {
     const answered = (value: unknown) => Result.match(decode(value), { onSuccess: (request) => request, onFailure: () => "refused" });
     const label = "é".repeat(60);
     expect([{ integration, label: ` ${label} ` }, { form: "start", account: "a" }, { form: "cancel", attempt }, { form: "follow", attempt, state: "waiting" }].map(answered)).toEqual([{ integration, label }, { form: "start", account: "a" }, { form: "cancel", attempt }, { form: "follow", attempt, state: "waiting" }]);
-    const refused = [{}, { integration, account: "a" }, { account: "a", label }, { integration, label: `${label}x` }, { integration, label: "  " }, { integration, label: "Ann\u202e krow ta" }, { integration, label: "\u200b" }, { account: "a".repeat(13) }, { attempt }, { form: "follow" }, { form: "follow", attempt, integration }, { form: "cancel", attempt: crypto.randomUUID() }, { form: "start", attempt }, { form: "present", attempt, state: "waiting" }, { form: "cancel", attempt, state: "waiting" }, { form: "follow", attempt, state: "connected" }, { integration, state: "opening" }];
+    const refused = [{}, { integration, account: "a" }, { account: "a", label }, { integration, label: `${label}x` }, { integration, label: "  " }, { account: "a".repeat(13) }, { attempt }, { form: "follow" }, { form: "follow", attempt, integration }, { form: "cancel", attempt: crypto.randomUUID() }, { form: "start", attempt }, { form: "present", attempt, state: "waiting" }, { form: "cancel", attempt, state: "waiting" }, { form: "follow", attempt, state: "connected" }, { integration, state: "opening" }];
     expect(refused.map(answered)).toEqual(refused.map(() => "refused"));
   });
+});
+
+test("a start with a label that shows nothing or reads in another order opens no window and no attempt", async () => {
+  const root = scratch("connect-label");
+  const browser = scriptedBrowser(root);
+  const engine = await startedOn(root, browser);
+  const refused = [];
+  for (const label of ["\u200b", "Ann\u202e krow ta"]) refused.push(Result.match(await actionOver(engine.target, "account connect", { integration, label }), { onFailure: (error) => error, onSuccess: () => "started" }));
+  await connectedAs(engine, browser, "Ann of the site", "Ann at work");
+  const labels = (await engine.list()).accounts.map((account) => account.label);
+  expect({ refused, windows: browser.windows.length, labels }).toMatchObject({ refused: [{ _tag: "InputInvalid", paths: ["/label"] }, { _tag: "InputInvalid", paths: ["/label"] }], windows: 1, labels: ["Ann at work"] });
 });
 
 describe("what is private", () => {
