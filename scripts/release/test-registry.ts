@@ -10,7 +10,7 @@ const recipe = JSON.parse(recipeSource("recipe")) as { readonly id: string; read
 const logo = readFileSync(path.join(source, "icon.svg"), "utf8");
 
 const { id, name } = recipe;
-const entry = (version: string) => ({ id, version, sameId: [], name, logo, recipe: JSON.stringify({ ...recipe, name: `${name} ${version}` }) });
+const entry = (version: string) => ({ id, version, publisher: { id: "fixture", name: "Fixture" }, sameId: [], name, logo, recipe: JSON.stringify({ ...recipe, name: `${name} ${version}` }) });
 const file = (versions: readonly string[], withdrawn: readonly object[] = []) => JSON.stringify({ format: 1, recipes: versions.map(entry), withdrawn });
 
 const states = {

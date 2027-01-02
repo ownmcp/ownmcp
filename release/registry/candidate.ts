@@ -8,7 +8,7 @@ import { decodedFile, type ReplayCase, validateCases } from "../../packages/form
 import { diffRecipes, type Level } from "../../packages/format/diff.ts";
 import { type FileRefusal, readmeFile, readmeSizeLimit, recipeFile, sizeRefusal } from "../../packages/format/directory.ts";
 import { type CompiledRecipe, RecipeDocument, validateRecipe } from "../../packages/format/document.ts";
-import { compareVersions, nameCheck, RecipeVersion, Registry, type RegistryEntry, registryFile, type SignInChange, signInCheck, signInDigest, validateRegistry, type Withdrawal, withdrawnBy } from "../../packages/format/registry.ts";
+import { compareVersions, nameCheck, Publisher, RecipeVersion, Registry, type RegistryEntry, registryFile, type SignInChange, signInCheck, signInDigest, validateRegistry, type Withdrawal, withdrawnBy } from "../../packages/format/registry.ts";
 import { releaseOf } from "../../packages/format/release.ts";
 import { sameJson } from "../../packages/format/request.ts";
 import { sha256 } from "../tuf/metadata.ts";
@@ -18,19 +18,24 @@ import { licencesAgainst, licencesIn } from "./licences.ts";
 import { type Root, rootsIn } from "./site.ts";
 
 const Told = Schema.String.check(Schema.isPattern(/\S/u));
-const PlainText = Schema.String.check(Schema.isPattern(/^[\p{L}\p{N}][\p{L}\p{N} .,:;'()/-]{0,299}$/u));
+export const PlainText = Schema.String.check(Schema.isPattern(/^[\p{L}\p{N}][\p{L}\p{N} .,:;'()/-]{0,299}$/u));
+
+const RepositoryId = Schema.Int.check(Schema.isGreaterThan(0));
 
 export const SourceEntry = Schema.Struct({
   id: RecipeDocument.fields.id,
   version: RecipeVersion,
-  source: Schema.Struct({ repository: Schema.String.check(Schema.isPattern(/^ownmcp-integrations\/[A-Za-z0-9._-]+$/u)), commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u)) }),
+  publisher: Publisher.fields.id,
+  source: Schema.Struct({ repositoryId: RepositoryId, repository: Schema.String.check(Schema.isPattern(/^ownmcp-integrations\/[A-Za-z0-9._-]+$/u)), commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u)) }),
   sameId: Schema.Array(Schema.Struct({ digest: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)), read: Told })),
   accountsWait: Schema.optionalKey(PlainText),
+  movedFrom: Schema.optionalKey(Schema.Struct({ repositoryId: RepositoryId, reason: PlainText })),
 });
 export type SourceEntry = typeof SourceEntry.Type;
 
-const Retirement = Schema.Struct({ id: RecipeDocument.fields.id, reason: Schema.NonEmptyString });
-const Source = Schema.Struct({ recipes: Schema.Array(SourceEntry), withdrawn: Registry.fields.withdrawn, retired: Schema.optionalKey(Schema.Array(Retirement)) }).annotate({ identifier: "RegistrySource" });
+const Retirement = Schema.Struct({ id: RecipeDocument.fields.id, reason: Schema.NonEmptyString, successor: Schema.optionalKey(RecipeDocument.fields.id) });
+type Retirement = typeof Retirement.Type;
+const Source = Schema.Struct({ publishers: Schema.optionalKey(Schema.Array(Publisher)), recipes: Schema.Array(SourceEntry), withdrawn: Registry.fields.withdrawn, retired: Schema.optionalKey(Schema.Array(Retirement)) }).annotate({ identifier: "RegistrySource" });
 export type RegistrySource = typeof Source.Type;
 export const decodeSource = decodedFile("source", Source);
 
@@ -41,7 +46,7 @@ export type Candidate = { readonly bytes: Uint8Array; readonly summary: string; 
 type Checked = { readonly source: SourceEntry; readonly recipe: CompiledRecipe; readonly cases: ReadonlyArray<ReplayCase>; readonly files: RecipeFiles };
 type Shown = Omit<Checked, "source"> & { readonly entry: RegistryEntry };
 type Reviewed = Shown & Pick<Checked, "source">;
-type Read = { readonly bytes: Uint8Array; readonly entries: ReadonlyArray<Reviewed>; readonly withdrawn: ReadonlyArray<Withdrawal> };
+type Read = { readonly publishers: ReadonlyArray<Publisher>; readonly retired: ReadonlyArray<Retirement>; readonly bytes: Uint8Array; readonly entries: ReadonlyArray<Reviewed>; readonly withdrawn: ReadonlyArray<Withdrawal> };
 type Baseline = { readonly entries: ReadonlyArray<Shown>; readonly withdrawn: ReadonlyArray<Withdrawal> };
 
 const refusal = (reason: string, id: string, detail: string): Refused => ({ reason, id, detail });
@@ -72,9 +77,14 @@ const checkEntry = (source: SourceEntry, files: RecipeFiles | undefined, check: 
 const readState = (state: State, check: Check): Result.Result<Read, ReadonlyArray<Refused>> => {
   const decoded = decodeSource(state.source);
   if (Result.isFailure(decoded)) return Result.fail(decoded.failure.map(({ pointer, reason }) => refusal("SourceInvalid", sourceFile, `${pointer} ${reason}`)));
-  const retired = new Set((decoded.success.retired ?? []).map(({ id }) => id));
-  const checked = decoded.success.recipes.map((entry) => (retired.has(entry.id) ? Result.fail([refusal("IdRetired", entry.id, "the id is retired for good")]) : checkEntry(entry, state.recipes.get(entry.id), check)));
-  const refused = checked.flatMap((entry) => (Result.isFailure(entry) ? entry.failure : []));
+  const { publishers = [], retired = [] } = decoded.success;
+  const retiredIds = new Set(retired.map(({ id }) => id));
+  const checked = decoded.success.recipes.map((entry) => (retiredIds.has(entry.id) ? Result.fail([refusal("IdRetired", entry.id, "the id is retired for good")]) : checkEntry(entry, state.recipes.get(entry.id), check)));
+  const refused = [
+    ...publishers.filter(({ id }, index) => publishers.findIndex((other) => other.id === id) !== index).map(({ id }) => refusal("PublisherRepeated", id, "two publishers have this id")),
+    ...decoded.success.recipes.filter(({ publisher }) => !publishers.some(({ id }) => id === publisher)).map(({ id, publisher }) => refusal("PublisherUnknown", id, `publishers has no row for ${publisher}`)),
+    ...checked.flatMap((entry) => (Result.isFailure(entry) ? entry.failure : [])),
+  ];
   if (refused.length > 0) return Result.fail(refused);
   const bytes = bytesOf(state);
   const registry = validateRegistry(bytes);
@@ -84,7 +94,7 @@ const readState = (state: State, check: Check): Result.Result<Read, ReadonlyArra
     const held = checked[index];
     return held === undefined || Result.isFailure(held) ? [] : [{ ...held.success, entry }];
   });
-  return Result.succeed({ bytes, entries, withdrawn });
+  return Result.succeed({ publishers, retired, bytes, entries, withdrawn });
 };
 
 const baselineOf = ({ recipes, withdrawn }: Registry): Baseline => ({
@@ -123,15 +133,19 @@ const brokenRules = (before: Shown, after: Reviewed): ReadonlyArray<Refused> => 
   const level = levelOf(before, after);
   const signIn = signInChanges(before.recipe, after.recipe, after.entry).filter((change) => !isNewRequest(change) || after.source.accountsWait === undefined);
   return [
+    ...(before.entry.publisher.id === after.entry.publisher.id ? [] : [refusal("PublisherChanged", id, `${before.entry.version} is by ${before.entry.publisher.id}, and ${version} by ${after.entry.publisher.id}`)]),
     ...(steps[level] > stepOf(before.entry.version, version) ? [refusal("StepTooSmall", id, `the change from ${before.entry.version} to ${version} is ${level}`)] : []),
     ...[...nameCheck(before.recipe, after.recipe), ...signIn].map(({ _tag, ...detail }) => refusal(_tag, id, JSON.stringify(detail))),
   ];
 };
 
+const isMoved = (before: Reviewed, after: Reviewed) => before.source.source.repositoryId !== after.source.source.repositoryId;
+
+const placeOf = ({ source: { source } }: Reviewed) => `${source.repository} (${source.repositoryId})`;
+
 const againstReviewed = (before: Reviewed, after: Reviewed): ReadonlyArray<Refused> => {
   const { id, version } = after.entry;
-  const [from, to] = [before, after].map(({ source }) => source.source.repository);
-  if (from !== to) return [refusal("SourceMoved", id, `the reviewed ${before.entry.version} comes from ${from}, and ${version} from ${to}`)];
+  if (isMoved(before, after) && after.source.movedFrom?.repositoryId !== before.source.source.repositoryId) return [refusal("SourceMoved", id, `the reviewed ${before.entry.version} comes from ${placeOf(before)}, and ${version} from ${placeOf(after)}`)];
   const { accountsWait } = after.source;
   const order = compareVersions(version, before.entry.version);
   if (order < 0) return [refusal("VersionLower", id, `${version} is lower than the reviewed ${before.entry.version}`)];
@@ -201,6 +215,14 @@ const summaryOf = ({ current, reviewed, served, shown, baseline, against }: Comp
     ...(served?.recipes ?? []).filter((entry) => !known.has(entry.id) && withdrawnBy(current, entry) === undefined).map(({ id, version }) => `- The recipe ${id} ${version} is unknown here. A device keeps it until a release withdraws it.`),
     ...(served?.withdrawn ?? []).filter((withdrawal) => !covers(current.withdrawn, withdrawal)).map((withdrawal) => `- The withdrawal ${spanOf(withdrawal)} is absent here and ends with this release.`),
   ];
+  const moved = (reviewed?.entries ?? []).flatMap((held) => {
+    const after = current.entries.find(({ entry }) => entry.id === held.entry.id);
+    if (after === undefined || placeOf(held) === placeOf(after)) return [];
+    const reason = isMoved(held, after) ? `Reason: ${after.source.movedFrom?.reason}` : "The repository has another name.";
+    return [`- ${held.entry.id} ${after.entry.version} moved from ${placeOf(held)} to ${placeOf(after)}. ${reason}`];
+  });
+  const publishers = (reviewed === undefined ? [] : current.publishers).filter(({ id }) => !reviewed?.publishers.some((held) => held.id === id)).map(({ id, name }) => `- ${id}, ${quoted(name)}`);
+  const succeeded = current.retired.flatMap((retirement) => (retirement.successor === undefined || reviewed?.retired.some((held) => sameJson(held, retirement)) ? [] : [`- ${retirement.id} ended, and ${retirement.successor} goes on. Each person signs in again there.`]));
   const part = (title: string, lines: ReadonlyArray<string>) => (lines.length === 0 ? [] : ["", `### ${title}`, "", ...lines]);
   return [
     `## ${registryFile}`,
@@ -210,6 +232,9 @@ const summaryOf = ({ current, reviewed, served, shown, baseline, against }: Comp
     `| Recipe | Reviewed before | Served | This release | Change against the ${against} recipe${against === "served" ? ", without its cases" : ""} | Declared source |`,
     "| --- | --- | --- | --- | --- | --- |",
     ...rows,
+    ...part("New publishers", publishers),
+    ...part("Other repositories", moved),
+    ...part("Successors", succeeded),
     ...part("Accounts that wait", waiting),
     ...part("Sign-in requests that count as the same", kept),
     ...part("New withdrawals", withdrawn),
@@ -241,7 +266,10 @@ export const candidateOf = (state: State, previous: State | undefined, served: R
   const shown = served === undefined ? nothing : baselineOf(served);
   const isRetired = (id: string) => withdrawn.some((withdrawal) => withdrawal.id === id && isForGood(withdrawal));
   const successorOf = (id: string) => current.entries.find(({ entry }) => entry.id === id);
+  const known = new Set([...current.entries.map(({ entry }) => entry.id), ...current.retired.map(({ id }) => id)]);
   const refused = [
+    ...(reviewed?.publishers ?? []).filter((held) => !current.publishers.some((publisher) => sameJson(held, publisher))).map(({ id, name }) => refusal("PublisherGone", id, `the reviewed publisher ${name} has no row, or its row has another name`)),
+    ...current.retired.flatMap(({ id, successor }) => (successor === undefined || (successor !== id && known.has(successor)) ? [] : [refusal("SuccessorUnknown", id, `${successor} is no other id of this registry`)])),
     ...current.entries.flatMap(({ entry, files }) => Result.match(releaseOf(entry, files.cases), { onSuccess: () => [], onFailure: (reasons) => reasons.map((reason) => refusal("ReleaseInvalid", entry.id, reason)) })),
     ...(reviewed?.entries ?? []).flatMap((before) => {
       const after = successorOf(before.entry.id);

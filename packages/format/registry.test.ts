@@ -29,7 +29,7 @@ const renamed = (node: Node, from: string, to: string) => {
 
 const version = Schema.decodeUnknownSync(RecipeVersion);
 const oldDigest = "a".repeat(64);
-const entry = { id: "linkedin", version: "1.0.0", sameId: [oldDigest], name: "LinkedIn", logo: "<svg/>", recipe: source };
+const entry = { id: "linkedin", version: "1.0.0", publisher: { id: "ownmcp", name: "OwnMCP" }, sameId: [oldDigest], name: "LinkedIn", logo: "<svg/>", recipe: source };
 const withdrawal = { id: "linkedin", from: "1.0.0", through: "1.0.3", reason: "It sent twice." };
 const registry = { format: 1, recipes: [entry], withdrawn: [withdrawal] };
 const refusalsOf = (value: unknown) => Result.match(validateRegistry(encode(value)), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => ({ pointer, reason })) });
@@ -49,14 +49,16 @@ describe("validateRegistry", () => {
     expect(refusalsOf({ format: 2, recipes: "moved" })).toEqual([{ pointer: "/format", reason: "this version of OwnMCP reads the registry format 1 alone" }]);
   });
 
-  test("refuses a repeated id, a version outside three numbers and a wrong withdrawal at their place", () => {
+  test("refuses a repeated id, a version outside three numbers an entry without a publisher and a wrong withdrawal at their place", () => {
     const { from: _, ...endless } = withdrawal;
+    const { publisher: _publisher, ...unpublished } = entry;
     const versioned = (text: string) => placesOf({ ...registry, recipes: [{ ...entry, version: text }] });
     expect({
       repeated: placesOf({ ...registry, recipes: [entry, { ...entry, version: "1.0.1" }] }),
       short: versioned("1.0"),
       prerelease: versioned("1.0.0-rc.1"),
       build: versioned("1.0.0+1"),
+      unpublished: placesOf({ ...registry, recipes: [unpublished] }),
       withoutFrom: placesOf({ ...registry, withdrawn: [endless] }),
       reversed: placesOf({ ...registry, withdrawn: [withdrawal, { ...withdrawal, from: "1.10.0", through: "1.9.0" }] }),
       digest: placesOf({ ...registry, recipes: [{ ...entry, sameId: ["abc"] }] }),
@@ -65,6 +67,7 @@ describe("validateRegistry", () => {
       short: ["/recipes/0/version"],
       prerelease: ["/recipes/0/version"],
       build: ["/recipes/0/version"],
+      unpublished: ["/recipes/0/publisher"],
       withoutFrom: ["/withdrawn/0/from"],
       reversed: ["/withdrawn/1/from"],
       digest: ["/recipes/0/sameId/0"],
