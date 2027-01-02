@@ -22,6 +22,7 @@
     "./kernel": "./kernel.ts",
     "./limit-store": "./limit-store.ts",
     "./limits": "./limits.ts",
+    "./literals": "./literals.ts",
     "./log": "./log.ts",
     "./mirror-answers": "./mirror-answers.ts",
     "./mirror-pages": "./mirror-pages.ts",
