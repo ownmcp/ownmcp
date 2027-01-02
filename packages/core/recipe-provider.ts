@@ -4,7 +4,7 @@ import { partOf, spentClasses, type ToolSummary } from "@ownmcp.dev/format/summa
 import { Effect, Result, type Schema } from "effect";
 import { listPaged, listThenDetail, lookupThenRead, type PageRole, readPage, type Role, type SessionExecutor, single, tokenThenWrite, type WriteRole } from "./executor.ts";
 import { liveThenWrite, type LiveThenWrite } from "./change-task.ts";
-import { pressThenProve, type PressThenProve } from "./page-press.ts";
+import { type PressRole, pressThenProve, type PressThenProve, readPress } from "./page-press.ts";
 import type { Admission, RoleReservation, SpentClasses } from "./journal.ts";
 import type { Operation, ReadFailure, WriteOperation } from "./kernel.ts";
 import type { EntityRef, MirrorRule } from "./mirror-answers.ts";
@@ -22,6 +22,7 @@ export type ReadTask =
   | { readonly kind: "lookupThenRead"; readonly lookup: Role<Json, unknown>; readonly read: Role<unknown, Json> }
   | { readonly kind: "listThenDetail"; readonly list: Role<Json, ReadonlyArray<unknown>>; readonly detail: Role<unknown, Json>; readonly cap: number }
   | { readonly kind: "page"; readonly page: PageRole<Json, Json> }
+  | { readonly kind: "form"; readonly form: PressRole<Json, Json> }
   | { readonly kind: "pages"; readonly read: PagesRead };
 
 export type LiveWriteTask = { readonly kind: "write" } & LiveThenWrite<Json, Json>;
@@ -98,6 +99,8 @@ const readTask = (task: Exclude<ReadTask, { readonly kind: "pages" }>, input: Js
       return Effect.map(listThenDetail(task.list, task.detail, task.cap, input), (items) => ({ value: { items } }));
     case "page":
       return Effect.map(readPage(task.page, input), (value) => ({ value }));
+    case "form":
+      return Effect.map(readPress(task.form, input), (value) => ({ value }));
   }
 };
 

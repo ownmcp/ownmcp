@@ -7,7 +7,6 @@ import { errorMeta, toToolResult } from "@ownmcp.dev/contracts/errors";
 import { type Coverage, type Exchange, type ReplayCase, validateCases } from "@ownmcp.dev/format/cases";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp.dev/format/document";
 import { advance, type Sequence } from "@ownmcp.dev/format/evidence";
-import { partNames } from "@ownmcp.dev/format/parts";
 import { type CallVerdict, pageCodec, runCase } from "@ownmcp.dev/format/replay";
 import { summarizeTool } from "@ownmcp.dev/format/summary";
 import { Deferred, Effect, Fiber, Layer, Logger, Option, Result, Schema, type Scope } from "effect";
@@ -514,18 +513,6 @@ describe("the write condition", () => {
     const tools = Result.getOrThrow(compileTools(unconditioned, context));
     const committed = caseOf("send_message", "committed");
     expect(await sentWith(committed, committed.input, tools)).toEqual({ outcome: { error: "UpstreamChanged" }, sent: 0, claims: [], subjects: [] });
-  });
-});
-
-describe("an integration with parts that this engine lacks", () => {
-  test("is refused with the name and the place of each part", () => {
-    const failure = Result.getOrThrow(Result.flip(compileRecipe(people(), context)));
-    if (failure._tag !== "PartMissing") throw new Error(`The integration is refused as ${failure._tag}.`);
-    expect([...new Set(failure.parts.map(({ name }) => name))].toSorted()).toEqual(["form"]);
-    const places = [
-      { name: "form", pointer: "/presses/apply/form" },
-    ] as const;
-    for (const place of places) expect(failure.parts).toContainEqual(place);
   });
 });
 

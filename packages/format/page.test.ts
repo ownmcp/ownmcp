@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Result } from "effect";
 import { landsOn } from "./page.ts";
-import { partsOf } from "./parts.ts";
 import { summarizeTool } from "./summary.ts";
 import { type Edit, people, refusedAt } from "./test/people.ts";
 import { toolSchemasOf } from "./tool-schema.ts";
@@ -86,12 +85,6 @@ describe("a tool that reads pages", () => {
     const cost = (tool: string) => Result.getOrThrow(summarizeTool(people(), tool)).cost.classes;
     expect([cost("get_person"), cost("get_me")]).toEqual([{ reads: 2 }, { reads: 1, own: 1 }]);
   });
-});
-
-test("a part of the second task of a tool is listed at its place", () => {
-  const second = { field: "words", task: { kind: "page", page: "search", lookup: { operation: "member", when: "knows" } } };
-  const { document } = people([["tools", "list_tracked", "given"], second], [[...search, "page", "kept"], undefined]);
-  expect(partsOf(document)).toContainEqual({ name: "page", pointer: "/tools/list_tracked/given/task" });
 });
 
 test("a second task whose result may hold more than the first is refused with the recipe", () => {

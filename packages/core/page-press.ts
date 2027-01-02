@@ -2,7 +2,7 @@ import type { Element, Press, PressRead } from "@ownmcp.dev/format/change";
 import type { Page } from "@ownmcp.dev/format/page";
 import { Clock, Effect, Option, type Schema } from "effect";
 import type { Outgoing } from "./change-task.ts";
-import { CallRefused, type DecodeFailure, type Ended, type ExecutorFailure, type ReplyLost, SessionExecutor, type SessionReply, type SessionRequest, SessionUnavailable, type TargetMismatch, type WrongLanguage } from "./executor.ts";
+import { CallRefused, type DecodeFailure, Ended, type ExecutorFailure, type ReplyLost, SessionExecutor, type SessionReply, type SessionRequest, SessionUnavailable, type TargetMismatch, type WrongLanguage } from "./executor.ts";
 import { endOf } from "./page-visit.ts";
 
 const leastForPress = 15_000;
@@ -20,6 +20,8 @@ export type PressVisit = Pick<SessionRequest, "account" | "operation" | "url" | 
   readonly notAfter: number;
   readonly row?: RowAt;
   readonly compare?: ReadonlyArray<{ readonly select: string; readonly value: string }>;
+  readonly answers?: { readonly [label: string]: string };
+  readonly keepsBox?: true;
   readonly proof?: { readonly url: string; readonly shows: Element | { readonly row: RowAt } };
 };
 
@@ -38,14 +40,25 @@ export type HandOver<E> = <N extends NotSent>(submit: Submit<N>) => Effect.Effec
 
 export type Presses<Refused = never> = <E = never>(visit: PressVisit, handOver: HandOver<E>) => Effect.Effect<PressSeen, ExecutorFailure | Refused | E>;
 
-export interface PressThenProve<I> {
+export interface PressRole<I, O = PressRead> {
   readonly visit: (input: I, begun: number) => PressVisit;
-  readonly decode: (seen: PressSeen, visit: PressVisit) => Effect.Effect<void, Ended | TargetMismatch | WrongLanguage | DecodeFailure | ReplyLost>;
+  readonly decode: (seen: PressSeen, visit: PressVisit) => Effect.Effect<O, TargetMismatch | WrongLanguage | DecodeFailure | ReplyLost>;
+}
+
+export interface PressThenProve<I> extends PressRole<I> {
   readonly done: Schema.Json;
   readonly content?: (visit: PressVisit) => Schema.Json;
 }
 
 const isLost = <N extends NotSent>(failure: N | ReplyLost): failure is ReplyLost => failure._tag === "ReplyLost";
+
+export const readPress = <I, O>(role: PressRole<I, O>, input: I) =>
+  Effect.gen(function* () {
+    const visit = role.visit(input, yield* Clock.currentTimeMillis);
+    const { presses } = yield* SessionExecutor;
+    if (presses === undefined) return yield* new SessionUnavailable({ account: visit.account });
+    return yield* role.decode(yield* presses(visit, () => Effect.die(new Error(`The press ${visit.operation} reads and submits nothing.`))), visit);
+  });
 
 export const pressThenProve = <I, B, E, R>(task: PressThenProve<I>, input: I, handoff: (send: Effect.Effect<Schema.Json, ReplyLost | CallRefused>, outgoing?: Outgoing) => Effect.Effect<B, E, R>) =>
   Effect.gen(function* () {
@@ -68,6 +81,7 @@ export const pressThenProve = <I, B, E, R>(task: PressThenProve<I>, input: I, ha
           Effect.map((value) => void (handed = Option.some(value))),
         );
       });
-    yield* task.decode(yield* presses<E>(visit, handOver), visit);
+    const did = yield* task.decode(yield* presses<E>(visit, handOver), visit);
+    if (did.state !== "done") return yield* new Ended({ value: did });
     return yield* Option.match(handed, { onNone: () => Effect.die(new Error(`The press ${visit.operation} ended as done without a submit.`)), onSome: Effect.succeed });
   });

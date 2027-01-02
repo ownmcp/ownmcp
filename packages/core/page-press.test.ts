@@ -226,11 +226,71 @@ describe("the daily limits of a press", () => {
   });
 });
 
+describe("a form of a page", () => {
+  const phone = { label: "Phone", kind: "text", required: true } as const;
+  const withForm = async <A>(use: (parts: Parts & { readonly loaded: ReadonlyArray<PressVisit>; readonly handed: () => number }) => Effect.Effect<A, unknown>, ...edits: ReadonlyArray<Edit>) => {
+    const loaded: PressVisit[] = [];
+    let handed = 0;
+    const presses: Presses = (visit, handOver) =>
+      Effect.gen(function* () {
+        loaded.push(visit);
+        if (visit.press.effect === "read") return { kind: "did", did: { state: "done", fields: [phone] } } satisfies PressSeen;
+        if (visit.answers?.["Phone"] === undefined) return { kind: "did", did: { state: "needs_answers", fields: [{ ...phone, problem: "missing" }] } } satisfies PressSeen;
+        yield* handOver(() => Effect.sync(() => void (handed += 1)));
+        return { kind: "did", did: { state: "done" } } satisfies PressSeen;
+      });
+    return assistantsOf(scratch, { tools: ["get_form", "apply"], presses: ["readForm", "apply"], reads: ["get_form"] }, () => presses)((parts) => use({ ...parts, loaded, handed: () => handed }), ...edits);
+  };
+  const open = { job: "7", title: "Route Planner" };
+
+  test("is read with a right to read, and submits nothing", async () => {
+    const seen = await withForm(({ first, withdraw, handed }) => Effect.suspend(() => {
+      withdraw();
+      return Effect.map(first("get_form", open), (outcome) => ({ value: "value" in outcome ? outcome.value : outcome, handed: handed() }));
+    }));
+    expect(seen).toEqual({ value: { state: "done", fields: [phone] }, handed: 0 });
+  });
+
+  test("with an open question sends nothing and names it, and the next call with the answer sends once", async () => {
+    const seen = await withForm(({ first, journal, handed }) => Effect.gen(function* () {
+      const asked = yield* first("apply", { ...open, intentId: "i-1" });
+      const before = { handed: handed(), claims: (yield* journal.claims).map(({ outcome }) => outcome) };
+      const answered = { ...open, answers: { Phone: "1" }, intentId: "i-2" };
+      const sent = yield* first("apply", answered);
+      const again = yield* first("apply", { ...answered, intentId: "i-3" });
+      return { asked, before, later: [sent, again].map(stateOf), handed: handed(), claims: (yield* journal.claims).map(({ outcome }) => outcome).toSorted() };
+    }));
+    expect(seen).toEqual({
+      asked: { value: { state: "needs_answers", fields: [{ ...phone, problem: "missing" }] } },
+      before: { handed: 0, claims: ["not_sent"] },
+      later: ["done", "AttemptHeld"],
+      handed: 1,
+      claims: ["committed", "not_sent", "not_sent"],
+    });
+  });
+
+  test("with an open question costs no change", async () => {
+    const seen = await withForm(({ first }) => Effect.gen(function* () {
+      return [yield* first("apply", open), yield* first("apply", application), yield* first("apply", { ...application, job: "8" })].map(stateOf);
+    }), [["limits", "classes", "changes"], { window: "utcDay", recommended: 1, maximum: 1 }]);
+    expect(seen).toEqual(["needs_answers", "done", "RateLimited"]);
+  });
+
+  test.each<readonly [string, Input, Pick<PressVisit, "answers" | "keepsBox">]>([
+    ["the answers and the box that stays ticked", { answers: { Phone: "1", Notes: "" }, follow: true }, { answers: { Phone: "1", Notes: "" }, keepsBox: true }],
+    ["no box if the input leaves it out", { answers: {} }, { answers: {} }],
+    ["no box if the input says no", { follow: false }, {}],
+  ])("gets %s", async (_name, input, given) => {
+    const [visit] = await withForm(({ first, loaded }) => Effect.as(first("apply", { ...open, ...input }), loaded));
+    expect({ ...(visit?.answers === undefined ? {} : { answers: visit.answers }), ...(visit?.keepsBox === undefined ? {} : { keepsBox: visit.keepsBox }) }).toEqual(given);
+  });
+});
+
 test("every tool that changes something says so and takes an intent, and no other does", () => {
-  const { definitions: tools } = compiledWith({ tools: ["send_message", "reply", "invite", "accept", "dismiss_job", "archive_job", "apply", "get_messages", "get_person"], presses: ["archive", "apply"], reads: [] }, ...plain);
+  const { definitions: tools } = compiledWith({ tools: ["send_message", "reply", "invite", "accept", "dismiss_job", "archive_job", "apply", "get_form", "get_messages", "get_person"], presses: ["archive", "readForm", "apply"], reads: [] });
   const changing = tools.filter((tool) => !tool.annotations.readOnlyHint && tool.annotations.destructiveHint && "journaled" in tool && tool.journaled === true).map(({ name }) => name);
   expect({ changing: changing.toSorted(), reading: tools.filter(({ annotations }) => annotations.readOnlyHint).map(({ name }) => name).toSorted() }).toEqual({
     changing: ["accept", "apply", "archive_job", "dismiss_job", "invite", "reply", "send_message"],
-    reading: ["get_messages", "get_person"],
+    reading: ["get_form", "get_messages", "get_person"],
   });
 });

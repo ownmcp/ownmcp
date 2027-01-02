@@ -12,8 +12,6 @@ const refusalsOf = (failure: CompileFailure): ReadonlyArray<FileRefusal> => {
   switch (failure._tag) {
     case "ConditionMissing":
       return failure.pointers.map((pointer) => refusalAt(pointer, "a write declares the condition that tells its result apart from a refusal"));
-    case "PartMissing":
-      return failure.parts.map(({ name, pointer }) => refusalAt(pointer, `this version of OwnMCP has no part for ${name}`));
     case "ShapeRefused":
       return failure.refusals.map((refusal) => ({ ...refusal, file: recipeFile }));
     case "OriginsMixed":
