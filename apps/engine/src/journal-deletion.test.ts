@@ -18,8 +18,8 @@ afterEach(async () => {
   for (const stop of stopping.splice(0).reverse()) await stop();
 });
 
-const told = { text: "Lunch-at-noon", conversation: "c-1" };
-const kept = { text: "Dinner-at-six", conversation: "c-2" };
+const told = { text: "Lunch-at-noon", conversation: "c-lunch" };
+const kept = { text: "Dinner-at-six", conversation: "c-dinner" };
 
 const cellsWith = (root: string, { text, conversation }: typeof told) => {
   const key = new Uint8Array(fs.readFileSync(keyFile(root, { purpose: "journal", account: "dispatch", generation: "0" })));
