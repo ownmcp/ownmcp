@@ -1,16 +1,19 @@
-import { Effect, Schema, Stream } from "effect";
+import { StepCutoff, StepId } from "@ownmcp.dev/contracts/connect";
+import { Effect, Redacted, Result, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 import { LackBadge, StateBadge } from "./account-state.ts";
-import { cancel, catchUp, change, check, coolDown, follow, known as knowns, present, reading, rest, start, untilLoaded } from "./accounts.ts";
+import { add, cancel, catchUp, change, check, codeOf, coolDown, enter, follow, hide, known as knowns, present, reading, rest, start, untilLoaded } from "./accounts.ts";
+import { type CodeKind, CodeWell, kindOf, Shown } from "./code.ts";
 import { connectCopy, endText, endTitle, pauseWords } from "./connect-copy.ts";
-import { adding, asked, canTryAgain, checkBegun, coolsUntil, dismissed, hidden, holderOf, isRunning, Known, lackBehind, nothingKnown, offersWay, pausesUntil, phaseOf, shown, shownLack, shownSignIn, type SignIn as Held, signInOf, Target, targetOf } from "./connecting.ts";
+import { canTryAgain, checkBegun, coolsUntil, dismissed, holderOf, isRunning, isStepped, Known, lackBehind, nothingKnown, offersWay, pausesUntil, phaseOf, shown, shownLack, shownSignIn, type SignIn as Held, signInOf, Target, targetOf } from "./connecting.ts";
 import { CopyText } from "./copy.ts";
 import { failures, integrationCopy, lackSentence, lackWords, missingSites, newestLink, noteOf } from "./integration-copy.ts";
-import { isLoading, type Lack, lackOf, listedSites, listState, onlySite, siteIn } from "./integration-state.ts";
+import { asksInSteps, isLoading, type Lack, lackOf, listedSites, listState, onlySite, siteIn } from "./integration-state.ts";
 import { Notice } from "./locked.ts";
 import { Logo } from "./logo.ts";
+import { timeOf } from "./catalog.ts";
 import { Button } from "./ui/button.ts";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, dialogHeaderClass, type DialogParts, DialogTitle } from "./ui/dialog.ts";
 import { Icon } from "./ui/icon.ts";
@@ -23,7 +26,7 @@ const aimed = { target: Target };
 
 const pressed = { target: Target, opener: Schema.String };
 
-export const AskSignIn = Command.make("ownmcp/AskSignIn", { args: pressed }, ({ target, opener }) => change((held) => asked(held, target, opener)));
+export const AskSignIn = Command.make("ownmcp/AskSignIn", { args: pressed }, ({ target, opener }) => enter(target, opener));
 
 export const ShowSignIn = Command.make("ownmcp/ShowSignIn", { args: pressed }, ({ target, opener }) => change((held) => shown(held, target, opener)));
 
@@ -31,9 +34,9 @@ export const StartSignIn = Command.make("ownmcp/StartSignIn", { args: { target: 
 
 export const DismissSignIn = Command.make("ownmcp/DismissSignIn", { args: aimed }, ({ target }) => change((held) => dismissed(held, target)));
 
-export const HideSignIn = Command.make("ownmcp/HideSignIn", { args: { leaves: Schema.Boolean } }, ({ leaves }) => change((held) => hidden(held, leaves)));
+export const HideSignIn = Command.make("ownmcp/HideSignIn", { args: { leaves: Schema.Boolean } }, ({ leaves }) => hide(leaves));
 
-export const AddAccount = Command.make("ownmcp/AddAccount", { args: { opener: Schema.String } }, ({ opener }) => change((held) => adding(held, opener)));
+export const AddAccount = Command.make("ownmcp/AddAccount", { args: { opener: Schema.String } }, ({ opener }) => add(opener));
 
 export const CheckIntegrations = Command.make("ownmcp/CheckIntegrations", {}, () => change(checkBegun));
 
@@ -102,7 +105,14 @@ const IgnoreRepeatedPress = Mount.make("ownmcp/IgnoreRepeatedPress", {}, (elemen
   }),
 );
 
+const Code = Schema.Struct({ attempt: Schema.String, step: StepId, action: Schema.String, cutoff: Schema.toType(StepCutoff), shown: Schema.NullOr(Schema.Redacted(Schema.toType(Shown))) });
+
+type Code = typeof Code.Type;
+
 const Message = UiSchema.TaggedEnum({
+  Coded: { code: Code },
+  ClickedCode: { text: Schema.String },
+  CopiedCode: { done: Schema.Boolean },
   Changed: { known: Known },
   Closed: {},
   PickedSite: { integration: Schema.String },
@@ -114,7 +124,7 @@ const Message = UiSchema.TaggedEnum({
   Copied: { done: Schema.Boolean },
 });
 
-type Named = { readonly site: string; readonly logo: string | null; readonly label: string | null; readonly holder: string | null; readonly lack: string | null };
+type Named = { readonly site: string; readonly logo: string | null; readonly label: string | null; readonly holder: string | null; readonly lack: string | null; readonly inSteps: boolean };
 
 export const namedIn = (known: Known, target: Target): Named => {
   const { integration, account } = target;
@@ -123,7 +133,7 @@ export const namedIn = (known: Known, target: Target): Named => {
   const signIn = signInOf(known, target);
   const lack = signIn === null ? null : lackBehind(known, signIn);
   const labelOf = (selector: string | null) => known.accounts?.find((held) => held.selector === selector)?.label ?? null;
-  return { site, logo: found?.logo ?? null, label: labelOf(account), holder: holderOf(known, integration)?.label ?? null, lack: lack === null ? null : lackSentence(lack, site, known.version) };
+  return { site, logo: found?.logo ?? null, label: labelOf(account), holder: holderOf(known, integration)?.label ?? null, lack: lack === null ? null : lackSentence(lack, site, known.version), inSteps: asksInSteps(known, integration) };
 };
 
 const tile = <Msg>(h: Html.H<Msg>, logo: string | null, options: { readonly class?: string } = {}) =>
@@ -170,20 +180,38 @@ const runningWords = ({ step }: Held, { site }: Named): Words => {
   }
 };
 
+const codeWanted = (known: Known) => {
+  const held = shownSignIn(known);
+  if (held === null || held.attempt === null || held.step._tag !== "Stepping" || held.step.step.kind !== "display") return [];
+  const { attempt } = held;
+  const { cutoff, step } = held.step;
+  return [
+    Subscription.make("code", [attempt, step.id], ([attempt, id]) =>
+      Stream.flatMap(Stream.fromEffect(codeOf(attempt, id)), (read) => {
+        if (Result.isFailure(read) && read.failure._tag === "InputInvalid") return Stream.empty;
+        const shown = Result.isSuccess(read) ? Redacted.make(Redacted.value(read.success).code) : null;
+        return Stream.succeed(Message.Coded({ code: { attempt, step: id, action: step.place.action, cutoff, shown } }));
+      }),
+    ),
+  ];
+};
+
+const codeTitles: { readonly [K in CodeKind]: (site: string) => string } = { qr: connectCopy.scanTitle, text: connectCopy.typeTitle };
+
 const skeletonNames = ["w-18", "w-14", "w-22"] as const;
 
 export const SignInNoDeps = Html.component({
   name: "SignIn",
   props: Schema.Struct({ waiting: Schema.Boolean }),
-  model: Schema.Struct({ known: Known, drawn: Known, copied: Schema.NullOr(Schema.Boolean) }),
+  model: Schema.Struct({ known: Known, drawn: Known, copied: Schema.NullOr(Schema.Boolean), code: Schema.NullOr(Code), codeCopied: Schema.NullOr(Schema.Boolean) }),
   message: Message,
 }).make({
-  init: () => ({ known: nothingKnown, drawn: nothingKnown, copied: null }),
+  init: () => ({ known: nothingKnown, drawn: nothingKnown, copied: null, code: null, codeCopied: null }),
   update: ($, message) =>
     Message.match(message, {
       Changed: ({ known }) => {
         const before = $.model.known;
-        const next = $.evolve({ known, drawn: known.screen === null ? $.model.drawn : known, copied: known.screen === before.screen ? $.model.copied : null });
+        const next = $.evolve({ known, drawn: known.screen === null ? $.model.drawn : known, copied: known.screen === before.screen ? $.model.copied : null, ...(known.screen === null || before.screen !== null ? {} : { code: null, codeCopied: null }) });
         if (before.screen !== null && known.screen === null) return next.run(FocusAfterSignIn.make(known.left).pipe(Command.asNoop));
         return offersWay(before) && !offersWay(known) && (known.screen?.of === "sites" || shownSignIn(known) === null) ? next.run(FocusFirstButton.make({}).pipe(Command.asNoop)) : next;
       },
@@ -195,8 +223,12 @@ export const SignInNoDeps = Html.component({
       ClickedCheck: () => $.evolve({ copied: null }).run(CheckIntegrations.make({}).pipe(Command.asNoop)),
       ClickedCopy: () => $.evolve({ copied: null }).run(CopyNewestLink.pipe(Command.map((done) => Message.Copied({ done })))),
       Copied: ({ done }) => $.evolve({ copied: done }),
+      Coded: ({ code }) => $.evolve({ code, codeCopied: null }),
+      ClickedCode: ({ text }) => $.evolve({ codeCopied: null }).run(CopyText.make({ text }).pipe(Command.map((done) => Message.CopiedCode({ done })))),
+      CopiedCode: ({ done }) => $.evolve({ codeCopied: done }),
     }),
   subscriptions: ({ model: { known } }) => [
+    ...codeWanted(known),
     Subscription.make("known", Stream.map(knowns, (known) => Message.Changed({ known }))),
     Subscription.make("reading", Stream.drain(reading)),
     ...(!known.checking ? [] : [Subscription.make("checking", Stream.drain(Stream.fromEffect(check)))]),
@@ -206,7 +238,7 @@ export const SignInNoDeps = Html.component({
     ...[...new Set(known.signIns.flatMap((held) => pausesUntil(held) ?? []))].map((until) => Subscription.make("pausing", until, (until) => Stream.drain(Stream.fromEffect(rest(until))))),
     ...known.signIns.flatMap((held) => (coolsUntil(held) === null ? [] : [Subscription.make("cooling", [held.integration, held.account ?? ""], ([integration, account]) => Stream.drain(Stream.fromEffect(coolDown({ integration, account: account === "" ? null : account }))))])),
   ],
-  view: (h, { known, drawn, copied }) => {
+  view: (h, { known, drawn, copied, code, codeCopied }) => {
     const { waiting } = h.props;
     const { screen } = drawn;
     const quiet = { variant: "outline", size: "sm" } as const;
@@ -271,7 +303,7 @@ export const SignInNoDeps = Html.component({
                     .attr("type", "button")
                     .class("hover:bg-muted/50 focus-visible:ring-ring/50 flex w-full items-center gap-3 px-4 py-3 outline-none focus-visible:ring-3 focus-visible:ring-inset")
                     .on("click", Message.PickedSite({ integration }))
-                    .children(tile(h, logo), words(connectCopy.opensWindow), badge, Icon(h, ChevronRightIcon, { class: "text-muted-foreground -mr-1 -ml-1.5 size-4 shrink-0" }))
+                    .children(tile(h, logo), words(asksInSteps(drawn, integration) ? connectCopy.opensHere : connectCopy.opensWindow), badge, Icon(h, ChevronRightIcon, { class: "text-muted-foreground -mr-1 -ml-1.5 size-4 shrink-0" }))
                 : h.div.class("text-muted-foreground flex items-center gap-3 px-4 py-3").children(tile(h, logo, { class: "opacity-50" }), words(holder.label), badge ?? StateBadge(h, holder.state)),
             );
           }),
@@ -280,11 +312,13 @@ export const SignInNoDeps = Html.component({
       );
     };
 
+    const lowerEdge = screen !== null && screen.of !== "sites" && asksInSteps(drawn, screen.of.integration) ? "16.25rem" : "9.25rem";
+
     const framed = (dialog: DialogParts, { logo }: Named, { title, text, unsent }: Words, buttons: View.Content<typeof Message.Type>, about: View.Content<typeof Message.Type> | null = null) =>
       DialogContent(
         h,
         dialog,
-        { closeLabel: connectCopy.close, label: title, below: "9.25rem", logo: tile(h, logo), footer: buttons },
+        { closeLabel: connectCopy.close, label: title, below: lowerEdge, logo: tile(h, logo), footer: buttons },
         DialogHeader(h).attr("aria-live", "polite").children(
           h.div.key([title, text, unsent].join(" ")).class(cn(dialogHeaderClass, arriving)).children(DialogTitle(h, dialog).children(title), DialogDescription(h, dialog).class("text-pretty").children(...wholeWords(h, text)), unsent === undefined ? null : h.p.key("unsent").attr("data-slot", "sign-in-unsent").class("text-destructive text-sm text-pretty").children(unsent)),
         ),
@@ -330,6 +364,31 @@ export const SignInNoDeps = Html.component({
       );
     };
 
+    const stepped = (dialog: DialogParts, held: Held, named: Named) => {
+      const { site, label } = named;
+      const { step } = held;
+      const withAccount = (text: string) => (label === null ? text : `${text} ${connectCopy.ofAccount(label)}`);
+      const buttons = steady(leave(dialog, connectCopy.cancel));
+      const isCurrent = code !== null && code.attempt === held.attempt && step._tag === "Stepping" && step.step.id === code.step;
+      if (isCurrent && code.shown === null) return framed(dialog, named, { title: connectCopy.unshownTitle, text: connectCopy.unshownText }, buttons);
+      if (step._tag === "Stepping" && step.step.kind !== "display") return framed(dialog, named, { title: connectCopy.connectTitle(site), text: withAccount(step.step.place.action) }, buttons);
+      const kind = code === null || code.shown === null ? "qr" : kindOf(Redacted.value(code.shown));
+      const time = isCurrent && kind === "text" ? connectCopy.worksUntil(timeOf(code.cutoff.at)) : null;
+      const note = time === null || codeCopied === null ? time : `${codeCopied ? connectCopy.codeCopied : connectCopy.codeUncopied} ${time}`;
+      const words = (): Words => {
+        if (step._tag === "Checking") return { title: step.step === undefined ? connectCopy.savingTitle : connectCopy.checkingTitle, text: connectCopy.checkingText };
+        if (code === null || code.shown === null) return { title: connectCopy.connectTitle(site), text: step._tag === "Stepping" ? withAccount(step.step.place.action) : connectCopy.contactText(site) };
+        return { title: codeTitles[kind](site), text: withAccount(step._tag === "Stepping" ? step.step.place.action : code.action) };
+      };
+      return framed(
+        dialog,
+        named,
+        { ...words(), unsent: held.unsent === "cancel" ? connectCopy.cancelUnsent : undefined },
+        buttons,
+        CodeWell(h, { kind, code: isCurrent ? code.shown : null, note, onCopy: (text) => Message.ClickedCode({ text }) }),
+      );
+    };
+
     const ended = (dialog: DialogParts, held: Held, named: Named) => {
       if (held.step._tag === "Other") {
         const connected = namedIn(drawn, { ...targetOf(held), account: held.step.account });
@@ -351,6 +410,7 @@ export const SignInNoDeps = Html.component({
       if (screen.of.asks || lack !== null) return ask(dialog, targetOf(screen.of), named, lack);
       const held = shownSignIn(drawn);
       if (held === null) return null;
+      if (isStepped(drawn, held)) return stepped(dialog, held, named);
       return isRunning(held) ? running(dialog, held, named) : ended(dialog, held, named);
     };
 

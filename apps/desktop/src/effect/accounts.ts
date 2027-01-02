@@ -1,12 +1,12 @@
-import type { AccountConnectRequest, AccountConnectState } from "@ownmcp.dev/contracts/connect";
+import type { AccountConnectRequest, AccountConnectState, StepId } from "@ownmcp.dev/contracts/connect";
 import type { CatalogError } from "@ownmcp.dev/contracts/errors";
 import type { AccountState } from "@ownmcp.dev/contracts/grant";
-import { Clock, Effect, Option, Result, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Clock, Effect, Option, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
 import { rereads, waitingText } from "$lib/current.ts";
-import { allowEngineFront, engine, enginePhases, openedEngine } from "$lib/shell.ts";
+import { allowEngineFront, engine, enginePhases, openedEngine, shownCode } from "$lib/shell.ts";
 import { listAccountsAndSignIns } from "./access/contract.ts";
-import { answered, begun, cancelling, checkEnded, cooled, coolsUntil, type FollowEnd, followed, type Known, knownState, lacksIntegration, type Listed, noted, nothingKnown, phaseOf, read, refused, rested, shownLack, shownSignIn, signInOf, type Started, startedBetween, type Target, told, tried, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
+import { adding, answered, asked, begun, cancelling, checkEnded, cooled, coolsUntil, type FollowEnd, followed, hidden, isStepped, type Known, knownState, lacksIntegration, type Listed, noted, nothingKnown, onlyOffer, opensAtOnce, phaseOf, read, refused, rested, shownLack, shownSignIn, signInOf, type Started, startedBetween, type Target, told, tried, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
 import { forgetEnded } from "./deletion-run.ts";
 import { isLoading } from "./integration-state.ts";
 import { takingTurn } from "./pages/reads.ts";
@@ -109,11 +109,18 @@ const noResult: CatalogError = { _tag: "ReceiptUnavailable" };
 
 const showsInList = (end: FollowEnd) => (end._tag === "Answer" ? end.answer.state === "connected" : end.error._tag === "ReceiptUnavailable" || end.error._tag === "AccountLimitReached" || lacksIntegration(end.error));
 
-const arrived = (attempt: string, end: FollowEnd) =>
+const renewing = (attempt: string, end: FollowEnd) =>
+  SubscriptionRef.modify(store, (held) => {
+    const next = followed(held, attempt, end);
+    const over = held.signIns.find((one) => one.attempt === attempt);
+    return [over === undefined ? null : startedBetween(held, next, over), next] as const;
+  });
+
+const arrived = (attempt: string, end: FollowEnd): Effect.Effect<void> =>
   Effect.gen(function* () {
     if (end._tag === "Answer" && end.answer.state === "connected" && end.answer.account !== undefined) yield* forgetEnded(end.answer.account);
     if (showsInList(end)) yield* Effect.ignore(readAccounts);
-    yield* change((held) => followed(held, attempt, end));
+    yield* Effect.uninterruptible(Effect.flatMap(renewing(attempt, end), (renewal) => (renewal === null ? Effect.void : Effect.forkDetach(Effect.interruptible(begin(renewal))))));
   });
 
 const running = Stream.runHead(Stream.filter(enginePhases, (phase) => phase === "running"));
@@ -211,19 +218,26 @@ const beginning = (wanted: Target, opener: string | null) =>
     return [startedBetween(held, next, wanted), next] as const;
   });
 
+const begin = (started: Started): Effect.Effect<CatalogError | null> =>
+  Effect.gen(function* () {
+    const { integration, account } = started;
+    const reply = yield* askForWindow(account === null ? { integration } : { account });
+    if (reply._tag === "Unsent") yield* change((held) => unstarted(held, started));
+    if (reply._tag === "Answer") yield* took(started, reply.answer);
+    if (reply._tag !== "Failure") return null;
+    if (lacksIntegration(reply.error)) yield* Effect.ignore(readAccounts);
+    yield* reply.error._tag === "OutcomeUnknown" ? lost(started, reply.error) : change((held) => refused(held, started, reply.error));
+    return reply.error;
+  });
+
 export const start = (wanted: Target, opener: string | null) =>
   Effect.gen(function* () {
     const { registry } = now();
     const again = shownLack(now())?._tag === "Failed";
     const started = yield* beginning(wanted, opener);
     if (started === null) return;
-    const { integration, account } = wanted;
-    const reply = yield* askForWindow(account === null ? { integration } : { account });
-    if (reply._tag === "Unsent") return yield* change((held) => unstarted(held, started));
-    if (reply._tag === "Answer") return yield* took(started, reply.answer);
-    if (lacksIntegration(reply.error)) yield* Effect.ignore(readAccounts);
-    yield* reply.error._tag === "OutcomeUnknown" ? lost(started, reply.error) : change((held) => refused(held, started, reply.error));
-    if (!again || !lacksIntegration(reply.error)) return;
+    const error = yield* begin(started);
+    if (!again || error === null || !lacksIntegration(error)) return;
     const at = yield* Clock.currentTimeMillis;
     yield* change((held) => tried(held, { at, before: registry?.failure }));
   });
@@ -235,6 +249,26 @@ export const cancel = (wanted: Target) =>
     const held = signInOf(now(), wanted);
     if (held !== null && held.attempt !== null) yield* cancelAttempt(held.attempt);
   });
+
+export const enter = (wanted: Target, opener: string) => Effect.suspend(() => (opensAtOnce(now(), wanted) ? start(wanted, opener) : change((held) => asked(held, wanted, opener))));
+
+export const add = (opener: string) =>
+  Effect.suspend(() => {
+    const only = onlyOffer(now());
+    return only === null ? change((held) => adding(held, opener)) : enter(only, opener);
+  });
+
+export const hide = (leaves: boolean) =>
+  Effect.gen(function* () {
+    const shown = shownSignIn(now());
+    yield* change((held) => hidden(held, leaves));
+    if (shown !== null && isStepped(now(), shown)) yield* cancel(shown);
+  });
+
+const codeTries = 3;
+
+export const codeOf = (attempt: string, step: StepId) =>
+  shownCode(attempt, step).pipe(Effect.retry({ times: codeTries - 1, schedule: Schedule.spaced(firstPause), while: ({ _tag }) => _tag === "OutcomeUnknown" || _tag === "EngineStopped" }), Effect.result);
 
 const presenting = Semaphore.makeUnsafe(1);
 
