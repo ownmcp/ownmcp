@@ -366,8 +366,9 @@ export const AssistantNoDeps = Html.component({
                         h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children("Start sign-ins, pause or remove accounts, and set limits or active times at any time. OwnMCP does not ask you first."),
                       ),
                       Switch(h, {
-                        props: { checked: profile.desktopControl, disabled: model.pending },
+                        props: { checked: profile.desktopControl, readOnly: model.pending },
                         onToggle: ({ checked }) => AssistantMessage.Toggled({ desktopControl: checked }),
+                        class: "data-readonly:cursor-not-allowed data-readonly:opacity-50",
                       }).attr("id", "desktop-control"),
                     ),
                   ),
