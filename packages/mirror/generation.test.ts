@@ -195,7 +195,7 @@ describe("search generations", () => {
         failedNewer: "failed",
         current: { settled: "current", harbour: ["m1", "m2", "m4"] },
       });
-      expect({ revalidation, reopened }).toEqual({ revalidation: ["before C*", "C*"], reopened: [] });
+      expect({ revalidation, reopened }).toEqual({ revalidation: ["joined 1", "before C*", "caught up 1", "C*"], reopened: [] });
     });
   });
 });

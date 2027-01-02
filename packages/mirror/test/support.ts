@@ -1,5 +1,5 @@
 import { closeSync, openSync, rmSync, writeSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,6 +7,7 @@ import { Effect, type Scope } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
 import { addonFile } from "@ownmcp.dev/sqlcipher/build";
+import { removeOnceReleased } from "../../browser/test/removal.ts";
 import { Carrier, carrierAt } from "../carrier.ts";
 import { type Growth, growthOf, makeAuthority, volumePool } from "../storage-authority.ts";
 import { type Migrations, open, type StoreOptions } from "../store.ts";
@@ -43,6 +44,12 @@ export const write = (body: string) =>
     yield* sql`INSERT INTO search (rowid, body) VALUES (last_insert_rowid(), ${body})`;
   });
 
+export const writtenLarge = (turn: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql.withTransaction(Effect.andThen(sql`INSERT INTO messages (body) VALUES (${`${turn} ${"x".repeat(400_000)}`})`, sql`INSERT INTO search (rowid, body) VALUES (last_insert_rowid(), ${`turn ${turn}`})`));
+  });
+
 export const bodies = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly body: string }>`SELECT body FROM messages ORDER BY id`;
@@ -69,12 +76,16 @@ export const withStore = <A, E>(options: StoreOptions, use: Effect.Effect<A, E, 
 
 export const refusalOf = (options: StoreOptions) => Effect.runPromise(open(options).pipe(Effect.flip, Effect.scoped, Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer)));
 
+const releaseMs = 30_000;
+
+export const removed = (directory: string) => removeOnceReleased(directory, releaseMs);
+
 export const scratch = async <A>(use: (directory: string) => Promise<A>) => {
   const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-mirror-test-"));
   try {
     return await use(directory);
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await removed(directory);
   }
 };
 
@@ -102,7 +113,7 @@ export const onVolume = async <A>(base: string | undefined, use: (directory: str
   try {
     return await use(directory);
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await removed(directory);
   }
 };
 

@@ -1,5 +1,6 @@
 import { Effect, Equal, PubSub, Stream } from "effect";
 import type { SqlClient, SqlError } from "effect/sql";
+import { stays, staysIn } from "./leaving.ts";
 import type { Handles } from "./lifetime.ts";
 import type { Attribution, Verified } from "./mirror.ts";
 
@@ -291,11 +292,11 @@ export const changes = (
       const now = yield* head(read);
       const last = Math.max(after, Math.min(through ?? now.sequence, now.sequence));
       const events = yield* read<EntityRow & { readonly source: string; readonly occurrence: string; readonly projection: Projection; readonly time: number }>`
-        SELECT seq AS sequence, source, occurrence, arrived_at AS time, kind, id, removed, body, digest, projection FROM change_occurrence WHERE seq > ${after} AND seq <= ${last} ORDER BY seq LIMIT ${limit}`;
+        SELECT seq AS sequence, source, occurrence, arrived_at AS time, kind, id, removed, body, digest, projection FROM change_occurrence o WHERE seq > ${after} AND seq <= ${last} AND ${read.literal(staysIn("o"))} ORDER BY seq LIMIT ${limit}`;
       const gaps = yield* read<Omit<SourceGap, "kinds"> & { readonly sequence: number; readonly source: string; readonly kinds: string }>`
         SELECT seq AS sequence, source, scope, epoch, start, end, noticed_at AS noticedAt, kinds FROM change_gap WHERE seq > ${after} AND seq <= ${last} ORDER BY seq LIMIT ${limit}`;
       const updated = yield* read<EntityRow & { readonly time: number }>`
-        SELECT seq AS sequence, revision AS time, kind, id, removed_at IS NOT NULL AS removed, body, digest FROM entity WHERE seq > 0 AND seq > ${after} AND seq <= ${last} ORDER BY seq LIMIT ${limit}`;
+        SELECT seq AS sequence, revision AS time, kind, id, removed_at IS NOT NULL AS removed, body, digest FROM entity e WHERE seq > 0 AND seq > ${after} AND seq <= ${last} AND ${read.literal(stays)} ORDER BY seq LIMIT ${limit}`;
       const examined = Math.min(...[events, gaps, updated].map((side) => (side.length < limit ? last : (side.at(-1)?.sequence ?? after))));
       const own = new Set(events.map(({ sequence }) => sequence));
       const open = among(kinds);
@@ -321,7 +322,7 @@ export const entities = (
     Effect.gen(function* () {
       const now = yield* head(read);
       const beyond = after === undefined ? read`` : read`AND (id, kind) > (${after.id}, ${after.kind})`;
-      const rows = yield* read<EntityRow>`SELECT seq AS sequence, kind, id, removed_at IS NOT NULL AS removed, body, digest FROM entity WHERE class = 'log' ${beyond} ORDER BY id, kind LIMIT ${limit}`;
+      const rows = yield* read<EntityRow>`SELECT seq AS sequence, kind, id, removed_at IS NOT NULL AS removed, body, digest FROM entity e WHERE class = 'log' AND ${read.literal(stays)} ${beyond} ORDER BY id, kind LIMIT ${limit}`;
       const open = among(kinds);
       const last = rows.at(-1);
       return { head: now, items: rows.filter(({ kind }) => open(kind)).map(itemOf), examined: last === undefined ? after : { id: last.id, kind: last.kind }, done: rows.length < limit };
