@@ -25,6 +25,8 @@ pub fn counted(handler: impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static) ->
             Some(origin) => eprintln!("entered {} from {origin}", invoke.message.command()),
             None => eprintln!("entered {}", invoke.message.command()),
         }
+        let header = |name: &str| invoke.message.headers().get(name).and_then(|value| value.to_str().ok()).unwrap_or("none").to_owned();
+        eprintln!("source {} origin {} document {}", invoke.message.command(), header("origin"), header("probe-document"));
         handler(invoke)
     }
 }

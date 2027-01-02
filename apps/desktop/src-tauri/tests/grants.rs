@@ -180,6 +180,13 @@ fn the_main_view_reaches_exactly_its_nine_commands_and_the_drag_and_a_remote_doc
     let lines = lines.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     let reported = reported.unwrap_or_else(|_| panic!("the remote document reported nothing within {COLD_START:?}: {lines:#?}"));
 
+    for (at, line) in lines.iter().enumerate() {
+        if line.starts_with("released ") {
+            let late: Vec<&String> = lines[at..].iter().skip(1).take(40).filter(|line| line.starts_with("source ") && !line.ends_with(" none")).collect();
+            println!("CASE {line}, before {:?}, late {late:?}", lines[at.saturating_sub(1)..at].iter().collect::<Vec<_>>());
+        }
+    }
+    println!("CASE remote refused {} of {}", reported.lines().filter(|line| line.contains("not allowed")).count(), reported.lines().count());
     for name in COMMANDS {
         match REFUSED.iter().find(|(refused, _)| *refused == name) {
             Some((_, expected)) => assert_eq!(outcome(&lines, name), *expected, "the main view got another answer from {name}: {lines:#?}"),

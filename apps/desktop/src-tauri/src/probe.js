@@ -35,6 +35,16 @@
     ["plugin:window|start_dragging", () => invoke("plugin:window|start_dragging", { label: "absent" })],
   ];
 
+  const mark = `${location.origin} ${Math.round(performance.timeOrigin)}`;
+  const storm = async () => {
+    const call = () => void internals().invoke("phases", { listener: channel() }, { headers: { "probe-document": mark } }).catch(() => undefined);
+    setInterval(call, 4);
+    window.addEventListener("pagehide", () => {
+      for (let index = 0; index < 3; index += 1) call();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  };
+
   const running = () =>
     new Promise((resolve) => {
       const listener = internals().transformCallback((raw) => (raw?.message ?? raw)?.phase === "running" && resolve());
@@ -52,6 +62,7 @@
     ];
     for (const [name, call] of [...calls(phase, connection), ...outsiders]) await report(`${name} ${await settle(call())}`);
     sessionStorage.setItem("ownmcp-probe", "reloaded");
+    await storm();
     location.reload();
   };
 
@@ -62,6 +73,7 @@
     await new Promise((resolve) => setTimeout(resolve, 1500));
     await report(`location ${location.href}`);
     sessionStorage.setItem("ownmcp-probe", "remote");
+    await storm();
     location.href = remote;
   };
 
