@@ -8,7 +8,8 @@ import { type ProbeRole, type SessionReply, type SessionRequest, UpstreamChanged
 import { compileRecipe } from "../../core/recipe.ts";
 import { validateRecipe } from "../../format/document.ts";
 import { accountHeader, FixtureSite, layerWith, type SiteOptions } from "@ownmcp.dev/fixture-site";
-import { Clock, Duration, Effect, Exit, Layer, Option, PubSub, Result, Schedule, Schema, type Scope } from "effect";
+import { Clock, Duration, Effect, Exit, Layer, Option, PubSub, Result, Schema, type Scope } from "effect";
+import { startExtension } from "../empty-extension.ts";
 import { NoAnswer } from "../errors.ts";
 import { type Binding, bindAppChrome } from "../executor.ts";
 import { locate } from "../locator.ts";
@@ -178,11 +179,8 @@ export const opened = (browser: Generation, origin: string) =>
 
 export const hiddenOpened = (browser: Generation, origin: string) =>
   Effect.gen(function* () {
-    const created = yield* browser.call("Target.createTarget", { url: "about:blank", background: true, hidden: true }).pipe(
-      Effect.retry({ while: (failure) => failure._tag === "Refused", schedule: Schedule.spaced(Duration.millis(25)) }),
-      Effect.timeoutOption(Duration.seconds(5)),
-      Effect.flatMap(Option.match({ onNone: () => Effect.die(new Error(`Chrome refused a hidden target for ${origin}/ for 5 s.`)), onSome: Schema.decodeUnknownEffect(Created) })),
-    );
+    yield* Effect.orDie(startExtension(browser, path.join(browser.directory, "stub")));
+    const created = yield* Effect.flatMap(browser.call("Target.createTarget", { url: "about:blank", background: true, hidden: true }), Schema.decodeUnknownEffect(Created));
     return yield* attachedTo(browser, origin, created.targetId, (sessionId) =>
       Effect.gen(function* () {
         yield* browser.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
