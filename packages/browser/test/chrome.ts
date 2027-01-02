@@ -14,6 +14,7 @@ import { NoAnswer } from "../errors.ts";
 import { type Binding, bindAppChrome } from "../executor.ts";
 import { locate } from "../locator.ts";
 import { legacyLayout } from "../profile.ts";
+import type { Settings } from "../settings.ts";
 import { type Generation, generation } from "../supervisor.ts";
 
 export const account = "account-a";
@@ -71,8 +72,8 @@ export const data = Effect.acquireRelease(
 
 const givenChrome = process.env["OWNMCP_TEST_CHROME"];
 
-export const started = (directory: string, inFlight?: number) =>
-  Effect.flatMap(givenChrome === undefined ? locate : Effect.succeed({ executable: givenChrome }), ({ executable }) => generation({ executable, layout: legacyLayout(directory), admission: Effect.void, ...(inFlight === undefined ? {} : { inFlight }) }));
+export const started = (directory: string, inFlight?: number, settings?: Settings) =>
+  Effect.flatMap(givenChrome === undefined ? locate : Effect.succeed({ executable: givenChrome }), ({ executable }) => generation({ executable, layout: legacyLayout(directory), admission: Effect.void, ...(inFlight === undefined ? {} : { inFlight }), ...(settings === undefined ? {} : { settings }) }));
 
 export class Stalled extends Schema.TaggedError<Stalled>()("Stalled", {
   step: Schema.String,

@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Clock, Deferred, Duration, Effect, Exit, Option, PubSub, Schedule, Schema, type Scope, Stream } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
@@ -8,6 +8,7 @@ import { launch, type Launched, type Place } from "./launch.ts";
 import { pausedMethod, pausedReader, type SignInPage } from "./paused.ts";
 import { clearLeftovers, fileTimeOf, type Layout, profileReleased, removeRecord, writeRecord } from "./profile.ts";
 import { processTable, type Row } from "./processes.ts";
+import { type Settings, withSettings } from "./settings.ts";
 
 export type { Place };
 
@@ -46,6 +47,7 @@ export type Options<E> = {
   readonly table?: Effect.Effect<ReadonlyArray<Row>, SetupFailed>;
   readonly steps?: Effect.Effect<StopSteps>;
   readonly signIn?: SignInPage;
+  readonly settings?: Settings;
 };
 
 export const inFlightLimit = 1024;
@@ -169,53 +171,6 @@ export const skipBlankPasswordSignIn = (layout: Layout) =>
     });
   }).pipe(Effect.ignore);
 
-const isSettings = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
-
-const settingsText = (file: string) => {
-  try {
-    return readFileSync(file, "utf8");
-  } catch (cause) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return "{}";
-    throw cause;
-  }
-};
-
-const parsed = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-};
-
-const settingsIn = (file: string) => {
-  const settings = parsed(settingsText(file));
-  if (isSettings(settings)) return { settings, damaged: false };
-  renameSync(file, `${file}.bad`);
-  return { settings: {}, damaged: true };
-};
-
-const neverPreload = 2;
-
-const withoutPreloading = (layout: Layout) =>
-  Effect.try({
-    try: () => {
-      const profile = path.join(layout.profile, "Default");
-      const file = path.join(profile, "Preferences");
-      const { settings, damaged }: { readonly settings: Readonly<Record<string, unknown>>; readonly damaged: boolean } = settingsIn(file);
-      const net = isSettings(settings["net"]) ? settings["net"] : {};
-      if (net["network_prediction_options"] === neverPreload) return damaged;
-      mkdirSync(profile, { recursive: true });
-      writeFileSync(`${file}.ownmcp`, JSON.stringify({ ...settings, net: { ...net, network_prediction_options: neverPreload } }), { mode: 0o600 });
-      renameSync(`${file}.ownmcp`, file);
-      return damaged;
-    },
-    catch: setupFailed("the settings of the profile"),
-  }).pipe(
-    Effect.retry({ times: 20, schedule: Schedule.spaced(Duration.millis(50)) }),
-    Effect.tap((damaged) => (damaged ? Effect.logWarning("the settings of a Chrome profile were damaged: moved to Preferences.bad, the sign-in stays") : Effect.void)),
-  );
-
 const chromeArguments = (layout: Layout, keepsSignIn: boolean) => [
   `--user-data-dir=${layout.profile}`,
   "--profile-directory=Default",
@@ -250,7 +205,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       () => removeIfFree(directory),
     );
     yield* skipBlankPasswordSignIn(layout);
-    yield* withoutPreloading(layout);
+    yield* withSettings(layout, options.settings);
     const keepsSignIn = options.keepsSignIn ?? false;
     if (keepsSignIn) yield* removeSessions(layout);
     const launched = yield* launch(options.executable, layout, chromeArguments(layout, keepsSignIn), { BREAKPAD_DUMP_LOCATION: crashDumps }, options.place ?? "userDesktop");
