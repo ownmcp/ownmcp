@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { FixtureSite } from "@ownmcp.dev/fixture-site";
 import type { Press } from "@ownmcp.dev/format/change";
-import { Data, Duration, Effect, Exit, Fiber, Option, Schedule, Schema, Scope } from "effect";
+import { Data, Deferred, Duration, Effect, Exit, Fiber, Option, Schedule, Schema, Scope } from "effect";
 import { attach } from "../cdp.ts";
 import { type HandOver, type Pressed, pagePresser, type PressVisit } from "../page/press.ts";
 import type { Generation } from "../supervisor.ts";
-import { account, data, printSamplesAtTheEnd, run, started } from "./chrome.ts";
+import { account, data, printSamplesAtTheEnd, run, started, waitFor } from "./chrome.ts";
 
 printSamplesAtTheEnd();
 
@@ -284,7 +284,13 @@ const tracker = (more = "", entries = `<div role="menuitem">Archive</div>`) => `
   document.querySelector("button").addEventListener("click", () => { fetch("/menu", { method: "POST" }); document.body.insertAdjacentHTML("beforeend", \`<div role="menu">${entries}</div>\`); document.querySelector("[role=menuitem]").addEventListener("click", () => fetch("/archived", { method: "POST" })); });
 </script>${more}</body></html>`;
 
-const served = (pages: Readonly<Record<string, string>>, visit: Partial<PressVisit> = {}, chrome: (same: Generation) => Generation = (same) => same) =>
+type Served = {
+  readonly chrome?: (same: Generation) => Generation;
+  readonly handed?: "cancelled" | ((targetId: string) => Effect.Effect<void>);
+  readonly next?: (targetId: string, posts: ReadonlyArray<string>) => Effect.Effect<void>;
+};
+
+const served = (pages: Readonly<Record<string, string>>, visit: Partial<PressVisit> = {}, { chrome = (same) => same, handed, next = () => Effect.void }: Served = {}) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -302,7 +308,8 @@ const served = (pages: Readonly<Record<string, string>>, visit: Partial<PressVis
                   await Bun.sleep(3_000);
                   if (!request.signal.aborted) posts.push("/kept");
                 }
-                if (pages["/"] === undefined) await new Promise((resolve) => request.signal.addEventListener("abort", resolve));
+                if (pages["/"] === undefined || pathname === "/held") await new Promise((resolve) => request.signal.addEventListener("abort", resolve));
+                if (pathname === "/stream") return new Response(new ReadableStream({ start: (stream) => stream.enqueue(": open\n\n") }), { headers: { "content-type": "text/event-stream" } });
                 return request.method === "POST" ? new Response() : new Response(pages[pathname] ?? pages["/"], { headers: { "content-type": "text/html" } });
               },
             }),
@@ -311,12 +318,16 @@ const served = (pages: Readonly<Record<string, string>>, visit: Partial<PressVis
         );
         const origin = `http://127.0.0.1:${server.port}`;
         const presser = yield* presserAt(chrome(browser), origin);
-        const exit = yield* Effect.exit(
+        const isHanded = yield* Deferred.make<void>();
+        const pressing = yield* Effect.forkScoped(
           presser.press(
             { operation: "archive", url: `${origin}/`, press: archives, notAfter: late(), unpaused: Effect.void, row: rowOf(planner), compare: [{ select: "h3", value: "Route Planner" }], proof: { url: `${origin}/archive?stage=archived`, shows: { row: rowOf(planner) } }, ...visit },
-            (submit) => submit(late()),
+            (submit) => (handed === undefined ? submit(late()) : handed === "cancelled" ? Effect.andThen(Deferred.succeed(isHanded, undefined), Effect.never) : Effect.andThen(handed(presser.targetId), submit(late()))),
           ),
         );
+        if (handed === "cancelled") yield* Effect.andThen(Deferred.await(isHanded), Fiber.interrupt(pressing));
+        const exit = yield* Fiber.await(pressing);
+        yield* next(presser.targetId, posts);
         return [labelled(exit), posts];
       }),
     ),
@@ -363,7 +374,87 @@ describe("a page with a row", () => {
   test("hears nothing of a press that is stopped, not even where it listens first", async () => {
     const listens = `<html lang="en"><script>for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) addEventListener(type, () => globalThis.changed && fetch("/heard-" + type, { method: "POST" }), { capture: true });</script>`;
     const script = `globalThis.changed = true; document.querySelector("[role=menuitem]").textContent = "Remove";`;
-    expect(await served({ "/": tracker().replace(`<html lang="en">`, listens) }, {}, (same) => before(same, 2, script))).toEqual(["changed", ["/menu"]]);
+    expect(await served({ "/": tracker().replace(`<html lang="en">`, listens) }, {}, { chrome: (same) => before(same, 2, script) })).toEqual(["changed", ["/menu"]]);
+  }, 60_000);
+
+  const isAt = (chrome: Generation, sessionId: string | undefined, pathname: string) => {
+    const isThere = Schema.is(Schema.Struct({ result: Schema.Struct({ value: Schema.Literal(true) }) }));
+    const asked = Effect.option(chrome.call("Runtime.evaluate", { expression: `location.pathname === "${pathname}" && document.readyState === "complete"` }, sessionId));
+    return Effect.orDie(waitFor(`the page ${pathname}`, asked, Option.exists(isThere)));
+  };
+
+  const covering = `<!doctype html><html lang="en"><body><button style="position:fixed;inset:0;width:100%;height:100%" onclick="fetch('/wrong', { method: 'POST' })">Archive</button></body></html>`;
+
+  test.each([
+    ["menu", 1, "elsewhere", []],
+    ["change", 2, "ReplyLost", ["/menu"]],
+  ] as const)("is pressed nowhere on a page that takes its place right before the press for its %s", async (_, nth, label, posts) => {
+    const chrome = (same: Generation) => around(same, nth, (sent, sessionId) => Effect.andThen(Effect.andThen(inPage(same, sessionId, `location.assign("/covering")`), isAt(same, sessionId, "/covering")), sent));
+    expect(await served({ "/": tracker(), "/covering": covering }, {}, { chrome })).toEqual([label, [...posts]]);
+  }, 60_000);
+
+  const clicked = (targetId: string, y: number) =>
+    Effect.orDie(
+      Effect.gen(function* () {
+        const { id } = yield* attach(browser, targetId);
+        for (const type of ["mousePressed", "mouseReleased"]) yield* browser.call("Input.dispatchMouseEvent", { type, x: 100, y, button: "left", clickCount: 1 }, id);
+      }),
+    );
+
+  const counts = (posts: ReadonlyArray<string>, wanted: number) => Effect.orDie(waitFor(`${wanted} presses`, Effect.sync(() => posts.length), (count) => count === wanted));
+
+  const person = `<script>addEventListener("click", ({ clientX, clientY }) => clientX === 100 && clientY === 250 && fetch("/person", { method: "POST" }));</script>`;
+
+  const renamed = `<script>document.querySelector("h3 a").textContent = "Lamp Keeper";</script>`;
+
+  test("can be pressed by a person once the call is over, and inside a frame once its time has passed", async () => {
+    const inner = `<!doctype html><html onclick="fetch('/inner', { method: 'POST' })" style="height:100%">`;
+    const frame = `<iframe src="/inner" style="position:fixed;left:0;top:300px;width:200px;height:200px;border:0"></iframe>`;
+    const notAfter = Date.now() + 8_000;
+    const next = (targetId: string, posts: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        yield* clicked(targetId, 250);
+        yield* counts(posts, 1);
+        yield* Effect.sleep(Duration.millis(Math.max(0, notAfter - Date.now())));
+        yield* clicked(targetId, 400);
+        yield* counts(posts, 2);
+      });
+    expect(await served({ "/": tracker(frame + person + renamed), "/inner": inner }, { notAfter }, { next })).toEqual(["differs", ["/person", "/inner"]]);
+  }, 60_000);
+
+  test("can be pressed by a person on this page and the next once the call was cancelled", async () => {
+    const next = (targetId: string, posts: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        yield* clicked(targetId, 250);
+        yield* counts(posts, 2);
+        const { id } = yield* Effect.orDie(attach(browser, targetId));
+        yield* inPage(browser, id, `location.assign("/next")`);
+        yield* isAt(browser, id, "/next");
+        yield* clicked(targetId, 250);
+        yield* counts(posts, 3);
+      });
+    expect(await served({ "/": tracker(person) }, {}, { handed: "cancelled", next })).toEqual(["interrupted", ["/menu", "/person", "/person"]]);
+  }, 60_000);
+
+  test("can be pressed by a person once its tab has crashed and is loaded again", async () => {
+    const crashed = (targetId: string) => Effect.ignore(Effect.flatMap(attach(browser, targetId), ({ id }) => Effect.timeoutOption(browser.call("Page.crash", {}, id), Duration.seconds(1))));
+    const next = (targetId: string, posts: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        const { id } = yield* Effect.orDie(attach(browser, targetId));
+        yield* Effect.ignore(browser.call("Page.reload", {}, id));
+        yield* isAt(browser, id, "/");
+        yield* clicked(targetId, 250);
+        yield* counts(posts, 2);
+      });
+    expect(await served({ "/": tracker(person) }, {}, { handed: crashed, next })).toEqual(["SessionUnavailable", ["/menu", "/person"]]);
+  }, 60_000);
+
+  test("is unread and never pressed if it still asks its site after 15 seconds", async () => {
+    expect(await served({ "/": tracker(`<script>fetch("/held")</script>`) })).toEqual(["unread", []]);
+  }, 60_000);
+
+  test("is pressed while its site sends it events", async () => {
+    expect(await served({ "/": tracker(`<script>new EventSource("/stream")</script>`) })).toEqual(["done", ["/menu", "/archived"]]);
   }, 60_000);
 
   test("gives the state that it shows, and is never pressed", async () => {

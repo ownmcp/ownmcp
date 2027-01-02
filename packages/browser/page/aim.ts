@@ -40,7 +40,7 @@ declare const innerWidth: number;
 declare const innerHeight: number;
 declare const addEventListener: (type: string, hear: (event: Pressing) => void, options: { readonly capture: true }) => void;
 declare const document: Root & { readonly readyState: string; readonly documentElement: { readonly lang: string } };
-declare const globalThis: { ownmcpArmed?: Armed };
+declare const globalThis: { ownmcpArmed?: Armed | "released" };
 
 export type RowAt = { readonly select: string; readonly path: string };
 
@@ -130,7 +130,7 @@ const look = (course: Course, { wanted, arms }: { readonly wanted?: Wanted; read
   return seen;
 };
 
-const listen = () => {
+const listen = (until: number) => {
   const holds = (armed: Armed, event: Pressing) => {
     try {
       return armed.holds(event);
@@ -140,7 +140,13 @@ const listen = () => {
   };
   const hear = (event: Pressing) => {
     const armed = globalThis.ownmcpArmed;
-    if (armed === undefined || !event.isTrusted || armed.verdict === "clicked") return;
+    if (!event.isTrusted || armed === "released" || armed?.verdict === "clicked") return;
+    if (armed === undefined) {
+      if (Date.now() >= until) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     const isFirst = armed.verdict === "none";
     if ((isFirst || armed.verdict === "begun") && holds(armed, event)) {
       armed.verdict = event.type === "click" ? "clicked" : "begun";
@@ -153,9 +159,19 @@ const listen = () => {
   for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) addEventListener(type, hear, { capture: true });
 };
 
-const judged = (): Verdict => globalThis.ownmcpArmed?.verdict ?? "none";
+const judged = (): Verdict => {
+  const armed = globalThis.ownmcpArmed;
+  return armed === undefined || armed === "released" ? "none" : armed.verdict;
+};
 
-export const listening = `"use strict"; (${listen.toString()})()`;
+const release = () => {
+  globalThis.ownmcpArmed = "released";
+  return true;
+};
+
+export const listening = (until: number) => `"use strict"; (${listen.toString()})(${until})`;
+
+export const releasing = `"use strict"; (${release.toString()})()`;
 
 export const looking = (course: Course, wanted?: Wanted, arms = false) => `"use strict"; (${look.toString()})(${JSON.stringify(course)}, ${JSON.stringify({ wanted, arms })})`;
 

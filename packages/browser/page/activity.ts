@@ -24,6 +24,7 @@ export type Activity = {
   readonly hears: (event: Event) => void;
   readonly answered: (loaderId: string) => boolean;
   readonly busy: (loaderId: string, needed: Page["needed"]) => boolean;
+  readonly asking: (loaderId: string, needed: Page["needed"]) => boolean;
   readonly failed: (loaderId: string, needed: Page["needed"]) => boolean;
   readonly unanswered: () => boolean;
   readonly refusal: (loaderId: string) => Refusal | undefined;
@@ -45,7 +46,9 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
   const delivered = new Set<string>();
   const sourceOf = ({ loaderId, address }: Request) => `${loaderId} ${URL.parse(address)?.origin}`;
   const finished = new Set<string>();
+  const streaming = new Set<string>();
   const brings = ({ address }: Request, needed: NonNullable<Page["needed"]>) => landsOn({ landing: needed }, address, URL.parse(address)?.pathname ?? "");
+  const holds = (loaderId: string, needed: Page["needed"]) => (request: Request) => request.loaderId === loaderId && (needed === undefined || request.type === "Script" || brings(request, needed));
   return {
     hears: ({ method, params, sessionId: from }) => {
       if (from !== sessionId) return;
@@ -63,6 +66,7 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
       if (method === "Network.responseReceived" && isAnswered(params)) {
         const { requestId, loaderId, type, response } = params;
         unanswered.delete(requestId);
+        if (type === "EventSource") streaming.add(requestId);
         const answer = { status: response.status, headers: Object.fromEntries(Object.entries(response.headers).map(([name, value]) => [name.toLowerCase(), value])) };
         if (type === "Document" && params.frameId === frameId) {
           documents.set(loaderId, response.url);
@@ -90,7 +94,8 @@ export const activityOf = (sessionId: string, frameId: string, origin: string): 
       }
     },
     answered: (loaderId) => documents.has(loaderId),
-    busy: (loaderId, needed) => [...waiting.values()].some((request) => request.loaderId === loaderId && (needed === undefined || request.type === "Script" || brings(request, needed))),
+    busy: (loaderId, needed) => [...waiting.values()].some(holds(loaderId, needed)),
+    asking: (loaderId, needed) => [...waiting].some(([requestId, request]) => !streaming.has(requestId) && holds(loaderId, needed)(request)),
     failed: (loaderId, needed) => [...failures.values()].some((request) => request.loaderId === loaderId && (needed === undefined ? sameOrigin(request.address, origin) || delivered.has(sourceOf(request)) : request.type !== "Script" && brings(request, needed))),
     unanswered: () => unanswered.size > 0,
     refusal: (loaderId) => {

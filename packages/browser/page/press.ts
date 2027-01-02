@@ -4,7 +4,7 @@ import { OriginDenied, ReplyLost, SessionUnavailable } from "@ownmcp.dev/core/ex
 import { Clock, Data, Duration, Effect, Exit, Schema, type Scope } from "effect";
 import type { Generation } from "../supervisor.ts";
 import type { Refusal } from "./activity.ts";
-import { type Course, judging, listening, looking, type RowAt, type Standing, type Wanted } from "./aim.ts";
+import { type Course, judging, listening, looking, releasing, type RowAt, type Standing, type Wanted } from "./aim.ts";
 import { asked, drawn, mouse, navigated, openedTab, type OpenTab, type PageFailure, type PageTab, type Point } from "./tab.ts";
 
 export type PressVisit<Refused = never> = {
@@ -40,6 +40,8 @@ const quietWithin = 15_000;
 const answeredWithin = 15_000;
 
 const shownWithin = 10_000;
+
+const releasedWithin = Duration.seconds(1);
 
 const between = Duration.millis(200);
 
@@ -118,14 +120,15 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
       const seen = yield* look(wanted);
       const now = yield* Clock.currentTimeMillis;
       const shape = JSON.stringify(seen);
-      if (seen === undefined || !seen.answer.loaded || activity.busy(seen.loaderId, undefined) || shape !== before || !isReady(seen.answer)) since = now;
+      if (seen === undefined || !seen.answer.loaded || activity.asking(seen.loaderId, undefined) || shape !== before || !isReady(seen.answer)) since = now;
       before = shape;
       if (seen !== undefined && isAccepted) yield* onCourse(seen.loaderId, seen.answer.standing);
       yield* inTime(notAfter);
-      if (now - since >= quietFor || now - started >= quietWithin) {
+      const isQuiet = now - since >= quietFor;
+      if (isQuiet || now - started >= quietWithin) {
         if (seen === undefined) return yield* unread;
         yield* onCourse(seen.loaderId, seen.answer.standing);
-        return seen.answer;
+        return yield* isQuiet ? Effect.succeed(seen.answer) : refused(isReady(seen.answer) ? "unread" : "changed");
       }
       yield* Effect.sleep(between);
     }
@@ -241,10 +244,15 @@ const coursed = <Refused>(tab: OpenTab, { operation, url, press, notAfter, unpau
 export const pagePresser = (generation: Generation, place: PageTab): Effect.Effect<PagePresser, SessionUnavailable, Scope.Scope> =>
   Effect.gen(function* () {
     const tab = yield* openedTab(generation, place);
-    yield* Effect.mapError(tab.session.send("Page.addScriptToEvaluateOnNewDocument", { source: listening, worldName: tab.worldName }), () => new SessionUnavailable({ account: place.account }));
+    const guarded = <A, E>(until: number, work: Effect.Effect<A, E>) =>
+      Effect.acquireUseRelease(
+        Effect.mapError(tab.session.send("Page.addScriptToEvaluateOnNewDocument", { source: listening(until), worldName: tab.worldName }), () => new SessionUnavailable({ account: place.account })),
+        () => work,
+        ({ identifier }) => Effect.andThen(Effect.ignore(tab.session.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }, releasedWithin)), asked(tab, releasing, Schema.Boolean, releasedWithin)),
+      );
     return {
       targetId: tab.targetId,
       press: (visit, handOver) =>
-        [visit.url, ...(visit.proof === undefined ? [] : [visit.proof.url])].some((url) => URL.parse(url)?.origin !== place.origin) ? Effect.fail(new OriginDenied({ operation: visit.operation })) : coursed(tab, visit, handOver),
+        [visit.url, ...(visit.proof === undefined ? [] : [visit.proof.url])].some((url) => URL.parse(url)?.origin !== place.origin) ? Effect.fail(new OriginDenied({ operation: visit.operation })) : guarded(visit.notAfter, coursed(tab, visit, handOver)),
     } satisfies PagePresser;
   });
