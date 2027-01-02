@@ -138,7 +138,7 @@
       const button = document.querySelector('[data-test="restart-engine"]');
       return {
         visible: button !== null && button.getClientRects().length > 0 && getComputedStyle(button).visibility !== "hidden",
-        disabled: button?.disabled ?? null,
+        disabled: button === null ? null : button.disabled || button.ariaDisabled === "true",
         lines: [...(button?.parentElement?.querySelectorAll("p") ?? [])].map((line) => line.textContent),
       };
     },

@@ -250,7 +250,7 @@ const checks: Checks = {
     await visit("/settings");
     const button = await until(() => {
       const found = document.querySelector<HTMLButtonElement>('[data-test="restart-engine"]');
-      return found !== null && !found.disabled && found;
+      return found !== null && found.ariaDisabled !== "true" && found;
     }, 10_000);
     const stopped = button === undefined ? null : [...(button.parentElement?.querySelectorAll("p") ?? [])].map((line) => line.textContent);
     const clicked = performance.now();

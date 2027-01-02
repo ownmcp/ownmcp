@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { desktopCopy } from "../src/effect/access/copy.ts";
+import { heldReplies, release, set } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 import { workplace } from "./workplace.ts";
 
@@ -26,6 +27,27 @@ test("an assistant's switch turns desktop control on through the engine", async 
   await expect(page.getByRole("heading", { level: 2, name: "In OwnMCP, Claude can" })).toBeVisible();
   await control.click();
   await expect(control).toBeChecked();
+});
+
+test("an assistant's switch keeps the focus and takes no second press until the change is saved", async ({ page }) => {
+  await page.goto("/assistant/claude-desktop");
+  await running(page);
+  const control = page.getByRole("switch", { name: "Change OwnMCP settings" });
+  await expect(control).not.toBeChecked();
+  await set(page, { holding: ["client group"] });
+  await control.focus();
+  await page.keyboard.press("Space");
+  await expect.poll(() => heldReplies(page)).toBe(1);
+  await settle(page);
+  await expect(control).toBeFocused();
+  await expect(control).toHaveAttribute("aria-readonly", "true");
+  await page.keyboard.press("Space");
+  await settle(page);
+  expect(await heldReplies(page)).toBe(1);
+  await release(page);
+  await expect(control).toBeChecked();
+  await expect(control).not.toHaveAttribute("aria-readonly");
+  await expect(control).toBeFocused();
 });
 
 for (const width of [390, 600, 1280])
